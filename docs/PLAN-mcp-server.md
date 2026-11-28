@@ -44,3 +44,14 @@
 - [x] Step 7: Upgrade `cmd/mcp` stdio bridge + `Dockerfile`
 - [x] Step 8: Full `e2e/mcp_e2e_test.go`
 - [x] Step 9: Local verification, documentation, changelog, clean commits
+
+## Verification Summary (2026-11-29)
+- Go `gofmt -l .`, `go vet ./...`, `go test -race -count=1 ./cmd/... ./internal/... ./e2e` (MinGW GCC 16.2.0, `CGO_ENABLED=1`): all 11 packages PASS (including `TestWebBrowserSmokeEdgeE2E` & `TestMCPFullPlatformE2E`).
+- Go fuzz `FuzzParseRPCRequest` (5s): PASS (111,484 execs).
+- `govulncheck ./...`: 0 vulnerabilities.
+- `gitleaks dir` & `gitleaks git`: 0 leaks.
+- Web `npm audit`, `typecheck`, `vitest` (77/77), `security-tests` (14/14), `next build` (`web/out`): PASS.
+- Windows `.NET`: 32/32 PASS.
+- Python `version.py check` & `test_version.py`: 10/10 PASS.
+- Android `--dependency-verification=strict`: blocked on Windows host by `aapt2-8.13.2-14304508-windows.jar` not listed in Linux-oriented `android/gradle/verification-metadata.xml` (verification left strict).
+- Docker / Trivy: not run (Docker not installed on Windows host).

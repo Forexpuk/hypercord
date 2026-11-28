@@ -24,6 +24,18 @@
 - Защита от DNS-rebinding (`Origin`), oversized payload (`256 KiB`), trailing JSON (`-32700`), brute-force и flood rate limits (`429`), эскалации привилегий (`ValidateMemberAssignableScopes` + `AdminOnly`), утечек приватных каналов (`allowed_users` + `bot.allowed_channels`), отключения/понижения последнего админа и входа ботов через TOTP/Ed25519.
 - Устранены дефекты предыдущего прототипа `cmd/mcp` (неработающий `trigger_fx`, неподставляемый `limit`, отсутствие `url.QueryEscape`, молчаливое игнорирование битого JSON) и Kanban REST API (`200 OK` при отсутствии `task_id`, потеря полей при частичном `PATCH`).
 
+## Проверки и результаты (Windows host, 2026-11-29)
+- `gofmt -l .` — 0 файлов; `go vet ./...` — PASS.
+- `go test -race -count=1 ./cmd/... ./internal/... ./e2e` (с MinGW-w64 GCC 16.2.0, `CGO_ENABLED=1`) — PASS, все 11 пакетов (включая `TestWebBrowserSmokeEdgeE2E` и `TestMCPFullPlatformE2E`).
+- `go test -fuzz=FuzzParseRPCRequest -fuzztime=5s ./internal/mcp` — PASS (111,484 итераций).
+- `govulncheck ./...` — 0 уязвимостей.
+- `gitleaks dir . --config .gitleaks.toml` и `gitleaks git . --baseline-path .gitleaks-baseline.json` — 0 утечек (исправлены 4 high-entropy тестовых литерала/идентификатора).
+- Web (`npm ci`, `npm audit --audit-level=high`, `npm run typecheck`, `npm test`, `npm run build`) — 0 уязвимостей, Vitest 77/77, Node security-tests 14/14, production static export `web/out` собран.
+- Windows `.NET` (`dotnet restore --locked-mode`, `dotnet test --configuration Release --no-restore`) — 32/32 PASS.
+- Python (`scripts/version.py check` + `test_version.py`) — 10/10 PASS (`1.1.0`, build `1001000`).
+- Live full-stack smoke test (`hypercord-server.exe` + `web/out` + `/mcp` + `hypercord-mcp.exe` stdio) — PASS.
+
 ## Ограничения и ручные действия
-- На Windows без установленных `gcc`/`docker` не запускались `go test -race`, `govulncheck`, `gitleaks` и сборка Docker-образа; эти проверки остаются за Linux/CI-окружением (локально выполнена полная проверка без `-race`, с `go vet`, fuzz и E2E).
+- **Android Gradle (`--dependency-verification=strict`):** остановлен на `:app:compileDebugNavigationResources` из-за отсутствия checksum для `aapt2-8.13.2-14304508-windows.jar` в `android/gradle/verification-metadata.xml` (lock/verification-метаданные сгенерированы под Linux CI `aapt2-...-linux.jar`; намеренно не ослаблялись).
+- **Docker / Trivy image scan:** Docker Desktop отсутствует на данном Windows-хосте (требует WSL2/Hyper-V и перезагрузки); сборка `Dockerfile` и image scan выполняются в Linux CI.
 - После мержа/деплоя на существующий инстанс необходимо пересобрать образ по обновлённому `Dockerfile` (добавляет `/app/hypercord-mcp`) и выпустить первый MCP-ключ через `POST /api/admin/mcp-keys` (или временно задать `MCP_BOOTSTRAP_KEY` длиной ≥ 32 символов).
