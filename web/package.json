@@ -1,0 +1,37 @@
+{
+  "name": "hypercord-web",
+  "version": "1.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build --webpack",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run && node --test security-tests/*.node.mjs",
+    "test:security": "node --test security-tests/*.node.mjs",
+    "test:e2e:p2p": "vite build e2e/p2p-datachannel --outDir ../../.e2e-p2p --emptyOutDir && node e2e/p2p-datachannel/run-firefox.mjs",
+    "test:e2e:media": "vite build e2e/media-quality --config e2e/media-quality/vite.config.mts --outDir ../../.e2e-media --emptyOutDir && node e2e/media-quality/run-firefox.mjs",
+    "test:e2e:file": "vite build e2e/server-file-transfer --outDir ../../.e2e-file --emptyOutDir && node e2e/server-file-transfer/run-firefox.mjs"
+  },
+  "dependencies": {
+    "@noble/ciphers": "^1.2.1",
+    "@noble/curves": "^1.8.1",
+    "@noble/hashes": "^1.7.1",
+    "hash-wasm": "4.13.0",
+    "lucide-react": "^0.468.0",
+    "next": "16.4.6",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.0.0",
+    "@types/node": "^22.10.2",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.0.2",
+    "@types/react-dom": "^19.0.2",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.7.2",
+    "vitest": "5.1.2"
+  }
+}

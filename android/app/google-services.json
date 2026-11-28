@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "600977151581",
+    "project_id": "hypercord-72011",
+    "storage_bucket": "hypercord-72011.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:600977151581:android:82f9d4aac732f4f5f2dfb4",
+        "android_client_info": {
+          "package_name": "com.nexxrt.hypercord"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCgolgaWXQ6Y0YoqmM4k_pugpkffEj2nBA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

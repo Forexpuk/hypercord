@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <HyperCordVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)VERSION').Trim())</HyperCordVersion>
+    <Version Condition="'$(Version)' == ''">$(HyperCordVersion)</Version>
+    <AssemblyVersion Condition="'$(AssemblyVersion)' == ''">$(HyperCordVersion).0</AssemblyVersion>
+    <FileVersion Condition="'$(FileVersion)' == ''">$(HyperCordVersion).0</FileVersion>
+    <InformationalVersion Condition="'$(InformationalVersion)' == ''">$(HyperCordVersion)</InformationalVersion>
+  </PropertyGroup>
+</Project>

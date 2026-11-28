@@ -1,0 +1,9 @@
+
+# Temporary output for the local Firefox WebRTC P2P E2E harness
+.e2e-p2p/
+
+# Temporary output for the local Firefox server-file-transfer E2E harness
+.e2e-file/
+
+# Temporary output for the local Firefox media E2E harness
+.e2e-media/

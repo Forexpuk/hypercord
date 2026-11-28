@@ -1,0 +1,193 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { Trash2, Upload, Volume2, X } from "lucide-react";
+
+export interface CustomSound {
+  sound_id: string;
+  name: string;
+  mime: string;
+  size: number;
+}
+
+const BUILTIN_SOUNDS = [
+  { id: "airhorn", name: "📢 Airhorn" },
+  { id: "rimshot", name: "🥁 Ba-Dum-Tss" },
+  { id: "trombone", name: "🎺 Sad Trombone" },
+  { id: "applause", name: "👏 Аплодисменты" },
+  { id: "boing", name: "🌀 Boing" },
+];
+
+export function playSoundpadEffect(soundId: string, token: string) {
+  if (soundId.startsWith("builtin:")) {
+    const key = soundId.slice(8);
+    try {
+      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AC({ latencyHint: "interactive" });
+      const tone = (freq: number, t0: number, dur: number, type: OscillatorType = "sawtooth", vol = 0.14) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, ctx.currentTime + t0);
+        g.gain.setValueAtTime(vol, ctx.currentTime + t0);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t0 + dur);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(ctx.currentTime + t0);
+        osc.stop(ctx.currentTime + t0 + dur + 0.02);
+      };
+      if (key === "airhorn") {
+        tone(440, 0, 0.25); tone(554, 0, 0.25); tone(440, 0.28, 0.45);
+      } else if (key === "rimshot") {
+        tone(180, 0, 0.08, "triangle"); tone(140, 0.12, 0.08, "triangle"); tone(620, 0.24, 0.25, "square", 0.08);
+      } else if (key === "trombone") {
+        tone(392, 0, 0.25); tone(370, 0.27, 0.25); tone(349, 0.54, 0.25); tone(330, 0.81, 0.6);
+      } else if (key === "boing") {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(180, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(680, ctx.currentTime + 0.35);
+        g.gain.setValueAtTime(0.2, ctx.currentTime);
+        g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.42);
+      } else {
+        tone(523.25, 0, 0.1, "sine"); tone(659.25, 0.1, 0.1, "sine"); tone(783.99, 0.2, 0.2, "sine");
+      }
+      setTimeout(() => ctx.close().catch(() => {}), 1800);
+    } catch {}
+    return;
+  }
+
+  fetch(`/api/soundpad/${encodeURIComponent(soundId)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+    .then((r) => (r.ok ? r.blob() : null))
+    .then((b) => {
+      if (!b) return;
+      const url = URL.createObjectURL(b);
+      const audio = new Audio(url);
+      audio.onended = () => URL.revokeObjectURL(url);
+      audio.play().catch(() => {});
+    })
+    .catch(() => {});
+}
+
+export function SoundpadModal({
+  isOpen,
+  token,
+  onPlay,
+  onClose,
+}: {
+  isOpen: boolean;
+  token: string;
+  onPlay: (soundId: string, name: string) => void;
+  onClose: () => void;
+}) {
+  const [custom, setCustom] = useState<CustomSound[]>([]);
+  const [uploading, setUploading] = useState(false);
+
+  const load = async () => {
+    try {
+      const r = await fetch("/api/soundpad", { headers: { Authorization: `Bearer ${token}` } });
+      if (r.ok) {
+        const d = await r.json();
+        setCustom(Array.isArray(d.items) ? d.items : []);
+      }
+    } catch {}
+  };
+
+  useEffect(() => {
+    if (isOpen) load();
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  return (
+    <div data-testid="soundpad-modal" className="animate-backdrop-in fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+      <div className="animate-modal-in w-full max-w-lg rounded-2xl border border-zinc-700 bg-[#2b2d31] p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-4 flex items-center justify-between">
+          <h3 className="flex items-center gap-2 text-base font-bold text-white">
+            <Volume2 className="h-4 w-4 text-indigo-400" /> Soundpad (общий для комнаты)
+          </h3>
+          <button onClick={onClose} className="text-zinc-400 hover:text-white"><X className="h-4 w-4" /></button>
+        </div>
+
+        <div className="mb-3 text-[11px] font-bold uppercase text-zinc-400">Встроенные звуки</div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-4">
+          {BUILTIN_SOUNDS.map((s) => (
+            <button
+              key={s.id}
+              data-testid={`soundpad-builtin-${s.id}`}
+              onClick={() => onPlay(`builtin:${s.id}`, s.name)}
+              className="rounded-lg border border-zinc-700 bg-[#1e1f22] px-3 py-2 text-xs font-semibold text-zinc-200 hover:border-indigo-500 hover:bg-indigo-600/20"
+            >
+              {s.name}
+            </button>
+          ))}
+        </div>
+
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-[11px] font-bold uppercase text-zinc-400">Пользовательские звуки на сервере</span>
+          <label className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white hover:bg-indigo-500">
+            <Upload className="h-3.5 w-3.5" /> {uploading ? "Загрузка..." : "Загрузить (MP3/WAV ≤2МБ)"}
+            <input
+              type="file"
+              accept="audio/*"
+              className="hidden"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                e.target.value = "";
+                if (!f) return;
+                setUploading(true);
+                try {
+                  const arr = new Uint8Array(await f.arrayBuffer());
+                  let bin = "";
+                  for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+                  const b64 = btoa(bin);
+                  await fetch("/api/soundpad", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+                    body: JSON.stringify({ name: f.name.replace(/\.[^.]+$/, ""), mime: f.type || "audio/mpeg", data_b64: b64 }),
+                  });
+                  await load();
+                } finally {
+                  setUploading(false);
+                }
+              }}
+            />
+          </label>
+        </div>
+
+        <div className="max-h-48 space-y-1.5 overflow-y-auto">
+          {custom.length === 0 ? (
+            <div className="py-4 text-center text-xs text-zinc-500">Пока нет загруженных звуков</div>
+          ) : (
+            custom.map((c) => (
+              <div key={c.sound_id} className="flex items-center justify-between rounded-lg border border-zinc-700 bg-[#1e1f22] px-3 py-1.5 text-xs">
+                <button
+                  onClick={() => onPlay(c.sound_id, c.name)}
+                  className="flex flex-1 items-center gap-2 text-left font-semibold text-zinc-200 hover:text-indigo-300"
+                >
+                  <Volume2 className="h-3.5 w-3.5 text-emerald-400" /> {c.name}
+                </button>
+                <button
+                  onClick={async () => {
+                    await fetch(`/api/soundpad/${c.sound_id}`, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } });
+                    setCustom((prev) => prev.filter((x) => x.sound_id !== c.sound_id));
+                  }}
+                  className="ml-2 text-zinc-500 hover:text-rose-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

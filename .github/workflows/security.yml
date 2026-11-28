@@ -1,0 +1,347 @@
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'feature/**']
+  merge_group:
+    types: [checks_requested]
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+
+jobs:
+  workflow-audit:
+    name: GitHub Actions / Static audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go for actionlint
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.11
+          cache: true
+
+      - name: Install pinned actionlint
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+
+      - name: Validate workflow syntax and expressions
+        run: actionlint -color .github/workflows/*.yml
+
+      - name: Download hash-pinned zizmor wheel
+        shell: bash
+        run: |
+          wheel_dir="$RUNNER_TEMP/zizmor-wheel"
+          unpack_dir="$RUNNER_TEMP/zizmor-unpacked"
+          mkdir -p "$wheel_dir" "$unpack_dir"
+          python3 -m pip download \
+            --quiet --no-input --disable-pip-version-check \
+            --only-binary=:all: --python-version=3.11 --no-deps \
+            --require-hashes --dest "$wheel_dir" \
+            --requirement .github/zizmor-1.33.1.txt
+          wheel="$(find "$wheel_dir" -maxdepth 1 -name '*.whl' -print -quit)"
+          test -n "$wheel"
+          python3 -m zipfile --extract "$wheel" "$unpack_dir"
+          zizmor_bin="$unpack_dir/zizmor-1.33.1.data/scripts/zizmor"
+          test -f "$zizmor_bin"
+          chmod +x "$zizmor_bin"
+          echo "ZIZMOR_BIN=$zizmor_bin" >> "$GITHUB_ENV"
+
+      - name: Audit workflows and fail on medium-or-higher findings
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: >-
+          "$ZIZMOR_BIN"
+          --persona auditor
+          --min-severity medium
+          --min-confidence high
+          --collect default --collect dependabot
+          --strict-collection
+          --no-progress
+          --format github
+          --gh-token "$GH_TOKEN"
+          .github
+
+  secrets:
+    name: Secrets / Gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.11
+          cache: true
+
+      - name: Install pinned Gitleaks
+        run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
+
+      - name: Scan current source tree
+        run: gitleaks dir . --config .gitleaks.toml --redact --no-banner
+
+      - name: Scan Git history against reviewed redacted baseline
+        run: gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner
+
+  dependencies:
+    name: Dependencies / Vulnerability and SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.11
+          cache: true
+          cache-dependency-path: server/go.sum
+
+      - name: Install pinned govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+
+      - name: Scan reachable Go vulnerabilities
+        working-directory: server
+        run: govulncheck ./...
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install locked Web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Audit Web dependency tree
+        working-directory: web
+        run: npm audit --audit-level=high
+
+      - name: Scan all source and development dependencies with Trivy
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+            -w /work \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            fs --include-dev-deps --scanners vuln,misconfig \
+            --pkg-types os,library --severity CRITICAL,HIGH \
+            --ignore-unfixed --exit-code 1 /work
+
+      - name: Generate CycloneDX SBOM including development dependencies
+        shell: bash
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+            -w /work \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            fs --include-dev-deps --scanners vuln --pkg-types os,library \
+            --format cyclonedx --output /work/hypercord-sbom.cdx.json /work
+
+      - name: Upload source SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-source-sbom
+          path: hypercord-sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 14
+
+  codeql:
+    name: CodeQL / ${{ matrix.language }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: go
+            build_mode: autobuild
+          - language: javascript-typescript
+            build_mode: none
+          - language: java-kotlin
+            build_mode: manual
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        if: matrix.language == 'go'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.11
+          cache: true
+          cache-dependency-path: server/go.sum
+
+      - name: Set up Java
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Validate Gradle Wrapper
+        if: matrix.language == 'java-kotlin'
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up Gradle
+        if: matrix.language == 'java-kotlin'
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          dependency-graph: disabled
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build_mode }}
+          queries: security-extended
+
+      - name: Build Android source for CodeQL
+        if: matrix.language == 'java-kotlin'
+        working-directory: android
+        run: ./gradlew --dependency-verification=strict :app:lintDebug :app:testDebugUnitTest :app:assembleDebug --no-daemon
+
+      - name: Analyze and save SARIF without requiring GitHub Advanced Security
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: /language:${{ matrix.language }}
+          output: sarif-results
+          upload: never
+
+      - name: Upload CodeQL SARIF
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-${{ matrix.language }}-sarif
+          path: sarif-results
+          if-no-files-found: error
+          retention-days: 14
+
+  codeql-windows:
+    name: CodeQL / CSharp
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          languages: csharp
+          build-mode: manual
+          queries: security-extended
+
+      - name: Restore locked Windows application dependencies
+        run: dotnet restore windows/HyperCord.csproj -r win-x64 --locked-mode
+
+      - name: Build Windows application for CodeQL
+        run: dotnet build windows/HyperCord.csproj --configuration Release --runtime win-x64 --no-restore
+
+      - name: Restore locked Windows URL policy test dependencies
+        run: dotnet restore windows/HyperCord.Tests/HyperCord.Tests.csproj --locked-mode
+
+      - name: Build Windows URL policy tests for CodeQL
+        run: dotnet build windows/HyperCord.Tests/HyperCord.Tests.csproj --configuration Release --no-restore
+
+      - name: Analyze and save SARIF without requiring GitHub Advanced Security
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        with:
+          category: /language:csharp
+          output: sarif-results
+          upload: never
+
+      - name: Upload CodeQL SARIF
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: codeql-csharp-sarif
+          path: sarif-results
+          if-no-files-found: error
+          retention-days: 14
+
+  codeql-gate:
+    name: CodeQL / High and Critical findings gate
+    needs: [codeql, codeql-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout SARIF gate script and tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download SARIF artifacts from every CodeQL language
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: codeql-*-sarif
+          path: sarif-results
+
+      - name: Test SARIF severity gate
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+
+      - name: Fail on CodeQL High/Critical security findings
+        run: python3 scripts/check_sarif_security.py sarif-results
+
+  security-gate:
+    name: Security / security-gate
+    if: ${{ always() }}
+    needs: [workflow-audit, secrets, dependencies, codeql, codeql-windows, codeql-gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every security job to succeed
+        env:
+          WORKFLOW_AUDIT_RESULT: ${{ needs.workflow-audit.result }}
+          SECRETS_RESULT: ${{ needs.secrets.result }}
+          DEPENDENCIES_RESULT: ${{ needs.dependencies.result }}
+          CODEQL_RESULT: ${{ needs.codeql.result }}
+          CODEQL_WINDOWS_RESULT: ${{ needs.codeql-windows.result }}
+          CODEQL_GATE_RESULT: ${{ needs.codeql-gate.result }}
+        shell: bash
+        run: |
+          failed=0
+          for result in \
+            "$WORKFLOW_AUDIT_RESULT" "$SECRETS_RESULT" "$DEPENDENCIES_RESULT" \
+            "$CODEQL_RESULT" "$CODEQL_WINDOWS_RESULT" "$CODEQL_GATE_RESULT"; do
+            if [[ "$result" != "success" ]]; then
+              printf 'Required security job result: %s\n' "$result"
+              failed=1
+            fi
+          done
+          exit "$failed"

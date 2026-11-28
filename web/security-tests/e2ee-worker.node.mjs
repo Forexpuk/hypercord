@@ -1,0 +1,374 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { webcrypto } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
+import { ReadableStream, TransformStream, WritableStream } from 'node:stream/web';
+
+const source = readFileSync(new URL('../public/e2ee-worker.js', import.meta.url), 'utf8');
+const roomKey = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+const VP8_KEY_HEADER_BYTES = 10;
+const VP8_ENVELOPE_OVERHEAD = 30;
+
+function createWorker(subtle = webcrypto.subtle, scriptTransform = false) {
+  const messages = [];
+  const listeners = new Map();
+  const self = {
+    postMessage: (message) => messages.push(message),
+    addEventListener: (type, listener) => {
+      const current = listeners.get(type) ?? [];
+      current.push(listener);
+      listeners.set(type, current);
+    },
+  };
+  const crypto = {
+    subtle: {
+      digest: (...args) => webcrypto.subtle.digest(...args),
+      importKey: (...args) => webcrypto.subtle.importKey(...args),
+      encrypt: (...args) => subtle.encrypt(...args),
+      decrypt: (...args) => subtle.decrypt(...args),
+    },
+    getRandomValues: webcrypto.getRandomValues.bind(webcrypto),
+  };
+  runInNewContext(source, {
+    self,
+    crypto,
+    TransformStream,
+    ReadableStream,
+    WritableStream,
+    Uint8Array,
+    DataView,
+    ArrayBuffer,
+    console,
+  });
+  return {
+    messages,
+    send: (data) => self.onmessage({ data }),
+    runScriptTransform: (operation, readable, writable) => {
+      const event = { transformer: { options: { operation }, readable, writable } };
+      const handlers = listeners.get('rtctransform') ?? [];
+      if (handlers.length > 0) {
+        for (const handler of handlers) handler(event);
+        return;
+      }
+      if (typeof self.onrtctransform !== 'function') throw new Error('RTCRtpScriptTransform handler unavailable');
+      self.onrtctransform(event);
+    },
+  };
+}
+
+async function transform(worker, operation, frames) {
+  const output = [];
+  let finish;
+  let fail;
+  const completed = new Promise((resolve, reject) => {
+    finish = resolve;
+    fail = reject;
+  });
+  const readable = new ReadableStream({
+    start(controller) {
+      for (const frame of frames) controller.enqueue(frame);
+      controller.close();
+    },
+  });
+  const writable = new WritableStream({
+    write(frame) { output.push(frame); },
+    close() { finish(); },
+    abort(error) { fail(error); },
+  });
+  await worker.send({ operation, readable, writable });
+  await completed;
+  return output;
+}
+
+
+async function transformViaScript(worker, operation, frames) {
+  const output = [];
+  let finish;
+  let fail;
+  const completed = new Promise((resolve, reject) => {
+    finish = resolve;
+    fail = reject;
+  });
+  const readable = new ReadableStream({
+    start(controller) {
+      for (const frame of frames) controller.enqueue(frame);
+      controller.close();
+    },
+  });
+  const writable = new WritableStream({
+    write(frame) { output.push(frame); },
+    close() { finish(); },
+    abort(error) { fail(error); },
+  });
+  worker.runScriptTransform(operation, readable, writable);
+  await completed;
+  return output;
+}
+
+function frame(type, seed, mimeType = type === 'key' || type === 'delta' ? 'video/VP8' : 'audio/opus') {
+  const isVideo = mimeType.startsWith('video/');
+  const headerLength = isVideo ? (type === 'key' ? 10 : 3) : 0;
+  const bodyLength = 48;
+  const data = new Uint8Array(headerLength + bodyLength);
+  if (isVideo) {
+    const firstPartitionSize = bodyLength;
+    const tag = (firstPartitionSize << 5) | (1 << 4) | (type === 'key' ? 0 : 1);
+    data[0] = tag & 0xff;
+    data[1] = (tag >>> 8) & 0xff;
+    data[2] = (tag >>> 16) & 0xff;
+    if (type === 'key') data.set([0x9d, 0x01, 0x2a, 0x80, 0x02, 0xe0, 0x01], 3);
+  }
+  for (let i = headerLength; i < data.length; i++) data[i] = (seed + i) & 0xff;
+  return {
+    type,
+    data: data.buffer,
+    getMetadata: () => ({ mimeType }),
+  };
+}
+
+async function setKey(worker, requestId = 'key-request-1', key = roomKey) {
+  const keyBytes = Array.from(key);
+  await worker.send({ kind: 'setKey', keyBytes, requestId });
+  assert.ok(keyBytes.every((value) => value === 0), 'transferred key byte array is zeroed after import');
+}
+
+test('encrypts and decrypts audio plus key and delta video frames', async () => {
+  const sender = createWorker();
+  const receiver = createWorker();
+  await setKey(sender);
+  await setKey(receiver);
+  const original = [frame(undefined, 1), frame('key', 2), frame('delta', 3)];
+
+  const encrypted = await transform(sender, 'encode', original.map((f) => ({ ...f, data: f.data.slice(0) })));
+  assert.equal(encrypted.length, 3);
+  for (let i = 0; i < original.length; i++) {
+    assert.notDeepEqual(new Uint8Array(encrypted[i].data), new Uint8Array(original[i].data));
+  }
+
+  const decrypted = await transform(receiver, 'decode', encrypted.map((f) => ({ ...f, data: f.data.slice(0) })));
+  assert.equal(decrypted.length, original.length);
+  for (let i = 0; i < original.length; i++) {
+    assert.deepEqual(new Uint8Array(decrypted[i].data), new Uint8Array(original[i].data));
+  }
+});
+
+test('authenticates the frame type in the packet header rather than receiver metadata', async () => {
+  const sender = createWorker();
+  const receiver = createWorker();
+  await setKey(sender);
+  await setKey(receiver);
+
+  const original = frame('key', 8);
+  const [encrypted] = await transform(sender, 'encode', [{ ...original, data: original.data.slice(0) }]);
+  const [decrypted] = await transform(receiver, 'decode', [{ ...original, type: 'delta', data: encrypted.data.slice(0) }]);
+  assert.deepEqual(new Uint8Array(decrypted.data), new Uint8Array(original.data));
+
+  const tamperedType = new Uint8Array(encrypted.data.slice(0));
+  tamperedType[VP8_KEY_HEADER_BYTES + 1] = 2;
+  const rejected = await transform(receiver, 'decode', [{ ...original, type: 'key', data: tamperedType.buffer }]);
+  assert.equal(rejected.length, 0);
+});
+
+test('preserves VP8 keyframe headers and adjusts/restores first-partition size', async () => {
+  const sender = createWorker();
+  const receiver = createWorker();
+  await setKey(sender);
+  await setKey(receiver);
+
+  for (const type of ['key', 'delta']) {
+    const original = frame(type, type === 'key' ? 71 : 72);
+    const originalBytes = new Uint8Array(original.data);
+    const originalTag = originalBytes[0] | (originalBytes[1] << 8) | (originalBytes[2] << 16);
+    const originalPartitionSize = originalTag >>> 5;
+    const [encrypted] = await transform(sender, 'encode', [{ ...original, data: original.data.slice(0) }]);
+    const encryptedBytes = new Uint8Array(encrypted.data);
+    const headerLength = type === 'key' ? 10 : 3;
+    const encryptedTag = encryptedBytes[0] | (encryptedBytes[1] << 8) | (encryptedBytes[2] << 16);
+
+    assert.equal(encryptedBytes[0] & 1, type === 'key' ? 0 : 1);
+    assert.equal(encryptedTag >>> 5, originalPartitionSize + VP8_ENVELOPE_OVERHEAD);
+    assert.deepEqual(encryptedBytes.slice(3, headerLength), originalBytes.slice(3, headerLength));
+
+    const [decrypted] = await transform(receiver, 'decode', [{
+      ...encrypted,
+      type: type === 'key' ? 'delta' : 'key',
+      data: encrypted.data.slice(0),
+    }]);
+    const decryptedBytes = new Uint8Array(decrypted.data);
+    const decryptedTag = decryptedBytes[0] | (decryptedBytes[1] << 8) | (decryptedBytes[2] << 16);
+    assert.equal(decryptedTag >>> 5, originalPartitionSize);
+    assert.deepEqual(decryptedBytes, originalBytes);
+  }
+});
+
+test('fails closed for unsupported video codecs and malformed VP8 headers', async () => {
+  const worker = createWorker();
+  await setKey(worker);
+
+  const unsupported = await transform(worker, 'encode', [frame('key', 80, 'video/H264')]);
+  assert.equal(unsupported.length, 0);
+  assert.ok(worker.messages.some((message) => message.code === 'unsupported_media_codec' && message.fatal === true));
+
+  const malformedWorker = createWorker();
+  await setKey(malformedWorker);
+  const malformed = frame('key', 81);
+  const malformedBytes = new Uint8Array(malformed.data);
+  malformedBytes[3] = 0;
+  const rejected = await transform(malformedWorker, 'encode', [{ ...malformed, data: malformedBytes.buffer }]);
+  assert.equal(rejected.length, 0);
+  assert.ok(malformedWorker.messages.some((message) => message.code === 'invalid_vp8_frame_header' && message.fatal === true));
+});
+
+test('supports the standard RTCRtpScriptTransform worker entry point', async () => {
+  const sender = createWorker(webcrypto.subtle, true);
+  const receiver = createWorker(webcrypto.subtle, true);
+  await setKey(sender);
+  await setKey(receiver);
+
+  const original = frame('key', 7);
+  const encrypted = await transformViaScript(sender, 'encode', [{ ...original, data: original.data.slice(0) }]);
+  const [decrypted] = await transformViaScript(receiver, 'decode', encrypted);
+  assert.deepEqual(new Uint8Array(decrypted.data), new Uint8Array(original.data));
+});
+
+test('uses distinct AES-GCM nonces for independent senders sharing one room key', async () => {
+  const senderA = createWorker();
+  const senderB = createWorker();
+  await setKey(senderA);
+  await setKey(senderB);
+
+  const [a] = await transform(senderA, 'encode', [frame(undefined, 10)]);
+  const [b] = await transform(senderB, 'encode', [frame(undefined, 10)]);
+  const nonceA = new Uint8Array(a.data).slice(2, 14);
+  const nonceB = new Uint8Array(b.data).slice(2, 14);
+
+  assert.equal(nonceA.length, 12);
+  assert.notDeepEqual(nonceA, nonceB);
+});
+
+test('rejects oversized encoded media frames before allocating transform buffers', async () => {
+  const sender = createWorker();
+  const receiver = createWorker();
+  await setKey(sender);
+  await setKey(receiver);
+
+  const oversizedPlaintext = {
+    type: undefined,
+    data: new ArrayBuffer(16 * 1024 * 1024 + 1),
+    getMetadata: () => ({ mimeType: 'audio/opus' }),
+  };
+  const encoded = await transform(sender, 'encode', [oversizedPlaintext]);
+  assert.equal(encoded.length, 0);
+  assert.ok(sender.messages.some((message) => message.code === 'media_frame_too_large' && message.fatal === true));
+
+  const oversizedPacket = {
+    type: undefined,
+    data: new ArrayBuffer(16 * 1024 * 1024 + VP8_KEY_HEADER_BYTES + VP8_ENVELOPE_OVERHEAD + 16 + 1),
+    getMetadata: () => ({ mimeType: 'audio/opus' }),
+  };
+  const decoded = await transform(receiver, 'decode', [oversizedPacket]);
+  assert.equal(decoded.length, 0);
+  assert.ok(receiver.messages.some((message) => message.code === 'media_frame_too_large'));
+});
+
+test('drops frames when no media key has been installed', async () => {
+  const worker = createWorker();
+  const output = await transform(worker, 'encode', [frame(undefined, 20)]);
+  assert.equal(output.length, 0);
+});
+
+test('drops frames instead of forwarding plaintext when encryption fails', async () => {
+  const failingSubtle = {
+    encrypt: async () => { throw new Error('injected crypto failure'); },
+    decrypt: (...args) => webcrypto.subtle.decrypt(...args),
+  };
+  const worker = createWorker(failingSubtle);
+  await setKey(worker);
+  const output = await transform(worker, 'encode', [frame(undefined, 30)]);
+  assert.equal(output.length, 0);
+  assert.ok(worker.messages.some((message) => message.kind === 'transformError'));
+});
+
+test('drops frames with an invalid version or modified authentication tag', async () => {
+  const sender = createWorker();
+  const receiver = createWorker();
+  await setKey(sender);
+  await setKey(receiver);
+  const [encrypted] = await transform(sender, 'encode', [frame('key', 40)]);
+
+  const invalidVersion = new Uint8Array(encrypted.data.slice(0));
+  invalidVersion[VP8_KEY_HEADER_BYTES] = 0xff;
+  const invalidOutput = await transform(receiver, 'decode', [{ ...frame('key', 41), data: invalidVersion.buffer }]);
+  assert.equal(invalidOutput.length, 0);
+
+  const invalidType = new Uint8Array(encrypted.data.slice(0));
+  invalidType[VP8_KEY_HEADER_BYTES + 1] = 0xff;
+  const invalidTypeOutput = await transform(receiver, 'decode', [{ ...frame('key', 42), data: invalidType.buffer }]);
+  assert.equal(invalidTypeOutput.length, 0);
+
+  const tampered = new Uint8Array(encrypted.data.slice(0));
+  tampered[tampered.length - 1] ^= 0x80;
+  const tamperedOutput = await transform(receiver, 'decode', [{ ...frame('key', 43), data: tampered.buffer }]);
+  assert.equal(tamperedOutput.length, 0);
+});
+
+test('reapplying the same room key keeps the sender nonce counter and reports readiness', async () => {
+  const sender = createWorker();
+  await setKey(sender, 'key-request-1');
+  const [first] = await transform(sender, 'encode', [frame(undefined, 50)]);
+  await setKey(sender, 'key-request-2');
+  const [second] = await transform(sender, 'encode', [frame(undefined, 51)]);
+
+  const firstNonce = new Uint8Array(first.data).slice(2, 14);
+  const secondNonce = new Uint8Array(second.data).slice(2, 14);
+  assert.deepEqual(firstNonce.slice(0, 8), secondNonce.slice(0, 8));
+  assert.equal(new DataView(firstNonce.buffer).getUint32(8, false), 1);
+  assert.equal(new DataView(secondNonce.buffer).getUint32(8, false), 2);
+  assert.deepEqual(
+    sender.messages.filter((message) => message.kind === 'keyReady').map((message) => message.requestId),
+    ['key-request-1', 'key-request-2'],
+  );
+});
+
+test('key rotation installs a fresh nonce prefix and resets the counter', async () => {
+  const sender = createWorker();
+  await setKey(sender, 'epoch-1');
+  const [first] = await transform(sender, 'encode', [frame(undefined, 60)]);
+  const nextKey = Uint8Array.from({ length: 32 }, (_, i) => 255 - i);
+  await setKey(sender, 'epoch-2', nextKey);
+  const [second] = await transform(sender, 'encode', [frame(undefined, 61)]);
+
+  const firstNonce = new Uint8Array(first.data).slice(2, 14);
+  const secondNonce = new Uint8Array(second.data).slice(2, 14);
+  assert.notDeepEqual(firstNonce.slice(0, 8), secondNonce.slice(0, 8));
+  assert.equal(new DataView(secondNonce.buffer).getUint32(8, false), 1);
+});
+
+test('terminates the media transform after persistent authentication failures', async () => {
+  const sender = createWorker();
+  const receiver = createWorker();
+  await setKey(sender, 'sender-key');
+  const wrongKey = Uint8Array.from({ length: 32 }, (_, i) => 200 + i);
+  await setKey(receiver, 'receiver-key', wrongKey);
+  const frames = Array.from({ length: 30 }, (_, i) => frame('delta', i + 1));
+  const encrypted = await transform(sender, 'encode', frames);
+  const output = await transform(receiver, 'decode', encrypted);
+
+  assert.equal(output.length, 0);
+  assert.ok(receiver.messages.some((message) =>
+    message.kind === 'transformError' &&
+    message.code === 'media_decrypt_failed_persistent' &&
+    message.fatal === true,
+  ));
+});
+
+test('rejects an invalid key request id and zeroes the rejected key bytes', async () => {
+  const worker = createWorker();
+  const keyBytes = Array.from(roomKey);
+  await worker.send({ kind: 'setKey', keyBytes, requestId: 'invalid request id' });
+  assert.ok(keyBytes.every((value) => value === 0));
+  assert.ok(worker.messages.some((message) =>
+    message.kind === 'transformError' && message.code === 'key_import_failed' && message.fatal === true,
+  ));
+});

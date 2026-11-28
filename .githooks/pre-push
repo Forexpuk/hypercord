@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+# GitHub Free does not enforce branch protection for this private organization
+# repository. This local guard prevents accidental direct pushes from clones
+# where the hook is installed; it is not a substitute for server-side rules.
+while IFS=' ' read -r _local_ref _local_sha remote_ref _remote_sha; do
+  [ -n "${remote_ref:-}" ] || continue
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    printf '%s\n' \
+      'ERROR: direct pushes to main are blocked by the local HyperCord hook.' \
+      'Use a reviewed pull request. This hook is local-only; GitHub Free does not enforce it remotely.' >&2
+    exit 1
+  fi
+done

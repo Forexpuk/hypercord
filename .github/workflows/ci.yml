@@ -1,0 +1,399 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'feature/**']
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+
+jobs:
+  version:
+    name: Release metadata / Version consistency
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate canonical version across all projects
+        run: python3 scripts/version.py check
+
+      - name: Test version metadata tooling
+        run: python3 -m unittest discover -s scripts/tests -p 'test_version.py' -v
+
+  server:
+    name: Server / Go
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.11
+          cache: true
+          cache-dependency-path: server/go.sum
+
+      - name: Check formatting
+        working-directory: server
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [[ -n "$unformatted" ]]; then
+            printf 'Go files require gofmt:\n%s\n' "$unformatted"
+            exit 1
+          fi
+
+      - name: Run go vet
+        working-directory: server
+        run: go vet ./...
+
+      - name: Run race-enabled unit tests and collect coverage
+        working-directory: server
+        run: go test -race -coverprofile=coverage.out ./cmd/... ./internal/...
+
+      - name: Print total coverage
+        working-directory: server
+        run: go tool cover -func=coverage.out | tail -n 1
+
+      - name: Upload Go coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-go-coverage
+          path: server/coverage.out
+          if-no-files-found: error
+          retention-days: 7
+
+  web:
+    name: Web / Next.js
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install locked dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Check dependency advisories
+        working-directory: web
+        run: npm audit --audit-level=high
+
+      - name: TypeScript typecheck
+        working-directory: web
+        run: npm run typecheck
+
+      - name: Run unit tests
+        working-directory: web
+        run: npm test
+
+      - name: Build static web client
+        working-directory: web
+        run: npm run build
+
+      - name: Upload generated static site for server E2E
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-web-static
+          path: web/out
+          if-no-files-found: error
+          retention-days: 2
+
+  server-e2e:
+    name: Integration / Server + built Web
+    needs: [web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.11
+          cache: true
+          cache-dependency-path: server/go.sum
+
+      - name: Replace checked-in web output with the current build
+        shell: bash
+        run: rm -rf web/out && mkdir -p web/out
+
+      - name: Download current static web build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hypercord-web-static
+          path: web/out
+
+      - name: Run server protocol E2E tests
+        working-directory: server
+        run: go test -race ./e2e
+
+  android:
+    name: Client / Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          dependency-graph: disabled
+
+      - name: Lint, test, and build Android debug APK
+        working-directory: android
+        run: ./gradlew --dependency-verification=strict :app:lintDebug :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload Android debug build for testing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Client / Windows Desktop
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 10 LTS
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore locked Windows application dependencies
+        run: dotnet restore windows/HyperCord.csproj -r win-x64 --locked-mode
+
+      - name: Restore locked Windows test dependencies
+        run: dotnet restore windows/HyperCord.Tests/HyperCord.Tests.csproj --locked-mode
+
+      - name: Run Windows URL policy tests
+        run: dotnet test windows/HyperCord.Tests/HyperCord.Tests.csproj --configuration Release --no-restore
+
+      - name: Publish self-contained Windows x64 client
+        run: >-
+          dotnet publish windows/HyperCord.csproj
+          --configuration Release
+          --runtime win-x64
+          --self-contained true
+          --no-restore
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -o artifacts/windows
+
+      - name: Upload Windows x64 build for testing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-windows-x64
+          path: artifacts/windows/HyperCord.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  container:
+    name: Container / Build and scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate Compose configuration
+        shell: bash
+        run: |
+          cp .env.example .env
+          cp deploy/image.env.example deploy/image.env
+          trap 'rm -f .env deploy/image.env' EXIT
+          docker compose --env-file .env --env-file deploy/image.env -p deploy --project-directory deploy -f deploy/docker-compose.yml config --quiet
+
+      - name: ShellCheck deployment scripts
+        run: |
+          docker run --rm -v "$PWD:/mnt:ro" \
+            koalaman/shellcheck@sha256:2097951f02e735b613f4a34de20c40f937a6c8f18ecb170612c88c34517221fb \
+            /mnt/deploy/remote-deploy.sh /mnt/deploy/tests/remote-deploy.test.sh
+
+      - name: Validate Bash syntax
+        run: bash -n deploy/remote-deploy.sh deploy/tests/remote-deploy.test.sh
+
+      - name: Test production deployment and rollback script
+        run: bash deploy/tests/remote-deploy.test.sh
+
+      - name: Build complete HyperCord image
+        run: docker build --pull --build-arg HYPERCORD_VERSION="$(cat VERSION)" --build-arg HYPERCORD_REVISION="$GITHUB_SHA" --tag hypercord:ci .
+
+      - name: Smoke-test the built production container
+        shell: bash
+        run: |
+          name="hypercord-ci-${GITHUB_RUN_ID:-local}"
+          cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          docker run -d --name "$name" --rm \
+            --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /tmp:rw,noexec,nosuid,size=128m \
+            -p 127.0.0.1::8080 \
+            -e HTTP_ADDR=:8080 \
+            -e DATA_DIR=/data \
+            --health-cmd='wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1' \
+            --health-interval=2s --health-timeout=3s --health-retries=4 --health-start-period=5s \
+            hypercord:ci >/dev/null
+          port="$(docker port "$name" 8080/tcp | awk -F: '{print $NF}')"
+          test -n "$port"
+          base="http://127.0.0.1:$port"
+          healthy=false
+          for attempt in $(seq 1 30); do
+            state="$(docker inspect --format '{{.State.Health.Status}}' "$name")"
+            if [[ "$state" == healthy ]]; then
+              healthy=true
+              break
+            fi
+            if [[ "$state" == unhealthy ]]; then
+              docker logs "$name"
+              exit 1
+            fi
+            sleep 1
+          done
+          [[ "$healthy" == true ]] || { docker logs "$name"; printf 'Container healthcheck did not pass after %s attempts.\n' "$attempt" >&2; exit 1; }
+          curl --fail --silent --show-error "$base/healthz" -o "$RUNNER_TEMP/hypercord-health.json"
+          python3 - "$RUNNER_TEMP/hypercord-health.json" <<'PYTHON'
+          import json, sys
+          health = json.load(open(sys.argv[1], encoding="utf-8"))
+          assert health.get("ok") is True, health
+          PYTHON
+          curl --fail --silent --show-error "$base/" -o "$RUNNER_TEMP/hypercord-index.html"
+          grep -q '<title>HyperCord' "$RUNNER_TEMP/hypercord-index.html"
+          docker inspect --format '{{.Config.User}}' "$name" | grep -Fx '10001:10001'
+          docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' "$name" | grep -Fx 'true'
+          docker inspect --format '{{json .HostConfig.CapDrop}}' "$name" | grep -F '"ALL"'
+          docker inspect --format '{{json .HostConfig.SecurityOpt}}' "$name" | grep -F 'no-new-privileges'
+          docker inspect --format '{{json .HostConfig.Tmpfs}}' "$name" | grep -F 'noexec'
+
+      - name: Scan complete HyperCord image
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            image --scanners vuln --pkg-types os,library \
+            --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 hypercord:ci
+
+  container-multiarch:
+    name: Container / Multi-platform build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU for ARM64
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Test OCI platform verifier
+        run: python3 -m unittest discover -s scripts/tests -p 'test_verify_oci_platforms.py' -v
+
+      - name: Build OCI image for amd64 and arm64
+        shell: bash
+        run: |
+          image="$RUNNER_TEMP/hypercord-multiarch.oci.tar"
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg HYPERCORD_VERSION="$(cat VERSION)" \
+            --build-arg HYPERCORD_REVISION="$GITHUB_SHA" \
+            --provenance=true \
+            --sbom=true \
+            --output "type=oci,dest=$image" \
+            .
+          test -s "$image"
+          python3 scripts/verify_oci_platforms.py "$image" \
+            --require linux/amd64 \
+            --require linux/arm64
+
+  quality-gate:
+    name: CI / quality-gate
+    if: ${{ always() }}
+    needs: [version, server, web, server-e2e, android, windows, container, container-multiarch]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Require every CI job to succeed
+        env:
+          VERSION_RESULT: ${{ needs.version.result }}
+          SERVER_RESULT: ${{ needs.server.result }}
+          WEB_RESULT: ${{ needs.web.result }}
+          SERVER_E2E_RESULT: ${{ needs.server-e2e.result }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+          CONTAINER_RESULT: ${{ needs.container.result }}
+          CONTAINER_MULTIARCH_RESULT: ${{ needs.container-multiarch.result }}
+        shell: bash
+        run: |
+          failed=0
+          for result in \
+            "$VERSION_RESULT" "$SERVER_RESULT" "$WEB_RESULT" "$SERVER_E2E_RESULT" \
+            "$ANDROID_RESULT" "$WINDOWS_RESULT" \
+            "$CONTAINER_RESULT" "$CONTAINER_MULTIARCH_RESULT"; do
+            if [[ "$result" != "success" ]]; then
+              printf 'Required CI job result: %s\n' "$result"
+              failed=1
+            fi
+          done
+          exit "$failed"

@@ -1,0 +1,445 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate-tag:
+    name: Validate release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate canonical version and release tag
+        run: |
+          python3 scripts/version.py check
+          python3 scripts/version.py check-tag "$GITHUB_REF_NAME"
+
+      - name: Require release commit to be on main
+        shell: bash
+        run: |
+          # fetch-depth: 0 includes origin/main without retaining a write-capable credential.
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Release tag must point to a commit already merged into main"
+            exit 1
+          fi
+
+  ci:
+    name: Required CI
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      actions: read
+      contents: read
+
+  security:
+    name: Required security checks
+    uses: ./.github/workflows/security.yml
+    permissions:
+      actions: read
+      contents: read
+
+  android-release:
+    name: Build signed Android release
+    needs: [validate-tag, ci, security]
+    runs-on: ubuntu-latest
+    environment: android-signing
+    timeout-minutes: 35
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Validate Gradle Wrapper
+        uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          dependency-graph: disabled
+
+      - name: Validate signing secrets and materialize temporary keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing required android-signing environment secret: $name"
+              exit 1
+            fi
+          done
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/hypercord-release.jks"
+          chmod 600 "$RUNNER_TEMP/hypercord-release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/hypercord-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/hypercord-release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --dependency-verification=strict :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK signature and prepare release artifact
+        shell: bash
+        run: |
+          APK="android/app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          mkdir -p release
+          cp "$APK" release/HyperCord-android.apk
+
+      - name: Upload signed Android release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-android-release
+          path: release/HyperCord-android.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Remove temporary Android signing keystore
+        if: ${{ always() }}
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/hypercord-release.jks"
+
+  windows-release:
+    name: Build Windows x64 release
+    needs: [validate-tag, ci, security]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up .NET 10 LTS
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore locked Windows release dependencies
+        run: dotnet restore windows/HyperCord.csproj -r win-x64 --locked-mode
+
+      - name: Publish self-contained Windows x64 executable
+        run: >-
+          dotnet publish windows/HyperCord.csproj
+          --configuration Release
+          --runtime win-x64
+          --self-contained true
+          --no-restore
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -o artifacts/windows
+
+      - name: Prepare Windows release artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item artifacts/windows/HyperCord.exe release/HyperCord-win-x64.exe
+          Write-Warning 'The Windows executable is not Authenticode-signed. Configure a trusted code-signing certificate before distributing it broadly.'
+
+      - name: Upload Windows release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-windows-release
+          path: release/HyperCord-win-x64.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish versioned release and rolling aliases
+    needs: [android-release, windows-release, container-publish]
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+      attestations: write
+      id-token: write
+    steps:
+      - name: Checkout release commit with tag write access
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Download signed Android artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hypercord-android-release
+          path: release
+
+      - name: Download Windows WebView2 artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: hypercord-windows-release
+          path: release
+
+      - name: Generate source SBOM including development dependencies
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+            -w /work \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            fs --include-dev-deps --scanners vuln --pkg-types os,library \
+            --format cyclonedx --output /work/release/hypercord-sbom.cdx.json /work
+
+      - name: Generate artifact checksums
+        shell: bash
+        run: |
+          cd release || exit
+          sha256sum HyperCord-android.apk > HyperCord-android.apk.sha256
+          sha256sum HyperCord-win-x64.exe > HyperCord-win-x64.exe.sha256
+          sha256sum hypercord-sbom.cdx.json > hypercord-sbom.cdx.json.sha256
+          sha256sum HyperCord-android.apk HyperCord-win-x64.exe hypercord-sbom.cdx.json > SHA256SUMS
+
+      - name: Attest release artifacts
+        if: ${{ github.repository_visibility == 'public' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            release/HyperCord-android.apk
+            release/HyperCord-win-x64.exe
+            release/HyperCord-android.apk.sha256
+            release/HyperCord-win-x64.exe.sha256
+            release/hypercord-sbom.cdx.json
+
+      - name: Publish immutable versioned release
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: HyperCord ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          make_latest: true
+          files: |
+            release/HyperCord-android.apk
+            release/HyperCord-win-x64.exe
+            release/HyperCord-android.apk.sha256
+            release/HyperCord-win-x64.exe.sha256
+            release/hypercord-sbom.cdx.json
+            release/hypercord-sbom.cdx.json.sha256
+            release/SHA256SUMS
+
+      - name: Move rolling channel tags to this release commit
+        shell: bash
+        run: |
+          git tag --force android-latest "$GITHUB_SHA"
+          git tag --force windows-latest "$GITHUB_SHA"
+          git push --force origin refs/tags/android-latest refs/tags/windows-latest
+
+      - name: Update Android latest release alias
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        with:
+          tag_name: android-latest
+          target_commitish: ${{ github.sha }}
+          name: HyperCord Android (latest)
+          body: Rolling alias for ${{ github.ref_name }}. The APK is signed; verify HyperCord-android.apk.sha256 before installation.
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          make_latest: false
+          files: |
+            release/HyperCord-android.apk
+            release/HyperCord-android.apk.sha256
+
+      - name: Update Windows latest release alias
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
+        with:
+          tag_name: windows-latest
+          target_commitish: ${{ github.sha }}
+          name: HyperCord Windows (WebView2, latest)
+          body: Rolling alias for ${{ github.ref_name }}. This is the WebView2 desktop wrapper. The executable is unsigned; verify HyperCord-win-x64.exe.sha256 before use.
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          make_latest: false
+          files: |
+            release/HyperCord-win-x64.exe
+            release/HyperCord-win-x64.exe.sha256
+
+  container-publish:
+    name: Container / Publish immutable GHCR image
+    needs: [validate-tag, ci, security, android-release, windows-release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up QEMU for ARM64 image builds
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Authenticate to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Build and publish immutable release image
+        id: build
+        env:
+          IMAGE: ghcr.io/pohek-ltd/hypercord
+        shell: bash
+        run: |
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg HYPERCORD_VERSION="$(cat VERSION)" \
+            --build-arg HYPERCORD_REVISION="$GITHUB_SHA" \
+            --push \
+            --pull \
+            --provenance=true \
+            --sbom=true \
+            --tag "$IMAGE:$GITHUB_REF_NAME" \
+            --tag "$IMAGE:sha-$GITHUB_SHA" \
+            --metadata-file "$RUNNER_TEMP/hypercord-image-metadata.json" \
+            .
+          digest="$(jq -r '.["containerimage.digest"] // empty' "$RUNNER_TEMP/hypercord-image-metadata.json")"
+          if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo '::error::BuildKit did not return a valid OCI image digest.'
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "Published $IMAGE@$digest"
+
+      - name: Scan both published image platforms by immutable digest
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          for platform in linux/amd64 linux/arm64; do
+            echo "Scanning $platform"
+            docker run --rm \
+              -v "$HOME/.docker:/root/.docker:ro" \
+              -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+              aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+              image --platform "$platform" --image-src remote --scanners vuln --pkg-types os,library \
+              --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 \
+              "ghcr.io/pohek-ltd/hypercord@$IMAGE_DIGEST"
+          done
+
+      - name: Log out from GitHub Container Registry
+        if: ${{ always() }}
+        run: docker logout ghcr.io || true
+
+  deploy-production:
+    name: Production / Deploy immutable image
+    if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}
+    needs: [publish, container-publish]
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    timeout-minutes: 15
+    concurrency:
+      group: hypercord-production-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Validate production deployment secrets
+        env:
+          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
+          PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
+          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+          PRODUCTION_SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          for name in PRODUCTION_HOST PRODUCTION_USER PRODUCTION_SSH_PRIVATE_KEY PRODUCTION_SSH_KNOWN_HOSTS; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Missing production Environment secret: $name"
+              exit 1
+            fi
+          done
+          [[ "$PRODUCTION_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo '::error::PRODUCTION_HOST must be a DNS name or IPv4 address without a port.'; exit 1; }
+          [[ "$PRODUCTION_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { echo '::error::Invalid PRODUCTION_USER.'; exit 1; }
+
+      - name: Install dedicated SSH identity and pinned host keys
+        env:
+          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
+          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+          PRODUCTION_SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          install -d -m 700 "$RUNNER_TEMP/hypercord-ssh"
+          printf '%s\n' "$PRODUCTION_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/hypercord-ssh/id_ed25519"
+          printf '%s\n' "$PRODUCTION_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/hypercord-ssh/known_hosts"
+          chmod 600 "$RUNNER_TEMP/hypercord-ssh/id_ed25519" "$RUNNER_TEMP/hypercord-ssh/known_hosts"
+          ssh-keygen -y -f "$RUNNER_TEMP/hypercord-ssh/id_ed25519" > /dev/null
+          ssh-keygen -F "$PRODUCTION_HOST" -f "$RUNNER_TEMP/hypercord-ssh/known_hosts" > /dev/null
+
+      - name: Deploy release digest through the restricted SSH command
+        env:
+          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
+          PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
+          GHCR_TOKEN: ${{ github.token }}
+          IMAGE_DIGEST: ${{ needs.container-publish.outputs.digest }}
+        shell: bash
+        run: |
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::Invalid image digest output.'; exit 1; }
+          printf '%s\n' "$GHCR_TOKEN" | ssh \
+            -i "$RUNNER_TEMP/hypercord-ssh/id_ed25519" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o PasswordAuthentication=no \
+            -o KbdInteractiveAuthentication=no \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/hypercord-ssh/known_hosts" \
+            -o GlobalKnownHostsFile=/dev/null \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=3 \
+            "$PRODUCTION_USER@$PRODUCTION_HOST" \
+            "deploy $GITHUB_ACTOR $IMAGE_DIGEST"
+
+      - name: Remove temporary SSH identity
+        if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/hypercord-ssh"

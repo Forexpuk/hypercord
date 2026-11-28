@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+data
+*.db
+*.db-wal
+*.db-shm
+bin
+coverage.out
+*.log

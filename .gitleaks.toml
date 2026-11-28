@@ -1,0 +1,17 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Generated build outputs and local dependency caches are not source credentials."
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)\.next/''',
+  '''(^|/)(bin|obj|build|coverage)/''',
+]
+
+[[allowlists]]
+description = "Firebase Android client configuration contains a public API key, not a service-account credential. Restrict the key in Google Cloud to the required Firebase APIs and Android app identity."
+paths = [
+  '''^android/app/google-services\.json$''',
+]
+rules = ["gcp-api-key"]

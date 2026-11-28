@@ -1,0 +1,97 @@
+# Changelog
+
+## 2026-11-28 — CI/CD alignment with the maintained product architecture
+
+- Commit 4b52bf8 intentionally removed the unused Flutter client, its native Linux WebRTC test harness, the duplicate server/Dockerfile, and the root docker-compose.yml. The maintained build inputs are the Next.js Web client, Android WebView shell, .NET/WebView2 Windows wrapper, root Dockerfile, and deploy/docker-compose.yml.
+- The original CI, nightly, release, versioning and Dependabot configuration still referenced deleted paths. The canonical version check failed on the missing server/Dockerfile; the Flutter jobs and release packaging also pointed to the deleted client directory.
+- Removed those stale jobs, artifacts, release alias and dependency-update entries. Version validation now checks the maintained root image and Web/Android/.NET metadata; version advancement no longer requires the retired Flutter manifest.
+- Updated AGENTS.md, README and CI/CD guidance so future contributors are directed to the maintained Web, Android and .NET clients instead of the deleted Flutter tree.
+- Hardened the production server container with dropped capabilities, no-new-privileges and a bounded noexec/nosuid temporary filesystem; CI now runs the real image with the same restrictions and asserts them at runtime.
+- Flutter/native WebRTC test results recorded in earlier entries remain historical validation of the retired implementation. They are not current-main test results and are not counted as active product gates.
+
+
+## 2026-11-28 — Shared-media upload and storage hardening
+
+- Enforced private-channel ACLs for shared-media state, upload, download and WebSocket synchronization; internal media URLs are accepted only when the stored media belongs to the same channel and is unexpired.
+- Moved upload channel scope into the request URL so the server can authorize before parsing/spooling multipart bodies. Added a four-upload global concurrency limit, strict request/file size bounds, multipart temp-file cleanup on parser errors and an explicit `Retry-After` response when capacity is full.
+- Shared-media bytes now count toward the same global storage quota as encrypted file blobs, with per-user byte/item quotas enforced atomically in SQLite.
+- Expired media cleanup now removes the file before deleting its metadata; filesystem failures retain the expired record so a later cleanup pass can retry instead of orphaning the file.
+- Integrated the latest mainline Soundpad revert, Whiteboard reconnect resync and ping-aware media drift correction while retaining channel-scoped media upload behavior.
+- Isolated `wb.cursor`/`typing` traffic into a separate 32-token burst / 10-per-second drop-only budget so ephemeral floods cannot starve the normal 160-token / 20-per-second control-message budget. Malformed JSON frames consume the normal budget rather than bypassing it.
+- Added real WebSocket regressions: a 320-frame cursor flood does not disconnect a following ping/pong control exchange; malformed-frame floods are closed with policy-violation status.
+- Added regression coverage for unauthorized multipart uploads not creating temp files, missing/ambiguous channel scope, concurrent upload rejection, cross-channel media references, URL validation, quotas, cleanup retries and invalid paths.
+- Verification on the integrated branch: Go race suite (10 packages), `go vet`, module verification, govulncheck (0 findings), Web Vitest 77/77, media-worker Node tests 14/14, TypeScript, Next.js production build, and Firefox P2P/media/server-file E2E all passed.
+- Android Gradle validation remains blocked because `/usr/lib/android-sdk` contains only `platform-tools`; no SDK platform/build-tools are installed. Firefox media E2E exercised 720p30 capture / 540p receive, not 4K120–240. Current WebRTC voice uses lossy Opus; lossless call audio is not implemented.
+
+## 2026-11-28 — P2P DataChannel backpressure
+
+- Extracted the native DataChannel drain loop into a shared production helper used by WebRtcService and the native E2E harness; added 7 deterministic regression tests for queue drain, cancellation, closure, idle timeout and invalid buffer state.
+- Flutter suite passes 80/80; native Linux WebRTC E2E passes three consecutive 32 MiB authenticated transfers. Loopback did not saturate the buffer (`backpressureWaits=0`), so real constrained-network saturation remains an explicit test gate.
+
+## 2026-11-28 — Android native download bridge security
+
+- Replaced the unauthenticated Android file-save bridge with a trusted-origin + 256-bit capability-token gate; validate canonical Base64 and enforce a 16 MiB native limit before decode.
+- Hardened MediaStore writes with filename/MIME sanitization, pending-row publication, rollback on failure and decoded-buffer zeroization. Web uses native save only when the new capability is present and probes actual file-share support before selecting the larger share path.
+- Added Kotlin policy/URL regression tests (8/8 pass). Full Android Gradle lint/unit/APK validation remains blocked on this host because the Android SDK platform/build-tools are not installed.
+
+## 2026-11-28 — Channel ACL, WebSocket and media security hardening (integration branch)
+
+- Merged the six latest `origin/main` commits into the feature branch without rewriting history; preserved the existing P2P/file-transfer work and integrated the team's session, device, TOTP, FCM and offline-call changes.
+- Made channel message operations and history/sync reads enforce ACLs in the same SQLite transaction; malformed access lists fail closed. Name-only channel updates no longer read/rewrite stale ACL snapshots. Removed the unscoped message insert API.
+- Scoped channel message, read-receipt, typing, whiteboard, effect and media broadcasts to authorized members. Key-needed workflow events are admin-only; signal and file P2P requests have no global fallback.
+- Added strict shared-media URL validation: HTTPS, exact YouTube hosts/video IDs or supported audio extensions only; block local hostnames, literal IP/numeric-IP targets and userinfo. DNS resolution and redirect destinations for arbitrary direct-audio hosts are not pinned; DNS-rebinding/redirect-to-private-address remains a residual risk. Removed wildcard YouTube `postMessage` origins.
+- Capped pending offline call signaling at 16 entries per user, 256 globally, 16 MiB serialized bytes, 68 KiB per entry and 60 seconds; deduplicate by call ID, sender device and sequence; reclaim capacity on expiry/cancel/delivery.
+- Added negative/regression coverage for private-channel fanout, invalid media URLs, local-network targets, malformed ACLs, concurrent channel-name/ACL behavior and pending-signal resource exhaustion.
+- Integrated local gates: Go race/vet/govulncheck, Web 77/77 plus 14 media-worker tests, TypeScript/production build, Firefox P2P/media/file E2E, Flutter 73/73 and Web release build, native Linux WebRTC 32 MiB/683 authenticated frames, both Docker image builds, pinned Trivy scans (0 CRITICAL/HIGH) and read-only container smoke.
+- Limitations remain explicit: native loopback did not saturate DataChannel backpressure; Firefox media E2E is 720p30/540p receive, not 4K120–240; current WebRTC voice uses lossy Opus, not lossless PCM. Android and Flutter Windows native runtime gates were not run on this host.
+- GitHub Actions are blocked before runner assignment by the organization's `$0.00` Actions budget. This exact head has no hosted CI/Security result. No remote `main` merge or production deployment was performed.
+
+## 2026-11-28 — P2P and media reliability hardening (working branch; not yet merged)
+
+- Added versioned P2P file-transfer protocol v2 across Web and Flutter: explicit receiver consent, HKDF-derived XChaCha20-Poly1305 chunks, transfer-ID/offset AAD, 4,096-entry replay protection, 8 incoming offers per 60 seconds, strict size/order checks, bounded queues, backpressure, cancellation and completion acknowledgements. Replay caches reset on room-key/epoch rotation but preserve history across logout and same-key updates.
+- Added server-mediated file-transfer v2 across Web and Flutter: bounded per-chunk XChaCha20-Poly1305, sequential streaming uploads, authenticated streaming downloads, staged native publication, bounded browser Blob fallback, strict UUID/metadata validation, pre-allocation checks and cancellation of unused response streams. Flutter file API responses are capped at 64 KiB and download requests are lazy/cancellable. Legacy v1 is read-only and capped at 256 MiB.
+- Added correlated WebSocket commit acknowledgements for `msg.send`; exact retries are idempotent, conflicting message-ID reuse is rejected, and storage/transport uncertainty preserves attachment blobs rather than deleting potentially referenced data.
+- Tightened P2P chunk framing to exact 48 KiB non-final frames and aligned offsets; added shared complete-frame cross-client vectors and native Linux WebRTC DataChannel E2E (32 MiB, 683 authenticated SCTP frames).
+- Hardened filenames and download writes against traversal, bidi spoofing, reserved device names and accidental overwrite; added best-effort plaintext/key zeroization.
+- Hardened WebRTC media E2EE codec negotiation: VP8 plus available RTX/FEC repair codecs on sender and receiver transceivers, including receive-only video paths; unsupported codecs fail closed.
+- Fixed Flutter native capture constraints that were effectively requesting 640×480@24 because the pinned plugin ignores maxWidth/maxHeight-only maps; requested camera/screen dimensions and FPS are now passed explicitly and bounded. macOS screen capture remains source-resolution-limited by the plugin.
+- Flutter rejects unsupported/malformed media-E2EE offers and answers without terminating unrelated active calls.
+- Added Web/Flutter cryptographic interoperability vectors and real Firefox RTCPeerConnection E2E for P2P transfer and encoded audio/video E2EE.
+- Current local gates: Web typecheck, 72 Web unit/integration tests, 14 media-worker security tests, Next.js production build, Firefox file/P2P/media E2E, 73 Flutter tests, Flutter analyze with 9 info-only diagnostics, Flutter Web release build, 32 MiB native Linux WebRTC DataChannel E2E, Go race tests/vet, actionlint, ShellCheck, npm audit (0 high vulnerabilities) and Gitleaks (0 findings). Android/Windows full builds are delegated to the GitHub CI matrix; local Android SDK licenses are not accepted and no Windows build host is available. Hardware/network 4K120–240 and lossless audio are not yet verified or provided by the current standard codec path.
+- GitHub Free governance limitation: this private organization repository has no enforceable branch protection; GitHub requires Team/Enterprise for enforcement. No paid upgrade will be made. Branch merge remains pending full diff review and an owner-approved policy for the remote check/branch-protection gap.
+- Work ledger: [`docs/PLAN-media-reliability-20261128.md`](docs/PLAN-media-reliability-20261128.md).
+
+## 2026-11-27 — CI/CD and security hardening
+
+- Added canonical `VERSION` metadata (`1.1.0`) with a CI consistency gate across Flutter, Web, Android, .NET and OCI image labels; stable release tags must match `vVERSION`.
+- Versioned releases now include the complete Flutter Windows client ZIP in addition to the existing WebView2 wrapper and Android client; publishing waits for the multi-platform image scan.
+
+- Added PR/main CI, security analysis, nightly fuzz/regression and version-tag release workflows.
+- Removed automatic Debug APK publication and split release permissions from build permissions.
+- Added Go, Web, Flutter, Android, Windows, server E2E and Docker validation jobs.
+- Added Gitleaks, govulncheck, npm audit, digest-pinned Trivy 0.76.2 (including development/build dependencies), CodeQL with a blocking High/Critical SARIF gate, zizmor and actionlint checks, plus Dependabot and CycloneDX SBOM output.
+- Upgraded Go to 1.26.11, Next.js to 16.4.6 and the Windows wrapper to .NET 10 LTS; added dependency locks and Gradle verification metadata.
+- Removed the hard-coded Giphy API key and fixed exact-origin validation in both Windows and Android WebViews.
+- Patched Kotlin build-tool BouncyCastle dependencies to 1.85; added ten Android notification and URL-policy unit tests.
+- Added cryptographic, TOTP and Windows URL-policy regression tests.
+- Added release checksums, Android signing support, public artifact provenance and commit-aligned rolling release aliases.
+- Full details: [`changelogs/2026-11-27-ci-cd-hardening.md`](changelogs/2026-11-27-ci-cd-hardening.md).
+
+### Deployment automation
+
+- Added GHCR release-image publication after CI/Security, immutable digest deployment, restricted SSH forced command, offline data-volume backups, health checks and automatic previous-image rollback. Production deployment remains disabled until the protected GitHub Environment and server bootstrap are configured.
+- Corrected `/healthz` to return HTTP 503 when the SQLite query fails; added regression tests and Docker Compose healthcheck.
+- Tightened production rollback to immutable GHCR digests, fail-closed volume discovery, retention-safe backups, and a repository-level deployment switch; added regression coverage for data-volume mismatch and Docker inventory failures.
+- Merged the expanded root `AGENTS.md` engineering policy into `main` with owner approval; the follow-up adds the reusable OCI verifier to its project map.
+- The release workflow now builds and scans both amd64 and arm64 images under one immutable multi-platform digest; local QEMU/Buildx output and nested OCI index validation passed.
+
+### Verification results
+
+- Local Go, Web, Flutter Web, Android, Windows, Docker and security checks passed. Web tests: 9/9; Flutter unit tests: 1/1; Android JVM tests: 10/10; Windows URL policy tests: 32/32; SARIF gate tests: 6/6. Flutter Windows x64 and the full feature-branch GitHub CI/Security workflows later passed (CI 10/10; Security 9/9).
+- Pinned Go, Node, Alpine, Caddy and coturn Docker images to verified OCI digests; Dependabot tracks Dockerfiles in / and /server plus the Compose manifest in /deploy.
+- Added a host-side deployment lock and partial-stop rollback protection; corrected recursive OCI index validation for real amd64/arm64 multi-platform builds.
+
+- Corrected invalid Gradle Actions paths in CI/Security/Nightly/Release, resolved the ShellCheck blocker in the Docker smoke test, and extracted recursive OCI platform validation into a tested script (10 OCI verifier tests).
+- Changed the /deploy Dependabot entry from docker to docker-compose after the first real Dependabot run confirmed it only searched for a Dockerfile; root and server Dockerfile updates remain on docker.
+- Feature-branch CI and Security both passed on commit 297981f (CI 10/10; Security 9/9), including ARM64/AMD64 OCI build and all CodeQL gates. PR #28 was later opened manually; its PR-triggered jobs currently fail before runner assignment and have not executed tests.
+- Hardened the reusable OCI verifier against malformed root/index/descriptor/platform structures and oversized index payloads; the combined Python suite now has 16 passing tests.

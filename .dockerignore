@@ -1,0 +1,31 @@
+# Repository metadata and CI configuration
+.git
+.github
+
+# Local configuration and secrets
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+firebase-sa.json
+*firebase-adminsdk*.json
+
+# Data and generated build output
+data
+**/node_modules
+**/.next
+**/build
+**/bin
+**/obj
+**/coverage
+web/out
+
+# Products not required by the server image
+android
+client
+windows
+deploy
+
+# Logs
+*.log

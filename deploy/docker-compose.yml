@@ -1,0 +1,65 @@
+services:
+  caddy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      - DOMAIN=${DOMAIN}
+    depends_on:
+      - server
+
+  server:
+    image: ${HYPERCORD_IMAGE:?Set HYPERCORD_IMAGE to a versioned GHCR image or immutable digest}
+    pull_policy: always
+    restart: unless-stopped
+    read_only: true
+    user: "10001:10001"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    env_file:
+      - ../.env
+    environment:
+      - HTTP_ADDR=:8080
+      - DATA_DIR=/data
+      - WEB_DIR=/app/web/out
+      - FIREBASE_CREDENTIALS_FILE=/app/firebase-sa.json
+    volumes:
+      - app_data:/data
+      - ../firebase-sa.json:/app/firebase-sa.json:ro
+    expose:
+      - "8080"
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
+  coturn:
+    image: coturn/coturn:4.19-alpine@sha256:974824bdefa8759b7aa4508daf5066fdd9f5411e925055b6132fb2904aecca01
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - caddy_data:/certs:ro
+    command:
+      - -c
+      - /etc/coturn/turnserver.conf
+      - --static-auth-secret=${TURN_SECRET}
+      - --realm=${TURN_REALM}
+
+volumes:
+  app_data:
+  caddy_data:
+  caddy_config:

@@ -1,0 +1,68 @@
+package com.nexxrt.hypercord
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AndroidUrlPolicyTest {
+    @Test
+    fun acceptsOnlyTheExactHttpsApplicationOrigin() {
+        assertTrue(AndroidUrlPolicy.isAllowedInWebView("https://hc.nexxrt.com"))
+        assertTrue(AndroidUrlPolicy.isAllowedInWebView("https://HC.NEXXRT.COM/messages"))
+        assertTrue(AndroidUrlPolicy.isAllowedInWebView("https://hc.nexxrt.com:443/settings"))
+        assertTrue(AndroidUrlPolicy.isAllowedInWebView("about:blank"))
+        assertTrue(AndroidUrlPolicy.isAllowedInWebView("blob:https://hc.nexxrt.com/attachment-id"))
+    }
+
+    @Test
+    fun nativeDownloadBridgeRequiresTheExactTopLevelAppOrigin() {
+        assertTrue(AndroidUrlPolicy.isTrustedAppPage("https://hc.nexxrt.com"))
+        assertTrue(AndroidUrlPolicy.isTrustedAppPage("https://HC.NEXXRT.COM/messages"))
+        assertFalse(AndroidUrlPolicy.isTrustedAppPage("about:blank"))
+        assertFalse(AndroidUrlPolicy.isTrustedAppPage("blob:https://hc.nexxrt.com/file"))
+        assertFalse(AndroidUrlPolicy.isTrustedAppPage("https://hc.nexxrt.com.attacker.example"))
+        assertFalse(AndroidUrlPolicy.isTrustedAppPage("https://hc.nexxrt.com:444"))
+        assertFalse(AndroidUrlPolicy.isTrustedAppPage(null))
+    }
+
+    @Test
+    fun rejectsLookalikeHostsAndUnsafeOriginComponents() {
+        val rejected = listOf(
+            "http://hc.nexxrt.com",
+            "https://hc.nexxrt.com.attacker.example",
+            "https://attacker.example/hc.nexxrt.com",
+            "https://attacker.example@hc.nexxrt.com",
+            "https://hc.nexxrt.com@attacker.example",
+            "https://hc.nexxrt.com:444",
+            "https://hc.nexxrt.com.",
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,hello",
+            "blob:https://hc.nexxrt.com.attacker.example/file",
+            "blob:null/attachment-id",
+            "not a URL",
+            "",
+        )
+        rejected.forEach { assertFalse("unexpected trusted URL: $it", AndroidUrlPolicy.isAllowedInWebView(it)) }
+        assertFalse(AndroidUrlPolicy.isAllowedInWebView(null))
+    }
+
+    @Test
+    fun onlyHttpAndHttpsUrlsWithoutUserInfoMayOpenExternally() {
+        assertTrue(AndroidUrlPolicy.isSafeExternalUrl("https://example.com/path"))
+        assertTrue(AndroidUrlPolicy.isSafeExternalUrl("http://example.com/path"))
+        assertTrue(AndroidUrlPolicy.isSafeExternalUrl("https://example.com:8443/path"))
+
+        val rejected = listOf(
+            "javascript:alert(1)",
+            "file:///etc/passwd",
+            "data:text/html,hello",
+            "mailto:user@example.com",
+            "https://user:password@example.com",
+            "not a URL",
+            "",
+        )
+        rejected.forEach { assertFalse("unexpected external URL: $it", AndroidUrlPolicy.isSafeExternalUrl(it)) }
+        assertFalse(AndroidUrlPolicy.isSafeExternalUrl(null))
+    }
+}

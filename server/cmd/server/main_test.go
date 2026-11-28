@@ -1,0 +1,90 @@
+package main
+
+import (
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+func TestCleanupExpiredArtifactsRemovesBlobAndChunksAndRejectsTraversal(t *testing.T) {
+	dataDir := t.TempDir()
+	id := uuid.NewString()
+	blobDir := filepath.Join(dataDir, "blobs", id[:2])
+	uploadDir := filepath.Join(dataDir, "uploads", id)
+	if err := os.MkdirAll(blobDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(uploadDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	blobPath := filepath.Join(blobDir, id)
+	chunkPath := filepath.Join(uploadDir, "0.chunk")
+	if err := os.WriteFile(blobPath, []byte("blob"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(chunkPath, []byte("chunk"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(dataDir, "outside.txt")
+	if err := os.WriteFile(outside, []byte("preserve"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cleanupExpiredArtifacts(dataDir, []string{id, "../../outside.txt"}, slog.Default())
+	for _, path := range []string{blobPath, chunkPath} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("expired artifact still exists at %s (err=%v)", path, err)
+		}
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("invalid blob ID caused deletion outside storage root: %v", err)
+	}
+}
+
+func TestCleanupExpiredSharedMediaArtifactsRemovesOnlyValidMediaIDs(t *testing.T) {
+	dataDir := t.TempDir()
+	mediaDir := filepath.Join(dataDir, "shared_media")
+	if err := os.MkdirAll(mediaDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.NewString() + ".mp3"
+	mediaPath := filepath.Join(mediaDir, id)
+	if err := os.WriteFile(mediaPath, []byte("expired"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(dataDir, "outside.txt")
+	if err := os.WriteFile(outside, []byte("preserve"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	removed := cleanupExpiredSharedMediaArtifacts(dataDir, []string{id, "../../outside.txt", uuid.NewString() + ".exe"}, slog.Default())
+	if len(removed) != 1 || removed[0] != id {
+		t.Fatalf("cleanup removed IDs = %v; want only %q", removed, id)
+	}
+	if _, err := os.Stat(mediaPath); !os.IsNotExist(err) {
+		t.Fatalf("expired media file still exists (err=%v)", err)
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("invalid media ID caused deletion outside storage root: %v", err)
+	}
+
+	// Failed deletion must not cause the caller to delete the DB record; the
+	// next cleanup cycle must still be able to retry this identifier.
+	stuckID := uuid.NewString() + ".mp3"
+	stuckPath := filepath.Join(mediaDir, stuckID)
+	if err := os.Mkdir(stuckPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stuckPath, "keep"), []byte("preserve"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if removed := cleanupExpiredSharedMediaArtifacts(dataDir, []string{stuckID}, slog.Default()); len(removed) != 0 {
+		t.Fatalf("failed filesystem cleanup reported IDs as removed: %v", removed)
+	}
+	if _, err := os.Stat(filepath.Join(stuckPath, "keep")); err != nil {
+		t.Fatalf("failed cleanup destroyed retryable filesystem data: %v", err)
+	}
+}

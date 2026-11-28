@@ -1,0 +1,270 @@
+# HyperCord CI/CD remediation plan
+
+**Baseline:** `b72c1770a9635682cb76987ce141efe4f41cdb23` (`main`, 2026-11-27)
+**Merged implementation branch:** feature/ci-cd-hardening (integrated into main at fd0cce455d933abc994c86b2757b39a291838ab6).
+**Current verification follow-up branch:** feature/ci-cd-first-run-fixes.
+
+## Objective
+
+Make every supported product component buildable and testable before merge, enforce dependency and source-security checks, and publish only versioned, traceable release artifacts. Preserve the existing Android and Windows rolling download aliases while ensuring that each alias points to the same source commit as its uploaded binary.
+
+## Scope guard
+
+This work is limited to the original request: improve the repository pipelines, add meaningful automated/regression tests, and enforce source/dependency/workflow security checks. Application changes are included only when they directly fix a confirmed issue discovered in this review or are required to make the checks reliable. Unrelated feature work, broad refactoring and opportunistic vulnerability remediation belong in separate findings/branches and must not be silently folded into this task.
+
+Every security finding must have evidence, affected component, impact, reproducible test and disposition. Findings outside this scope are recorded for a separate decision rather than automatically implemented.
+
+## Work plan and status
+
+### 1. Preserve the baseline
+
+- [x] Confirm the starting worktree is clean.
+- [x] Create a Git bundle containing all refs.
+- [x] Create a source archive of the baseline commit.
+- [x] Verify the bundle and archive and record SHA-256 hashes.
+- [x] Create an isolated feature branch; do not modify `main`.
+
+Backup directory: `/home/deadbabe/Dev/backups/HyperCord/ci-cd-hardening-20261127-GgWGLF/`.
+
+### 2. Fix source and toolchain security issues
+
+- [x] Upgrade Next.js to patched `16.4.6`; add unit tests and a test command.
+- [x] Pin the server toolchain to Go `1.26.11` and update vulnerable `golang.org/x/sys` to `0.44.0`.
+- [x] Upgrade the Windows desktop target from unsupported .NET 8 to .NET 10 LTS.
+- [x] Update Microsoft WebView2 SDK and lock NuGet dependencies.
+- [x] Replace prefix-based WebView origin checks in Windows and Android with exact HTTPS-origin validation; block unsafe external schemes and userinfo.
+- [x] Add regression tests for Windows and Android URL origin, userinfo, port, scheme, blob and external-navigation handling.
+- [x] Remove the hard-coded Giphy API key; preserve curated fallback results and document the optional environment variable.
+- [x] Add RFC 6238 TOTP vectors and malformed-input fuzz coverage.
+
+### 3. Make builds reproducible
+
+- [x] Add a Gradle 8.13 Wrapper and verify the official distribution checksum.
+- [x] Add Gradle dependency locks and SHA-256 verification metadata; independently verify newly added Android artifacts against Google Maven / Maven Central checksum sidecars.
+- [x] Upgrade Kotlin build-tool BouncyCastle dependencies to patched `1.85` and lock the tooling configuration rather than excluding it from dependency scanning.
+- [x] Add NuGet lock files for the Windows application and tests.
+- [x] Update Docker build stages to Go 1.26.11 and Alpine 3.23; pin Go, Node, Alpine, Caddy and coturn base/runtime images to verified multi-platform OCI index digests and track them with Dependabot.
+- [x] Reduce Docker build context and exclude local secrets and unrelated client products.
+
+### 4. Add continuous integration
+
+- [x] Go formatting, vet, race-enabled tests and coverage.
+- [x] Next.js typecheck, unit tests, dependency audit and static build.
+- [x] Server E2E against the web artifact built in the same workflow run.
+- [x] Flutter analyze, tests, Web build and Windows x64 release build.
+- [x] Android lint, 10 real JVM unit tests and debug build with strict dependency verification; verify a signed Release APK using a temporary test keystore.
+- [x] Windows URL-policy tests and self-contained x64 publish.
+- [x] Compose validation, both Docker image builds/scans and production-container runtime smoke (`/healthz` plus static Web entrypoint).
+- [x] Production Compose now consumes a GHCR image reference rather than building from source on the VPS; release images are multi-platform (`linux/amd64`, `linux/arm64`) and server healthcheck checks the DB-backed `/healthz` endpoint.
+- [x] Add a restricted SSH forced-command deployment script with ephemeral GHCR token input, offline data-volume backup, health validation and previous-digest rollback.
+- [x] Add fake-Docker regression tests for successful rollout, backup retention, unhealthy image rollback, bootstrap guard, invalid SSH command, mutable digest/tag and duplicate image.env rejection, running-image/image.env mismatch, stopped-container discovery, unsupported architecture, volume inventory errors/mismatches and temporary credential cleanup; run digest-pinned ShellCheck and Bash syntax checks.
+- [x] Add a required QEMU/Buildx multi-platform OCI build to CI; recursively parse nested OCI indexes, validate descriptor digests and require both `linux/amd64` and `linux/arm64` before merge. The actual local multi-platform OCI artifact passed the same parser. Release workflow scans both platforms independently.
+- [x] Add release workflow to build/publish the GHCR image only after CI/Security and scan it by immutable digest; production rollout remains opt-in and disabled by default.
+- [x] Aggregate all mandatory jobs into `CI / quality-gate`.
+
+### 5. Add security automation
+
+- [x] Gitleaks scans current source and Git history against a redacted, reviewed baseline.
+- [x] `govulncheck` checks reachable Go vulnerabilities.
+- [x] `npm audit` checks the Web dependency tree.
+- [x] Digest-pinned Trivy 0.76.2 checks dependencies including development/build dependencies, configuration and generated SBOM.
+- [x] CodeQL analyzes Go, Java/Kotlin, JavaScript/TypeScript and C#; SARIF is retained as an artifact without requiring GitHub Advanced Security. A tested SARIF gate blocks High/Critical security findings (`security-severity >= 7.0`).
+- [x] Zizmor blocks medium-or-higher, high-confidence workflow findings; actionlint is a blocking syntax/expression check.
+- [x] Dependabot checks GitHub Actions, Go, npm, Pub, Gradle, NuGet and Docker directories (`/`, `/server`) plus Docker Compose (`/deploy`) weekly, with a seven-day version-update cooldown that does not delay security updates.
+- [x] Post-push Dependabot review found four open PostCSS alerts on `main` (8.4.31: two High, two Moderate). The feature branch resolves the vulnerable ranges with PostCSS 8.5.23 / 8.5.33; `npm audit --audit-level=moderate` passes with zero vulnerabilities. GitHub alerts remain attached to `main` until merge.
+- [x] Aggregate mandatory checks into `Security / security-gate`.
+- [x] Keep workflow tokens read-only by default; grant release publication write/attestation permissions only to the final publish job.
+
+### 6. Make release publication safe and traceable
+
+- [x] Add one canonical root `VERSION`, deterministic Android/Flutter build-number mapping, Web/Flutter/.NET metadata synchronization and a fail-closed CI consistency gate.
+- [x] Require release tags to match `VERSION`; publish the complete Flutter Windows package alongside the existing WebView2 wrapper and Android client.
+- [x] Make the versioned GitHub Release wait for the multi-platform OCI image scan as well as all client builds.
+
+- [x] Remove automatic publication of Android Debug APKs and Windows builds from ordinary `main` pushes.
+- [x] Require CI and Security reusable workflows before release builds.
+- [x] Require stable `vMAJOR.MINOR.PATCH` tags pointing to commits already merged into `main`.
+- [x] Build a signed Android Release APK from an environment-provided keystore.
+- [x] Build the Windows x64 self-contained executable.
+- [x] Generate checksums and a CycloneDX SBOM.
+- [x] Generate public-repository artifact provenance attestations.
+- [x] Update `android-latest` and `windows-latest` aliases only after a successful versioned release.
+
+### 7. Document and validate
+
+- [x] Document local commands, required GitHub settings, secrets and release procedure.
+- [x] Add a detailed dated changelog and append the project journal.
+- [x] Run complete GitHub-hosted CI and Security workflows for feature/ci-cd-first-run-fixes; all 10 CI jobs and all 9 Security jobs passed on commit 297981f. A later PR-specific attempt is recorded below and did not reach a runner.
+- [x] Owner explicitly authorized merging the current root `AGENTS.md` engineering policy together with this feature branch. The expanded file preserves the original architecture map and verification commands and adds concrete E2E, security, deployment, Git and Definition-of-Done rules.
+- [ ] Upgrade the `Pohek-LTD` organization to GitHub Team/Enterprise, then configure the `main` ruleset and private production/release Environments. GitHub confirms `main` currently reports `protected=false`; the rulesets endpoint and protection update both return HTTP 403 with the plan-upgrade message. The repository must remain private.
+- [ ] Enable repository Actions policy `Require actions to be pinned to a full-length commit SHA`. Current workflows already use full SHAs, but the repository setting currently reports `sha_pinning_required=false` and was not changed.
+- [ ] Add Android signing secrets to the `android-signing` environment after private-repository environments are available.
+- [ ] Revoke/rotate the historical Giphy API key at Giphy.
+- [ ] Confirm Google Cloud restrictions on the Firebase Android client API key.
+- [ ] Migrate the legacy FCM registration-token contract (`getToken` / `onNewToken`) to Firebase Installation IDs (`register` / `onRegistered`) across Android, the WebView bridge, `/api/push/register`, the database and the server FCM sender. The current backend still stores `fcm_token` and sends the FCM HTTP v1 `token` target, so a client-only switch would break push delivery.
+- [ ] Add Windows Authenticode signing credentials if signed Windows releases are required.
+- [ ] Configure the `production` GitHub Environment and its SSH deployment secrets; enable automatic deployment only after the organization plan supports private-repository environments and `main` protection is active.
+- [ ] Provision the production deployment account, restricted SSH key, GHCR package access and initial deployment directory. The server hostname, current Compose project/volume names and filesystem path have not yet been supplied or verified. The release image supports amd64 and arm64; confirm the host is one of those architectures before the first migration.
+- [ ] Perform the one-time migration from the existing build-based Compose deployment to a digest-pinned GHCR image, preserving the current data volume and testing login, messages, uploads, calls, push and TURN before enabling automation.
+
+## Acceptance criteria
+
+1. A pull request cannot pass `CI / quality-gate` if any supported component fails to format, analyze, test, build or pass its high/critical container scan.
+2. A pull request cannot pass `Security / security-gate` if a new secret, reachable Go vulnerability, high/critical dependency/configuration issue, or workflow validation failure is found.
+3. E2E tests consume the current Web build artifact rather than stale checked-in static output.
+4. A versioned release cannot publish unless CI and Security pass, the tag is on `main`, and Android signing material is available.
+5. Release binaries, checksums and SBOM are tied to one immutable version tag; rolling aliases are moved to the same commit only after publication succeeds.
+6. The GHCR image is published only after CI/Security and is deployed by immutable digest only when the production environment is enabled; failed health checks restore the previous image reference and preserve a data backup.
+7. The application release only updates the HyperCord server image. Caddy/coturn are infrastructure updates and require reviewed, separate deployment; they are not silently restarted during application releases.
+
+## External constraints
+
+Repository branch protection, GitHub Environments, organization-level Actions policies, and secret values are not represented by repository files. They must be configured in GitHub Settings. The live API confirms that `main` currently reports `protected=false`. The rulesets endpoint and an attempted classic-protection update return HTTP 403: `Upgrade to GitHub Pro or make this repository public to enable this feature.` Thus no classic branch protection is active, and any organization-level ruleset state cannot be inspected on the current plan. GitHub documents protected branches in private organization repositories as requiring GitHub Team/Enterprise. The current PAT has repository admin access; this is a plan restriction, not a token-scope failure. Do not make the private messenger public to work around it.
+
+## Local verification results — 2026-11-27
+
+### Passed
+
+- Go: `gofmt`, `go vet ./...`, race-enabled unit tests and server E2E passed. Statement coverage for `cmd/...` + `internal/...` was **14.1%**; no minimum coverage threshold is currently enforced.
+- Web: `npm ci`, `npm audit --audit-level=high` (**0 vulnerabilities**), TypeScript typecheck, Vitest (**9/9**) and Next.js static production build passed.
+- Android: fresh Gradle dependency cache with `--dependency-verification=strict`, clean Debug build, lint and JVM tests (**10/10**) passed. Release APK also built with a temporary test keystore; `apksigner` verified APK Signature Scheme v2. The temporary keystore was removed. Remaining compiler warnings concern deprecated Firebase token APIs and Kotlin `jvmTarget` DSL.
+- Windows: locked NuGet restore, URL policy tests (**32/32**) and self-contained `win-x64` publish passed.
+- Docker: both production and standalone server images built; Compose interpolation passed; production image healthcheck became `healthy`; `/healthz` returned `ok=true`; static Web entrypoint served successfully. Trivy found **0 High/Critical** vulnerabilities in either image.
+- Security: Gitleaks scanned the working tree and **21 Git commits** with no leaks; `govulncheck` found no reachable Go vulnerabilities; Trivy source/development-dependency/config scan found **0 High/Critical vulnerabilities and 0 misconfigurations**; Zizmor reported no findings at the configured threshold; actionlint and digest-pinned ShellCheck passed; SARIF gate tests passed (**6/6**).
+- Deployment: Bash syntax and fake-Docker regression suite passed, including immutable digest enforcement, pinned backup image, volume inventory fail-closed behavior, backup retention, rollback, unsupported architecture, and ephemeral credential cleanup.
+
+### Not yet verified / external blockers
+
+- Flutter 3.50.1: `pub get --enforce-lockfile`, `analyze --no-fatal-infos`, unit tests (1/1) and release Web build passed locally. Analyzer reported 11 informational deprecation notices, none fatal under the workflow policy. The Flutter Windows desktop build was not run on Linux; the required `windows-latest` CI job must verify it.
+- The actual local QEMU/Buildx OCI build completed for both amd64 and arm64, and the GitHub-hosted multi-platform CI job passed on run 46033597085. The release-time amd64/arm64 Trivy scans have not run because no versioned release has been triggered. ARM64 runtime execution on this x86_64 Docker host was not independently verified; the production host architecture remains unknown.
+- The first GitHub-hosted CI/Security runs executed on main commit f1040332 and exposed two root causes across three failed jobs: the Gradle action was referenced at the repository root instead of its setup-gradle / wrapper-validation subpaths (Android CI and CodeQL Java/Kotlin failed before build); ShellCheck flagged an unused attempt variable in the container smoke test (Security workflow audit failed). The other CI components passed, including the actual multi-platform QEMU/Buildx job; Go, Web, Flutter, Windows, server/Web E2E and Docker jobs completed successfully. The corresponding follow-up fixes are isolated in feature/ci-cd-first-run-fixes and were validated by successful feature-branch push workflows 46043982638 (CI) and 46043982566 (Security).
+- The subsequent main runs on fd0cce45 completed with the same known pre-fix defects: CI 46033734478 failed Android setup because gradle/actions was referenced at the repository root; Security 46033734534 failed actionlint on ShellCheck SC2034 and CodeQL Java/Kotlin on the same invalid Gradle action path. Other jobs in those runs passed. The feature branch corrected both causes and later passed all CI/Security jobs.
+- No production host was contacted or changed. Hostname, deployment account, existing Compose project/volume names, host key and data path are still unknown. The initial build-based Compose migration remains a manual, backup-verified prerequisite.
+- `main` branch protection and private GitHub Environments remain blocked by the current GitHub organization plan. Repository API calls returned HTTP 403; GitHub documents these features for private organization repositories as requiring GitHub Team/Enterprise. The repository remains private.
+- Repository `sha_pinning_required` remains `false`; all workflow Actions in the repository are SHA-pinned, but the repository-wide enforcement setting was not changed.
+- Root AGENTS.md was merged into main with the owner-approved CI/CD implementation; the current follow-up only adds the reusable OCI verifier to its project map.
+
+
+## First live GitHub Actions run — corrective work (2026-11-27)
+
+The first real GitHub-hosted runs were inspected at job and step level. Two distinct root causes across three failed jobs were confirmed and corrected on feature/ci-cd-first-run-fixes:
+
+1. Client / Android and CodeQL / java-kotlin failed in the Gradle setup step before Gradle itself ran. gradle/actions at the repository root is not a valid action path. Both workflows now call the separate gradle/actions/wrapper-validation and gradle/actions/setup-gradle sub-actions, pinned to the same verified commit. The correction was applied consistently to CI, Security, Nightly and Release.
+2. GitHub Actions / Static audit failed because ShellCheck reported SC2034 for the unused attempt loop variable in the Docker healthcheck smoke test. The counter is now used in the timeout diagnostic. A local audit extracted all 69 Bash/POSIX run blocks from the workflows and ran them through the same digest-pinned ShellCheck image; all passed.
+3. Separately, the existing recursive multi-platform verifier was extracted into a reusable scripts/verify_oci_platforms.py utility rather than remaining a long inline block. It recursively follows nested OCI indexes, validates SHA-256 descriptor blobs, ignores BuildKit unknown/unknown attestation descriptors and enforces the required architecture set. Ten OCI verifier unit tests cover nested indexes, malformed JSON structures, missing platforms/blobs, digest mismatch, missing root index, empty requirements and oversized index input. The previously built real OCI archive passed both linux/amd64 and linux/arm64 checks.
+
+Local verification after these fixes: actionlint passed; all 69 extracted workflow shell scripts passed ShellCheck; the combined Python test suite passed 16/16; both saved real Buildx OCI archives passed the hardened verifier for linux/amd64 and linux/arm64. The first GitHub run's other jobs passed: Go, Web, Flutter, Windows desktop, Flutter Windows, server/Web E2E, single-platform container build/scan and the actual QEMU multi-platform build. CodeQL Go, C#, JavaScript/TypeScript, Gitleaks and dependency/SBOM jobs passed. The Android build and Java/Kotlin CodeQL analysis had not started because of the invalid action path.
+
+The first main CI run (46033597085, commit f1040332) failed on the now-corrected Gradle action-path issue. The subsequent main runs (46033734478 / 46033734534, commit fd0cce45) also completed with the same pre-fix defects: CI Android setup failed on the invalid Gradle action path; Security static audit failed ShellCheck SC2034 and CodeQL Java/Kotlin failed on that Gradle action path. Other jobs in those runs passed. The follow-up feature-branch runs completed successfully: CI 46043982638 and Security 46043982566, both on commit 297981f.
+
+
+### Dependabot /deploy correction
+
+The first scheduled Dependabot run for /deploy failed with dependency_file_not_found: the Docker ecosystem looked for /deploy/Dockerfile and did not recognize the Compose manifest. The entry now uses the documented docker-compose ecosystem; / and /server remain docker because they contain Dockerfiles. This is a configuration correction, not a missing Dockerfile.
+
+
+### PR #28 opened; GitHub Actions blocked by account billing
+
+The repository owner opened PR [#28](https://github.com/Pohek-LTD/HyperCord/pull/28) manually. It targets `main` from `feature/ci-cd-first-run-fixes`; the current pushed PR head is `e2cf030` (10 commits). The earlier feature-branch push workflows on `297981f` passed: CI run `46043982638` (10/10 jobs) and Security run `46043982566` (9/9 jobs). However, the final PR head also includes the later OCI verifier hardening in `a775d92`; hosted validation of that exact head remains outstanding.
+
+The GitHub UI exposed the exact reason for the subsequent failed runs. All four runs below failed before starting their jobs:
+
+| Event | Workflow | Run ID | Jobs blocked |
+|---|---|---:|---:|
+| `push` | CI | `46053001221` | 9 |
+| `push` | Security | `46053001224` | 8 |
+| `pull_request` | CI | `46053008263` | 9 |
+| `pull_request` | Security | `46053008245` | 8 |
+
+Every job annotation states: `The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings.` The runs lasted approximately 6–7 seconds and produced no job steps or runner assignment. Earlier API inspection showed `runner_id=0`, an empty runner name and `BlobNotFound` when requesting logs. The UI annotation confirms an account/organization Actions billing or spending-limit block; GitHub's generic message does not distinguish a failed payment from an exhausted spending cap. The same condition affects both `push` and `pull_request`, so it is not a source-code or event-specific workflow defect. No tests ran in these four runs.
+
+Do not change source or CI configuration to mask this infrastructure failure, and do not retry while the billing condition remains unresolved. The repository owner must inspect the applicable GitHub **Billing & plans** settings and resolve the failed payment or increase the Actions spending limit. After that, rerun the failed jobs for PR CI `46053008263` and PR Security `46053008245`; confirm that jobs receive runners, execute steps and both `CI / quality-gate` and `Security / security-gate` pass. The push-triggered runs are also blocked, but the PR-triggered runs are the required merge evidence. Do not merge until the PR workflows execute successfully.
+
+The local checkout contains unpushed documentation-only follow-up work; it is not part of PR #28. The PR's latest pushed head remains `e2cf030` until that work is pushed.
+
+### Local revalidation after OCI verifier hardening — 2026-11-27
+
+- Python security/OCI regression suite: **16/16 passed**.
+- `bash -n deploy/remote-deploy.sh deploy/tests/remote-deploy.test.sh`: passed.
+- `bash deploy/tests/remote-deploy.test.sh`: passed, including successful rollout, offline backup, unhealthy-image rollback, image-reference mismatch, first-migration guard, volume mismatch, pinned backup image and forced-command rejection.
+- Digest-pinned ShellCheck container: passed for both deployment scripts.
+- `actionlint -color=false .github/workflows/*.yml` (`v1.7.12`): passed.
+- Root and production Docker Compose `config --quiet`: passed using temporary copies of `.env.example` and `deploy/image.env.example`; temporary files were removed.
+- `git diff --check`: passed.
+- These checks cover the local code state including `a775d92`; they do not replace hosted validation of PR head `e2cf030`, which remains blocked by GitHub Actions billing. Flutter and Windows runner-only builds were not repeated locally.
+
+### Deployment lock regression correction
+
+The first feature-branch CI run (46041448988) passed Go, Web, Android, Flutter, Windows desktop, Flutter Windows and server/Web integration. The container job exposed a flaky lock-contention test: the background `flock -c sleep` holder was not observed inside the fixed 5-second polling window on the GitHub runner. Replaced it with a dedicated background subshell that owns the lock FD, publishes a ready marker, and waits on a FIFO release signal. The test now waits for confirmed lock ownership, asserts a second acquisition fails, invokes the deployment command while the lock is held, then releases and reaps the holder. Local deployment regression passed 10 consecutive runs. The correction was confirmed by GitHub CI run 46043982638: the deployment regression, container build/scan job and complete CI quality gate passed.
+
+### Successful feature-branch GitHub validation (2026-11-27)
+
+- CI run 46043982638, commit 297981f0122905b380f970e64690854b37f0e9c4: success, 10/10 jobs. Server/Go, Web/Next.js, server+Web integration, Flutter Linux, Flutter Windows x64, Android Debug, Windows Desktop, production Docker build+scan, multi-platform OCI build and final CI quality gate all passed.
+- Security run 46043982566, same commit: success, 9/9 jobs. Gitleaks, workflow static audit, dependency/vulnerability/SBOM, CodeQL C#, Go, Java/Kotlin, JavaScript/TypeScript, High/Critical SARIF gate and final Security gate all passed.
+- The multi-platform OCI build completed successfully; the OCI verifier confirmed both linux/amd64 and linux/arm64. Build step duration was approximately 11m34s on this GitHub-hosted run.
+- The deployment regression test passed on GitHub after replacing the timing-sensitive background flock test with a lock-owning subshell, explicit ready marker and FIFO release. The full local deployment regression suite also passed 10 consecutive runs.
+- The feature-branch push workflows passed on commit 297981f. PR #28 is now open. Its PR-specific CI/Security runs failed before runner assignment (zero steps and no logs). The organization Billing → Budgets page confirms the Actions budget is `$0.00 / $0.00` and `Usage blocked`; the billing overview shows the included usage discount still covers current usage. The zero-dollar budget is the confirmed runner-dispatch blocker. No merge to `main` and no production deployment have been performed.
+
+
+## Versioned release path follow-up — 2026-11-27
+
+- The previous repository had no stable `vMAJOR.MINOR.PATCH` tag. Existing `android-latest` and `windows-latest` are rolling releases only. Component metadata was inconsistent: Flutter `0.1.0+1`, Web `0.2.0`, Android `1.1.0`/code 2 and .NET `1.0.0`.
+- Added root `VERSION=1.1.0` as the canonical source. Flutter/Web metadata is synchronized; Android derives `versionName` and an increasing version code from SemVer; .NET reads the root version through `Directory.Build.props`; both Dockerfiles carry OCI version/revision labels. `scripts/version.py` validates, advances and checks release tags.
+- CI now has a dedicated version-consistency job included in `CI / quality-gate`. Release validation rejects tags that differ from `vVERSION`.
+- The release workflow now packages the actual Flutter Windows build as `HyperCord-Flutter-win-x64.zip`, while preserving the existing WebView2 EXE and rolling alias. It adds a dedicated `flutter-windows-latest` alias. The versioned GitHub Release waits for the amd64/arm64 GHCR image scan and all client builds.
+- These workflow changes have not yet run on GitHub because the repository's latest Actions jobs were blocked before runner startup by the account/organization Billing & plans error. No stable release tag was created and no production deployment was attempted. Android release still requires the owner-controlled signing keystore/secrets.
+
+
+### GitHub Actions billing blocker confirmed — 2026-11-27
+
+- Inspected `Pohek-LTD` organization Billing → Budgets. The organization-level **Actions** budget is `$0.00 / $0.00`, marked **100% — Usage blocked**. This directly explains why push and pull-request workflows were rejected before any runner/job steps.
+- Billing Overview shows GitHub Free, `$12.00` included usage consumed and `$0.00` billable after `$12.16` of discounts. This does not override the explicit zero-dollar Actions budget. The generic job annotation also mentions failed payments, but the UI evidence available here confirms the zero budget as a sufficient blocker; no payment method or budget was changed.
+- Owner action: choose and set a non-zero monthly Actions budget, then rerun the failed jobs in PR CI `46053008263` and PR Security `46053008245`. Do not rerun before the budget is changed.
+- The organization is on GitHub Free. Repository Settings → Rulesets states that rulesets are not enforced for this private repository until upgrading to GitHub Team; classic branch protection is also inactive. Private Environment protection/secrets require an eligible plan. Keep the repository private; do not claim `main` is protected until the plan is upgraded and a ruleset is verified active.
+
+
+### Local release/versioning verification — 2026-11-27
+
+- Version checker: canonical `1.1.0`, Flutter build metadata `1.1.0+1001000`, Android version code `1001000`, .NET assembly version `1.1.0.0`; exact `v1.1.0` tag validation passed. Eight dedicated version tests passed.
+- Full Python suite: **24/24**. Web offline locked install (114 packages), typecheck, **9/9** Vitest tests and static Next.js production build passed.
+- Go 1.26.11 `go vet`, race-enabled unit tests and race-enabled server E2E passed. .NET 10.0.115 URL policy tests passed **32/32**; cross-publish of the self-contained Windows x64 WebView2 wrapper succeeded.
+- Deployment rollback tests, digest-pinned ShellCheck, actionlint, Dockerfile `buildx --check`, root/production Compose configuration and `git diff --check` passed.
+- Not locally verified: Android Gradle/Release build (Android SDK absent), Flutter builds (Flutter SDK absent), hosted Windows Flutter package job and hosted security/CI workflows (GitHub Actions budget is zero). No version tag, GitHub Release, merge or production deployment occurred.
+
+
+## 2026-11-28 integration follow-up
+
+- `feature/ci-cd-first-run-fixes` was revalidated locally at `94f3e5a`: Python 24/24; Go 1.26.11 vet and race tests; Web offline install, typecheck, 9/9 tests, static build and npm audit (0 vulnerabilities); Flutter locked restore, analyzer under the workflow's `--no-fatal-infos` policy, tests and Web release build; Windows URL policy 32/32 and win-x64 cross-publish; ShellCheck, Bash syntax, actionlint, Gitleaks tree/history baseline, govulncheck, Trivy source scan, Docker Compose config, both Docker builds, container `/healthz` and static entrypoint smoke test, and both image vulnerability scans.
+- Android Gradle verification was not repeated: this Linux host has only Android platform-tools (`adb`), with no SDK platform or build-tools installed. Flutter Windows runtime was not run on Linux. Those platform-specific jobs previously passed on the earlier validated feature head; no claim is made that hosted CI reran for `94f3e5a`.
+- The 3 local follow-up commits were pushed to the existing GitHub feature branch. GitHub Actions remain blocked by the organization's `$0.00` Actions budget; no runner was started and no budget/payment setting was changed.
+- The CI/CD follow-up was fast-forwarded into local `main` on 2026-11-28. The separate security P0 branch was then merged as a second integration batch. Remote `main` publication is tracked separately from local merge validation.
+
+## 2026-11-28 authentication abuse protection integration
+
+- `feature/auth-abuse-protection` (`b34409c`) was validated on the Linux host and fast-forwarded into `main`; `origin/main` now points to the same commit.
+- Added bounded per-IP/action authentication request limits, account-aware failure tracking without permanent account lockout, and step-up Cloudflare Turnstile with server-side Siteverify, hostname/action validation, and IP/account/device/action-bound single-use grants.
+- Web and Flutter native clients can complete the step-up flow through the static CAPTCHA page; the Docker image was rebuilt without cache, started locally, and `/healthz` plus `/captcha` were verified. Trivy found 0 CRITICAL/HIGH findings in the resulting image.
+- CAPTCHA activation is intentionally pending owner configuration of the free Turnstile widget: `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, and `TURNSTILE_HOSTNAMES`. Without keys, rate limits stay active but step-up CAPTCHA is disabled. No production environment or server was changed.
+- OAuth/OIDC login was not added. The current password/TOTP/device-key model remains primary; optional OIDC account linking is deferred until there is a concrete product requirement. The decision and future security requirements are recorded in `docs/AUTH_ABUSE_PROTECTION.md`.
+
+
+## 2026-11-28 — free-plan enforcement boundary
+
+- `actionlint` passes for the current workflow set. The corrected Gradle action paths are present in the current branch.
+- Local validation is available without paid runners: Web, Flutter Web, Go race tests/vet, .NET Windows cross-publish/tests, npm audit, Gitleaks and actionlint all ran locally.
+- GitHub settings confirm no classic branch-protection rules and no enforceable rulesets for this private organization repository under the current free plan. Do not describe `main` as protected. The tracked `.githooks/pre-push` plus the installed common Git hook block accidental local pushes to `main`, but do not provide server-side enforcement.
+- Recent Dependabot PRs remain red or lack runner logs. Do not merge them based only on a green local subset; validate each update independently. No paid plan or self-hosted runner was enabled.
+
+
+## 2026-11-28 current architecture follow-up
+
+The Flutter client and native Flutter E2E harness were intentionally removed from main by commit 4b52bf8. Prior Flutter test results are historical; current CI must gate the maintained Web, Android WebView, .NET/WebView2, Go server and production container paths. The root Dockerfile and deploy/docker-compose.yml are the canonical image/deployment definitions. This follow-up removes stale CI/release/versioning/Dependabot references without restoring the retired application.
+
+## 2026-11-28 CI/CD alignment publication status
+
+- Based on `origin/main` `44448086fa6b6c294c375f8bc874a7dc4b19ff57`, published branch `fix/remove-stale-flutter-ci-20261128` to GitHub. Published HEAD: `2788439653d5adcfba5eaef5a403fee1730fc5e7`; local and remote refs were fetched and compared equal. The branch is four commits ahead of main and zero behind at publication time. No force-push or direct main update was performed.
+- The branch removes CI/nightly/release jobs and Dependabot entries for the retired Flutter client and duplicate server image, fixes canonical version checking/advancement for the maintained architecture, hardens the production server container and adds runtime assertions to the CI smoke test. AGENTS.md, README, CI/CD guidance and changelog now describe the maintained Web, Android and .NET clients.
+- Branch-specific verification: `actionlint` and YAML parsing pass; Python script suite 26/26; canonical version metadata check passes; Dependabot config parses; .NET Windows security tests 32/32 and self-contained win-x64 cross-publish pass; production Docker build and Compose config pass; runtime smoke passes as UID 10001 with read-only root, all capabilities dropped, no-new-privileges and 128 MiB noexec/nosuid `/tmp`; deployment rollback tests and pinned ShellCheck pass; pinned Trivy reports zero CRITICAL/HIGH findings; current-source Gitleaks reports zero leaks.
+- Exact base-main application verification: Go race suite (10 packages), vet, module verification, govulncheck (0 findings), Web npm audit (0), Vitest 77/77, media-worker Node tests 14/14, TypeScript, production build, Firefox P2P/media/server-file E2E all pass. Firefox media capture was 1280x720@30 and receive 960x540; server file E2E transferred 8,388,645 bytes across three authenticated chunks. Lossless WebRTC audio and 4K120–240 remain unimplemented/unverified.
+- Android Gradle lint/unit/APK build remains locally blocked because the host has only `/usr/lib/android-sdk/platform-tools`, no Android SDK platform/build-tools and no `ANDROID_HOME`/`ANDROID_SDK_ROOT`. This is not marked passed; the hosted Android job remains required.
+- GitHub returned the PR creation URL `https://github.com/Pohek-LTD/HyperCord/pull/new/fix/remove-stale-flutter-ci-20261128`. No PR was created in this session because `gh auth status` is unauthenticated. Hosted CI/Security results for this new head have not been verified and must not be treated as passing. Create the PR, wait for actual required checks, and do not merge around missing/failed checks.
