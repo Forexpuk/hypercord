@@ -272,7 +272,7 @@ The Flutter client and native Flutter E2E harness were intentionally removed fro
 ## 2026-11-28 — live first-run CI failures and correction
 
 **Baseline:** `fa65760d7bfa6dc03a37d9e3f3a7bd5aed5b3571` (`origin/main`).
-**Working branch:** `fix/ci-pipeline-failures-20261128` (rebased onto latest `origin/main`; current HEAD `4fec6120841588ccf1af0de0589324a8b2124f70`; code changes are in `d4fb8ce20c1d6a1cd9a34139314a738bcd59ac33`).
+**Working branch:** `fix/ci-pipeline-failures-20261128` (rebased onto latest `origin/main`; implementation commit `d4fb8ce20c1d6a1cd9a34139314a738bcd59ac33`; subsequent commits record post-rebase verification and publication status).
 **Backup:** `/home/deadbabe/Dev/backups/HyperCord/ci-pipeline-fix-20261128/` (`hypercord-all-refs.bundle` and `hypercord-fa65760-source.tar.gz`; hashes recorded in `SHA256SUMS`).
 
 ### Confirmed failures
