@@ -34,6 +34,9 @@ jobs:
       - name: Test version metadata tooling
         run: python3 -m unittest discover -s scripts/tests -p 'test_version.py' -v
 
+      - name: Verify required executable file modes
+        run: python3 -m unittest discover -s scripts/tests -p 'test_repository_file_modes.py' -v
+
   server:
     name: Server / Go
     runs-on: ubuntu-latest

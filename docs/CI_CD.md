@@ -43,6 +43,14 @@ All current third-party GitHub Actions are pinned to full 40-character commit SH
 
 ## Local verification commands
 
+### Repository metadata
+
+The executable modes of `android/gradlew` and `deploy/remote-deploy.sh` are part of the CI contract. Verify the Git index and checkout before running the component jobs:
+
+```bash
+python3 -m unittest discover -s scripts/tests -p 'test_repository_file_modes.py' -v
+```
+
 ### Go server
 
 ```bash

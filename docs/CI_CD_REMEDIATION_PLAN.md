@@ -268,3 +268,30 @@ The Flutter client and native Flutter E2E harness were intentionally removed fro
 - Exact base-main application verification: Go race suite (10 packages), vet, module verification, govulncheck (0 findings), Web npm audit (0), Vitest 77/77, media-worker Node tests 14/14, TypeScript, production build, Firefox P2P/media/server-file E2E all pass. Firefox media capture was 1280x720@30 and receive 960x540; server file E2E transferred 8,388,645 bytes across three authenticated chunks. Lossless WebRTC audio and 4K120–240 remain unimplemented/unverified.
 - Android Gradle lint/unit/APK build remains locally blocked because the host has only `/usr/lib/android-sdk/platform-tools`, no Android SDK platform/build-tools and no `ANDROID_HOME`/`ANDROID_SDK_ROOT`. This is not marked passed; the hosted Android job remains required.
 - GitHub returned the PR creation URL `https://github.com/Pohek-LTD/HyperCord/pull/new/fix/remove-stale-flutter-ci-20261128`. No PR was created in this session because `gh auth status` is unauthenticated. Hosted CI/Security results for this new head have not been verified and must not be treated as passing. Create the PR, wait for actual required checks, and do not merge around missing/failed checks.
+
+## 2026-11-28 — live first-run CI failures and correction
+
+**Baseline:** `fa65760d7bfa6dc03a37d9e3f3a7bd5aed5b3571` (`origin/main`).
+**Working branch:** `fix/ci-pipeline-failures-20261128`.
+**Backup:** `/home/deadbabe/Dev/backups/HyperCord/ci-pipeline-fix-20261128/` (`hypercord-all-refs.bundle` and `hypercord-fa65760-source.tar.gz`; hashes recorded in `SHA256SUMS`).
+
+### Confirmed failures
+
+- Main CI run `46185795452` failed Android because `android/gradlew` was stored as Git mode `100644` and could not execute (`Permission denied`, exit 126).
+- The same main CI run failed the deployment regression because `deploy/remote-deploy.sh` was also stored as `100644`; the test invokes it directly.
+- The same two executable-mode defects account for the repeated Android/container failures across Dependabot PRs #1–#11.
+- Noble v2 update PRs #4–#6 exposed actual package export changes: Noble v2 requires `.js` subpath imports (`ed25519.js`, `hkdf.js`, `sha2.js`, `chacha.js`). The old import paths break typecheck and the production Docker build.
+- Android Gradle update PRs #9–#11 are separately blocked by strict dependency verification because new Gradle plugin artifacts are not yet represented in `android/gradle/verification-metadata.xml`. This is fail-closed behavior; do not disable strict verification or add hashes without reviewing the resolved artifacts.
+
+### Changes in this branch
+
+- [x] Set `android/gradlew` and `deploy/remote-deploy.sh` to Git mode `100755`.
+- [x] Add `scripts/tests/test_repository_file_modes.py` and execute it as a required CI job step.
+- [x] Upgrade the three Noble packages to 2.4.0 and migrate all affected imports to explicit `.js` exports.
+- [x] Preserve the existing cryptographic protocol and verify the known cross-client XChaCha20-Poly1305 and HKDF-SHA-256 vectors through the existing tests.
+- [x] Restrict `/home/deadbabe/hypercord_githubtoken.txt` to owner-only mode `0600`; the token value is not included in repository files or logs.
+- [ ] Run complete local repository checks, including deployment regression, Docker build/scan, workflow lint, Go and .NET checks where supported.
+- [ ] Push this branch and verify the actual GitHub-hosted CI and Security gates on the exact pushed HEAD.
+- [ ] Reassess Dependabot PRs after the executable-mode and Noble fixes. Keep Gradle updates unmerged until strict verification metadata and full Android validation are independently satisfied.
+
+No changes have been made to `main`, no Dependabot PR has been merged or closed, and no production deployment has been performed.
