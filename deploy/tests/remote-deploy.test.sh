@@ -138,7 +138,7 @@ run_deploy() {
   local docker_bin
   docker_bin="$(make_fake_docker)"
   printf 'synthetic-ghcr-token\n' | \
-    SSH_ORIGINAL_COMMAND="deploy Reload3d $digest" \
+    SSH_ORIGINAL_COMMAND="deploy hypercord-test-actor $digest" \
     HYPERCORD_DEPLOY_DIR="$app" \
     HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" \
     HYPERCORD_BACKUP_RETENTION_DAYS=14 \
@@ -227,7 +227,7 @@ app="$(make_fixture duplicate-image-env)"
 printf 'HYPERCORD_IMAGE=ghcr.io/pohek-ltd/hypercord@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\n' >> "$app/deploy/image.env"
 state="$TMP/duplicate-image-env-state"
 docker_bin="$(make_fake_docker)"
-if printf 'synthetic-ghcr-token\n' | SSH_ORIGINAL_COMMAND='deploy Reload3d sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' HYPERCORD_DEPLOY_DIR="$app" HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" DOCKER_BIN="$docker_bin" FAKE_DOCKER_STATE="$state" "$SCRIPT" >/dev/null 2>&1; then
+if printf 'synthetic-ghcr-token\n' | SSH_ORIGINAL_COMMAND='deploy hypercord-test-actor sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' HYPERCORD_DEPLOY_DIR="$app" HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" DOCKER_BIN="$docker_bin" FAKE_DOCKER_STATE="$state" "$SCRIPT" >/dev/null 2>&1; then
   fail 'duplicate image.env entries were accepted'
 fi
 [[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked with an ambiguous image.env'
@@ -303,7 +303,7 @@ chmod 755 "$fake_uname/uname"
 set +e
 printf 'synthetic-ghcr-token\n' | \
   PATH="$fake_uname:$PATH" \
-  SSH_ORIGINAL_COMMAND='deploy Reload3d sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+  SSH_ORIGINAL_COMMAND='deploy hypercord-test-actor sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
   HYPERCORD_DEPLOY_DIR="$app" \
   HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" \
   DOCKER_BIN="$docker_bin" \
@@ -320,7 +320,7 @@ printf 'HYPERCORD_IMAGE=ghcr.io/pohek-ltd/hypercord:v1.0.0\n' > "$app/deploy/ima
 chmod 600 "$app/deploy/image.env"
 state="$TMP/mutable-image-tag-state"
 docker_bin="$(make_fake_docker)"
-if printf 'synthetic-ghcr-token\n' | SSH_ORIGINAL_COMMAND='deploy Reload3d sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' HYPERCORD_DEPLOY_DIR="$app" HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" DOCKER_BIN="$docker_bin" FAKE_DOCKER_STATE="$state" "$SCRIPT" >/dev/null 2>&1; then
+if printf 'synthetic-ghcr-token\n' | SSH_ORIGINAL_COMMAND='deploy hypercord-test-actor sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' HYPERCORD_DEPLOY_DIR="$app" HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" DOCKER_BIN="$docker_bin" FAKE_DOCKER_STATE="$state" "$SCRIPT" >/dev/null 2>&1; then
   fail 'mutable previous image tag was accepted for rollback'
 fi
 [[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked before rejecting a mutable previous image tag'
@@ -359,7 +359,7 @@ if flock -n "$lock_file" -c true >/dev/null 2>&1; then
   fail 'a second process acquired the deployment lock while it was held'
 fi
 set +e
-printf 'synthetic-ghcr-token\n' | SSH_ORIGINAL_COMMAND='deploy Reload3d sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' HYPERCORD_DEPLOY_DIR="$app" HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" DOCKER_BIN="$docker_bin" FAKE_DOCKER_STATE="$state" "$SCRIPT" >/dev/null 2>&1
+printf 'synthetic-ghcr-token\n' | SSH_ORIGINAL_COMMAND='deploy hypercord-test-actor sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' HYPERCORD_DEPLOY_DIR="$app" HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" DOCKER_BIN="$docker_bin" FAKE_DOCKER_STATE="$state" "$SCRIPT" >/dev/null 2>&1
 result=$?
 set -e
 printf 'release\n' > "$lock_release"
