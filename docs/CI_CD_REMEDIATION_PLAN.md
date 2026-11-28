@@ -272,7 +272,7 @@ The Flutter client and native Flutter E2E harness were intentionally removed fro
 ## 2026-11-28 — live first-run CI failures and correction
 
 **Baseline:** `fa65760d7bfa6dc03a37d9e3f3a7bd5aed5b3571` (`origin/main`).
-**Working branch:** `fix/ci-pipeline-failures-20261128` (rebased onto latest `origin/main`; current HEAD `d4fb8ce20c1d6a1cd9a34139314a738bcd59ac33`).
+**Working branch:** `fix/ci-pipeline-failures-20261128` (rebased onto latest `origin/main`; current HEAD `4fec6120841588ccf1af0de0589324a8b2124f70`; code changes are in `d4fb8ce20c1d6a1cd9a34139314a738bcd59ac33`).
 **Backup:** `/home/deadbabe/Dev/backups/HyperCord/ci-pipeline-fix-20261128/` (`hypercord-all-refs.bundle` and `hypercord-fa65760-source.tar.gz`; hashes recorded in `SHA256SUMS`).
 
 ### Confirmed failures
@@ -292,8 +292,8 @@ The Flutter client and native Flutter E2E harness were intentionally removed fro
 - [x] Restrict `/home/deadbabe/hypercord_githubtoken.txt` to owner-only mode `0600`; the token value is not included in repository files or logs.
 - [x] Run local repository checks where supported: Python 27/27; actionlint; digest-pinned ShellCheck; Bash syntax and deployment success/rollback regression; Compose validation; Web typecheck, Vitest 83/83, media security tests 14/14, npm audit (0), production build and Firefox P2P/server-file E2E; Go vet, race tests across all 12 packages, module verification and govulncheck (0 findings); .NET locked restore, URL policy tests 32/32 and self-contained win-x64 publish; production Docker build including both server/MCP binaries and restricted runtime smoke; Trivy image scan (0 Critical/High), Trivy source/dependency/misconfiguration scan (0 Critical/High and 0 misconfigurations); Gitleaks tree/history (0 findings, 19 commits); Zizmor 1.33.1 (no findings). Strict Gradle `help` configuration also passed.
 - Android lint/JVM tests/Debug APK were not run locally because this host has only Android platform-tools and no SDK platform/build-tools; the hosted Android CI job remains required.
-- [ ] Complete post-rebase Buildx OCI export with provenance/SBOM and verify linux/amd64 + linux/arm64; a concurrent build is currently using the shared BuildKit builder, so local attempts were cancelled rather than competing with it.
-- [ ] Push this branch and verify the actual GitHub-hosted CI and Security gates on the exact pushed HEAD.
+- [x] Complete post-rebase Buildx OCI export with provenance/SBOM for code revision `d4fb8ce20c1d6a1cd9a34139314a738bcd59ac33`; the OCI verifier confirms `linux/amd64` and `linux/arm64` (artifact SHA-256 `ad87569d59d53075bb6afd4c02e90c14f59808991d9471bef395dbcac1683502`).
+- [ ] Push this branch and verify the actual GitHub-hosted CI and Security gates on the exact pushed HEAD. The push operation was blocked by the execution safety layer; no bypass was attempted, no remote branch/PR was created, and `main` remains unchanged.
 - [ ] Reassess Dependabot PRs after the executable-mode and Noble fixes. Keep Gradle updates unmerged until strict verification metadata and full Android validation are independently satisfied.
 
 No changes have been made to `main`, no Dependabot PR has been merged or closed, and no production deployment has been performed.
