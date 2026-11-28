@@ -141,3 +141,10 @@
 ### 6.3. Server-mediated encrypted file attachments
 
 New server-mediated attachments use the independently authenticated, chunked XChaCha20-Poly1305 format documented in [Server File Transfer v2](docs/protocols/SERVER_FILE_TRANSFER_V2.md). The file key and format metadata are carried inside the encrypted chat message. Each AEAD packet maps to one bounded 4 MiB HTTP upload chunk; clients stream encryption and decryption rather than buffering complete files. Legacy v1 attachments remain read-only compatible under a 256 MiB in-memory limit. This format is separate from P2P DataChannel v2.
+
+### 6.4. MCP Server и чат-боты (Zero-Knowledge E2EE)
+
+- **Транспорты:** встроенный HTTP JSON-RPC 2.0 endpoint `POST /mcp` (управляется `MCP_ENABLED`, по умолчанию `true`) и `stdio`-клиент `server/cmd/mcp` (`HYPERCORD_URL`, `HYPERCORD_MCP_KEY`).
+- **Аутентификация по ключу:** таблица `mcp_api_keys` хранит только `SHA-256` хеш (`key_hash`) и префикс ключа (`hcmcp_<8hex>_<secret>`), скоупы (`kanban:*`, `chat:*`, `channels:*`, `users:*`, `bots:*`, `whiteboard:*`, `files:*`, `soundpad:*`, `fx:trigger`, `platform:read`, `keys:admin`), опциональное ограничение `allowed_channels`, срок действия и отзыв. Ключи принимаются только через заголовки `Authorization: Bearer` или `X-MCP-API-Key` (запрещены в query string).
+- **Чат-боты:** таблица `bots` и флаг `users.is_bot = 1` с отдельной квотой `MAX_BOTS`. Бот-аккаунты не могут входить через пользовательские эндпоинты (`prelogin`, `challenge`, `login`, `verify-totp`, `login-totp`), обладают собственным X25519 `identity_pubkey` для получения `room_keys` и действуют строго в рамках `allowed_channels` и скоупов.
+- **E2EE-инвариант:** серверный `POST /mcp` не получает plaintext сообщений и `room_key` — чат-инструменты оперируют зашифрованными конвертами (`ciphertext`, `nonce`, `key_epoch`). При локальном указании `HYPERCORD_ROOM_KEY` клиент `cmd/mcp` шифрует/расшифровывает сообщения локально на стороне клиента (`internal/e2ee`, XChaCha20-Poly1305 + `hc_msg01:1`).

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-28 — Scoped MCP Server, Kanban Hardening, and Chatbots
+
+- Added a key-authenticated, scope-enforced MCP server exposed both over Streamable HTTP (`POST /mcp`) in `hypercord-server` and via the upgraded `stdio` client (`server/cmd/mcp`, packaged into `Dockerfile`).
+- Added `mcp_api_keys` (SHA-256 hashed keys, prefixes, presets/scopes, channel restrictions, expiration, revocation, cascade revocation on user/bot disable) and admin REST endpoints (`/api/admin/mcp-keys`).
+- Hardened Kanban REST and MCP management (`GetKanbanTask`, true partial `PATCH`, `404` on missing tasks, active assignee validation, full CRUD + move/assign/filter tools with real-time `kanban.updated` WS events).
+- Added full platform MCP management for users, devices, channels, E2EE chat (with optional local client-side E2EE encryption/decryption in `cmd/mcp` via `internal/e2ee`), chatbots (`bots` table, separate `MAX_BOTS` quota, key rotation, room-key grants, login rejection on human auth endpoints), whiteboard, files, soundpad, and runtime diagnostics.
+- Added comprehensive unit, security/negative, regression, concurrency, fuzz, and E2E tests (`internal/e2ee`, `internal/mcp`, `cmd/mcp`, `internal/store`, `internal/api`, `e2e/mcp_e2e_test.go`). See [`changelogs/2026-11-28-mcp-server.md`](changelogs/2026-11-28-mcp-server.md).
+
+
 ## 2026-11-28 — CI/CD alignment with the maintained product architecture
 
 - Commit 4b52bf8 intentionally removed the unused Flutter client, its native Linux WebRTC test harness, the duplicate server/Dockerfile, and the root docker-compose.yml. The maintained build inputs are the Next.js Web client, Android WebView shell, .NET/WebView2 Windows wrapper, root Dockerfile, and deploy/docker-compose.yml.
