@@ -38,7 +38,7 @@ A release tag must be exactly `v$(cat VERSION)`. The release validator rejects m
 
 
 There are deliberately no workflow path filters. A required check must not remain pending merely because a changed path caused a workflow to be skipped.
-Workflow tokens are read-only by default. The release publication job alone receives `actions: read`, `contents: write`, `attestations: write` and `id-token: write`; Android signing secrets are isolated in the `android-signing` Environment when the repository plan supports private environments. The live repository API confirmed that `GITHUB_TOKEN` defaults to read-only and cannot approve pull requests. It also rejected branch-protection/ruleset access with HTTP 403 due to the current private-repository plan. The current PAT has admin access; do not treat this as a PAT permission problem.
+Workflow tokens are read-only by default. The release publication job alone receives `actions: read`, `contents: write`, `attestations: write` and `id-token: write`; Android signing secrets belong in the `android-signing` Environment. The live repository is public, so GitHub Free supports public-repository branch protection and Environments. The current browser/PAT identity `Forexpuk` has repository `Write`, not `Admin`; GitHub Settings → Options reports that this identity cannot access repository options. Consequently branch protection, rulesets, Actions policy settings and Environment configuration must be inspected/configured by a repository administrator. Do not claim `main` is protected until an administrator verifies the active rule.
 All current third-party GitHub Actions are pinned to full 40-character commit SHAs and are checked by actionlint. The repository-level `sha_pinning_required` setting is currently `false`; enable **Require actions to be pinned to a full-length commit SHA** under Settings → Actions → General so future workflow edits cannot silently introduce mutable action tags.
 
 ## Local verification commands
@@ -118,7 +118,7 @@ The multi-platform Dockerfile keeps the Node static-export and Go toolchain stag
 
 ## GitHub repository settings
 
-Configure a branch ruleset for `main` after enabling a plan that supports private-repository rules (GitHub Team for this organization):
+Configure branch protection for `main` now that the repository is public (GitHub Free supports branch protection for public repositories). Use a repository administrator account; the currently connected `Forexpuk` identity has only `Write` access and cannot open repository options. A classic branch-protection rule is sufficient:
 
 1. Require pull requests before merging.
 2. Require one approval and dismiss stale approvals if another maintainer is available. For a single-maintainer repository, use zero approvals but keep the PR requirement, required checks and admin enforcement.
@@ -130,8 +130,8 @@ Configure a branch ruleset for `main` after enabling a plan that supports privat
 
 Configure a tag ruleset for `v*` that prevents updates and deletion. Keep `android-latest` and `windows-latest` outside that immutable pattern; the release workflow updates only those two rolling aliases with its scoped token.
 
-For this private organization repository, GitHub Environments, environment secrets and deployment protection rules also require GitHub Team/Enterprise. After upgrading, configure `release`, `android-signing` and `production` environments; restrict them to `v*` tags, require an authorized reviewer for signing/production, and keep secrets scoped to the specific environment. Do not move these secrets to repository-wide secrets as a workaround on the current plan.
-The organization billing page currently shows the Actions budget at `$0.00 / $0.00` with status **Usage blocked**. This is the confirmed reason the latest CI/Security jobs were rejected before runner startup. The billing overview shows `$12.00` of included usage consumed and `$0.00` billable after discounts, but the zero-dollar Actions budget still blocks usage. An organization owner must choose and set a non-zero monthly Actions budget before retrying the failed PR runs. No billing setting was changed during this work.
+Because the repository is public, GitHub Free supports GitHub Environments, environment secrets and deployment protection rules. Configure `release`, `android-signing` and `production`; restrict release to `v*` tags, require an authorized reviewer for signing/production where operationally appropriate, and keep secrets scoped to the specific Environment. Do not move signing or production secrets to repository-wide secrets.
+Historical billing note (2026-11-27): the organization Actions budget was `$0.00 / $0.00` and blocked workflow startup at that time. Subsequent hosted CI and Security workflows have completed successfully on PR #12 and the merged `main` commit. The current Actions budget and billing configuration have not been re-inspected; do not assume the old blocker is still active.
 
 ## Android signing secrets
 
