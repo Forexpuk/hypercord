@@ -42,6 +42,7 @@ import {
   Search,
   Send,
   Settings,
+  Shield,
   Sliders,
   Smartphone,
   Smile,
@@ -146,7 +147,7 @@ import { FxOverlay } from "@/components/FxOverlay";
 import { GiphyPicker } from "@/components/GiphyPicker";
 import { MarkdownMessage } from "@/components/MarkdownMessage";
 import { OnboardingView } from "@/components/OnboardingView";
-import { SettingsModal, type ClientSettings } from "@/components/SettingsModal";
+import { SettingsModal, type ClientSettings, type SettingsTab } from "@/components/SettingsModal";
 import {
   SharedMediaPlayer,
   normalizeSharedMediaURL,
@@ -232,6 +233,7 @@ interface Member {
   avatar_color?: string;
   avatar_url?: string;
   role: string;
+  is_bot?: boolean;
   identity_pubkey: string;
   status_text: string;
   status_color: string;
@@ -470,6 +472,7 @@ export default function HyperCordPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [showCalendar, setShowCalendar] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("profile");
   const [showPinnedModal, setShowPinnedModal] = useState(false);
   const [inviteModalCode, setInviteModalCode] = useState<string | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
@@ -4938,8 +4941,24 @@ export default function HyperCordPage() {
             >
               <ArrowLeftRight className="h-3.5 w-3.5" />
             </button>
+            {session.role === "admin" && (
+              <button
+                data-testid="open-admin-panel-btn"
+                onClick={() => {
+                  setSettingsInitialTab("mcp_keys");
+                  setShowSettings(true);
+                }}
+                title="Администрирование (MCP-ключи и чат-боты)"
+                className="rounded p-1.5 text-indigo-400 hover:bg-zinc-700 hover:text-indigo-200"
+              >
+                <Shield className="h-4 w-4" />
+              </button>
+            )}
             <button
-              onClick={() => setShowSettings(true)}
+              onClick={() => {
+                setSettingsInitialTab("profile");
+                setShowSettings(true);
+              }}
               title="Настройки"
               className="rounded p-1.5 text-zinc-400 hover:bg-zinc-700 hover:text-white"
             >
@@ -5192,6 +5211,14 @@ export default function HyperCordPage() {
                                 />
                               </div>
                               <span className="truncate text-sm font-medium">{isSelf ? `${m.display_name || m.username} (Вы)` : (m.display_name || m.username)}</span>
+                              {m.is_bot && (
+                                <span
+                                  data-testid={`bot-badge-${m.username}`}
+                                  className="shrink-0 rounded bg-emerald-600/25 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-emerald-300"
+                                >
+                                  BOT
+                                </span>
+                              )}
                               {m.online && m.platforms?.includes("desktop") && (
                                 <span title="Компьютер / Браузер" className="shrink-0 text-zinc-400">
                                   <Monitor className="h-3 w-3" />
@@ -5212,7 +5239,7 @@ export default function HyperCordPage() {
                               )}
                             </div>
                           </div>
-                          {!isSelf && callStatus === "idle" && (
+                          {!isSelf && !m.is_bot && callStatus === "idle" && (
                             <div className="flex items-center gap-1 ml-1" onClick={(e) => e.stopPropagation()}>
                               <button
                                 data-testid={`call-audio-${m.username}`}
@@ -7083,7 +7110,7 @@ export default function HyperCordPage() {
                   />
                 </div>
                 <span className="rounded-full bg-[#1e1f22] px-2.5 py-0.5 text-[11px] font-semibold text-zinc-300">
-                  {profileModalUser.role === "admin" ? "Администратор" : "Участник"}
+                  {profileModalUser.is_bot ? "Чат-бот" : profileModalUser.role === "admin" ? "Администратор" : "Участник"}
                 </span>
               </div>
               <div className="text-lg font-bold text-white">
@@ -7117,7 +7144,7 @@ export default function HyperCordPage() {
                   >
                     @{profileModalUser.username}
                   </button>
-                  {profileModalUser.online && callStatus === "idle" && (
+                  {!profileModalUser.is_bot && profileModalUser.online && callStatus === "idle" && (
                     <>
                       <button
                         onClick={() => {
@@ -7143,7 +7170,7 @@ export default function HyperCordPage() {
                   )}
                 </div>
               )}
-              {session?.role === "admin" && profileModalUser.user_id !== session?.userId && (
+              {session?.role === "admin" && !profileModalUser.is_bot && profileModalUser.user_id !== session?.userId && (
                 <div className="mt-3 border-t border-zinc-700/70 pt-3">
                   <button
                     data-testid="admin-reset-totp-btn"
@@ -7418,6 +7445,34 @@ export default function HyperCordPage() {
         role={session.role}
         safetyCodeStr={currentRoomKey ? safetyCode(currentRoomKey.key) : ""}
         currentEpoch={currentRoomKey?.epoch || 1}
+        initialTab={settingsInitialTab}
+        members={members}
+        channels={channels}
+        onMembersChanged={async () => {
+          await refreshMembers(session.token);
+        }}
+        onGrantBotRoomKeys={async (botUserId, identityPubkeyB64) => {
+          const pubBytes = b64uDecode(identityPubkeyB64);
+          if (pubBytes.length !== 32) {
+            throw new Error("Некорректный X25519 identity_pubkey бота");
+          }
+          const entries = Object.entries(session.bundle.room_keys)
+            .map(([epochStr, rkB64]) => ({ epoch: Number(epochStr), rkB64 }))
+            .filter((item) => Number.isInteger(item.epoch) && item.epoch > 0 && Boolean(item.rkB64));
+          if (entries.length === 0) {
+            throw new Error("Локальные ключи комнаты отсутствуют");
+          }
+          const keysPayload = entries.map(({ epoch, rkB64 }) => ({
+            epoch,
+            user_id: botUserId,
+            encrypted_room_key: sealRoomKey(b64uDecode(rkB64), pubBytes),
+          }));
+          await apiFetch("/api/room/keys", {
+            method: "POST",
+            body: JSON.stringify({ keys: keysPayload }),
+          });
+          return keysPayload.length;
+        }}
         onReissueRoomKey={async () => {
           const nextEpoch = (currentRoomKey?.epoch || 0) + 1;
           const newKey = randomBytes(32);

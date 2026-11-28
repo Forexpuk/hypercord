@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   Bell,
+  Bot,
   Camera,
   Check,
   Cpu,
@@ -28,6 +29,20 @@ import {
 } from "lucide-react";
 import { soundManager } from "@/lib/sound";
 import { logger, type LogLevel } from "@/lib/logger";
+import { AdminMcpKeysTab } from "@/components/AdminMcpKeysTab";
+import { AdminBotsTab } from "@/components/AdminBotsTab";
+import type { AdminChannelOption, AdminMemberOption } from "@/lib/mcp-admin";
+
+export type SettingsTab =
+  | "profile"
+  | "voice"
+  | "appearance"
+  | "notifications"
+  | "security"
+  | "files"
+  | "logs"
+  | "mcp_keys"
+  | "bots";
 
 export interface ClientSettings {
   audioInputId: string;
@@ -117,6 +132,11 @@ export function SettingsModal({
   role,
   safetyCodeStr,
   currentEpoch,
+  initialTab,
+  members = [],
+  channels = [],
+  onGrantBotRoomKeys,
+  onMembersChanged,
   onReissueRoomKey,
   onLogout,
   onSaveProfile,
@@ -131,15 +151,29 @@ export function SettingsModal({
   role: string;
   safetyCodeStr: string;
   currentEpoch: number;
+  initialTab?: SettingsTab;
+  members?: AdminMemberOption[];
+  channels?: AdminChannelOption[];
+  onGrantBotRoomKeys?: (botUserId: string, identityPubkeyB64: string) => Promise<number>;
+  onMembersChanged?: () => Promise<void> | void;
   onReissueRoomKey: () => Promise<void>;
   onLogout: () => void;
   onSaveProfile: (statusText: string, statusColor: string, displayName: string, bio: string, avatarColor: string, avatarUrl: string) => Promise<void>;
   onSettingsChange: (settings: ClientSettings) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<"profile" | "voice" | "appearance" | "notifications" | "security" | "files" | "logs">("profile");
+  const [activeTab, setActiveTab] = useState<SettingsTab>("profile");
   const [logEntries, setLogEntries] = useState(() => logger.getEntries());
   const [uploadedFiles, setUploadedFiles] = useState<{ blob_id: string; uploader_user_id: string; size: number; created_at: number }[]>([]);
   const [filesLoading, setFilesLoading] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (initialTab && ((initialTab !== "mcp_keys" && initialTab !== "bots") || role === "admin")) {
+      setActiveTab(initialTab);
+    } else if (role !== "admin" && (activeTab === "mcp_keys" || activeTab === "bots")) {
+      setActiveTab("profile");
+    }
+  }, [isOpen, initialTab, role]);
 
   const loadFiles = async () => {
     if (!token) return;
@@ -361,7 +395,7 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="flex h-[90vh] md:h-[640px] w-[900px] max-w-full flex-col md:flex-row overflow-hidden rounded-2xl border border-zinc-700/80 bg-[#313338] shadow-2xl text-zinc-100"
+        className="flex h-[90vh] md:h-[640px] w-[980px] max-w-full flex-col md:flex-row overflow-hidden rounded-2xl border border-zinc-700/80 bg-[#313338] shadow-2xl text-zinc-100"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Left Navigation Sidebar */}
@@ -436,6 +470,32 @@ export function SettingsModal({
                 <Terminal className="h-4 w-4 text-cyan-400" /> Логи и отладка
               </button>
             </nav>
+
+            {role === "admin" && (
+              <>
+                <div className="hidden md:block pt-2 text-[11px] font-bold uppercase tracking-wider text-zinc-400">Администрирование</div>
+                <nav className="flex md:block gap-1 md:space-y-1 shrink-0">
+                  <button
+                    data-testid="tab-admin-mcp-keys"
+                    onClick={() => setActiveTab("mcp_keys")}
+                    className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs md:text-sm font-medium transition whitespace-nowrap md:w-full ${
+                      activeTab === "mcp_keys" ? "bg-zinc-700 text-white font-semibold" : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                    }`}
+                  >
+                    <Key className="h-4 w-4 text-indigo-400" /> MCP-ключи
+                  </button>
+                  <button
+                    data-testid="tab-admin-bots"
+                    onClick={() => setActiveTab("bots")}
+                    className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs md:text-sm font-medium transition whitespace-nowrap md:w-full ${
+                      activeTab === "bots" ? "bg-zinc-700 text-white font-semibold" : "text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200"
+                    }`}
+                  >
+                    <Bot className="h-4 w-4 text-emerald-400" /> Чат-боты
+                  </button>
+                </nav>
+              </>
+            )}
           </div>
 
           <button
@@ -458,6 +518,8 @@ export function SettingsModal({
               {activeTab === "security" && "Сквозное шифрование (E2EE) и сессии"}
               {activeTab === "files" && "Управление загруженными файлами"}
               {activeTab === "logs" && "Логи и отладка (Verbose / Debug / Production)"}
+              {activeTab === "mcp_keys" && role === "admin" && "Управление MCP-ключами доступа"}
+              {activeTab === "bots" && role === "admin" && "Управление чат-ботами и E2EE-доступом"}
             </h2>
             <button onClick={onClose} className="rounded-full p-1 text-zinc-400 hover:bg-zinc-700 hover:text-white">
               <X className="h-5 w-5" />
@@ -1416,6 +1478,26 @@ export function SettingsModal({
                   )}
                 </div>
               </div>
+            )}
+
+            {activeTab === "mcp_keys" && role === "admin" && (
+              <AdminMcpKeysTab
+                token={token}
+                currentUserId={userId}
+                members={members}
+                channels={channels}
+                isOpen={isOpen}
+              />
+            )}
+
+            {activeTab === "bots" && role === "admin" && (
+              <AdminBotsTab
+                token={token}
+                channels={channels}
+                isOpen={isOpen}
+                onGrantBotRoomKeys={onGrantBotRoomKeys}
+                onMembersChanged={onMembersChanged}
+              />
             )}
           </div>
         </div>
