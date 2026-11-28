@@ -1,19 +1,22 @@
-# Stage 1: Build Next.js static web client
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS web-builder
+# Stage 1: Build architecture-independent Next.js static assets on the native builder platform.
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS web-builder
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json* ./
 RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-# Stage 2: Build Go server
-FROM golang:1.26.11-alpine3.23@sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a AS server-builder
+# Stage 2: Cross-compile Go binaries natively for the requested target architecture.
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine3.23@sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a AS server-builder
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/hypercord-server ./cmd/server && \
-    CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/hypercord-mcp ./cmd/mcp
+RUN test -n "$TARGETOS" && test -n "$TARGETARCH" && \
+    CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -ldflags="-s -w" -o /out/hypercord-server ./cmd/server && \
+    CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -ldflags="-s -w" -o /out/hypercord-mcp ./cmd/mcp
 
 # Stage 3: Minimal runtime image
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf

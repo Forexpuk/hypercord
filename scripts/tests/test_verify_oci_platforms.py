@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.verify_oci_platforms import collect_platforms, verify_oci_archive
+from scripts.verify_oci_platforms import collect_platforms, verify_oci_archive, verify_oci_binaries
 
 
 def _json_bytes(value):
@@ -60,6 +60,77 @@ def make_oci_archive(path: Path, *, include_arm64=True, corrupt_nested_digest=Fa
         _add_bytes(archive, "index.json", _json_bytes(root))
         if not omit_nested_blob:
             _add_bytes(archive, f"blobs/sha256/{declared_digest}", nested_bytes)
+
+
+def _elf_header(machine: int) -> bytes:
+    header = bytearray(64)
+    header[:4] = b"\x7fELF"
+    header[4] = 2  # ELF64
+    header[5] = 1  # little endian
+    header[6] = 1  # current ELF version
+    header[18:20] = machine.to_bytes(2, "little")
+    return bytes(header)
+
+
+def make_oci_binary_archive(
+    path: Path,
+    *,
+    arm64_machine: int = 183,
+    include_mcp: bool = True,
+    arm64_config_arch: str = "arm64",
+) -> None:
+    blobs = {}
+    descriptors = []
+
+    def add_blob(payload: bytes) -> str:
+        digest = hashlib.sha256(payload).hexdigest()
+        blobs[digest] = payload
+        return f"sha256:{digest}"
+
+    for architecture, machine in (("amd64", 62), ("arm64", arm64_machine)):
+        config_arch = arm64_config_arch if architecture == "arm64" else architecture
+        config_digest = add_blob(_json_bytes({"os": "linux", "architecture": config_arch}))
+
+        layer_buffer = io.BytesIO()
+        with tarfile.open(fileobj=layer_buffer, mode="w:gz") as layer:
+            for binary_path in ("app/hypercord-server", "app/hypercord-mcp"):
+                if binary_path.endswith("hypercord-mcp") and not include_mcp:
+                    continue
+                payload = _elf_header(machine)
+                info = tarfile.TarInfo(binary_path)
+                info.size = len(payload)
+                info.mode = 0o755
+                layer.addfile(info, io.BytesIO(payload))
+        layer_digest = add_blob(layer_buffer.getvalue())
+
+        manifest = {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.manifest.v1+json",
+            "config": {
+                "mediaType": "application/vnd.oci.image.config.v1+json",
+                "digest": config_digest,
+            },
+            "layers": [
+                {
+                    "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+                    "digest": layer_digest,
+                }
+            ],
+        }
+        manifest_digest = add_blob(_json_bytes(manifest))
+        descriptors.append(
+            {
+                "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                "digest": manifest_digest,
+                "platform": {"os": "linux", "architecture": architecture},
+            }
+        )
+
+    root = {"schemaVersion": 2, "manifests": descriptors}
+    with tarfile.open(path, "w") as archive:
+        _add_bytes(archive, "index.json", _json_bytes(root))
+        for digest, payload in blobs.items():
+            _add_bytes(archive, f"blobs/sha256/{digest}", payload)
 
 
 class OciPlatformVerifierTests(unittest.TestCase):
@@ -153,6 +224,43 @@ class OciPlatformVerifierTests(unittest.TestCase):
                 with tarfile.open(path, "r:*") as archive:
                     with self.assertRaisesRegex(ValueError, "safety limit"):
                         collect_platforms(archive)
+
+
+    def test_verifies_go_binary_architecture_for_required_platforms(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "image.oci.tar"
+            make_oci_binary_archive(path)
+            found = verify_oci_binaries(path, {"linux/amd64", "linux/arm64"})
+        self.assertEqual(found["linux/amd64"], {"hypercord-server": 62, "hypercord-mcp": 62})
+        self.assertEqual(found["linux/arm64"], {"hypercord-server": 183, "hypercord-mcp": 183})
+
+    def test_rejects_go_binary_with_wrong_target_architecture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "image.oci.tar"
+            make_oci_binary_archive(path, arm64_machine=62)
+            with self.assertRaisesRegex(ValueError, "linux/arm64 hypercord-server has ELF e_machine=62"):
+                verify_oci_binaries(path, {"linux/amd64", "linux/arm64"})
+
+    def test_rejects_missing_go_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "image.oci.tar"
+            make_oci_binary_archive(path, include_mcp=False)
+            with self.assertRaisesRegex(ValueError, "missing Go binaries.*hypercord-mcp"):
+                verify_oci_binaries(path, {"linux/amd64", "linux/arm64"})
+
+    def test_rejects_image_config_that_disagrees_with_platform_descriptor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "image.oci.tar"
+            make_oci_binary_archive(path, arm64_config_arch="amd64")
+            with self.assertRaisesRegex(ValueError, "image config does not match declared platform linux/arm64"):
+                verify_oci_binaries(path, {"linux/amd64", "linux/arm64"})
+
+    def test_rejects_unsupported_binary_architecture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "image.oci.tar"
+            make_oci_binary_archive(path)
+            with self.assertRaisesRegex(ValueError, "does not support linux/ppc64le"):
+                verify_oci_binaries(path, {"linux/ppc64le"})
 
 
 if __name__ == "__main__":

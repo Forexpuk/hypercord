@@ -114,6 +114,7 @@ docker build --pull -t hypercord:ci .
 ```
 
 Do not use production secrets in local CI validation. The workflow uses `.env.example` and `deploy/image.env.example` only to validate Compose interpolation. The deployment rollback script is checked with digest-pinned ShellCheck, Bash syntax validation and fake-Docker success/rollback tests; the real server rollout is not run from CI. The production server runs as UID 10001 with a read-only root filesystem, all Linux capabilities dropped, no-new-privileges, and a bounded 128 MiB noexec/nosuid /tmp tmpfs for multipart upload spill files.
+The multi-platform Dockerfile keeps the Node static-export and Go toolchain stages on `$BUILDPLATFORM`; Go binaries are cross-compiled using BuildKit's `TARGETOS` and `TARGETARCH`. This avoids running the CPU-heavy Node/Go build steps under ARM64 QEMU. The OCI verifier checks both manifest platforms and the ELF machine IDs of `hypercord-server` and `hypercord-mcp` in every required image, not just the index labels.
 
 ## GitHub repository settings
 
