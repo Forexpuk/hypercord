@@ -2,6 +2,7 @@ package config
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -47,5 +48,28 @@ func TestTurnstileRequiresExplicitHostnameAllowlist(t *testing.T) {
 	cfg := Load()
 	if cfg.TurnstileConfigured() || !cfg.TurnstileMisconfigured() {
 		t.Fatalf("Turnstile must require an explicit hostname allowlist: %#v", cfg)
+	}
+}
+
+func TestLoadParsesMCPAndBotSettings(t *testing.T) {
+	t.Setenv("MCP_ENABLED", "false")
+	t.Setenv("MAX_BOTS", "25")
+	t.Setenv("MCP_BOOTSTRAP_KEY", "  short-key  ")
+	cfg := Load()
+	if cfg.MCPEnabled {
+		t.Fatal("expected MCP_ENABLED=false to disable MCP")
+	}
+	if cfg.MaxBots != 25 {
+		t.Fatalf("MaxBots = %d, want 25", cfg.MaxBots)
+	}
+	if cfg.MCPBootstrapKeyValid() {
+		t.Fatal("bootstrap key shorter than 32 chars must be rejected")
+	}
+
+	t.Setenv("MCP_ENABLED", "true")
+	t.Setenv("MCP_BOOTSTRAP_KEY", strings.Repeat("a", 32))
+	cfg = Load()
+	if !cfg.MCPEnabled || !cfg.MCPBootstrapKeyValid() {
+		t.Fatalf("expected valid MCP config, got %#v", cfg)
 	}
 }

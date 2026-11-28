@@ -22,6 +22,9 @@ var (
 	ErrUploadLimitReached       = errors.New("upload count or concurrency limit reached")
 	ErrAlreadyInitialized       = errors.New("server already initialized")
 	ErrUserLimitReached         = errors.New("user limit reached")
+	ErrBotLimitReached          = errors.New("bot limit reached")
+	ErrLastAdmin                = errors.New("cannot disable or demote the last active admin")
+	ErrInvalidAssignee          = errors.New("invalid or disabled assignee")
 )
 
 type Store struct {
@@ -49,6 +52,7 @@ type User struct {
 	StatusColor    string `json:"status_color"`
 	CreatedAt      int64  `json:"created_at"`
 	Disabled       bool   `json:"disabled"`
+	IsBot          bool   `json:"is_bot"`
 }
 
 type Device struct {
@@ -326,6 +330,39 @@ CREATE TABLE IF NOT EXISTS kanban_tasks (
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS bots (
+  bot_id                TEXT PRIMARY KEY,
+  user_id               TEXT UNIQUE NOT NULL REFERENCES users(user_id),
+  owner_user_id         TEXT NOT NULL REFERENCES users(user_id),
+  description           TEXT NOT NULL DEFAULT '',
+  enabled               INTEGER NOT NULL DEFAULT 1,
+  allowed_channels_json TEXT NOT NULL DEFAULT '[]',
+  scopes_json           TEXT NOT NULL DEFAULT '[]',
+  created_at            INTEGER NOT NULL,
+  updated_at            INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_bots_owner ON bots(owner_user_id);
+
+CREATE TABLE IF NOT EXISTS mcp_api_keys (
+  key_id                TEXT PRIMARY KEY,
+  name                  TEXT NOT NULL,
+  key_prefix            TEXT NOT NULL,
+  key_hash              TEXT UNIQUE NOT NULL,
+  owner_user_id         TEXT NOT NULL REFERENCES users(user_id),
+  bot_id                TEXT NOT NULL DEFAULT '',
+  scopes_json           TEXT NOT NULL DEFAULT '[]',
+  allowed_channels_json TEXT NOT NULL DEFAULT '[]',
+  created_by            TEXT NOT NULL,
+  created_at            INTEGER NOT NULL,
+  expires_at            INTEGER,
+  last_used_at          INTEGER,
+  revoked_at            INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_mcp_keys_owner ON mcp_api_keys(owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_mcp_keys_bot ON mcp_api_keys(bot_id);
 `
 	if _, err := s.DB.Exec(schema); err != nil {
 		return err
@@ -352,6 +389,7 @@ CREATE TABLE IF NOT EXISTS kanban_tasks (
 		{"users", "temp_totp_code", "TEXT NOT NULL DEFAULT ''"},
 		{"users", "totp_reset_required", "INTEGER NOT NULL DEFAULT 0"},
 		{"users", "presence_status", "TEXT NOT NULL DEFAULT 'online'"},
+		{"users", "is_bot", "INTEGER NOT NULL DEFAULT 0"},
 		{"channels", "allowed_users", "TEXT NOT NULL DEFAULT '[]'"},
 		{"whiteboard_elements", "board_id", "TEXT NOT NULL DEFAULT 'default'"},
 	}
@@ -406,13 +444,13 @@ func (s *Store) LegacyBundleCount() (int64, error) {
 
 func (s *Store) UserCount() (int, error) {
 	var n int
-	err := s.DB.QueryRow(`SELECT COUNT(*) FROM users WHERE disabled = 0`).Scan(&n)
+	err := s.DB.QueryRow(`SELECT COUNT(*) FROM users WHERE disabled = 0 AND is_bot = 0`).Scan(&n)
 	return n, err
 }
 
 func (s *Store) TotalUserCount() (int, error) {
 	var n int
-	err := s.DB.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+	err := s.DB.QueryRow(`SELECT COUNT(*) FROM users WHERE is_bot = 0`).Scan(&n)
 	return n, err
 }
 
@@ -422,9 +460,9 @@ func insertUserAndDevice(tx *sql.Tx, u User, d Device, initialRoomKey *RoomKey) 
 		bundleVersion = 1
 	}
 	_, err := tx.Exec(
-		`INSERT INTO users (user_id, username, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
-		u.UserID, u.Username, u.Role, u.KdfSalt, u.AuthPubkey, u.IdentityPubkey, u.EncKeyBundle, bundleVersion, u.SyncKey, u.TotpSecret, boolToInt(u.TotpVerified), u.StatusText, u.StatusColor, u.CreatedAt,
+		`INSERT INTO users (user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+		u.UserID, u.Username, u.DisplayName, u.Bio, u.AvatarColor, u.AvatarURL, u.Role, u.KdfSalt, u.AuthPubkey, u.IdentityPubkey, u.EncKeyBundle, bundleVersion, u.SyncKey, u.TotpSecret, boolToInt(u.TotpVerified), u.StatusText, u.StatusColor, u.CreatedAt, boolToInt(u.IsBot),
 	)
 	if err != nil {
 		return err
@@ -516,7 +554,7 @@ func (s *Store) RegisterUserWithInviteAndDevice(codeHash, userID string, now int
 	}
 
 	var active int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE disabled = 0`).Scan(&active); err != nil {
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE disabled = 0 AND is_bot = 0`).Scan(&active); err != nil {
 		return "", err
 	}
 	if maxUsers <= 0 || active >= maxUsers {
@@ -578,39 +616,48 @@ func (s *Store) UpdateUserProfile(userID, displayName, bio, avatarColor, avatarU
 
 func (s *Store) GetUserByUsername(username string) (User, error) {
 	var u User
-	var disabled, verified int
+	var disabled, verified, isBot int
 	err := s.DB.QueryRow(
-		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled
+		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot
 		 FROM users WHERE username = ?`, username,
-	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.EncKeyBundle, &u.BundleVersion, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled)
+	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.EncKeyBundle, &u.BundleVersion, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
 	u.TotpVerified = verified != 0
 	u.Disabled = disabled != 0
+	u.IsBot = isBot != 0
 	return u, err
 }
 
 func (s *Store) GetUserByID(userID string) (User, error) {
 	var u User
-	var disabled, verified int
+	var disabled, verified, isBot int
 	err := s.DB.QueryRow(
-		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled
+		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot
 		 FROM users WHERE user_id = ?`, userID,
-	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.EncKeyBundle, &u.BundleVersion, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled)
+	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.EncKeyBundle, &u.BundleVersion, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
 	u.TotpVerified = verified != 0
 	u.Disabled = disabled != 0
+	u.IsBot = isBot != 0
 	return u, err
 }
 
 func (s *Store) ListActiveUsers() ([]User, error) {
-	rows, err := s.DB.Query(
-		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, status_text, status_color, created_at, disabled
-		 FROM users WHERE disabled = 0 ORDER BY created_at ASC`,
-	)
+	return s.ListUsers(false)
+}
+
+func (s *Store) ListUsers(includeDisabled bool) ([]User, error) {
+	query := `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, status_text, status_color, created_at, disabled, is_bot
+		 FROM users WHERE disabled = 0 ORDER BY created_at ASC`
+	if includeDisabled {
+		query = `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, status_text, status_color, created_at, disabled, is_bot
+		 FROM users ORDER BY created_at ASC`
+	}
+	rows, err := s.DB.Query(query)
 	if err != nil {
 		return nil, err
 	}
@@ -618,11 +665,12 @@ func (s *Store) ListActiveUsers() ([]User, error) {
 	var out []User
 	for rows.Next() {
 		var u User
-		var disabled int
-		if err := rows.Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.EncKeyBundle, &u.BundleVersion, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled); err != nil {
+		var disabled, isBot int
+		if err := rows.Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.EncKeyBundle, &u.BundleVersion, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot); err != nil {
 			return nil, err
 		}
 		u.Disabled = disabled != 0
+		u.IsBot = isBot != 0
 		out = append(out, u)
 	}
 	return out, rows.Err()
@@ -658,16 +706,25 @@ func (s *Store) DisableUser(userID string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.Exec(`UPDATE users SET disabled = 1 WHERE user_id = ?`, userID)
-	if err != nil {
+	var role string
+	var disabled, isBot int
+	if err := tx.QueryRow(`SELECT role, disabled, is_bot FROM users WHERE user_id = ?`, userID).Scan(&role, &disabled, &isBot); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
 		return err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
+	if role == "admin" && isBot == 0 && disabled == 0 {
+		var otherAdmins int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM users WHERE role = 'admin' AND is_bot = 0 AND disabled = 0 AND user_id != ?`, userID).Scan(&otherAdmins); err != nil {
+			return err
+		}
+		if otherAdmins == 0 {
+			return ErrLastAdmin
+		}
 	}
-	if n != 1 {
-		return ErrNotFound
+	if _, err := tx.Exec(`UPDATE users SET disabled = 1 WHERE user_id = ?`, userID); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(`UPDATE devices SET revoked = 1 WHERE user_id = ?`, userID); err != nil {
 		return err
@@ -677,6 +734,15 @@ func (s *Store) DisableUser(userID string) error {
 	}
 	if _, err := tx.Exec(`DELETE FROM push_tokens WHERE user_id = ?`, userID); err != nil {
 		return err
+	}
+	now := time.Now().Unix()
+	if _, err := tx.Exec(`UPDATE mcp_api_keys SET revoked_at = ? WHERE owner_user_id = ? AND revoked_at IS NULL`, now, userID); err != nil {
+		return err
+	}
+	if isBot != 0 {
+		if _, err := tx.Exec(`UPDATE bots SET enabled = 0, updated_at = ? WHERE user_id = ?`, now, userID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -1361,8 +1427,18 @@ func (s *Store) DeleteChannel(channelID string) error {
 	if channelID == "general" {
 		return errors.New("cannot delete default channel")
 	}
-	_, err := s.DB.Exec(`DELETE FROM channels WHERE channel_id = ?`, channelID)
-	return err
+	res, err := s.DB.Exec(`DELETE FROM channels WHERE channel_id = ?`, channelID)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func listMessagesAfterChannelsWith(queryer messageQueryExecutor, afterSeq int64, limit int, channelIDs []string) ([]Message, error) {
@@ -2356,15 +2432,47 @@ func (s *Store) CreateKanbanTask(t KanbanTask) error {
 	return err
 }
 
+func (s *Store) GetKanbanTask(id string) (KanbanTask, error) {
+	var t KanbanTask
+	err := s.DB.QueryRow(
+		`SELECT task_id, title, description, column_id, priority, assignee_id, position, created_by, created_at, updated_at FROM kanban_tasks WHERE task_id = ?`,
+		id,
+	).Scan(&t.TaskID, &t.Title, &t.Description, &t.ColumnID, &t.Priority, &t.AssigneeID, &t.Position, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return t, ErrNotFound
+	}
+	return t, err
+}
+
 func (s *Store) UpdateKanbanTask(t KanbanTask) error {
-	_, err := s.DB.Exec(
+	res, err := s.DB.Exec(
 		`UPDATE kanban_tasks SET title = ?, description = ?, column_id = ?, priority = ?, assignee_id = ?, position = ?, updated_at = ? WHERE task_id = ?`,
 		t.Title, t.Description, t.ColumnID, t.Priority, t.AssigneeID, t.Position, t.UpdatedAt, t.TaskID,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) DeleteKanbanTask(id string) error {
-	_, err := s.DB.Exec(`DELETE FROM kanban_tasks WHERE task_id = ?`, id)
-	return err
+	res, err := s.DB.Exec(`DELETE FROM kanban_tasks WHERE task_id = ?`, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }

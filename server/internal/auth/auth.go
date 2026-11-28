@@ -37,6 +37,10 @@ const (
 	maxGlobalExternalFetches   = 300
 	wsTicketDeviceInterval     = time.Second
 	wsTicketDeviceRetention    = time.Minute
+	maxMCPRequestsPerKey       = 120
+	maxMCPGlobalRequests       = 600
+	maxMCPAuthFailuresPerIP    = 10
+	maxMCPGlobalAuthFailures   = 120
 )
 
 var (
@@ -87,6 +91,10 @@ type Manager struct {
 	wsTicketIssuedAt        map[string]time.Time
 	externalFetchRequests   map[string][]time.Time
 	globalExternalFetches   []time.Time
+	mcpRequests             map[string][]time.Time
+	globalMCPRequests       []time.Time
+	mcpAuthFailures         map[string][]time.Time
+	globalMCPAuthFailures   []time.Time
 }
 
 func NewManager() *Manager {
@@ -101,6 +109,8 @@ func NewManager() *Manager {
 		webSocketTickets:      make(map[string]WebSocketTicket),
 		wsTicketIssuedAt:      make(map[string]time.Time),
 		externalFetchRequests: make(map[string][]time.Time),
+		mcpRequests:           make(map[string][]time.Time),
+		mcpAuthFailures:       make(map[string][]time.Time),
 	}
 }
 
@@ -154,6 +164,22 @@ func (m *Manager) pruneLocked(now time.Time) {
 			delete(m.externalFetchRequests, ip)
 		} else {
 			m.externalFetchRequests[ip] = kept
+		}
+	}
+	m.globalMCPRequests = pruneTimes(m.globalMCPRequests, cutoff)
+	for key, values := range m.mcpRequests {
+		if kept := pruneTimes(values, cutoff); len(kept) == 0 {
+			delete(m.mcpRequests, key)
+		} else {
+			m.mcpRequests[key] = kept
+		}
+	}
+	m.globalMCPAuthFailures = pruneTimes(m.globalMCPAuthFailures, cutoff)
+	for ip, values := range m.mcpAuthFailures {
+		if kept := pruneTimes(values, cutoff); len(kept) == 0 {
+			delete(m.mcpAuthFailures, ip)
+		} else {
+			m.mcpAuthFailures[ip] = kept
 		}
 	}
 	for id, challenge := range m.captchaChallenges {
@@ -592,6 +618,83 @@ func NewToken() (raw string, hash string, err error) {
 	}
 	raw = base64.RawURLEncoding.EncodeToString(b)
 	return raw, HashString(raw), nil
+}
+
+// NewMCPAPIKey generates a high-entropy MCP API key ("hcmcp_<8hex>_<32b_b64url>"),
+// its non-secret prefix for identification in logs/UI, and its SHA-256 hash.
+func NewMCPAPIKey() (raw string, prefix string, hash string, err error) {
+	prefixBytes := make([]byte, 4)
+	if _, err = rand.Read(prefixBytes); err != nil {
+		return "", "", "", err
+	}
+	secretBytes := make([]byte, 32)
+	if _, err = rand.Read(secretBytes); err != nil {
+		return "", "", "", err
+	}
+	prefix = "hcmcp_" + hex.EncodeToString(prefixBytes)
+	raw = prefix + "_" + base64.RawURLEncoding.EncodeToString(secretBytes)
+	return raw, prefix, HashString(raw), nil
+}
+
+// CheckMCPAuthFailureLimit enforces per-IP and global rate limits on failed MCP key attempts.
+func (m *Manager) CheckMCPAuthFailureLimit(ip string) bool {
+	if ip == "" {
+		ip = "unknown"
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pruneLocked(time.Now())
+	if len(m.globalMCPAuthFailures) >= maxMCPGlobalAuthFailures {
+		return false
+	}
+	if len(m.mcpAuthFailures[ip]) >= maxMCPAuthFailuresPerIP {
+		return false
+	}
+	if _, exists := m.mcpAuthFailures[ip]; !exists && len(m.mcpAuthFailures) >= maxTrackedAuthIPs {
+		return false
+	}
+	return true
+}
+
+// RecordMCPAuthFailure records an invalid MCP API key attempt for rate limiting.
+func (m *Manager) RecordMCPAuthFailure(ip string) {
+	if ip == "" {
+		ip = "unknown"
+	}
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pruneLocked(now)
+	m.globalMCPAuthFailures = append(m.globalMCPAuthFailures, now)
+	if _, exists := m.mcpAuthFailures[ip]; exists {
+		m.mcpAuthFailures[ip] = append(m.mcpAuthFailures[ip], now)
+	} else if len(m.mcpAuthFailures) < maxTrackedAuthIPs {
+		m.mcpAuthFailures[ip] = []time.Time{now}
+	}
+}
+
+// AllowMCPRequest enforces per-(IP, keyPrefix) and global request throughput limits for MCP.
+func (m *Manager) AllowMCPRequest(ip, keyPrefix string) bool {
+	if ip == "" {
+		ip = "unknown"
+	}
+	if keyPrefix == "" {
+		keyPrefix = "anon"
+	}
+	bucket := ip + "\x00" + keyPrefix
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pruneLocked(now)
+	if len(m.globalMCPRequests) >= maxMCPGlobalRequests || len(m.mcpRequests[bucket]) >= maxMCPRequestsPerKey {
+		return false
+	}
+	if _, exists := m.mcpRequests[bucket]; !exists && len(m.mcpRequests) >= maxTrackedAuthIPs*2 {
+		return false
+	}
+	m.globalMCPRequests = append(m.globalMCPRequests, now)
+	m.mcpRequests[bucket] = append(m.mcpRequests[bucket], now)
+	return true
 }
 
 func NewInviteCode() (code string, hash string, err error) {

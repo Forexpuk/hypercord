@@ -286,3 +286,48 @@ func TestCaptchaStatusPollingDoesNotConsumeGlobalAuthBudget(t *testing.T) {
 		t.Fatalf("status polling consumed global auth budget: %d", global)
 	}
 }
+
+func TestNewMCPAPIKeyFormatAndUniqueness(t *testing.T) {
+	raw1, pref1, hash1, err := NewMCPAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw2, pref2, hash2, err := NewMCPAPIKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pref1) != len("hcmcp_01234567") || raw1 == raw2 || pref1 == pref2 || hash1 == hash2 {
+		t.Fatalf("invalid or colliding MCP API keys: %q / %q", pref1, pref2)
+	}
+	if HashString(raw1) != hash1 || len(raw1) < 50 {
+		t.Fatalf("hash mismatch or key too short: len=%d", len(raw1))
+	}
+}
+
+func TestMCPAuthFailureAndRequestRateLimits(t *testing.T) {
+	m := NewManager()
+	for i := 0; i < maxMCPAuthFailuresPerIP; i++ {
+		if !m.CheckMCPAuthFailureLimit("198.51.100.50") {
+			t.Fatalf("auth failure check %d unexpectedly blocked", i+1)
+		}
+		m.RecordMCPAuthFailure("198.51.100.50")
+	}
+	if m.CheckMCPAuthFailureLimit("198.51.100.50") {
+		t.Fatal("expected IP to be blocked after max MCP auth failures")
+	}
+	if !m.CheckMCPAuthFailureLimit("198.51.100.51") {
+		t.Fatal("another IP should not be blocked")
+	}
+
+	for i := 0; i < maxMCPRequestsPerKey; i++ {
+		if !m.AllowMCPRequest("198.51.100.50", "hcmcp_11223344") {
+			t.Fatalf("request %d unexpectedly rate limited", i+1)
+		}
+	}
+	if m.AllowMCPRequest("198.51.100.50", "hcmcp_11223344") {
+		t.Fatal("expected per-key MCP rate limit to trigger")
+	}
+	if !m.AllowMCPRequest("198.51.100.50", "hcmcp_55667788") {
+		t.Fatal("different key prefix should have independent bucket")
+	}
+}

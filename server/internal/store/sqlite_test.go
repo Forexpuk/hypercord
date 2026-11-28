@@ -545,3 +545,189 @@ func TestSharedMediaItemLimitAndExpiredCleanup(t *testing.T) {
 		t.Fatalf("live shared media metadata was removed: %v", err)
 	}
 }
+
+func TestOpenMigratesLegacyUsersTableWithIsBotAndCreatesMCPTables(t *testing.T) {
+	dataDir := t.TempDir()
+	dbPath := filepath.Join(dataDir, "hypercord.db")
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TABLE users (
+		user_id TEXT PRIMARY KEY,
+		username TEXT UNIQUE NOT NULL,
+		role TEXT NOT NULL,
+		kdf_salt TEXT NOT NULL,
+		auth_pubkey BLOB NOT NULL,
+		identity_pubkey BLOB NOT NULL,
+		enc_key_bundle TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		disabled INTEGER NOT NULL DEFAULT 0
+	)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(dataDir)
+	if err != nil {
+		t.Fatalf("Open/migrate legacy db: %v", err)
+	}
+	defer st.Close()
+
+	var isBotCols int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'is_bot'`).Scan(&isBotCols); err != nil || isBotCols != 1 {
+		t.Fatalf("is_bot column count = %d, err = %v; want 1", isBotCols, err)
+	}
+	for _, tbl := range []string{"bots", "mcp_api_keys"} {
+		var tblCount int
+		if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, tbl).Scan(&tblCount); err != nil || tblCount != 1 {
+			t.Fatalf("table %s count = %d, err = %v; want 1", tbl, tblCount, err)
+		}
+	}
+}
+
+func TestKanbanNotFoundAndUserLastAdminGuards(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if _, err := st.GetKanbanTask("missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("GetKanbanTask(missing) = %v, want ErrNotFound", err)
+	}
+	if err := st.UpdateKanbanTask(KanbanTask{TaskID: "missing", Title: "x", ColumnID: "todo", Priority: "low"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("UpdateKanbanTask(missing) = %v, want ErrNotFound", err)
+	}
+	if err := st.DeleteKanbanTask("missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("DeleteKanbanTask(missing) = %v, want ErrNotFound", err)
+	}
+
+	admin1 := User{
+		UserID: "admin-1", Username: "admin1", Role: "admin",
+		KdfSalt: "salt-16-bytes-ok", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32),
+		EncKeyBundle: "b", BundleVersion: 2, CreatedAt: 1,
+	}
+	dev1 := Device{DeviceID: "dev-a1", UserID: "admin-1", DeviceName: "pc", CreatedAt: 1, LastSeenAt: 1}
+	if err := st.CreateUserByAdmin(2, admin1, dev1, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DisableUser("admin-1"); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("DisableUser(last admin) = %v, want ErrLastAdmin", err)
+	}
+	if err := st.UpdateUserRole("admin-1", "member"); !errors.Is(err, ErrLastAdmin) {
+		t.Fatalf("UpdateUserRole(last admin -> member) = %v, want ErrLastAdmin", err)
+	}
+
+	admin2 := admin1
+	admin2.UserID = "admin-2"
+	admin2.Username = "admin2"
+	dev2 := Device{DeviceID: "dev-a2", UserID: "admin-2", DeviceName: "pc", CreatedAt: 2, LastSeenAt: 2}
+	if err := st.CreateUserByAdmin(2, admin2, dev2, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateMCPAPIKey(MCPAPIKey{
+		KeyID: "k-1", Name: "admin2-key", KeyPrefix: "hcmcp_11112222", KeyHash: "hash-k1",
+		OwnerUserID: "admin-2", Scopes: []string{"kanban:read"}, CreatedBy: "admin-1", CreatedAt: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DisableUser("admin-2"); err != nil {
+		t.Fatalf("DisableUser(admin-2) with another admin active failed: %v", err)
+	}
+	k, err := st.GetMCPAPIKeyByID("k-1")
+	if err != nil || k.RevokedAt == nil {
+		t.Fatalf("expected MCP key to be revoked when owner disabled, got %+v err=%v", k, err)
+	}
+	if err := st.EnableUser("admin-2"); err != nil {
+		t.Fatalf("EnableUser(admin-2) failed: %v", err)
+	}
+}
+
+func TestBotQuotaIsolationRotationAndDeletion(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	admin := User{
+		UserID: "admin-1", Username: "admin1", Role: "admin",
+		KdfSalt: "salt-16-bytes-ok", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32),
+		EncKeyBundle: "b", BundleVersion: 2, CreatedAt: 1,
+	}
+	if err := st.CreateUserByAdmin(1, admin, Device{DeviceID: "d-1", UserID: "admin-1", DeviceName: "pc", CreatedAt: 1, LastSeenAt: 1}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// MAX_USERS=1 is full for humans, but bots use separate MAX_BOTS quota.
+	botUser := User{
+		UserID: "bot-u-1", Username: "helperbot", DisplayName: "Helper Bot", AvatarColor: "#22c55e",
+		Role: "bot", KdfSalt: "", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32),
+		EncKeyBundle: "bot-sentinel", BundleVersion: 2, CreatedAt: 2, IsBot: true,
+	}
+	botDev := Device{DeviceID: "bot-b-1", UserID: "bot-u-1", DeviceName: "Bot", CreatedAt: 2, LastSeenAt: 2}
+	bot := Bot{
+		BotID: "b-1", UserID: "bot-u-1", OwnerUserID: "admin-1", Username: "helperbot",
+		DisplayName: "Helper Bot", Description: "test bot", AvatarColor: "#22c55e",
+		Enabled: true, AllowedChannels: []string{"general"}, Scopes: []string{"chat:write"}, CreatedAt: 2, UpdatedAt: 2,
+	}
+	key1 := MCPAPIKey{
+		KeyID: "bk-1", Name: "bot-key-1", KeyPrefix: "hcmcp_aaaaaaaa", KeyHash: "bot-hash-1",
+		OwnerUserID: "bot-u-1", BotID: "b-1", Scopes: []string{"chat:write"}, AllowedChannels: []string{"general"},
+		CreatedBy: "admin-1", CreatedAt: 2,
+	}
+	if err := st.CreateBotAtomic(1, botUser, botDev, bot, key1); err != nil {
+		t.Fatalf("CreateBotAtomic failed: %v", err)
+	}
+	if n, err := st.UserCount(); err != nil || n != 1 {
+		t.Fatalf("UserCount() = %d, err=%v; bot must not count as human user", n, err)
+	}
+
+	// Second bot exceeds MAX_BOTS=1.
+	botUser2 := botUser
+	botUser2.UserID = "bot-u-2"
+	botUser2.Username = "helperbot2"
+	botDev2 := Device{DeviceID: "bot-b-2", UserID: "bot-u-2", DeviceName: "Bot", CreatedAt: 3, LastSeenAt: 3}
+	bot2 := bot
+	bot2.BotID = "b-2"
+	bot2.UserID = "bot-u-2"
+	key2 := key1
+	key2.KeyID = "bk-2"
+	key2.KeyHash = "bot-hash-2"
+	if err := st.CreateBotAtomic(1, botUser2, botDev2, bot2, key2); !errors.Is(err, ErrBotLimitReached) {
+		t.Fatalf("second bot error = %v, want ErrBotLimitReached", err)
+	}
+
+	// Rotate bot key -> old key revoked, new key active.
+	keyRotated := key1
+	keyRotated.KeyID = "bk-rot"
+	keyRotated.KeyHash = "bot-hash-rot"
+	if err := st.RotateBotAPIKey("b-1", keyRotated, 10); err != nil {
+		t.Fatalf("RotateBotAPIKey: %v", err)
+	}
+	oldKey, _ := st.GetMCPAPIKeyByID("bk-1")
+	if oldKey.RevokedAt == nil {
+		t.Fatal("old bot key was not revoked on rotation")
+	}
+	newKey, err := st.GetMCPAPIKeyByID("bk-rot")
+	if err != nil || newKey.RevokedAt != nil {
+		t.Fatalf("rotated bot key missing or revoked: %+v err=%v", newKey, err)
+	}
+
+	// Delete bot -> revokes keys and disables bot user.
+	if uid, err := st.DeleteBot("b-1", 20); err != nil || uid != "bot-u-1" {
+		t.Fatalf("DeleteBot = %q err=%v", uid, err)
+	}
+	rotAfterDel, _ := st.GetMCPAPIKeyByID("bk-rot")
+	if rotAfterDel.RevokedAt == nil {
+		t.Fatal("rotated bot key not revoked after DeleteBot")
+	}
+	uAfterDel, _ := st.GetUserByID("bot-u-1")
+	if !uAfterDel.Disabled {
+		t.Fatal("bot user was not disabled after DeleteBot")
+	}
+}

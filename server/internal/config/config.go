@@ -13,6 +13,9 @@ type Config struct {
 	AllowedOrigins       []string
 	SetupToken           string
 	MaxUsers             int
+	MaxBots              int
+	MCPEnabled           bool
+	MCPBootstrapKey      string
 	TurnSecret           string
 	TurnRealm            string
 	TurnHost             string
@@ -37,6 +40,9 @@ func Load() Config {
 		AllowedOrigins:       envList("CORS_ALLOWED_ORIGINS"),
 		SetupToken:           envStr("SETUP_TOKEN", ""),
 		MaxUsers:             envInt("MAX_USERS", 10),
+		MaxBots:              envInt("MAX_BOTS", 10),
+		MCPEnabled:           envBool("MCP_ENABLED", true),
+		MCPBootstrapKey:      strings.TrimSpace(os.Getenv("MCP_BOOTSTRAP_KEY")),
 		TurnSecret:           envStr("TURN_SECRET", ""),
 		TurnRealm:            envStr("TURN_REALM", "localhost"),
 		TurnHost:             envStr("TURN_HOST", "localhost"),
@@ -68,6 +74,23 @@ func envInt(key string, def int) int {
 		}
 	}
 	return def
+}
+
+func envBool(key string, def bool) bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
+	switch v {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return def
+	}
+}
+
+// MCPBootstrapKeyValid requires at least 32 characters so weak static dev keys are rejected fail-closed.
+func (c Config) MCPBootstrapKeyValid() bool {
+	return len(c.MCPBootstrapKey) >= 32
 }
 
 func envList(key string) []string {
