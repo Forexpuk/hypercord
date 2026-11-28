@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-29 — Admin UI for MCP Keys and Chatbots
+
+- Added an **Администрирование** section inside `SettingsModal` (visible only when `role === "admin"`) plus a quick shield entry button next to Settings in the sidebar:
+  - **MCP-ключи** (`web/src/components/AdminMcpKeysTab.tsx`): list active/revoked/expired keys (`GET /api/admin/mcp-keys`), issue keys with owner selection, role-aware presets (`readonly`, `kanban`, `bot`, `operator`, `admin`), granular scopes with admin-only privilege guards, optional channel restrictions, expiration, in-memory one-time secret reveal with copyable `curl` / PowerShell / `hypercord-mcp` config snippets, and two-step revocation (`DELETE /api/admin/mcp-keys/{id}`).
+  - **Чат-боты** (`web/src/components/AdminBotsTab.tsx`): create, edit, enable/disable, rotate keys, and delete chatbots (`/api/bots*`), plus one-click client-side E2EE room-key sealing (`sealRoomKey` -> `POST /api/room/keys`) so bots can decrypt chat when configured with `HYPERCORD_ROOM_KEY`.
+- Added `BOT` badges and bot-safe UI behavior (hiding human voice/video call buttons and TOTP reset controls for bots) in `web/src/app/page.tsx`.
+- Extracted shared types, preset/scope parity, and payload validation into `web/src/lib/mcp-admin.ts` with Vitest coverage in `web/src/lib/mcp-admin.test.ts`. See [`changelogs/2026-11-29-mcp-admin-ui.md`](changelogs/2026-11-29-mcp-admin-ui.md).
+
+
 ## 2026-11-28 — Scoped MCP Server, Kanban Hardening, and Chatbots
 
 - Added a key-authenticated, scope-enforced MCP server exposed both over Streamable HTTP (`POST /mcp`) in `hypercord-server` and via the upgraded `stdio` client (`server/cmd/mcp`, packaged into `Dockerfile`).
