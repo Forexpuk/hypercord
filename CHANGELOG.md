@@ -18,6 +18,15 @@
 - Added comprehensive unit, security/negative, regression, concurrency, fuzz, and E2E tests (`internal/e2ee`, `internal/mcp`, `cmd/mcp`, `internal/store`, `internal/api`, `e2e/mcp_e2e_test.go`). See [`changelogs/2026-11-28-mcp-server.md`](changelogs/2026-11-28-mcp-server.md).
 
 
+## 2026-11-28 — CI executable modes and Noble v2 compatibility
+
+- Restored Git executable mode (`100755`) for `android/gradlew` and `deploy/remote-deploy.sh`; both Android build jobs and deployment regression tests execute these entrypoints directly.
+- Added a CI regression test that checks both the Git index mode and the checked-out executable bit, preventing this class of failure from returning silently.
+- Migrated `@noble/ciphers`, `@noble/curves` and `@noble/hashes` to 2.4.0 and updated subpath imports to the explicit `.js` exports required by Noble v2.
+- Preserved the existing XChaCha20-Poly1305 and HKDF-SHA-256 wire formats; the existing cross-client ciphertext and derived-key vectors remain unchanged and pass.
+- Optimized multi-platform Docker builds: Node static assets are built on the native build platform and Go server/MCP binaries are cross-compiled with explicit target OS/architecture, avoiding heavy ARM64 QEMU builds.
+- Extended the OCI verifier to inspect the image configs and actual ELF machine IDs for both Go executables on every required platform; added regressions for wrong/missing binaries and mismatched platform metadata.
+
 ## 2026-11-28 — CI/CD alignment with the maintained product architecture
 
 - Commit 4b52bf8 intentionally removed the unused Flutter client, its native Linux WebRTC test harness, the duplicate server/Dockerfile, and the root docker-compose.yml. The maintained build inputs are the Next.js Web client, Android WebView shell, .NET/WebView2 Windows wrapper, root Dockerfile, and deploy/docker-compose.yml.
