@@ -27,6 +27,7 @@ import (
 
 	"hypercord/server/internal/auth"
 	"hypercord/server/internal/config"
+	"hypercord/server/internal/mcp"
 	"hypercord/server/internal/store"
 	"hypercord/server/internal/totp"
 	"hypercord/server/internal/ws"
@@ -37,6 +38,7 @@ type Server struct {
 	store                *store.Store
 	auth                 *auth.Manager
 	hub                  *ws.Hub
+	mcp                  *mcp.Server
 	log                  *slog.Logger
 	externalFetchSem     chan struct{}
 	captchaHTTPClient    *http.Client
@@ -45,13 +47,15 @@ type Server struct {
 }
 
 func NewServer(cfg config.Config, st *store.Store, am *auth.Manager, hub *ws.Hub, log *slog.Logger) *Server {
-	return &Server{
+	s := &Server{
 		cfg: cfg, store: st, auth: am, hub: hub, log: log,
 		externalFetchSem:     make(chan struct{}, 16),
 		captchaHTTPClient:    turnstileHTTPClient(),
 		captchaVerifyURL:     turnstileSiteverifyURL,
 		sharedMediaUploadSem: make(chan struct{}, maxConcurrentSharedMediaUploads),
 	}
+	s.mcp = mcp.NewServer(cfg, st, am, hub, log, s.originAllowed)
+	return s
 }
 
 func (s *Server) acquireExternalFetch() bool {
@@ -125,9 +129,22 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("DELETE /api/soundpad/{id}", s.requireAuth(s.handleDeleteSoundpad))
 	mux.HandleFunc("GET /api/whiteboard", s.requireAuth(s.handleGetWhiteboard))
 	mux.HandleFunc("GET /api/kanban", s.requireAuth(s.handleListKanban))
+	mux.HandleFunc("GET /api/kanban/{id}", s.requireAuth(s.handleGetKanban))
 	mux.HandleFunc("POST /api/kanban", s.requireAuth(s.handleCreateKanban))
 	mux.HandleFunc("PATCH /api/kanban/{id}", s.requireAuth(s.handleUpdateKanban))
 	mux.HandleFunc("DELETE /api/kanban/{id}", s.requireAuth(s.handleDeleteKanban))
+	mux.HandleFunc("GET /api/admin/mcp-keys", s.requireAuth(s.handleListMCPKeys))
+	mux.HandleFunc("POST /api/admin/mcp-keys", s.requireAuth(s.handleCreateMCPKey))
+	mux.HandleFunc("DELETE /api/admin/mcp-keys/{id}", s.requireAuth(s.handleRevokeMCPKey))
+	mux.HandleFunc("GET /api/bots", s.requireAuth(s.handleListBots))
+	mux.HandleFunc("POST /api/bots", s.requireAuth(s.handleCreateBot))
+	mux.HandleFunc("GET /api/bots/{id}", s.requireAuth(s.handleGetBot))
+	mux.HandleFunc("PATCH /api/bots/{id}", s.requireAuth(s.handleUpdateBot))
+	mux.HandleFunc("POST /api/bots/{id}/rotate-key", s.requireAuth(s.handleRotateBotKey))
+	mux.HandleFunc("DELETE /api/bots/{id}", s.requireAuth(s.handleDeleteBot))
+	mux.HandleFunc("POST /mcp", s.mcp.ServeHTTP)
+	mux.HandleFunc("GET /mcp", s.mcp.ServeHTTP)
+	mux.HandleFunc("DELETE /mcp", s.mcp.ServeHTTP)
 	mux.HandleFunc("GET /api/media/state", s.requireAuth(s.handleGetMediaState))
 	mux.HandleFunc("POST /api/media/upload", s.requireAuth(s.handleUploadSharedMedia))
 	mux.HandleFunc("GET /api/media/{id}", s.requireAuth(s.handleDownloadSharedMedia))
@@ -150,7 +167,7 @@ func (s *Server) Routes() http.Handler {
 		})
 		fs := http.FileServer(http.Dir(webDir))
 		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/ws" {
+			if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/ws" || r.URL.Path == "/mcp" {
 				http.NotFound(w, r)
 				return
 			}
@@ -170,7 +187,7 @@ func (s *Server) Routes() http.Handler {
 func (s *Server) cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if strings.HasPrefix(r.URL.Path, "/api/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
 			// API responses may contain session credentials, encrypted key bundles,
 			// push metadata, or private account information.
 			w.Header().Set("Cache-Control", "no-store")
@@ -184,7 +201,7 @@ func (s *Server) cors(next http.Handler) http.Handler {
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Add("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-MCP-API-Key")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Max-Age", "600")
 		}
@@ -547,7 +564,7 @@ func (s *Server) handleVerifyTotp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.store.GetUserByUsername(strings.TrimSpace(req.Username))
-	if err != nil || u.Disabled {
+	if err != nil || u.Disabled || u.IsBot {
 		s.auth.RecordFailure(ip, req.Username)
 		writeErr(w, http.StatusUnauthorized, "user not found")
 		return
@@ -659,7 +676,7 @@ func (s *Server) handleLoginTotp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.store.GetUserByUsername(strings.TrimSpace(req.Username))
-	if err != nil || u.Disabled || !u.TotpVerified {
+	if err != nil || u.Disabled || u.IsBot || !u.TotpVerified {
 		s.auth.RecordFailure(ip, req.Username)
 		writeErr(w, http.StatusUnauthorized, "invalid credentials or totp not verified")
 		return
@@ -746,7 +763,7 @@ func (s *Server) handlePrelogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.store.GetUserByUsername(username)
-	if err != nil || u.Disabled {
+	if err != nil || u.Disabled || u.IsBot {
 		s.auth.RecordFailure(ip, username)
 		writeErr(w, http.StatusNotFound, "user not found")
 		return
@@ -854,7 +871,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.store.GetUserByUsername(ch.Username)
-	if err != nil || u.Disabled {
+	if err != nil || u.Disabled || u.IsBot {
 		s.auth.RecordFailure(ip, req.Username)
 		writeErr(w, http.StatusUnauthorized, "invalid credentials")
 		return
@@ -972,6 +989,7 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
 		AvatarColor     string         `json:"avatar_color"`
 		AvatarURL       string         `json:"avatar_url"`
 		Role            string         `json:"role"`
+		IsBot           bool           `json:"is_bot"`
 		IdentityPubkey  string         `json:"identity_pubkey"`
 		StatusText      string         `json:"status_text"`
 		StatusColor     string         `json:"status_color"`
@@ -998,6 +1016,7 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
 			AvatarColor:     u.AvatarColor,
 			AvatarURL:       u.AvatarURL,
 			Role:            u.Role,
+			IsBot:           u.IsBot,
 			IdentityPubkey:  base64.RawURLEncoding.EncodeToString(u.IdentityPubkey),
 			StatusText:      u.StatusText,
 			StatusColor:     u.StatusColor,
@@ -1579,9 +1598,12 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DisableUser(targetID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
 			writeErr(w, http.StatusNotFound, "user not found")
-		} else {
+		case errors.Is(err, store.ErrLastAdmin):
+			writeErr(w, http.StatusConflict, "cannot disable the last active admin")
+		default:
 			writeErr(w, http.StatusInternalServerError, "db error")
 		}
 		return
@@ -2486,6 +2508,24 @@ func (s *Server) handleListKanban(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
 }
 
+func (s *Server) handleGetKanban(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeErr(w, http.StatusBadRequest, "missing task id")
+		return
+	}
+	task, err := s.store.GetKanbanTask(id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "task not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
+}
+
 func (s *Server) handleCreateKanban(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	var req struct {
@@ -2500,8 +2540,13 @@ func (s *Server) handleCreateKanban(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	title := strings.TrimSpace(req.Title)
-	if title == "" || len(title) > 200 {
+	if title == "" || len([]rune(title)) > 200 {
 		writeErr(w, http.StatusBadRequest, "invalid title")
+		return
+	}
+	desc := strings.TrimSpace(req.Description)
+	if len([]rune(desc)) > 8000 {
+		writeErr(w, http.StatusBadRequest, "description too long")
 		return
 	}
 	col := req.ColumnID
@@ -2512,14 +2557,22 @@ func (s *Server) handleCreateKanban(w http.ResponseWriter, r *http.Request) {
 	if prio != "low" && prio != "medium" && prio != "high" {
 		prio = "medium"
 	}
+	assigneeID := strings.TrimSpace(req.AssigneeID)
+	if ok, err := s.store.ValidateActiveAssignee(assigneeID); err != nil {
+		writeErr(w, http.StatusInternalServerError, "db error")
+		return
+	} else if !ok {
+		writeErr(w, http.StatusBadRequest, "invalid assignee_id")
+		return
+	}
 	now := time.Now().Unix()
 	t := store.KanbanTask{
 		TaskID:      uuid.NewString(),
 		Title:       title,
-		Description: strings.TrimSpace(req.Description),
+		Description: desc,
 		ColumnID:    col,
 		Priority:    prio,
-		AssigneeID:  strings.TrimSpace(req.AssigneeID),
+		AssigneeID:  assigneeID,
 		Position:    int(now % 1000000),
 		CreatedBy:   userID,
 		CreatedAt:   now,
@@ -2539,47 +2592,82 @@ func (s *Server) handleUpdateKanban(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "missing task id")
 		return
 	}
+	cur, err := s.store.GetKanbanTask(id)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "task not found")
+			return
+		}
+		writeErr(w, http.StatusInternalServerError, "db error")
+		return
+	}
 	var req struct {
-		Title       string `json:"title"`
-		Description string `json:"description"`
-		ColumnID    string `json:"column_id"`
-		Priority    string `json:"priority"`
-		AssigneeID  string `json:"assignee_id"`
-		Position    int    `json:"position"`
+		Title       *string `json:"title"`
+		Description *string `json:"description"`
+		ColumnID    *string `json:"column_id"`
+		Priority    *string `json:"priority"`
+		AssigneeID  *string `json:"assignee_id"`
+		Position    *int    `json:"position"`
 	}
 	if err := decodeJSONBody(w, r, &req, 64*1024); err != nil {
 		writeJSONDecodeError(w, err)
 		return
 	}
-	title := strings.TrimSpace(req.Title)
-	if title == "" || len(title) > 200 {
-		writeErr(w, http.StatusBadRequest, "invalid title")
-		return
+	if req.Title != nil {
+		title := strings.TrimSpace(*req.Title)
+		if title == "" || len([]rune(title)) > 200 {
+			writeErr(w, http.StatusBadRequest, "invalid title")
+			return
+		}
+		cur.Title = title
 	}
-	col := req.ColumnID
-	if col != "todo" && col != "in_progress" && col != "review" && col != "done" {
-		col = "todo"
+	if req.Description != nil {
+		desc := strings.TrimSpace(*req.Description)
+		if len([]rune(desc)) > 8000 {
+			writeErr(w, http.StatusBadRequest, "description too long")
+			return
+		}
+		cur.Description = desc
 	}
-	prio := req.Priority
-	if prio != "low" && prio != "medium" && prio != "high" {
-		prio = "medium"
+	if req.ColumnID != nil {
+		col := *req.ColumnID
+		if col != "todo" && col != "in_progress" && col != "review" && col != "done" {
+			col = "todo"
+		}
+		cur.ColumnID = col
 	}
-	t := store.KanbanTask{
-		TaskID:      id,
-		Title:       title,
-		Description: strings.TrimSpace(req.Description),
-		ColumnID:    col,
-		Priority:    prio,
-		AssigneeID:  strings.TrimSpace(req.AssigneeID),
-		Position:    req.Position,
-		UpdatedAt:   time.Now().Unix(),
+	if req.Priority != nil {
+		prio := *req.Priority
+		if prio != "low" && prio != "medium" && prio != "high" {
+			prio = "medium"
+		}
+		cur.Priority = prio
 	}
-	if err := s.store.UpdateKanbanTask(t); err != nil {
+	if req.AssigneeID != nil {
+		assigneeID := strings.TrimSpace(*req.AssigneeID)
+		if ok, err := s.store.ValidateActiveAssignee(assigneeID); err != nil {
+			writeErr(w, http.StatusInternalServerError, "db error")
+			return
+		} else if !ok {
+			writeErr(w, http.StatusBadRequest, "invalid assignee_id")
+			return
+		}
+		cur.AssigneeID = assigneeID
+	}
+	if req.Position != nil {
+		cur.Position = *req.Position
+	}
+	cur.UpdatedAt = time.Now().Unix()
+	if err := s.store.UpdateKanbanTask(cur); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "task not found")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "db error")
 		return
 	}
-	s.hub.BroadcastEvent("kanban.updated", map[string]any{"action": "update", "task": t}, "")
-	writeJSON(w, http.StatusOK, t)
+	s.hub.BroadcastEvent("kanban.updated", map[string]any{"action": "update", "task": cur}, "")
+	writeJSON(w, http.StatusOK, cur)
 }
 
 func (s *Server) handleDeleteKanban(w http.ResponseWriter, r *http.Request) {
@@ -2589,6 +2677,10 @@ func (s *Server) handleDeleteKanban(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.DeleteKanbanTask(id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "task not found")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "db error")
 		return
 	}

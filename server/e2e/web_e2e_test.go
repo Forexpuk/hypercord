@@ -49,6 +49,8 @@ func startE2EServer(t *testing.T) (*httptest.Server, string) {
 		WebDir:            webDir,
 		SetupToken:        "e2e-setup-token",
 		MaxUsers:          10,
+		MaxBots:           10,
+		MCPEnabled:        true,
 		StorageQuotaBytes: 100 * 1024 * 1024,
 		MaxFileBytes:      20 * 1024 * 1024,
 		FileTTLDays:       30,

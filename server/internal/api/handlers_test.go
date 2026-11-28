@@ -44,6 +44,8 @@ func newTestServer(t *testing.T, maxUsers int) (*Server, http.Handler) {
 		DataDir:           dir,
 		SetupToken:        "secret-setup-token",
 		MaxUsers:          maxUsers,
+		MaxBots:           10,
+		MCPEnabled:        true,
 		StorageQuotaBytes: 1024 * 1024 * 100,
 		MaxFileBytes:      1024 * 1024 * 10,
 		FileTTLDays:       30,
@@ -1892,5 +1894,141 @@ func TestSharedMediaUploadRequiresSingleChannelScopeBeforeParsing(t *testing.T) 
 	}
 	if len(entries) != 0 {
 		t.Fatalf("invalid channel-scope requests created %d multipart temp file(s)", len(entries))
+	}
+}
+
+func TestKanbanRESTHardeningAndCompatibility(t *testing.T) {
+	srv, h := newTestServer(t, 3)
+	adminToken := createTestSession(t, srv, "kbn-admin", "admin")
+	memberToken := createTestSession(t, srv, "kbn-member", "member")
+	memberUser, err := srv.store.GetUserByUsername("kbn-member")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Missing task returns 404 on GET, PATCH, DELETE.
+	if rr := doRaw(t, h, http.MethodGet, "/api/kanban/missing-id", memberToken, nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("GET missing kanban status = %d, want 404", rr.Code)
+	}
+	if rr := doJSON(t, h, http.MethodPatch, "/api/kanban/missing-id", memberToken, map[string]any{"title": "x"}); rr.Code != http.StatusNotFound {
+		t.Fatalf("PATCH missing kanban status = %d, want 404", rr.Code)
+	}
+	if rr := doRaw(t, h, http.MethodDelete, "/api/kanban/missing-id", memberToken, nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("DELETE missing kanban status = %d, want 404", rr.Code)
+	}
+
+	// Create task with invalid assignee -> 400.
+	if rr := doJSON(t, h, http.MethodPost, "/api/kanban", adminToken, map[string]any{
+		"title": "Bad assignee", "assignee_id": "no-such-user",
+	}); rr.Code != http.StatusBadRequest {
+		t.Fatalf("POST invalid assignee status = %d, want 400", rr.Code)
+	}
+
+	// Create valid task.
+	createRR := doJSON(t, h, http.MethodPost, "/api/kanban", adminToken, map[string]any{
+		"title":       "REST Kanban",
+		"description": "Original desc",
+		"column_id":   "todo",
+		"priority":    "high",
+		"assignee_id": memberUser.UserID,
+	})
+	if createRR.Code != http.StatusCreated {
+		t.Fatalf("POST kanban status = %d: %s", createRR.Code, createRR.Body.String())
+	}
+	var created store.KanbanTask
+	_ = json.Unmarshal(createRR.Body.Bytes(), &created)
+
+	// Partial PATCH (column only) must preserve title, description, priority, assignee_id.
+	patchRR := doJSON(t, h, http.MethodPatch, "/api/kanban/"+created.TaskID, memberToken, map[string]any{
+		"column_id": "in_progress",
+	})
+	if patchRR.Code != http.StatusOK {
+		t.Fatalf("partial PATCH status = %d: %s", patchRR.Code, patchRR.Body.String())
+	}
+	var updated store.KanbanTask
+	_ = json.Unmarshal(patchRR.Body.Bytes(), &updated)
+	if updated.ColumnID != "in_progress" || updated.Title != "REST Kanban" || updated.Description != "Original desc" || updated.AssigneeID != memberUser.UserID {
+		t.Fatalf("partial PATCH lost fields: %+v", updated)
+	}
+
+	// GET single task.
+	getRR := doRaw(t, h, http.MethodGet, "/api/kanban/"+created.TaskID, memberToken, nil)
+	if getRR.Code != http.StatusOK {
+		t.Fatalf("GET kanban task status = %d", getRR.Code)
+	}
+
+	// DELETE task -> 200, second DELETE -> 404.
+	if delRR := doRaw(t, h, http.MethodDelete, "/api/kanban/"+created.TaskID, memberToken, nil); delRR.Code != http.StatusOK {
+		t.Fatalf("DELETE kanban status = %d", delRR.Code)
+	}
+	if delRR2 := doRaw(t, h, http.MethodDelete, "/api/kanban/"+created.TaskID, memberToken, nil); delRR2.Code != http.StatusNotFound {
+		t.Fatalf("second DELETE kanban status = %d, want 404", delRR2.Code)
+	}
+}
+
+func TestAdminMCPKeysAndBotsRESTAndBotLoginRejection(t *testing.T) {
+	srv, h := newTestServer(t, 2)
+	adminToken := createTestSession(t, srv, "mcp-rest-admin", "admin")
+	memberToken := createTestSession(t, srv, "mcp-rest-member", "member")
+
+	// Member cannot create/list/revoke MCP keys or create bots.
+	if rr := doJSON(t, h, http.MethodPost, "/api/admin/mcp-keys", memberToken, map[string]any{"name": "x", "preset": "admin"}); rr.Code != http.StatusForbidden {
+		t.Fatalf("member POST /api/admin/mcp-keys status = %d, want 403", rr.Code)
+	}
+	if rr := doRaw(t, h, http.MethodGet, "/api/admin/mcp-keys", memberToken, nil); rr.Code != http.StatusForbidden {
+		t.Fatalf("member GET /api/admin/mcp-keys status = %d, want 403", rr.Code)
+	}
+	if rr := doJSON(t, h, http.MethodPost, "/api/bots", memberToken, map[string]any{"username": "mybot"}); rr.Code != http.StatusForbidden {
+		t.Fatalf("member POST /api/bots status = %d, want 403", rr.Code)
+	}
+
+	// Admin creates MCP key -> raw secret returned once; GET list hides secret & hash.
+	keyRR := doJSON(t, h, http.MethodPost, "/api/admin/mcp-keys", adminToken, map[string]any{
+		"name":   "ci-kanban-key",
+		"preset": "kanban",
+	})
+	if keyRR.Code != http.StatusCreated {
+		t.Fatalf("POST /api/admin/mcp-keys status = %d: %s", keyRR.Code, keyRR.Body.String())
+	}
+	var keyBody map[string]any
+	_ = json.Unmarshal(keyRR.Body.Bytes(), &keyBody)
+	rawKey := keyBody["api_key"].(string)
+	keyID := keyBody["key"].(map[string]any)["key_id"].(string)
+
+	listKeysRR := doRaw(t, h, http.MethodGet, "/api/admin/mcp-keys", adminToken, nil)
+	if listKeysRR.Code != http.StatusOK || strings.Contains(listKeysRR.Body.String(), rawKey) || strings.Contains(listKeysRR.Body.String(), "key_hash") {
+		t.Fatalf("GET /api/admin/mcp-keys leaked secret or failed: %d %s", listKeysRR.Code, listKeysRR.Body.String())
+	}
+
+	// Admin creates a bot via REST.
+	botRR := doJSON(t, h, http.MethodPost, "/api/bots", adminToken, map[string]any{
+		"username":         "restbot",
+		"display_name":     "REST Bot",
+		"allowed_channels": []string{"general"},
+	})
+	if botRR.Code != http.StatusCreated {
+		t.Fatalf("POST /api/bots status = %d: %s", botRR.Code, botRR.Body.String())
+	}
+	var botBody map[string]any
+	_ = json.Unmarshal(botRR.Body.Bytes(), &botBody)
+	botID := botBody["bot"].(map[string]any)["bot_id"].(string)
+
+	// Bot accounts cannot use human prelogin or TOTP endpoints.
+	if rr := doRaw(t, h, http.MethodGet, "/api/auth/prelogin?username=restbot", "", nil); rr.Code != http.StatusNotFound {
+		t.Fatalf("bot prelogin status = %d, want 404", rr.Code)
+	}
+	if rr := doJSON(t, h, http.MethodPost, "/api/auth/verify-totp", "", map[string]any{
+		"username": "restbot", "device_id": "d1", "code": "000000",
+	}); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("bot verify-totp status = %d, want 401", rr.Code)
+	}
+
+	// Rotate bot key and revoke admin key.
+	rotRR := doRaw(t, h, http.MethodPost, "/api/bots/"+botID+"/rotate-key", adminToken, nil)
+	if rotRR.Code != http.StatusOK {
+		t.Fatalf("POST /api/bots/%s/rotate-key status = %d: %s", botID, rotRR.Code, rotRR.Body.String())
+	}
+	if delKeyRR := doRaw(t, h, http.MethodDelete, "/api/admin/mcp-keys/"+keyID, adminToken, nil); delKeyRR.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/admin/mcp-keys/%s status = %d", keyID, delKeyRR.Code)
 	}
 }
