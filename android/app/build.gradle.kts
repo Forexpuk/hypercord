@@ -1,12 +1,13 @@
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("com.google.gms.google-services")
 }
 
 // Lock shipped app, unit-test and build-tool configurations. Android instrumentation-test and
 // AGP internal unified-test-platform configurations are tooling-only and are covered by SHA-256
-// dependency verification metadata rather than the app dependency lock.
+// dependency verification metadata rather than the app dependency lock. AGP 9.5's navigation
+// resource task also resolves kotlin-stdlib-common from runtime variants even though Gradle's
+// dependency report emits it only as a constraint; keep its runtime entries in gradle.lockfile.
 configurations.configureEach {
     if (!name.startsWith("_internal-unified-test-platform-") &&
         !name.contains("AndroidTest") &&
@@ -87,9 +88,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
 }
 
 dependencies {
