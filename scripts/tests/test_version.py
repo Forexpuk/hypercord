@@ -134,6 +134,18 @@ class VersionMetadataTests(unittest.TestCase):
             self.assertEqual((version, build_number), ("1.2.0", 1_002_000))
             self.assertIn("version: 1.2.0+1002000", (root / "client/pubspec.yaml").read_text())
 
+    def test_set_repairs_release_manifest_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_project(root)
+            (root / ".release-please-manifest.json").write_text('{".": "1.0.9"}\n', encoding="utf-8")
+            version, build_number = set_version(root, "1.2.0")
+            self.assertEqual((version, build_number), ("1.2.0", 1_002_000))
+            self.assertEqual(
+                json.loads((root / ".release-please-manifest.json").read_text(encoding="utf-8")),
+                {".": "1.2.0"},
+            )
+
     def test_set_rejects_version_downgrade(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

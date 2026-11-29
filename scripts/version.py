@@ -136,7 +136,9 @@ def check_tag(root: Path, tag: str) -> tuple[str, int]:
 
 def set_version(root: Path, new_version: str) -> tuple[str, int]:
     _, new_build_number = parse_version(new_version)
-    current_version, _ = check_repository(root)
+    # VERSION is canonical. Do not require every mirror to be consistent
+    # before repairing them; `set` is also the recovery path for mirror drift.
+    current_version = read_version(root)
     current_parts, _ = parse_version(current_version)
     new_parts, _ = parse_version(new_version)
     if new_parts <= current_parts:

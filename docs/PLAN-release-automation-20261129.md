@@ -53,7 +53,7 @@ The only known blocker to a signed Android release is the missing signing materi
 
 ## Local verification performed
 
-- Full Python regression suite: 50/50 passed (version 11/11, PR title policy 9/9, release automation 7/7, plus existing repository/security/OCI tests).
+- Full Python regression suite: 51/51 passed (version 12/12, PR title policy 9/9, release automation 7/7, plus existing repository/security/OCI tests).
 - `scripts/version.py check`: passed (`1.1.0`, Android build code `1001000`).
 - Release Please config and manifest: valid against upstream JSON schemas; JSONPath mirror paths validated.
 - `actionlint`: passed.
