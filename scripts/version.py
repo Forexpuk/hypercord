@@ -63,6 +63,13 @@ def check_repository(root: Path) -> tuple[str, int]:
             f"client/pubspec.yaml must declare version {version}+{build_number}",
         )
 
+    release_manifest = json.loads((root / ".release-please-manifest.json").read_text(encoding="utf-8"))
+    _require(
+        isinstance(release_manifest, dict) and release_manifest.get(".") == version,
+        errors,
+        f".release-please-manifest.json root version must be {version}",
+    )
+
     package = json.loads((root / "web/package.json").read_text(encoding="utf-8"))
     lock = json.loads((root / "web/package-lock.json").read_text(encoding="utf-8"))
     _require(package.get("version") == version, errors, f"web/package.json must declare version {version}")
@@ -129,6 +136,8 @@ def check_tag(root: Path, tag: str) -> tuple[str, int]:
 
 def set_version(root: Path, new_version: str) -> tuple[str, int]:
     _, new_build_number = parse_version(new_version)
+    # VERSION is canonical. Do not require every mirror to be consistent
+    # before repairing them; `set` is also the recovery path for mirror drift.
     current_version = read_version(root)
     current_parts, _ = parse_version(current_version)
     new_parts, _ = parse_version(new_version)
@@ -149,6 +158,10 @@ def set_version(root: Path, new_version: str) -> tuple[str, int]:
         if count != 1:
             raise ValueError("Could not update exactly one version field in client/pubspec.yaml")
 
+    manifest_path = root / ".release-please-manifest.json"
+    release_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    release_manifest["."] = new_version
+
     package_path = root / "web/package.json"
     package = json.loads(package_path.read_text(encoding="utf-8"))
     package["version"] = new_version
@@ -159,6 +172,7 @@ def set_version(root: Path, new_version: str) -> tuple[str, int]:
     lock.setdefault("packages", {}).setdefault("", {})["version"] = new_version
 
     (root / "VERSION").write_text(new_version + "\n", encoding="utf-8")
+    manifest_path.write_text(json.dumps(release_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if updated_pubspec is not None:
         pubspec_path.write_text(updated_pubspec, encoding="utf-8")
     package_path.write_text(json.dumps(package, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

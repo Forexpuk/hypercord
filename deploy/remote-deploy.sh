@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 umask 077
 
-readonly IMAGE_NAME='ghcr.io/pohek-ltd/hypercord'
+readonly IMAGE_NAME='ghcr.io/nexxrt/hypercord'
 readonly CONFIG_FILE="${HYPERCORD_DEPLOY_CONFIG:-/etc/hypercord-deploy.conf}"
 readonly DOCKER_BIN="${DOCKER_BIN:-docker}"
 
@@ -31,10 +31,10 @@ IMAGE_ENV="$APP_DIR/deploy/image.env"
 COMPOSE_FILE="$APP_DIR/deploy/docker-compose.yml"
 BACKUP_DIR="$APP_DIR/backups"
 
-[[ "$SSH_ORIGINAL_COMMAND" =~ ^deploy\ ([A-Za-z0-9-]+)\ (sha256:[a-f0-9]{64})$ ]] || die 'Only: deploy <github-actor> sha256:<64 lowercase hex> is permitted.'
+[[ "$SSH_ORIGINAL_COMMAND" =~ ^deploy\ ([A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?)\ (sha256:[a-f0-9]{64})$ ]] || die 'Only: deploy <github-actor> sha256:<64 lowercase hex> is permitted.'
 read -r action ghcr_username image_digest <<< "$SSH_ORIGINAL_COMMAND"
 [[ "$action" == deploy ]] || die 'Invalid command.'
-[[ "$ghcr_username" =~ ^[A-Za-z0-9-]+$ ]] || die 'Invalid registry username.'
+[[ "$ghcr_username" =~ ^[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?$ ]] || die 'Invalid registry username.'
 [[ "$image_digest" =~ ^sha256:[a-f0-9]{64}$ ]] || die 'Invalid image digest.'
 
 IFS= read -r ghcr_token || die 'Missing ephemeral GHCR read token on stdin.'
@@ -76,7 +76,7 @@ if [[ -e "$IMAGE_ENV" ]]; then
   (( ${#image_lines[@]} == 1 )) || die 'Existing image.env must contain exactly one HYPERCORD_IMAGE value.'
   previous_image="${image_lines[0]}"
 fi
-if [[ -n "$previous_image" && ! "$previous_image" =~ ^ghcr\.io/pohek-ltd/hypercord@sha256:[a-f0-9]{64}$ ]]; then
+if [[ -n "$previous_image" && ! "$previous_image" =~ ^ghcr\.io/nexxrt/hypercord@sha256:[a-f0-9]{64}$ ]]; then
   die 'Existing HYPERCORD_IMAGE must be an immutable GHCR digest; refusing a mutable tag or unexpected registry.'
 fi
 new_image="$IMAGE_NAME@$image_digest"

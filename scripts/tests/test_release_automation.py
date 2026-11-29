@@ -1,0 +1,127 @@
+import json
+import re
+import unittest
+from pathlib import Path
+
+from scripts.version import read_version
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class ReleaseAutomationConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.config = json.loads((ROOT / 'release-please-config.json').read_text(encoding='utf-8'))
+        self.manifest = json.loads((ROOT / '.release-please-manifest.json').read_text(encoding='utf-8'))
+
+    def test_release_please_manifest_tracks_the_canonical_product_version(self):
+        self.assertEqual(self.manifest, {'.': read_version(ROOT)})
+
+    def test_release_please_bootstrap_is_a_full_git_sha(self):
+        self.assertRegex(self.config['bootstrap-sha'], re.compile(r'^[0-9a-f]{40}$'))
+
+    def test_release_please_updates_every_product_version_mirror(self):
+        package = self.config['packages']['.']
+        self.assertEqual(self.config['release-type'], 'simple')
+        self.assertEqual(package['release-type'], 'simple')
+        self.assertEqual(package['version-file'], 'VERSION')
+        self.assertEqual(
+            {(entry['path'], entry['jsonpath']) for entry in package['extra-files']},
+            {
+                ('web/package.json', '$.version'),
+                ('web/package-lock.json', '$.version'),
+                ('web/package-lock.json', "$.packages[''].version"),
+            },
+        )
+        self.assertTrue(self.config['draft'])
+        self.assertTrue(self.config['force-tag-creation'])
+        self.assertTrue(self.config['include-v-in-tag'])
+        self.assertFalse(self.config['include-component-in-tag'])
+
+    def test_release_automation_uses_pinned_action_and_explicit_workflow_dispatch(self):
+        workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
+        self.assertRegex(
+            workflow,
+            r'googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7',
+        )
+        for required in (
+            'branches: [main]',
+            'workflow_dispatch:',
+            'actions: write',
+            'contents: write',
+            'pull-requests: write',
+            'gh workflow run ci.yml',
+            'gh workflow run security.yml',
+            'gh workflow run release.yml',
+            'gh run watch',
+            'local baseline="$2"',
+            'databaseId > $baseline',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, workflow)
+
+    def test_private_ghcr_scan_receives_isolated_read_only_docker_credentials(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        self.assertIn('DOCKER_CONFIG: ${{ github.workspace }}/../hypercord-docker-config', workflow)
+        self.assertIn('install -d -m 700 "$DOCKER_CONFIG"', workflow)
+        self.assertIn('chmod 600 "$DOCKER_CONFIG/config.json"', workflow)
+        container_job = workflow.split('  container-publish:\n', 1)[1]
+        prepare_index = container_job.index('      - name: Prepare isolated Docker credentials directory\n')
+        qemu_index = container_job.index('      - name: Set up QEMU for ARM64 image builds\n')
+        self.assertLess(prepare_index, qemu_index)
+        scan_step = container_job.split('      - name: Scan both published image platforms by immutable digest\n', 1)[1].split('\n      - name:', 1)[0]
+        self.assertIn('-v "$DOCKER_CONFIG:/root/.docker:ro"', scan_step)
+        self.assertNotIn('-v "$HOME/.docker:/root/.docker:ro"', workflow)
+        self.assertIn('rm -rf "$DOCKER_CONFIG"', workflow)
+
+    def test_container_image_namespace_matches_personal_repository_owner(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        deploy = (ROOT / 'deploy/remote-deploy.sh').read_text(encoding='utf-8')
+        image_env = (ROOT / 'deploy/image.env.example').read_text(encoding='utf-8')
+        dockerfile = (ROOT / 'Dockerfile').read_text(encoding='utf-8')
+        self.assertIn('IMAGE: ghcr.io/nexxrt/hypercord', workflow)
+        self.assertIn("readonly IMAGE_NAME='ghcr.io/nexxrt/hypercord'", deploy)
+        self.assertIn('HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:', image_env)
+        self.assertIn('org.opencontainers.image.source=\"https://github.com/nexxrt/safkjkgfasgfkdjalkaffa\"', dockerfile)
+
+    def test_release_workflow_requires_versioned_tag_and_scans_before_promotion(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        self.assertIn("tags: ['v*']", workflow)
+        self.assertIn('workflow_dispatch:', workflow)
+        build = workflow.index('candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT')
+        scan = workflow.index('Scan both published image platforms by immutable digest')
+        promote = workflow.index('Promote scanned digest to version and commit tags')
+        self.assertLess(build, scan)
+        self.assertLess(scan, promote)
+        self.assertIn('Refusing to overwrite immutable tag', workflow)
+        self.assertIn('Preflight every target before writing any tag', workflow)
+        self.assertIn('Require the Release Please draft release', workflow)
+        self.assertIn('cache-disabled: true', workflow)
+        self.assertIn("--jq '.body // \"\"'", workflow)
+
+    def test_feature_branch_checks_are_pr_canonical_not_duplicated_on_push(self):
+        for filename in ('.github/workflows/ci.yml', '.github/workflows/security.yml'):
+            workflow = (ROOT / filename).read_text(encoding='utf-8')
+            self.assertRegex(workflow, r'(?m)^  push:\n    branches: \[main\]$')
+            self.assertNotIn("'feature/**'", workflow)
+
+    def test_release_image_promotion_e2e_is_required_in_multiarch_ci(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        script = ROOT / 'scripts/tests/e2e/release-image-promotion.sh'
+        self.assertTrue(script.is_file())
+        self.assertTrue(script.stat().st_mode & 0o111)
+        self.assertIn('bash scripts/tests/e2e/release-image-promotion.sh', workflow)
+        e2e = script.read_text(encoding='utf-8')
+        for required in (
+            'Build and publish immutable release image',
+            'Promote scanned digest to version and commit tags',
+            'candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT',
+            'Refusing to overwrite immutable tag',
+            'Promotion partially created the version tag',
+            'registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373',
+        ):
+            with self.subTest(required=required):
+                self.assertIn(required, e2e)
+
+
+if __name__ == '__main__':
+    unittest.main()

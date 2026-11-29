@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, 'feature/**']
+    branches: [main]
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
@@ -34,11 +34,46 @@ jobs:
       - name: Test version metadata tooling
         run: python3 -m unittest discover -s scripts/tests -p 'test_version.py' -v
 
+      - name: Test release automation configuration
+        run: python3 -m unittest discover -s scripts/tests -p 'test_release_automation.py' -v
+
+      - name: Test Conventional Commit pull-request titles
+        run: python3 -m unittest discover -s scripts/tests -p 'test_pr_title.py' -v
+
       - name: Test Android dependency lock invariants
         run: python3 -m unittest discover -s scripts/tests -p 'test_android_dependency_lock.py' -v
 
       - name: Verify required executable file modes
         run: python3 -m unittest discover -s scripts/tests -p 'test_repository_file_modes.py' -v
+
+  pull-request-title:
+    name: Pull request / Conventional title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        if: ${{ github.event_name == 'pull_request' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate regular pull-request title
+        if: ${{ github.event_name == 'pull_request' && !(github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.user.login == 'github-actions[bot]') }}
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 scripts/check_pr_title.py "$PR_TITLE" "$PR_BODY"
+
+      - name: Validate Release Please pull-request title
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.user.login == 'github-actions[bot]' }}
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 scripts/check_pr_title.py --allow-release-title "$PR_TITLE" "$PR_BODY"
+
+      - name: Skip when no pull-request title is available
+        if: ${{ github.event_name != 'pull_request' }}
+        run: echo "No pull-request title is associated with $GITHUB_EVENT_NAME."
 
   server:
     name: Server / Go
@@ -373,16 +408,20 @@ jobs:
             --require linux/amd64 \
             --require linux/arm64
 
+      - name: End-to-end test release image promotion and immutability
+        run: bash scripts/tests/e2e/release-image-promotion.sh
+
   quality-gate:
     name: CI / quality-gate
     if: ${{ always() }}
-    needs: [version, server, web, server-e2e, android, windows, container, container-multiarch]
+    needs: [version, pull-request-title, server, web, server-e2e, android, windows, container, container-multiarch]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: Require every CI job to succeed
         env:
           VERSION_RESULT: ${{ needs.version.result }}
+          PULL_REQUEST_TITLE_RESULT: ${{ needs.pull-request-title.result }}
           SERVER_RESULT: ${{ needs.server.result }}
           WEB_RESULT: ${{ needs.web.result }}
           SERVER_E2E_RESULT: ${{ needs.server-e2e.result }}
@@ -394,7 +433,7 @@ jobs:
         run: |
           failed=0
           for result in \
-            "$VERSION_RESULT" "$SERVER_RESULT" "$WEB_RESULT" "$SERVER_E2E_RESULT" \
+            "$VERSION_RESULT" "$PULL_REQUEST_TITLE_RESULT" "$SERVER_RESULT" "$WEB_RESULT" "$SERVER_E2E_RESULT" \
             "$ANDROID_RESULT" "$WINDOWS_RESULT" \
             "$CONTAINER_RESULT" "$CONTAINER_MULTIARCH_RESULT"; do
             if [[ "$result" != "success" ]]; then

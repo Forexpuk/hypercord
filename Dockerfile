@@ -23,6 +23,7 @@ FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5
 ARG HYPERCORD_VERSION=dev
 ARG HYPERCORD_REVISION=unknown
 LABEL org.opencontainers.image.title="HyperCord" \
+      org.opencontainers.image.source="https://github.com/nexxrt/safkjkgfasgfkdjalkaffa" \
       org.opencontainers.image.version="${HYPERCORD_VERSION}" \
       org.opencontainers.image.revision="${HYPERCORD_REVISION}"
 RUN apk add --no-cache ca-certificates tzdata && \
