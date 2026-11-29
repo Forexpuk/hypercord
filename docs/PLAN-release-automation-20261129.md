@@ -18,6 +18,7 @@ Implement and verify correct SemVer versioning and automatic publication in the 
 - [x] Scan GHCR candidate digest on both architectures before promotion; never overwrite an existing version/commit tag and preflight all tags before writing any.
 - [x] Preserve Release Please-generated release notes in the published GitHub Release.
 - [x] Disable shared Gradle caches in the signed release workflow.
+- [x] Use PR events as the canonical feature-branch CI/Security trigger; remove duplicate feature-branch push runs and duplicate check names.
 - [x] Add a required Docker/Buildx E2E that executes the real release build/promotion steps against a digest-pinned local OCI registry, including retry and atomic conflict rejection.
 - [ ] Verify hosted CI and Security on the implementation PR.
 - [ ] After merge, verify Release Please creates/updates a real Release PR and its dispatched checks appear on the exact PR SHA.
@@ -46,7 +47,7 @@ The connected `Forexpuk` identity has repository `Write`, not `Admin`.
 
 ## Local verification performed
 
-- Full Python regression suite: 48/48 passed (version 11/11, PR title policy 8/8, release automation 6/6, plus existing repository/security/OCI tests).
+- Full Python regression suite: 49/49 passed (version 11/11, PR title policy 8/8, release automation 7/7, plus existing repository/security/OCI tests).
 - `scripts/version.py check`: passed (`1.1.0`, Android build code `1001000`).
 - Release Please config and manifest: valid against upstream JSON schemas; JSONPath mirror paths validated.
 - `actionlint`: passed.
@@ -62,6 +63,6 @@ The connected `Forexpuk` identity has repository `Write`, not `Admin`.
 ## Next actions
 
 1. [x] Push `feature/automated-release-pipeline` and open PR #23 with title `[no-release] build(release): automate SemVer release pipeline`; the prefix prevents this infrastructure PR from generating a product release.
-2. Wait for hosted `CI / quality-gate` and `Security / security-gate` on the exact PR head; fix any actual failures rather than bypassing checks.
+2. Wait for hosted `CI / quality-gate` and `Security / security-gate` on the new exact PR head after the feature-branch trigger change; fix any actual failures rather than bypassing checks.
 3. Ask a repository administrator to complete the owner/admin prerequisites above. Do not merge from this non-admin identity or publish `1.1.0` automatically.
 4. After an authorized merge and admin configuration, verify the first Release Please PR, exact-head CI/Security dispatches, draft tag, release workflow dispatch, signed artifacts, scanned GHCR digest promotion and final GitHub Release.

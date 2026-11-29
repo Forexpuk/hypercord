@@ -74,6 +74,12 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('cache-disabled: true', workflow)
         self.assertIn("--jq '.body // \"\"'", workflow)
 
+    def test_feature_branch_checks_are_pr_canonical_not_duplicated_on_push(self):
+        for filename in ('.github/workflows/ci.yml', '.github/workflows/security.yml'):
+            workflow = (ROOT / filename).read_text(encoding='utf-8')
+            self.assertRegex(workflow, r'(?m)^  push:\n    branches: \[main\]$')
+            self.assertNotIn("'feature/**'", workflow)
+
     def test_release_image_promotion_e2e_is_required_in_multiarch_ci(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         script = ROOT / 'scripts/tests/e2e/release-image-promotion.sh'

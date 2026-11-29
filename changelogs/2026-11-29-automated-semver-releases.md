@@ -11,7 +11,7 @@
 ## Verification
 
 - `python3 scripts/version.py check`: passed (`1.1.0`, Android build code `1001000`).
-- Full Python regression suite: 48/48 passed (`test_version.py` 11/11, `test_pr_title.py` 8/8, `test_release_automation.py` 6/6, plus existing repository/security/OCI tests).
+- Full Python regression suite: 49/49 passed (`test_version.py` 11/11, `test_pr_title.py` 8/8, `test_release_automation.py` 7/7, plus existing repository/security/OCI tests).
 - Go: `gofmt`, `go vet ./...`, race-enabled unit tests and race-enabled server E2E passed.
 - Web: clean `npm ci`, `npm audit --audit-level=high` (0 vulnerabilities), TypeScript, Vitest 107/107, security tests 14/14 and production build passed.
 - Windows: locked `win-x64` restore, URL policy tests 32/32 and self-contained single-file win-x64 publish passed.
@@ -21,7 +21,7 @@
 - Zizmor 1.33.1 using the repository CI policy (`--min-severity medium --min-confidence high`): no findings.
 - ShellCheck on all 24 Bash steps extracted from the release workflows: passed.
 - Release image promotion E2E passed against a digest-pinned local OCI registry: exact Buildx digest was preserved for both tags, retry reused the existing version tag, and a conflicting commit tag caused rejection before any version tag was created.
-- Hosted CI/Security on the implementation PR and the first real Release PR/tag/publication flow remain to be exercised. The current prepared `1.1.0` was not tagged or published.
+- Hosted CI and Security PR workflows passed on commit `de8a8f548e220c1c0204e6caa381df48147699a9` (run IDs `46253639495` and `46253639430`). A redundant feature-branch push Security run hit Maven Central HTTP 429 in CodeQL's Android build; the PR Security run passed. Feature-branch push triggers were removed so subsequent PR updates run only the canonical PR checks. The first real Release PR/tag/publication flow remains to be exercised. The current prepared `1.1.0` was not tagged or published.
 
 ## Owner prerequisites / limitations
 

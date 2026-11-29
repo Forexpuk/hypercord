@@ -4,8 +4,8 @@
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `ci.yml` | Pull request, pushes to `main` and `feature/**`, merge queue, manual, reusable call | Canonical version consistency, Go, Web, Android, .NET Windows, server/Web E2E, Docker build/healthcheck/scan, QEMU multi-platform OCI build and aggregate quality gate |
-| `security.yml` | Pull request, pushes to `main` and `feature/**`, merge queue, weekly schedule, manual, reusable call | Gitleaks, govulncheck, npm audit, Trivy, CodeQL, zizmor and actionlint |
+| `ci.yml` | Pull request, pushes to `main`, merge queue, manual, reusable call | Canonical version consistency, Go, Web, Android, .NET Windows, server/Web E2E, Docker build/healthcheck/scan, QEMU multi-platform OCI build and aggregate quality gate |
+| `security.yml` | Pull request, pushes to `main`, merge queue, weekly schedule, manual, reusable call | Gitleaks, govulncheck, npm audit, Trivy, CodeQL, zizmor and actionlint |
 | `nightly.yml` | Daily schedule or manual | Five-minute TOTP fuzz run; Go, Web, Android, and Windows regression |
 | `release-management.yml` | Push to `main` or manual dispatch from `main` | Release Please Conventional Commit analysis, Release PR/version/CHANGELOG updates, exact-head CI/Security dispatch, immutable tag creation and release-workflow dispatch |
 | `release.yml` | `v*` tag or explicit `workflow_dispatch` from Release management | Signed Android APK, WebView2 Windows executable, checksums, SBOM, attestations, scanned GHCR image and optional production rollout |
@@ -240,4 +240,4 @@ The Android build currently retains Firebase's legacy registration-token flow be
 
 ### Feature-branch push validation
 
-CI and Security run on pushes to `main` and `feature/**`, in addition to pull requests and their existing scheduled/manual triggers. This lets contributors validate a feature branch before opening a PR; it does not replace required PR checks or main-branch protection.
+Pull-request events are the canonical CI/Security trigger for feature branches; pushes to `main` continue to run both workflows. Feature-branch push triggers are intentionally disabled because an open PR already runs the same workflows. Running both events duplicated every expensive Android/CodeQL/OCI job, produced duplicate check-run names, and increased dependency-registry rate limiting. Open a PR early to get the full validation; do not rely on a standalone feature-branch push for checks.
