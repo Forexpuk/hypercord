@@ -157,6 +157,10 @@ import { useBoundedChatMessages } from "@/lib/use-bounded-chat-messages";
 import { getWebSocketReconnectDelay } from "@/lib/reconnect-backoff";
 import { ChatMessageBody } from "@/components/ChatMessageBody";
 import { ChatMessageReactions } from "@/components/ChatMessageReactions";
+import {
+  VirtualizedMessageList,
+  type VirtualizedMessageListHandle,
+} from "@/components/VirtualizedMessageList";
 import { DateCalendarModal } from "@/components/DateCalendarModal";
 import { EmojiPicker, getRecentEmojis, pushRecentEmoji } from "@/components/EmojiPicker";
 import { FxOverlay } from "@/components/FxOverlay";
@@ -682,6 +686,8 @@ export default function HyperCordPage() {
   const clientSettingsRef = useRef(clientSettings);
   const feedRef = useRef<HTMLDivElement | null>(null);
   const feedContentRef = useRef<HTMLDivElement | null>(null);
+  const virtualizedMessageListRef =
+    useRef<VirtualizedMessageListHandle | null>(null);
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const sentHistoryRef = useRef<string[]>(
     typeof window !== "undefined"
@@ -4811,31 +4817,32 @@ export default function HyperCordPage() {
   }, []);
 
   const jumpToMessage = (id: string, targetChannelId?: string) => {
-    const scrollAndHighlight = () => {
-      const el = msgRefs.current[id];
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-        setHighlightedId(id);
-        setTimeout(() => setHighlightedId((cur) => (cur === id ? null : cur)), 2000);
-        return true;
-      }
-      return false;
+    const scrollAndHighlight = async () => {
+      const scrolled =
+        await virtualizedMessageListRef.current?.scrollToMessage(id);
+      if (!scrolled) return false;
+      setHighlightedId(id);
+      setTimeout(
+        () => setHighlightedId((current) => (current === id ? null : current)),
+        2000,
+      );
+      return true;
     };
     if (targetChannelId && targetChannelId !== activeChannelRef.current) {
       setActiveChannelId(targetChannelId);
       setShowFilesDrawer(false);
       loadChannelMessages(targetChannelId, 0)
         .then(() => {
-          setTimeout(() => {
-            if (!scrollAndHighlight()) {
-              setTimeout(scrollAndHighlight, 250);
+          setTimeout(async () => {
+            if (!(await scrollAndHighlight())) {
+              setTimeout(() => void scrollAndHighlight(), 250);
             }
           }, 120);
         })
         .catch(() => {});
       return;
     }
-    scrollAndHighlight();
+    void scrollAndHighlight();
   };
 
   const memberMap = useMemo(
@@ -6322,6 +6329,7 @@ export default function HyperCordPage() {
           className={`flex-1 overflow-y-auto px-4 py-3 ${
             clientSettings.fontSize === "sm" ? "text-xs" : clientSettings.fontSize === "lg" ? "text-base" : "text-sm"
           }`}
+          style={{ overflowAnchor: "none" }}
         >
           <div
             ref={feedContentRef}
@@ -6340,8 +6348,14 @@ export default function HyperCordPage() {
               </div>
             </div>
           )}
-          {filteredMsgs.map((m, idx) => {
-            const prev = idx > 0 ? filteredMsgs[idx - 1] : null;
+          <VirtualizedMessageList
+            ref={virtualizedMessageListRef}
+            messages={filteredMsgs}
+            scrollElementRef={feedRef}
+            isAtBottomRef={isAtBottomRef}
+            rowGap={clientSettings.chatMode === "compact" ? 2 : 6}
+            renderMessage={(m, idx, visibleMessages) => {
+            const prev = idx > 0 ? visibleMessages[idx - 1] : null;
             const curDay = dayKeyFromUnix(m.created_at);
             const showDateSep = !prev || dayKeyFromUnix(prev.created_at) !== curDay;
             const isGrouped = Boolean(
@@ -6362,7 +6376,7 @@ export default function HyperCordPage() {
               callPeer?.display_name || callPeer?.username || callPeerId;
 
             return (
-              <React.Fragment key={m.message_id}>
+              <React.Fragment>
                 {showDateSep && (
                   <div className="my-3 flex items-center justify-center">
                     <button
@@ -6378,7 +6392,11 @@ export default function HyperCordPage() {
 
                 <div
                   ref={(el) => {
-                    msgRefs.current[m.message_id] = el;
+                    if (el) {
+                      msgRefs.current[m.message_id] = el;
+                    } else {
+                      delete msgRefs.current[m.message_id];
+                    }
                   }}
                   data-message-id={m.message_id}
                   data-grouped={isGrouped ? "true" : "false"}
@@ -6729,7 +6747,8 @@ export default function HyperCordPage() {
                 </div>
               </React.Fragment>
             );
-          })}
+            }}
+          />
           <div ref={messagesEndRef} />
           </div>
         </div>
