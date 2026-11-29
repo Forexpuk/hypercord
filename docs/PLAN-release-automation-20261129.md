@@ -76,3 +76,14 @@ The only known blocker to a signed Android release is the missing signing materi
 3. Approve and merge PR #23 under the newly active main ruleset only after the review is complete.
 4. After merge, verify Release Please creates/updates a real Release PR and its dispatched checks appear on the exact PR SHA.
 5. Configure the existing Android production signing secrets, then verify the first draft tag dispatch, signed artifact publication, scanned GHCR digest promotion and final GitHub Release. Keep production deployment disabled.
+
+
+## Post-merge verification — 2026-11-29
+
+- PR #24 merged as `312eae9cec5b78d8f1ced09b845f37bf70e3f625`.
+- Release Management created Release PR #25 (`chore(main): release 1.1.1`) but failed before dispatching CI/Security because the validator expected `github-actions[bot]`; GitHub reports the current Release Please author as bot `app/github-actions` (`is_bot=true`).
+- Follow-up fix accepts only those two exact bot identities, requires the API `is_bot` flag, and aligns the CI title exception and restricted SSH actor grammar. It does not accept arbitrary app names or arbitrary slash-containing actors.
+- [x] Follow-up branch validation: `actionlint` passed; all 57 Python regression tests passed; deployment E2E passed; Bash syntax passed; digest-pinned ShellCheck passed.
+- [x] Keep the SSH forced-command actor allowlist unchanged: the Release PR author identity is not used to widen the deployment actor grammar.
+- [ ] Re-run Release Management after the fix merges; verify CI and Security are dispatched against the exact Release PR #25 head SHA and both aggregate checks pass.
+- [ ] Do not merge Release PR #25 or create a release tag until the owner reviews the generated 1.1.1 release and its signing prerequisites.

@@ -55,9 +55,23 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             'gh run watch',
             'local baseline="$2"',
             'databaseId > $baseline',
+            "author_is_bot=\"$(jq -r '.author.is_bot' <<<\"$pr_json\")\"",
+            "app/github-actions",
+            "github-actions[bot]",
         ):
             with self.subTest(required=required):
                 self.assertIn(required, workflow)
+
+
+    def test_release_please_bot_identity_is_consistent_across_manager_and_ci(self):
+        manager = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
+        ci = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+
+        self.assertIn(".author.is_bot", manager)
+        self.assertIn("'app/github-actions'", manager)
+        self.assertIn("'github-actions[bot]'", manager)
+        self.assertIn("github.event.pull_request.user.login == 'app/github-actions'", ci)
+        self.assertIn("github.event.pull_request.user.login == 'github-actions[bot]'", ci)
 
     def test_private_ghcr_scan_receives_isolated_read_only_docker_credentials(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')

@@ -139,8 +139,12 @@ jobs:
           branch="$(jq -r '.headRefName' <<<"$pr_json")"
           sha="$(jq -r '.headRefOid' <<<"$pr_json")"
           author="$(jq -r '.author.login' <<<"$pr_json")"
-          if [[ "$branch" != release-please--branches--main || ! "$sha" =~ ^[0-9a-f]{40}$ || "$author" != github-actions\[bot\] ]]; then
-            echo '::error::Release Please returned an unexpected branch, commit SHA or PR author.'
+          author_is_bot="$(jq -r '.author.is_bot' <<<"$pr_json")"
+          if [[ "$branch" != release-please--branches--main ||
+                ! "$sha" =~ ^[0-9a-f]{40}$ ||
+                "$author_is_bot" != true ||
+                ( "$author" != 'app/github-actions' && "$author" != 'github-actions[bot]' ) ]]; then
+            echo '::error::Release Please returned an unexpected branch, commit SHA or bot author.'
             exit 1
           fi
 
