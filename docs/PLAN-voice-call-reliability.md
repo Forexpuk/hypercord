@@ -29,7 +29,8 @@ The ICE restart helper now defers until signaling is stable, rechecks both ICE a
 - [x] Implement the retryable ICE restart flow in `web/src/lib/ice-restart.ts` and wire it into `web/src/app/page.tsx`.
 - [x] Pass Web tests (107 Vitest tests and 14 Node security tests), typecheck, production build, and `npm audit --audit-level=high` (0 vulnerabilities).
 - [x] Commit, push, and open the requested PR.
+- [x] Verify PR CI success. The Security gate remains failed because Trivy flags CVE-2026-102554 (HIGH) in Guava 33.4.0-jre and CVE-2026-8763 (CRITICAL) plus CVE-2026-13506 (HIGH) in the unchanged `android/app/gradle.lockfile`; no Android files are changed in this PR.
 
 ## Remaining caveat
 
-The regression uses a deterministic mocked `RTCPeerConnection`; this host did not exercise an actual network interruption and recovery in a browser-to-browser call.
+The regression uses a deterministic mocked `RTCPeerConnection`; this host did not exercise an actual network interruption and recovery in a browser-to-browser call. The Security gate requires a separate Android dependency remediation and is intentionally not changed in this voice-call PR.

@@ -21,8 +21,10 @@ No WebSocket or signaling payload format changed. Existing media E2EE behavior a
 - `web`: `npm run build` — passed.
 - `web`: `npm audit --audit-level=high` — 0 vulnerabilities.
 - `git diff --check` — passed.
+- GitHub CI workflow passed on PR #20.
+- GitHub Security gate is blocked by Trivy findings in the unchanged `android/app/gradle.lockfile`: Guava 33.4.0-jre (CVE-2026-102554, HIGH) and Bouncy Castle 1.80.2 (CVE-2026-8763, CRITICAL; CVE-2026-13506, HIGH). No Android files changed in this PR.
 - Server tests were not run because no server code changed.
 
 ## Security impact and caveats
 
-No change to the E2EE protocol, key handling, or signaling authorization. Regression coverage uses a deterministic mocked `RTCPeerConnection`; an actual browser-to-browser call with induced network interruption was not exercised on this host. No manual action is required.
+No change to the E2EE protocol, key handling, or signaling authorization. Regression coverage uses a deterministic mocked `RTCPeerConnection`; an actual browser-to-browser call with induced network interruption was not exercised on this host. Remediating the separate Android dependency findings remains out of scope.
