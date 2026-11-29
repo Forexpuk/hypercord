@@ -1,3 +1,5 @@
-# Put the real dedicated GitHub Actions SSH public key here.
-# This key can only invoke the deployment script; it cannot open a shell or forward ports.
-command="/usr/local/sbin/hypercord-deploy",restrict ssh-ed25519 REPLACE_WITH_DEPLOYMENT_PUBLIC_KEY hypercord-github-actions
+# Install in a root-owned ~/.ssh/authorized_keys file for hypercord-deploy.
+# The account must have a locked password and no writable home/.ssh files.
+# The SSH command is forced through one exact passwordless sudo rule; the user
+# is NOT added to the docker group (which is equivalent to unrestricted root).
+command="/usr/bin/sudo -n /usr/local/sbin/hypercord-deploy",restrict ssh-ed25519 REPLACE_WITH_DEPLOYMENT_PUBLIC_KEY hypercord-github-actions

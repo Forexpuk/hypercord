@@ -28,7 +28,7 @@ The default is `/opt/hypercord`; adjust `/etc/hypercord-deploy.conf` if the exis
 
 The Compose project name defaults to `deploy`, matching the existing README procedure (`cd deploy && docker compose ...`). **Before migration, inspect `docker compose ls`, the existing server container and its named volumes.** Set `HYPERCORD_COMPOSE_PROJECT` to the current project name. Changing it creates different named volumes and can make existing data appear to be missing.
 
-The deploy user must own the application directory and be able to read `.env` and `firebase-sa.json`. Keep those files mode `0600`. The server process itself runs as UID/GID `10001`; the deployment account's Docker access is privileged and is restricted to the forced command for this reason. The deploy user needs Docker access; membership in the `docker` group is effectively root access, so the SSH key must be restricted to the forced command below.
+The application directory, runtime secrets and Compose files remain root-owned. Keep .env mode 0600 and firebase-sa.json owner-readable only. The server process runs as UID/GID 10001. The hypercord-deploy account has a locked password, no writable home or SSH configuration, no Docker-group membership and no direct Docker socket access. Its only SSH key is root-owned and forces one exact sudo -n /usr/local/sbin/hypercord-deploy command. A sudoers rule permits only that root-owned script with no arguments and preserves only SSH_ORIGINAL_COMMAND; do not grant general sudo or add the account to docker.
 
 Open the production firewall ports used by the stack: `80/tcp`, `443/tcp`, `3478/tcp+udp`, `5349/tcp`, and `49160-49200/udp`. Keep any existing host-specific firewall restrictions; do not expose the Docker API.
 
@@ -36,25 +36,28 @@ Open the production firewall ports used by the stack: `80/tcp`, `443/tcp`, `3478
 
 1. Install Docker Engine, the Docker Compose v2 plugin and `flock` (provided by `util-linux`). Confirm `docker compose version` and `flock --version` work.
 2. Create the deployment directory and copy the production Compose/Caddy/coturn files from the approved release. Preserve the current `.env`, `firebase-sa.json`, Docker Compose project name and named volumes.
-3. Create `/opt/hypercord/deploy/image.env` from `image.env.example`, replacing the all-zero placeholder with the exact digest of the first image to deploy. The deployment script rejects mutable tags and requires `ghcr.io/nexxrt/hypercord@sha256:<64 lowercase hex>` so rollback cannot silently resolve to a different image.
-4. Perform the initial build-to-GHCR migration manually: log in with a read-only GHCR credential, pull the chosen release digest, verify the current data volume backup, then recreate only the `server` service. Verify `/healthz`, login, messaging, uploads and calls before enabling automation. The automatic rollback script intentionally refuses to replace an existing server that has no previous GHCR image reference.
-5. Install the deployment command and config as root:
+3. Do not create image.env manually for the first deployment. The root-owned deployment script writes a pending image environment file for validation and pull, leaving the active rollback reference untouched until the offline data backup has been created and verified. Existing image.env values must be either an immutable ghcr.io/nexxrt/hypercord@sha256:<64 lowercase hex> digest or the exact local bootstrap rollback tag.
+4. The first automated deployment can migrate the existing locally built server without a manual container recreation. Before stopping it, the script reads the running container immutable image config ID, creates hypercord-local:rollback-<full 64-hex image ID>, and verifies that the tag resolves to the same ID. It then stops only server, backs up and validates the existing /data volume archive, switches to the scanned GHCR digest, and health-checks the new container. If rollout fails, it restores the local image tag and restarts the previous server. Caddy, coturn, the Compose project, and the existing named volume are not recreated. Verify /healthz, login, messaging, uploads and calls after the first rollout.
+5. Install the deployment command and the exact sudoers rule as root.
+
+   Install the script and validate the sudoers file:
 
    ```bash
    sudo install -o root -g root -m 0755 deploy/remote-deploy.sh /usr/local/sbin/hypercord-deploy
-   sudo install -o root -g root -m 0644 deploy/remote-deploy.conf.example /etc/hypercord-deploy.conf
-   sudoedit /etc/hypercord-deploy.conf
+   sudo visudo -cf deploy/hypercord-deploy.sudoers
+   sudo install -o root -g root -m 0440 deploy/hypercord-deploy.sudoers /etc/sudoers.d/hypercord-deploy
+   sudo visudo -cf /etc/sudoers.d/hypercord-deploy
    ```
 
-   Keep `/etc/hypercord-deploy.conf` root-owned and not writable by the deploy user. Set the actual application directory, Compose project name and backup retention.
+   The sudoers rule must remain exact: no wildcard arguments, shell, editor, Docker binary or general root command. The script and optional /etc/hypercord-deploy.conf must be root-owned and not writable by hypercord-deploy. The config file is optional; defaults are /opt/hypercord, Compose project deploy and 14-day backup retention.
 
-6. Create a dedicated SSH account/key for deployment. Add only the public key to that account's `authorized_keys`, using the forced-command restriction in `authorized_keys.example` and replacing the placeholder with the real public key:
+6. Create a dedicated ED25519 SSH key only for GitHub Actions. Keep the hypercord-deploy account password-locked. Make /home/hypercord-deploy and .ssh root-owned and not writable by the account; keep shell startup files root-owned as well. Install exactly one public key in the root-owned authorized_keys file using the restriction in deploy/authorized_keys.example:
 
    ```text
-   command="/usr/local/sbin/hypercord-deploy",restrict ssh-ed25519 AAAA... hypercord-github-actions
+   command="/usr/bin/sudo -n /usr/local/sbin/hypercord-deploy",restrict ssh-ed25519 AAAA... hypercord-github-actions
    ```
 
-   Do not reuse a personal SSH key. The deployment account must have no password login and no other authorized keys; this dedicated key is its only SSH authentication path. Do not permit shell, PTY, agent forwarding, X11 forwarding or port forwarding for this key. Verify manually that `ssh deploy@host` cannot obtain a shell and that `ssh deploy@host 'deploy actor sha256:<digest>'` invokes only the deployment command.
+   Do not reuse a personal SSH key. Do not add hypercord-deploy to the docker group. The Defaults:hypercord-deploy env_keep rule passes sshd original command to the root script; the forced command itself cannot be overridden by the client. Do not permit shell, PTY, agent forwarding, X11 forwarding or port forwarding. Verify that shell requests are rejected, invalid deploy commands fail before reading stdin, and a valid command reaches the script but fails safely when no ephemeral GHCR token is provided.
 
 7. Record the server's SSH host public key out-of-band. Do not use `ssh-keyscan` as the trust source in CI. Put the verified known-hosts line into the GitHub Environment secret.
 
@@ -67,20 +70,20 @@ After the private repository is on a plan that supports protected environments, 
 - `PRODUCTION_SSH_PRIVATE_KEY` — dedicated private key corresponding to the forced-command public key; no passphrase.
 - `PRODUCTION_SSH_KNOWN_HOSTS` — previously verified host key line(s), not output blindly copied from `ssh-keyscan`.
 
-Set the repository-level Actions variable `AUTO_DEPLOY_ENABLED=true` only after the server bootstrap and manual test deployment are complete. The workflow job is skipped by default. Keep this switch at repository level because GitHub evaluates a job-level `if` before the runner declares its Environment; Environment-level variables are not available at that point. Keep the deployment credentials in the protected `production` Environment.
+Set the repository-level Actions variable AUTO_DEPLOY_ENABLED=true only after the deployment account, forced SSH command, sudoers rule, pinned host key and all four production Environment secrets have passed an end-to-end SSH validation. The first eligible release performs the one-time local-image rollback bootstrap and offline volume backup automatically. The workflow job is skipped by default. Keep this switch at repository level because GitHub evaluates a job-level if before the runner declares its Environment; Environment-level variables are not available at that point.
 
 The deployment job uses the short-lived `GITHUB_TOKEN` with `packages: read` to pull the private GHCR package. The package must grant access to this repository. No long-lived GHCR PAT is stored on the server.
 
 ## Release flow
 
-1. A stable `vMAJOR.MINOR.PATCH` tag must point to a commit already merged into `main`.
-2. CI and Security must pass.
-3. Android and Windows release artifacts are built and published; the container is built and scanned before deployment.
-4. The image is pushed to GHCR with BuildKit SBOM/provenance metadata. The workflow passes the immutable digest to the production job.
-5. If `AUTO_DEPLOY_ENABLED=true`, the production job invokes the forced SSH command. Otherwise the image is published but the server is not touched.
-6. The server takes a data-volume backup before stopping the server container, checks the new container health, and rolls back to the previous digest if startup/readiness fails.
+1. A stable vMAJOR.MINOR.PATCH tag must point to a commit already merged into main and match the pending Release Please draft.
+2. CI and Security must pass for the exact release commit. The server image build does not depend on Android signing or Windows packaging jobs.
+3. The image is pushed to GHCR with BuildKit SBOM/provenance metadata and scanned for both supported platforms. The workflow passes the immutable digest to the production job.
+4. If AUTO_DEPLOY_ENABLED=true, the production job invokes the forced SSH command after the image scan. Otherwise the image is published but the server is not touched. Android/Windows artifact publication remains a separate release result; missing Android signing material must not block a validated server rollout.
 
-The health check currently validates the server and SQLite query path. It does not prove that external Firebase, TURN, Caddy TLS, push delivery, WebRTC or end-to-end user flows work. Perform those checks after the first migration and after infrastructure changes.
+
+
+The health check currently validates the server and SQLite query path. It does not prove that external Firebase, TURN, Caddy TLS, push delivery, WebRTC or end-to-end user flows work. Perform those checks after the first migration and after infrastructure changes. The new image is staged through a separate pending env file; a failed registry pull does not alter the active image reference or stop the running service.
 
 ## Recovery
 

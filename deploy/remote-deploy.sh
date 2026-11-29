@@ -76,35 +76,42 @@ if [[ -e "$IMAGE_ENV" ]]; then
   (( ${#image_lines[@]} == 1 )) || die 'Existing image.env must contain exactly one HYPERCORD_IMAGE value.'
   previous_image="${image_lines[0]}"
 fi
-if [[ -n "$previous_image" && ! "$previous_image" =~ ^ghcr\.io/nexxrt/hypercord@sha256:[a-f0-9]{64}$ ]]; then
-  die 'Existing HYPERCORD_IMAGE must be an immutable GHCR digest; refusing a mutable tag or unexpected registry.'
+if [[ -n "$previous_image" ]] &&
+   [[ ! "$previous_image" =~ ^ghcr\.io/nexxrt/hypercord@sha256:[a-f0-9]{64}$ ]] &&
+   [[ ! "$previous_image" =~ ^hypercord-local:rollback-[a-f0-9]{64}$ ]]; then
+  die 'Existing HYPERCORD_IMAGE must be an immutable GHCR digest or the exact local bootstrap rollback tag.'
 fi
 new_image="$IMAGE_NAME@$image_digest"
 
 write_image_env() {
-  local image="$1" tmp
-  tmp="$(mktemp "$APP_DIR/deploy/image.env.XXXXXX")" || return 1
-  if ! printf 'HYPERCORD_IMAGE=%s\n' "$image" > "$tmp" || ! chmod 600 "$tmp" || ! mv -f "$tmp" "$IMAGE_ENV"; then
+  local image="$1" destination="${2:-$IMAGE_ENV}" tmp
+  tmp="$(mktemp "${destination}.XXXXXX")" || return 1
+  if ! printf 'HYPERCORD_IMAGE=%s\n' "$image" > "$tmp" || ! chmod 600 "$tmp" || ! mv -f "$tmp" "$destination"; then
     rm -f "$tmp"
     return 1
   fi
 }
 
 compose() {
+  local image_env="${COMPOSE_IMAGE_ENV:-$IMAGE_ENV}"
   "$DOCKER_BIN" compose \
     --project-name "$COMPOSE_PROJECT" \
     --project-directory "$APP_DIR/deploy" \
     --env-file "$APP_ENV" \
-    --env-file "$IMAGE_ENV" \
+    --env-file "$image_env" \
     --file "$COMPOSE_FILE" \
     "$@"
 }
+
+PENDING_IMAGE_ENV="$APP_DIR/deploy/.image.env.pending.$$"
+[[ ! -e "$PENDING_IMAGE_ENV" ]] || die 'A pending image environment file already exists for this deployment PID.'
 
 DOCKER_CONFIG="$(mktemp -d)"
 export DOCKER_CONFIG
 cleanup() {
   "$DOCKER_BIN" logout ghcr.io >/dev/null 2>&1 || true
   rm -rf "$DOCKER_CONFIG"
+  rm -f "$PENDING_IMAGE_ENV"
 }
 image_env_changed=0
 server_stopped=0
@@ -112,25 +119,39 @@ rollback() {
   local status=$?
   trap - EXIT
   set +e
+  unset COMPOSE_IMAGE_ENV
   if (( status != 0 )); then
     log 'Deployment failed; attempting application rollback.'
-    if (( image_env_changed )); then
-      if [[ -n "$previous_image" ]]; then
-        if write_image_env "$previous_image"; then
-          if (( server_stopped )); then
+    if [[ -n "$previous_image" ]]; then
+      rollback_image_restored=1
+      if (( image_env_changed )) && ! write_image_env "$previous_image"; then
+        log 'Could not restore the previous image reference; automatic restart is unsafe.'
+        rollback_image_restored=0
+      fi
+      if (( server_stopped )); then
+        if (( rollback_image_restored )); then
+          COMPOSE_IMAGE_ENV="$IMAGE_ENV"
+          if [[ "$previous_image" =~ ^ghcr\.io/nexxrt/hypercord@sha256:[a-f0-9]{64}$ ]]; then
             compose pull server || log 'Could not pull previous image during rollback; attempting to use the local cache.'
-            compose up -d --no-deps --pull never server || log 'Could not restart previous image from the local cache.'
-            wait_for_healthy || log 'Previous image did not become healthy; inspect logs and restore the data backup if required.'
+          else
+            log 'Using the retained local bootstrap image for rollback.'
           fi
+          compose up -d --no-deps --pull never server || log 'Could not restart previous image from the local cache.'
+          wait_for_healthy || log 'Previous image did not become healthy; inspect logs and restore the data backup if required.'
         else
-          log 'Could not restore the previous image reference; manual recovery is required.'
+          log 'Previous service remains stopped because its image reference could not be restored.'
         fi
-      else
+      fi
+    else
+      if (( image_env_changed )); then
         rm -f "$IMAGE_ENV" || log 'Could not remove the incomplete image reference.'
-        if (( server_stopped )); then
+      fi
+      if (( server_stopped )); then
+        if [[ -s "$PENDING_IMAGE_ENV" ]]; then
+          COMPOSE_IMAGE_ENV="$PENDING_IMAGE_ENV"
           compose stop server || log 'Could not stop the partially started container.'
-          log 'No previous image reference was recorded; automatic image rollback is unavailable.'
         fi
+        log 'No previous image reference was recorded; automatic image rollback is unavailable.'
       fi
     fi
   fi
@@ -158,12 +179,15 @@ wait_for_healthy() {
   return 1
 }
 trap rollback EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 printf '%s' "$ghcr_token" | "$DOCKER_BIN" login ghcr.io --username "$ghcr_username" --password-stdin >/dev/null
 ghcr_token=''
 
-write_image_env "$new_image"
-image_env_changed=1
+write_image_env "$new_image" "$PENDING_IMAGE_ENV"
+COMPOSE_IMAGE_ENV="$PENDING_IMAGE_ENV"
 compose config --quiet
 compose pull server
 
@@ -174,12 +198,31 @@ if [[ -n "$container_ids_output" ]]; then
 fi
 (( ${#container_ids[@]} <= 1 )) || die 'More than one server container exists; refusing an ambiguous deployment.'
 container_id="${container_ids[0]:-}"
-if [[ -n "$container_id" && -z "$previous_image" ]]; then
-  die 'Existing server has no recorded GHCR image reference. Complete the one-time image migration manually before enabling automatic deployment.'
-fi
 if [[ -n "$container_id" ]]; then
-  running_image="$("$DOCKER_BIN" inspect --format '{{.Config.Image}}' "$container_id")" || die 'Could not inspect the existing server image.'
-  [[ "$running_image" == "$previous_image" ]] || die "Running server image '$running_image' differs from recorded image.env '$previous_image'; reconcile manually before deployment."
+  running_image_id="$("$DOCKER_BIN" inspect --format '{{.Image}}' "$container_id")" ||
+    die 'Could not inspect the existing server image ID.'
+  [[ "$running_image_id" =~ ^sha256:[a-f0-9]{64}$ ]] ||
+    die 'Existing server returned an invalid immutable image ID.'
+
+  if [[ -z "$previous_image" ]]; then
+    # One-time bootstrap: retain the currently running local image by its exact
+    # immutable config ID. This tag is local-only and is never used for a new release.
+    previous_image="hypercord-local:rollback-${running_image_id#sha256:}"
+    if ! "$DOCKER_BIN" image inspect "$previous_image" >/dev/null 2>&1; then
+      "$DOCKER_BIN" image tag "$running_image_id" "$previous_image" ||
+        die 'Could not create the local immutable bootstrap rollback tag.'
+    fi
+    bootstrap_image_id="$("$DOCKER_BIN" image inspect --format '{{.Id}}' "$previous_image")" ||
+      die 'Could not verify the local bootstrap rollback image.'
+    [[ "$bootstrap_image_id" == "$running_image_id" ]] ||
+      die 'Existing bootstrap rollback tag points to a different image; refusing deployment.'
+    log "Pinned the running local image as rollback target $previous_image."
+  fi
+
+  expected_image_id="$("$DOCKER_BIN" image inspect --format '{{.Id}}' "$previous_image")" ||
+    die 'Recorded previous image reference is not available in the local Docker image store.'
+  [[ "$running_image_id" == "$expected_image_id" ]] ||
+    die 'Running server image ID differs from the immutable image.env rollback target; reconcile manually before deployment.'
 fi
 volume_name="${COMPOSE_PROJECT}_app_data"
 app_data_volumes=()
@@ -225,6 +268,12 @@ if [[ "$volume_exists" == true ]]; then
   tar -tzf "$BACKUP_DIR/$backup_name" >/dev/null || die 'Data backup archive is corrupt.'
 fi
 
+# Keep the previous image.env intact until the data backup is complete.
+# The pending file remains available to stop a partially created first container.
+image_env_changed=1
+write_image_env "$new_image"
+COMPOSE_IMAGE_ENV="$PENDING_IMAGE_ENV"
+
 log "Starting $new_image."
 # Mark the service as potentially changed before invoking Compose: a failed `up` can
 # still have created or partially replaced a container and must trigger rollback.
@@ -236,6 +285,7 @@ fi
 
 server_stopped=0
 image_env_changed=0
+unset COMPOSE_IMAGE_ENV
 # Retain backups throughout the rollout and rollback window; prune only after health passes.
 if ! find "$BACKUP_DIR" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' -mtime "+$BACKUP_RETENTION_DAYS" -delete; then
   log 'Deployment is healthy, but expired backup pruning failed; manual cleanup may be needed.'

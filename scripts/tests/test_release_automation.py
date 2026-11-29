@@ -83,6 +83,23 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:', image_env)
         self.assertIn('org.opencontainers.image.source=\"https://github.com/nexxrt/safkjkgfasgfkdjalkaffa\"', dockerfile)
 
+    def test_server_image_publish_and_deploy_do_not_depend_on_client_signing(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        container_job = workflow.split('  container-publish:', 1)[1].split('  publish:', 1)[0]
+        deploy_job = workflow.split('  deploy-production:', 1)[1]
+        container_needs = next(line.strip() for line in container_job.splitlines() if line.strip().startswith('needs:'))
+        deploy_needs = next(line.strip() for line in deploy_job.splitlines() if line.strip().startswith('needs:'))
+        self.assertEqual(container_needs, 'needs: [validate-tag, ci, security]')
+        self.assertEqual(deploy_needs, 'needs: [validate-tag, ci, security, container-publish]')
+
+    def test_deployment_ssh_uses_exact_root_owned_sudo_command(self):
+        authorized_keys = (ROOT / 'deploy/authorized_keys.example').read_text(encoding='utf-8')
+        sudoers = (ROOT / 'deploy/hypercord-deploy.sudoers').read_text(encoding='utf-8')
+        self.assertIn('command="/usr/bin/sudo -n /usr/local/sbin/hypercord-deploy",restrict', authorized_keys)
+        self.assertIn('Defaults:hypercord-deploy env_keep += "SSH_ORIGINAL_COMMAND"', sudoers)
+        self.assertIn('hypercord-deploy ALL=(root) NOPASSWD: /usr/local/sbin/hypercord-deploy ""', sudoers)
+        self.assertNotIn('docker', sudoers.lower())
+
     def test_release_workflow_requires_versioned_tag_and_scans_before_promotion(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         self.assertIn("tags: ['v*']", workflow)

@@ -319,7 +319,9 @@ jobs:
 
   container-publish:
     name: Container / Publish immutable GHCR image
-    needs: [validate-tag, ci, security, android-release, windows-release]
+    # Server deployment is independent of mobile client signing. The image is
+    # built only from the validated release commit and still passes both scans.
+    needs: [validate-tag, ci, security]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -471,7 +473,10 @@ jobs:
   deploy-production:
     name: Production / Deploy immutable image
     if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}
-    needs: [publish, container-publish]
+    # Do not couple server rollout to Android/Windows artifact publication.
+    # A signed-client release can be repaired independently without blocking
+    # a validated server image from reaching production.
+    needs: [validate-tag, ci, security, container-publish]
     runs-on: ubuntu-latest
     environment:
       name: production
