@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-29 — Voice call ICE restart recovery
+
+- Prevented ICE recovery from being abandoned when a restart timer overlaps an SDP renegotiation or the signaling WebSocket is temporarily unavailable; restart attempts now defer/retry and unsent local offers are rolled back.
+- Added deterministic ICE/SDP race regression tests. See [`changelogs/2026-11-29-voice-call-ice-restart.md`](changelogs/2026-11-29-voice-call-ice-restart.md).
 ## 2026-11-29 — Android AGP 9.5 build and dependency security
 
 - Migrated the Android build to Gradle 9.9.2 and AGP 9.5.3 built-in Kotlin; removed the redundant Kotlin Android plugin and legacy `kotlinOptions` DSL.
