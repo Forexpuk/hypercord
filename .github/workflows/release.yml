@@ -57,12 +57,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
+          GRAPHQL_QUERY: 'query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){tagName isDraft}}}'
         shell: bash
         run: |
           owner="${GITHUB_REPOSITORY%%/*}"
           name="${GITHUB_REPOSITORY#*/}"
           release_json="$(gh api graphql \
-            -f query='query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){tagName isDraft}}}' \
+            -f query="$GRAPHQL_QUERY" \
             -F owner="$owner" -F name="$name" -F tag="${RELEASE_TAG:-$GITHUB_REF_NAME}")" || {
             echo '::error::Versioned releases must be created by Release Please. No draft GitHub Release exists for this tag.'
             exit 1
@@ -268,12 +269,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          GRAPHQL_QUERY: 'query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){description}}}'
         shell: bash
         run: |
           owner="${GITHUB_REPOSITORY%%/*}"
           name="${GITHUB_REPOSITORY#*/}"
           gh api graphql \
-            -f query='query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){description}}}' \
+            -f query="$GRAPHQL_QUERY" \
             -F owner="$owner" -F name="$name" -F tag="${RELEASE_TAG:-$GITHUB_REF_NAME}" \
             --jq '.data.repository.release.description // ""' > release/RELEASE_NOTES.md
           test -n "$(tr -d '[:space:]' < release/RELEASE_NOTES.md)"
