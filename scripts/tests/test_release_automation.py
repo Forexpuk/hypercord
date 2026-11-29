@@ -63,6 +63,26 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                 self.assertIn(required, workflow)
 
 
+    def test_release_manager_bridges_exact_dispatch_runs_to_required_commit_statuses(self):
+        workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
+        publisher = (ROOT / 'scripts/publish_release_statuses.py').read_text(encoding='utf-8')
+        step = workflow.split('      - name: Run CI and Security and report required Release PR statuses\n', 1)[1]
+
+        self.assertIn('statuses: write', workflow)
+        self.assertIn('python3 scripts/publish_release_statuses.py', step)
+        self.assertIn('--state pending', step)
+        self.assertIn('--state finalize', step)
+        self.assertLess(step.index('--state pending'), step.index('gh workflow run ci.yml'))
+        self.assertLess(step.index('ci_run_id="$(wait_for_workflow ci.yml'), step.index('--state finalize'))
+        self.assertIn('gh run watch "$run_id" --interval 10 >&2', step)
+        self.assertIn('workflow_dispatch', publisher)
+        self.assertIn('headSha', publisher)
+        self.assertIn('headBranch', publisher)
+        self.assertIn('workflowName', publisher)
+        self.assertIn('CI / quality-gate', publisher)
+        self.assertIn('Security / security-gate', publisher)
+        self.assertIn('repos/{repo}/statuses/{sha}', publisher)
+
     def test_release_please_bot_identity_is_consistent_across_manager_and_ci(self):
         manager = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
         ci = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
