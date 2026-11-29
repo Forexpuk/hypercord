@@ -155,7 +155,7 @@ The multi-platform Dockerfile keeps the Node static-export and Go toolchain stag
 
 The following repository settings were applied and verified through the GitHub API on 2026-11-29:
 
-- Active `main-protection` ruleset on `main`: PR required, squash-only merging, one approval, stale approvals dismissed, last-push approval and conversation resolution required, `CI / quality-gate` and `Security / security-gate` required specifically from GitHub Actions integration `15368`, branches must be up to date, force-push and deletion blocked, no bypass actors.
+- Active `main-protection` ruleset on `main`: PR required, squash-only merging, one approval, stale approvals dismissed, conversation resolution required, `CI / quality-gate` and `Security / security-gate` required specifically from GitHub Actions integration `15368`, branches must be up to date, force-push and deletion blocked, no bypass actors. A separate last-push approval is disabled because stale-approval dismissal already invalidates approvals when the diff changes.
 - Active `immutable-version-tags` ruleset on `v*`: creation allowed; updates and deletion blocked; no bypass actors.
 - Actions may create and approve PRs. Default `GITHUB_TOKEN` permissions remain read-only; individual jobs request only their declared permissions.
 - Full-length 40-character SHA pinning is enforced at repository level. Current workflow references are SHA-pinned and checked by actionlint.
