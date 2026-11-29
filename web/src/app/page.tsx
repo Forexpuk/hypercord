@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
 import {
   AlertCircle,
@@ -141,11 +141,26 @@ import {
   sendWebSocketMessageWithAck,
   WebSocketDeliveryUncertainError,
 } from "@/lib/ws-message-ack";
+import {
+  upsertOrderedChatMessage,
+} from "@/lib/chat-message-order";
+import {
+  mergeChatHistoryWindow,
+  MAX_CHAT_MESSAGES_PER_CHANNEL,
+} from "@/lib/chat-message-window";
+import {
+  captureChatScrollAnchor,
+  restoreChatScrollAnchor,
+} from "@/lib/chat-scroll-anchor";
+import type { ChatMessage, Member, Reaction, TodoCheck } from "@/lib/chat-types";
+import { useBoundedChatMessages } from "@/lib/use-bounded-chat-messages";
+import { getWebSocketReconnectDelay } from "@/lib/reconnect-backoff";
+import { ChatMessageBody } from "@/components/ChatMessageBody";
+import { ChatMessageReactions } from "@/components/ChatMessageReactions";
 import { DateCalendarModal } from "@/components/DateCalendarModal";
 import { EmojiPicker, getRecentEmojis, pushRecentEmoji } from "@/components/EmojiPicker";
 import { FxOverlay } from "@/components/FxOverlay";
 import { GiphyPicker } from "@/components/GiphyPicker";
-import { MarkdownMessage } from "@/components/MarkdownMessage";
 import { OnboardingView } from "@/components/OnboardingView";
 import { SettingsModal, type ClientSettings, type SettingsTab } from "@/components/SettingsModal";
 import {
@@ -223,61 +238,6 @@ interface Channel {
   channel_id: string;
   name: string;
   allowed_users?: string[];
-}
-
-interface Member {
-  user_id: string;
-  username: string;
-  display_name?: string;
-  bio?: string;
-  avatar_color?: string;
-  avatar_url?: string;
-  role: string;
-  is_bot?: boolean;
-  identity_pubkey: string;
-  status_text: string;
-  status_color: string;
-  online: boolean;
-  platforms?: string[];
-  presence_status?: "online" | "idle" | "dnd";
-  online_device_ids: string[];
-}
-
-interface Reaction {
-  user_id: string;
-  emoji: string;
-}
-
-interface TodoCheck {
-  item_idx: number;
-  done: boolean;
-}
-
-interface ChatMessage {
-  seq: number;
-  message_id: string;
-  channel_id: string;
-  sender_user_id: string;
-  sender_device_id: string;
-  key_epoch: number;
-  text: string;
-  reply_to?: string;
-  file_blob_id?: string;
-  file_name?: string;
-  file_size?: number;
-  file_key?: string;
-  file_encryption_version?: number;
-  file_id?: string;
-  file_chunk_size?: number;
-  file_chunk_count?: number;
-  created_at: number;
-  edited_at?: number;
-  deleted?: boolean;
-  silent?: boolean;
-  pinned?: boolean;
-  reactions?: Reaction[];
-  todo_checks?: TodoCheck[];
-  delivery_status?: "sending" | "sent" | "failed";
 }
 
 interface OutboxItem {
@@ -428,8 +388,15 @@ export default function HyperCordPage() {
   const [wsConnected, setWsConnected] = useState(false);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [activeChannelId, setActiveChannelId] = useState("general");
+  const activeChannelRef = useRef(activeChannelId);
+  activeChannelRef.current = activeChannelId;
   const [members, setMembers] = useState<Member[]>([]);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const {
+    messages,
+    messagesRef,
+    setMessages,
+    setRawMessages,
+  } = useBoundedChatMessages<ChatMessage>(activeChannelRef);
   const [typingUsers, setTypingUsers] = useState<Record<string, boolean>>({});
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -477,6 +444,10 @@ export default function HyperCordPage() {
   const [inviteModalCode, setInviteModalCode] = useState<string | null>(null);
   const [inviteCopied, setInviteCopied] = useState(false);
   const [pastedImage, setPastedImage] = useState<{ file: File; previewUrl: string } | null>(null);
+  useEffect(() => {
+    if (!pastedImage) return;
+    return () => URL.revokeObjectURL(pastedImage.previewUrl);
+  }, [pastedImage]);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [peeActive, setPeeActive] = useState(false);
   const [doodooActive, setDoodooActive] = useState(false);
@@ -486,7 +457,9 @@ export default function HyperCordPage() {
 
   // LazyLoad & Scroll & Loading state
   const [hasMoreByChannel, setHasMoreByChannel] = useState<Record<string, boolean>>({});
+  const [hasNewerByChannel, setHasNewerByChannel] = useState<Record<string, boolean>>({});
   const [loadingOlder, setLoadingOlder] = useState(false);
+  const [loadingNewer, setLoadingNewer] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [unreadBelow, setUnreadBelow] = useState(0);
@@ -533,7 +506,6 @@ export default function HyperCordPage() {
   const [myPresenceStatus, setMyPresenceStatus] = useState<"online" | "idle" | "dnd">("online");
   const myPresenceStatusRef = useRef<"online" | "idle" | "dnd">("online");
   const [readUpToByChannelPeer, setReadUpToByChannelPeer] = useState<Record<string, Record<string, number>>>({});
-  const messagesRef = useRef<ChatMessage[]>([]);
   const lastSentReadSeqRef = useRef<Record<string, number>>({});
   const outboxRef = useRef<OutboxItem[]>([]);
   const ackTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -704,7 +676,7 @@ export default function HyperCordPage() {
   const iceRestartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const camSenderRef = useRef<RTCRtpSender | null>(null);
   const sessionRef = useRef<SessionData | null>(null);
-  const activeChannelRef = useRef(activeChannelId);
+  const historyLoadsRef = useRef(new Set<string>());
   const incomingCallRef = useRef(incomingCall);
   const pendingIceRef = useRef<Record<string, RTCIceCandidateInit[]>>({});
   const clientSettingsRef = useRef(clientSettings);
@@ -1077,7 +1049,6 @@ export default function HyperCordPage() {
   }, []);
 
   useEffect(() => {
-    messagesRef.current = messages;
     if (!wsConnected || document.hidden) return;
     const chId = activeChannelId;
     let maxSeq = 0;
@@ -1195,35 +1166,78 @@ export default function HyperCordPage() {
     };
   }, []);
 
-  // Poll /api/status + RTT ping every 5s (works for all authenticated members)
+  // Poll status only while visible, with at most one request in flight.
   useEffect(() => {
     if (!session) return;
     let alive = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let request: AbortController | null = null;
+    let visibilityGeneration = 0;
+    const pollHealth = async (signal: AbortSignal) => {
+      try {
+        const t0 = performance.now();
+        const response = await fetch("/healthz", { signal });
+        const rtt = Math.max(1, Math.round(performance.now() - t0));
+        if (alive && !signal.aborted && response.ok) setPingMs(rtt);
+      } catch {
+        // The visibility/unmount abort is expected; network failures stay non-fatal.
+      }
+    };
     const poll = async () => {
+      if (!alive || document.hidden || request) return;
+      const generation = visibilityGeneration;
+      const controller = new AbortController();
+      request = controller;
       const t0 = performance.now();
       try {
-        const res = await fetch("/api/status", {
-          headers: { Authorization: `Bearer ${session.token}` },
-        });
-        const rtt = Math.max(1, Math.round(performance.now() - t0));
-        if (alive && res.ok) {
-          setPingMs(rtt);
-          setServerMetrics(await res.json());
-          return;
+        try {
+          const res = await fetch("/api/status", {
+            headers: { Authorization: `Bearer ${session.token}` },
+            signal: controller.signal,
+          });
+          const rtt = Math.max(1, Math.round(performance.now() - t0));
+          if (alive && !controller.signal.aborted && res.ok) {
+            setPingMs(rtt);
+            const metrics = await res.json();
+            if (alive && !controller.signal.aborted) setServerMetrics(metrics);
+            return;
+          }
+        } catch {}
+        if (!controller.signal.aborted) await pollHealth(controller.signal);
+      } finally {
+        if (request === controller) request = null;
+        if (
+          alive &&
+          !document.hidden &&
+          generation === visibilityGeneration
+        ) {
+          timer = setTimeout(() => {
+            timer = null;
+            void poll();
+          }, 5000);
         }
-      } catch {}
-      try {
-        const t1 = performance.now();
-        const hr = await fetch("/healthz");
-        const rtt = Math.max(1, Math.round(performance.now() - t1));
-        if (alive && hr.ok) setPingMs(rtt);
-      } catch {}
+      }
     };
-    poll();
-    const id = setInterval(poll, 5000);
+    const onVisibilityChange = () => {
+      visibilityGeneration += 1;
+      if (document.hidden) {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        request?.abort();
+        request = null;
+      } else {
+        if (timer) clearTimeout(timer);
+        timer = null;
+        void poll();
+      }
+    };
+    if (!document.hidden) void poll();
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       alive = false;
-      clearInterval(id);
+      if (timer) clearTimeout(timer);
+      request?.abort();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [session?.token]);
 
@@ -1625,22 +1639,76 @@ export default function HyperCordPage() {
     [],
   );
 
+  const toggleTodoItem = useCallback(
+    (messageId: string, itemIndex: number, done: boolean) => {
+      wsRef.current?.send(
+        JSON.stringify({
+          t: "msg.todo.toggle",
+          ts: Math.floor(Date.now() / 1000),
+          payload: { message_id: messageId, item_idx: itemIndex, done },
+        }),
+      );
+    },
+    [],
+  );
+
+  const toggleReaction = useCallback((messageId: string, emoji: string) => {
+    wsRef.current?.send(
+      JSON.stringify({
+        t: "msg.react",
+        ts: Math.floor(Date.now() / 1000),
+        payload: { message_id: messageId, emoji },
+      }),
+    );
+  }, []);
+
   const loadChannelMessages = useCallback(
-    async (channelId: string, beforeSeq = 0, tok?: string) => {
+    async (
+      channelId: string,
+      cursorSeq = 0,
+      tok?: string,
+      direction: "older" | "newer" = "older",
+    ) => {
       const sess = sessionRef.current;
       if (!sess) return;
-      if (beforeSeq > 0) setLoadingOlder(true);
+      const requestDirection = direction === "newer" && cursorSeq > 0 ? "newer" : "older";
+      const isPagination = cursorSeq > 0;
+      const loadKey = `${channelId}:${requestDirection}`;
+      if (historyLoadsRef.current.has(loadKey)) return;
+      historyLoadsRef.current.add(loadKey);
+      if (isPagination) {
+        if (requestDirection === "older") setLoadingOlder(true);
+        else setLoadingNewer(true);
+      }
       const feed = feedRef.current;
-      const prevScrollHeight = feed ? feed.scrollHeight : 0;
-      const prevScrollTop = feed ? feed.scrollTop : 0;
+      const scrollAnchor =
+        requestDirection === "older" ? captureChatScrollAnchor(feed) : null;
       try {
+        const cursorParam = requestDirection === "newer" ? "after_seq" : "before_seq";
         const res = await apiFetch(
-          `/api/messages?channel_id=${encodeURIComponent(channelId)}&before_seq=${beforeSeq}&limit=50`,
+          `/api/messages?channel_id=${encodeURIComponent(channelId)}&${cursorParam}=${cursorSeq}&limit=50`,
           {},
           tok
         );
         const arr = (res.messages || []) as Record<string, unknown>[];
         const decoded = arr.map((r) => decodeWireMessage(r, sess.bundle)).filter(Boolean) as ChatMessage[];
+        const mode = isPagination ? requestDirection : "latest";
+        const existingChannelMessages = messagesRef.current.filter(
+          (message) => message.channel_id === channelId,
+        );
+        const initialCacheDisjoint =
+          !isPagination &&
+          existingChannelMessages.length > 0 &&
+          decoded.length > 0 &&
+          !decoded.some((message) =>
+            existingChannelMessages.some((existing) => existing.message_id === message.message_id),
+          );
+        const projectedWindow = mergeChatHistoryWindow(
+          messagesRef.current,
+          decoded.map((message) => ({ ...message, delivery_status: "sent" as const })),
+          channelId,
+          mode,
+        );
         if (res.read_states && typeof res.read_states === "object") {
           setReadUpToByChannelPeer((prev) => {
             const cur = { ...(prev[channelId] || {}) };
@@ -1651,23 +1719,47 @@ export default function HyperCordPage() {
             return { ...prev, [channelId]: cur };
           });
         }
-        setHasMoreByChannel((prev) => ({ ...prev, [channelId]: Boolean(res.has_more) }));
-        setMessages((prev) => {
-          const byId = new Map<string, ChatMessage>();
-          for (const m of prev) byId.set(m.message_id, m);
-          for (const m of decoded) byId.set(m.message_id, { ...m, delivery_status: "sent" });
-          return Array.from(byId.values()).sort(
-            (a, b) => (a.seq || Number.MAX_SAFE_INTEGER) - (b.seq || Number.MAX_SAFE_INTEGER) || a.created_at - b.created_at
-          );
-        });
-        if (beforeSeq > 0) {
+        setRawMessages((prev) =>
+          mergeChatHistoryWindow(
+            prev,
+            decoded.map((message) => ({ ...message, delivery_status: "sent" as const })),
+            channelId,
+            mode,
+          ).messages,
+        );
+        if (requestDirection === "older" && isPagination) {
+          setHasMoreByChannel((prev) => ({ ...prev, [channelId]: Boolean(res.has_more) }));
+          if (projectedWindow.trimmedNewer) {
+            setHasNewerByChannel((prev) => ({ ...prev, [channelId]: true }));
+          }
+          requestAnimationFrame(() => {
+            restoreChatScrollAnchor(
+              feedRef.current,
+              scrollAnchor,
+              (messageId) => msgRefs.current[messageId],
+            );
+          });
+        } else if (requestDirection === "newer" && isPagination) {
+          setHasNewerByChannel((prev) => ({ ...prev, [channelId]: Boolean(res.has_more) }));
+          if (projectedWindow.trimmedOlder) {
+            setHasMoreByChannel((prev) => ({ ...prev, [channelId]: true }));
+          }
           requestAnimationFrame(() => {
             if (feedRef.current) {
-              const delta = feedRef.current.scrollHeight - prevScrollHeight;
-              feedRef.current.scrollTop = prevScrollTop + delta;
+              feedRef.current.scrollTop = feedRef.current.scrollHeight;
+              isAtBottomRef.current = true;
+              setIsAtBottom(true);
             }
           });
         } else {
+          setHasMoreByChannel((prev) => ({
+            ...prev,
+            [channelId]: Boolean(res.has_more) || projectedWindow.trimmedOlder,
+          }));
+          setHasNewerByChannel((prev) => ({
+            ...prev,
+            [channelId]: initialCacheDisjoint,
+          }));
           requestAnimationFrame(() => {
             if (feedRef.current) {
               let restored = false;
@@ -1692,7 +1784,9 @@ export default function HyperCordPage() {
           });
         }
       } finally {
-        if (beforeSeq > 0) setLoadingOlder(false);
+        historyLoadsRef.current.delete(loadKey);
+        if (isPagination && requestDirection === "older") setLoadingOlder(false);
+        if (isPagination && requestDirection === "newer") setLoadingNewer(false);
         setInitialLoading(false);
       }
     },
@@ -3143,9 +3237,15 @@ export default function HyperCordPage() {
         persistOutbox(nextOutbox);
       }
       if (seq && seq > 0) {
-        setMessages((prev) =>
-          prev.map((m) => (m.message_id === msgId ? { ...m, seq, delivery_status: "sent" } : m))
-        );
+        setMessages((prev) => {
+          const message = prev.find((item) => item.message_id === msgId);
+          if (!message) return prev;
+          return upsertOrderedChatMessage(prev, {
+            ...message,
+            seq,
+            delivery_status: "sent",
+          });
+        });
       }
     },
     [persistOutbox]
@@ -3275,6 +3375,17 @@ export default function HyperCordPage() {
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
     let probeTimer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectAttempts = 0;
+
+    const scheduleReconnect = () => {
+      if (closed || reconnectTimer) return;
+      const delay = getWebSocketReconnectDelay(reconnectAttempts);
+      reconnectAttempts += 1;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        void connect();
+      }, delay);
+    };
 
     const connect = async () => {
       if (closed) return;
@@ -3307,10 +3418,7 @@ export default function HyperCordPage() {
           if (wsRef.current === ws) {
             setWsConnected(false);
           }
-          if (!closed) {
-            if (reconnectTimer) clearTimeout(reconnectTimer);
-            reconnectTimer = setTimeout(() => void connect(), 2000);
-          }
+          scheduleReconnect();
         };
 
         ws.onmessage = async (ev) => {
@@ -3328,6 +3436,7 @@ export default function HyperCordPage() {
               break;
             case "pong":
               lastWsPongRef.current = Date.now();
+              reconnectAttempts = 0;
               break;
             case "msg.accepted": {
               const mid = String(p.message_id || env.id || "");
@@ -3358,20 +3467,31 @@ export default function HyperCordPage() {
               const m = decodeWireMessage(p, sess.bundle);
               if (m) {
                 markMessageDelivered(m.message_id, m.seq);
-                setMessages((prev) => {
-                  const idx = prev.findIndex((x) => x.message_id === m.message_id);
-                  const confirmed: ChatMessage = { ...m, delivery_status: "sent" };
-                  if (idx >= 0) {
-                    const next = [...prev];
-                    next[idx] = confirmed;
-                    return next.sort(
-                      (a, b) => (a.seq || Number.MAX_SAFE_INTEGER) - (b.seq || Number.MAX_SAFE_INTEGER) || a.created_at - b.created_at
-                    );
+                const cachedChannelMessages = messagesRef.current.filter(
+                  (message) => message.channel_id === m.channel_id,
+                );
+                const deferOffscreenMessage =
+                  m.channel_id === activeChannelRef.current &&
+                  !isAtBottomRef.current &&
+                  m.sender_user_id !== sess.userId &&
+                  cachedChannelMessages.length >= MAX_CHAT_MESSAGES_PER_CHANNEL &&
+                  m.seq > (cachedChannelMessages[cachedChannelMessages.length - 1]?.seq || 0);
+                if (deferOffscreenMessage) {
+                  setHasNewerByChannel((prev) => ({ ...prev, [m.channel_id]: true }));
+                } else {
+                  if (
+                    cachedChannelMessages.length >= MAX_CHAT_MESSAGES_PER_CHANNEL &&
+                    !cachedChannelMessages.some((message) => message.message_id === m.message_id)
+                  ) {
+                    setHasMoreByChannel((prev) => ({ ...prev, [m.channel_id]: true }));
                   }
-                  return [...prev, confirmed].sort(
-                    (a, b) => (a.seq || Number.MAX_SAFE_INTEGER) - (b.seq || Number.MAX_SAFE_INTEGER) || a.created_at - b.created_at
+                  setMessages((prev) =>
+                    upsertOrderedChatMessage(prev, {
+                      ...m,
+                      delivery_status: "sent",
+                    }),
                   );
-                });
+                }
                 const isMentioned =
                   m.sender_user_id !== sess.userId &&
                   (m.text.includes(`@${sess.username}`) || m.text.includes("@all"));
@@ -3879,7 +3999,7 @@ export default function HyperCordPage() {
         };
       } catch {
         setWsConnected(false);
-        if (!closed) reconnectTimer = setTimeout(() => void connect(), 2500);
+        scheduleReconnect();
       }
     };
 
@@ -3889,11 +4009,7 @@ export default function HyperCordPage() {
       if (cur && (cur.readyState === WebSocket.OPEN || cur.readyState === WebSocket.CONNECTING)) {
         try { cur.close(); } catch {}
       }
-      if (reconnectTimer) {
-        clearTimeout(reconnectTimer);
-        reconnectTimer = null;
-      }
-      void connect();
+      scheduleReconnect();
     };
     forceReconnectRef.current = forceReconnect;
 
@@ -4222,6 +4338,12 @@ export default function HyperCordPage() {
       sender_device_id: session.deviceId,
     };
     persistOutbox([...outboxRef.current, outboxItem]);
+    if (
+      messagesRef.current.filter((message) => message.channel_id === activeChannelId).length >=
+      MAX_CHAT_MESSAGES_PER_CHANNEL
+    ) {
+      setHasMoreByChannel((prev) => ({ ...prev, [activeChannelId]: true }));
+    }
     setMessages((prev) => [
       ...prev,
       {
@@ -4716,6 +4838,53 @@ export default function HyperCordPage() {
     scrollAndHighlight();
   };
 
+  const memberMap = useMemo(
+    () => Object.fromEntries(members.map((m) => [m.user_id, m])),
+    [members],
+  );
+  const msgMap = useMemo(
+    () => Object.fromEntries(messages.map((m) => [m.message_id, m])),
+    [messages],
+  );
+  const channelMsgs = useMemo(
+    () => messages.filter((m) => m.channel_id === activeChannelId),
+    [messages, activeChannelId],
+  );
+  const pinnedMsgs = useMemo(
+    () => channelMsgs.filter((m) => m.pinned),
+    [channelMsgs],
+  );
+  const deferredSearchQuery = useDeferredValue(searchQuery);
+  const normalizedSearchQuery = deferredSearchQuery.trim().toLowerCase();
+  const searchMatches = useMemo(
+    () =>
+      normalizedSearchQuery
+        ? channelMsgs.filter((m) =>
+            m.text.toLowerCase().includes(normalizedSearchQuery),
+          )
+        : [],
+    [channelMsgs, normalizedSearchQuery],
+  );
+  const pendingSearchJumpRef = useRef(false);
+  const jumpToMessageRef = useRef(jumpToMessage);
+  jumpToMessageRef.current = jumpToMessage;
+  useEffect(() => {
+    if (
+      !pendingSearchJumpRef.current ||
+      deferredSearchQuery !== searchQuery
+    ) {
+      return;
+    }
+    pendingSearchJumpRef.current = false;
+    const latestMatch = searchMatches[searchMatches.length - 1];
+    if (latestMatch) jumpToMessageRef.current(latestMatch.message_id);
+  }, [deferredSearchQuery, searchMatches, searchQuery]);
+  const filteredMsgs = channelMsgs;
+  const availableDays = useMemo(
+    () => new Set(channelMsgs.map((m) => dayKeyFromUnix(m.created_at))),
+    [channelMsgs],
+  );
+
   if (!session) {
     return (
       <OnboardingView
@@ -4734,16 +4903,6 @@ export default function HyperCordPage() {
     );
   }
 
-  const memberMap = Object.fromEntries(members.map((m) => [m.user_id, m]));
-  const msgMap = Object.fromEntries(messages.map((m) => [m.message_id, m]));
-  const channelMsgs = messages.filter((m) => m.channel_id === activeChannelId);
-  const pinnedMsgs = channelMsgs.filter((m) => m.pinned);
-  const searchMatches = searchQuery.trim()
-    ? channelMsgs.filter((m) => m.text.toLowerCase().includes(searchQuery.trim().toLowerCase()))
-    : [];
-  const filteredMsgs = channelMsgs;
-
-  const availableDays = new Set(channelMsgs.map((m) => dayKeyFromUnix(m.created_at)));
   const lastMessageAt = messages.length > 0 ? messages[messages.length - 1].created_at : 0;
   const typingNames = Object.entries(typingUsers)
     .filter(([uid, active]) => active && uid !== session.userId)
@@ -5453,10 +5612,7 @@ export default function HyperCordPage() {
                     const val = e.target.value;
                     setSearchQuery(val);
                     setSearchMatchIdx(0);
-                    if (val.trim()) {
-                      const matches = channelMsgs.filter((m) => m.text.toLowerCase().includes(val.trim().toLowerCase()));
-                      if (matches.length > 0) jumpToMessage(matches[matches.length - 1].message_id);
-                    }
+                    pendingSearchJumpRef.current = Boolean(val.trim());
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && searchMatches.length > 0) {
@@ -6151,6 +6307,17 @@ export default function HyperCordPage() {
               const oldestSeq = channelMsgs[0].seq;
               if (oldestSeq > 0) loadChannelMessages(activeChannelId, oldestSeq).catch(() => {});
             }
+            if (
+              atBottom &&
+              hasNewerByChannel[activeChannelId] &&
+              !loadingNewer &&
+              channelMsgs.length > 0
+            ) {
+              const newestSeq = channelMsgs[channelMsgs.length - 1].seq;
+              if (newestSeq > 0) {
+                loadChannelMessages(activeChannelId, newestSeq, undefined, "newer").catch(() => {});
+              }
+            }
           }}
           className={`flex-1 overflow-y-auto px-4 py-3 ${
             clientSettings.fontSize === "sm" ? "text-xs" : clientSettings.fontSize === "lg" ? "text-base" : "text-sm"
@@ -6187,15 +6354,12 @@ export default function HyperCordPage() {
             const sender = memberMap[m.sender_user_id];
             const replyMsg = m.reply_to ? msgMap[m.reply_to] : undefined;
             const isMe = m.sender_user_id === session.userId;
-
-            // Group reactions by emoji
-            const reactionGroups = new Map<string, { count: number; mine: boolean }>();
-            for (const r of m.reactions || []) {
-              const cur = reactionGroups.get(r.emoji) || { count: 0, mine: false };
-              cur.count += 1;
-              if (r.user_id === session.userId) cur.mine = true;
-              reactionGroups.set(r.emoji, cur);
-            }
+            const callPeerId = m.text.startsWith("📞CALL:::")
+              ? m.text.split(":::")[1]
+              : undefined;
+            const callPeer = callPeerId ? memberMap[callPeerId] : undefined;
+            const callPeerName =
+              callPeer?.display_name || callPeer?.username || callPeerId;
 
             return (
               <React.Fragment key={m.message_id}>
@@ -6216,6 +6380,7 @@ export default function HyperCordPage() {
                   ref={(el) => {
                     msgRefs.current[m.message_id] = el;
                   }}
+                  data-message-id={m.message_id}
                   data-grouped={isGrouped ? "true" : "false"}
                   onTouchStart={(e) => {
                     const t = e.touches[0];
@@ -6447,59 +6612,12 @@ export default function HyperCordPage() {
                       </div>
                     )}
 
-                    {m.text.startsWith("📞CALL:::") ? (
-                      (() => {
-                        const [, peerId = "", durStr = "00:00"] = m.text.split(":::");
-                        const peerNm = memberMap[peerId]?.display_name || memberMap[peerId]?.username || peerId;
-                        return (
-                          <div data-testid="call-history-card" className="mt-1 inline-flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-3 py-1.5 text-xs text-emerald-300">
-                            <Phone className="h-3.5 w-3.5" />
-                            <span>Звонок с <strong>{peerNm}</strong> • длительность <strong>{durStr}</strong></span>
-                          </div>
-                        );
-                      })()
-                    ) : m.text.startsWith("📋TODO:::") ? (
-                      (() => {
-                        const [, title = "Список задач", rawItems = ""] = m.text.split(":::");
-                        const items = rawItems.split("|||").filter(Boolean);
-                        const doneSet = new Set((m.todo_checks || []).filter((t) => t.done).map((t) => t.item_idx));
-                        return (
-                          <div data-testid="todo-card" className="mt-1 max-w-md rounded-xl border border-zinc-700 bg-[#2b2d31] p-3">
-                            <div className="mb-2 flex items-center justify-between text-xs font-bold text-indigo-300">
-                              <span>📋 {title}</span>
-                              <span className="text-zinc-400">{doneSet.size}/{items.length}</span>
-                            </div>
-                            <div className="space-y-1.5">
-                              {items.map((item, i) => {
-                                const checked = doneSet.has(i);
-                                return (
-                                  <label key={i} className="flex cursor-pointer items-center gap-2 text-sm">
-                                    <input
-                                      data-testid={`todo-item-${i}`}
-                                      type="checkbox"
-                                      checked={checked}
-                                      onChange={(e) =>
-                                        wsRef.current?.send(
-                                          JSON.stringify({
-                                            t: "msg.todo.toggle",
-                                            ts: Math.floor(Date.now() / 1000),
-                                            payload: { message_id: m.message_id, item_idx: i, done: e.target.checked },
-                                          })
-                                        )
-                                      }
-                                      className="h-4 w-4 rounded border-zinc-600 bg-zinc-800 text-indigo-500"
-                                    />
-                                    <span className={checked ? "line-through text-zinc-500" : "text-zinc-200"}>{item}</span>
-                                  </label>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })()
-                    ) : (
-                      <MarkdownMessage text={m.text} token={session.token} />
-                    )}
+                    <ChatMessageBody
+                      message={m}
+                      sessionToken={session.token}
+                      callPeerName={callPeerName}
+                      onTodoToggle={toggleTodoItem}
+                    />
 
                     {m.file_blob_id && (allFilesDeleted || deletedBlobIds.has(m.file_blob_id)) ? (
                       <div data-testid="file-deleted-badge" className="mt-1 inline-flex items-center gap-1.5 rounded-md border border-zinc-700/60 bg-zinc-800/60 px-2.5 py-1 text-xs italic text-zinc-400">
@@ -6536,33 +6654,12 @@ export default function HyperCordPage() {
                       </>
                     )}
 
-                    {reactionGroups.size > 0 && (
-                      <div className="mt-1 flex flex-wrap gap-1">
-                        {Array.from(reactionGroups.entries()).map(([emoji, info]) => (
-                          <button
-                            key={emoji}
-                            data-testid="reaction-pill"
-                            onClick={() =>
-                              wsRef.current?.send(
-                                JSON.stringify({
-                                  t: "msg.react",
-                                  ts: Math.floor(Date.now() / 1000),
-                                  payload: { message_id: m.message_id, emoji },
-                                })
-                              )
-                            }
-                            className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition ${
-                              info.mine
-                                ? "border-indigo-500 bg-indigo-500/20 text-indigo-200"
-                                : "border-zinc-700 bg-[#2b2d31] text-zinc-300 hover:border-zinc-500"
-                            }`}
-                          >
-                            <span>{emoji}</span>
-                            <span className="text-[11px]">{info.count}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    <ChatMessageReactions
+                      messageId={m.message_id}
+                      reactions={m.reactions}
+                      currentUserId={session.userId}
+                      onToggle={toggleReaction}
+                    />
                   </div>
 
                   {/* Hover-only message actions */}
@@ -6573,13 +6670,7 @@ export default function HyperCordPage() {
                         data-testid={`react-${em}`}
                         onClick={() => {
                           setRecentEmojis(pushRecentEmoji(em).slice(0, 5));
-                          wsRef.current?.send(
-                            JSON.stringify({
-                              t: "msg.react",
-                              ts: Math.floor(Date.now() / 1000),
-                              payload: { message_id: m.message_id, emoji: em },
-                            })
-                          );
+                          toggleReaction(m.message_id, em);
                         }}
                         title={`Реакция ${em}`}
                         className="rounded px-1 py-0.5 text-xs hover:bg-zinc-700"

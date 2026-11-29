@@ -231,7 +231,8 @@ CREATE TABLE IF NOT EXISTS messages (
   expires_at       INTEGER
 );
 
-CREATE INDEX IF NOT EXISTS idx_messages_seq ON messages(seq);
+CREATE INDEX IF NOT EXISTS idx_messages_channel_seq ON messages(channel_id, seq);
+DROP INDEX IF EXISTS idx_messages_seq;
 
 CREATE TABLE IF NOT EXISTS receipts (
   message_id   TEXT NOT NULL,
@@ -1495,6 +1496,52 @@ func listMessagesAfterChannelsWith(queryer messageQueryExecutor, afterSeq int64,
 	return out, nil
 }
 
+func listMessagesAfterChannelWith(queryer messageQueryExecutor, channelID string, afterSeq int64, limit int) ([]Message, bool, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := queryer.Query(
+		`SELECT seq, message_id, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, created_at, edited_at, deleted, pinned, expires_at
+		 FROM messages WHERE channel_id = ? AND seq > ? AND deleted = 0 ORDER BY seq ASC LIMIT ?`,
+		channelID, afterSeq, limit+1,
+	)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		var m Message
+		var editedAt, expiresAt sql.NullInt64
+		var deleted, pinned int
+		if err := rows.Scan(&m.Seq, &m.MessageID, &m.ChannelID, &m.SenderUserID, &m.SenderDeviceID, &m.KeyEpoch, &m.Ciphertext, &m.Nonce, &m.CreatedAt, &editedAt, &deleted, &pinned, &expiresAt); err != nil {
+			return nil, false, err
+		}
+		if editedAt.Valid {
+			v := editedAt.Int64
+			m.EditedAt = &v
+		}
+		if expiresAt.Valid {
+			v := expiresAt.Int64
+			m.ExpiresAt = &v
+		}
+		m.Deleted = deleted != 0
+		m.Pinned = pinned != 0
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	hasMore := len(out) > limit
+	if hasMore {
+		out = out[:limit]
+	}
+	if err := attachReactionsWith(queryer, out); err != nil {
+		return nil, false, err
+	}
+	return out, hasMore, nil
+}
+
 // ListMessagesAfterForUser computes the accessible channel set and reads sync
 // messages from the same SQLite snapshot, so an ACL revocation cannot race a sync.
 func (s *Store) ListMessagesAfterForUser(userID, role string, afterSeq int64, limit int) ([]Message, error) {
@@ -1515,6 +1562,31 @@ func (s *Store) ListMessagesAfterForUser(userID, role string, afterSeq int64, li
 		return nil, err
 	}
 	return messages, nil
+}
+
+// ListMessagesAfterChannelForUser pages forward history after checking channel
+// access and reading messages from the same SQLite snapshot.
+func (s *Store) ListMessagesAfterChannelForUser(channelID, userID, role string, afterSeq int64, limit int) ([]Message, bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	allowed, err := channelAccessAllowed(tx, channelID, userID, role)
+	if err != nil {
+		return nil, false, err
+	}
+	if !allowed {
+		return nil, false, ErrChannelAccessDenied
+	}
+	messages, hasMore, err := listMessagesAfterChannelWith(tx, channelID, afterSeq, limit)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, err
+	}
+	return messages, hasMore, nil
 }
 
 func listMessagesBeforeWith(queryer messageQueryExecutor, channelID string, beforeSeq int64, limit int) ([]Message, bool, error) {

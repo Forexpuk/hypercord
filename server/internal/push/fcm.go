@@ -2,6 +2,7 @@ package push
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -80,9 +81,12 @@ func NewSender(credentialsFile string, log *slog.Logger) (*Sender, error) {
 	}, nil
 }
 
-func (s *Sender) getAccessToken() (string, error) {
+func (s *Sender) getAccessToken(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if s.accessToken != "" && time.Now().Add(60*time.Second).Before(s.expiresAt) {
 		return s.accessToken, nil
 	}
@@ -110,7 +114,12 @@ func (s *Sender) getAccessToken() (string, error) {
 	form.Set("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
 	form.Set("assertion", assertion)
 
-	resp, err := s.client.PostForm(s.sa.TokenURI, form)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.sa.TokenURI, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := s.client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -135,11 +144,14 @@ func (s *Sender) getAccessToken() (string, error) {
 }
 
 // Send sends an FCM notification + data payload to a device token.
-func (s *Sender) Send(fcmToken, title, body, kind string) error {
+func (s *Sender) Send(ctx context.Context, fcmToken, title, body, kind string) error {
 	if s == nil || fcmToken == "" {
 		return nil
 	}
-	tok, err := s.getAccessToken()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tok, err := s.getAccessToken(ctx)
 	if err != nil {
 		return err
 	}
@@ -174,7 +186,7 @@ func (s *Sender) Send(fcmToken, title, body, kind string) error {
 	}
 	raw, _ := json.Marshal(payload)
 	endpoint := fmt.Sprintf("https://fcm.googleapis.com/v1/projects/%s/messages:send", s.sa.ProjectID)
-	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}

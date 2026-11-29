@@ -51,7 +51,7 @@ func TestHubSendPathsDoNotRaceWithChannelClose(t *testing.T) {
 
 		start := make(chan struct{})
 		var wg sync.WaitGroup
-		wg.Add(3)
+		wg.Add(4)
 		go func() {
 			defer wg.Done()
 			<-start
@@ -65,15 +65,116 @@ func TestHubSendPathsDoNotRaceWithChannelClose(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
+			hub.BroadcastEvent("test", map[string]any{"ok": true}, "")
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
 			hub.mu.Lock()
 			if current, ok := hub.clients[client.DeviceID]; ok && current == client {
 				delete(hub.clients, client.DeviceID)
-				close(client.Send)
+				client.closeSend()
 			}
 			hub.mu.Unlock()
 		}()
 		close(start)
 		wg.Wait()
+	}
+}
+
+func TestPushQueueBoundsConcurrencyAndDropsOverflow(t *testing.T) {
+	hub := NewHub(nil, slog.Default())
+	ctx, cancel := context.WithCancel(context.Background())
+	hub.StartPushWorkers(ctx)
+	defer func() {
+		cancel()
+		hub.StopPushWorkers()
+	}()
+
+	started := make(chan struct{}, pushWorkerCount+pushQueueSize)
+	completed := make(chan struct{}, pushWorkerCount+pushQueueSize)
+	release := make(chan struct{})
+	var active atomic.Int32
+	var maxActive atomic.Int32
+	job := func(ctx context.Context) {
+		current := active.Add(1)
+		for previous := maxActive.Load(); current > previous; previous = maxActive.Load() {
+			if maxActive.CompareAndSwap(previous, current) {
+				break
+			}
+		}
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		active.Add(-1)
+		completed <- struct{}{}
+	}
+
+	for i := 0; i < pushWorkerCount; i++ {
+		if !hub.enqueuePushJob(job) {
+			t.Fatalf("failed to enqueue initial job %d", i)
+		}
+	}
+	for i := 0; i < pushWorkerCount; i++ {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("push worker did not start")
+		}
+	}
+	for i := 0; i < pushQueueSize; i++ {
+		if !hub.enqueuePushJob(job) {
+			t.Fatalf("queue rejected job %d before reaching capacity", i)
+		}
+	}
+	if hub.enqueuePushJob(job) {
+		t.Fatal("push queue accepted work beyond its configured capacity")
+	}
+
+	close(release)
+	for i := 0; i < pushWorkerCount+pushQueueSize; i++ {
+		select {
+		case <-completed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("queued push work did not drain")
+		}
+	}
+	if got := maxActive.Load(); got > pushWorkerCount {
+		t.Fatalf("concurrent push jobs = %d, want at most %d", got, pushWorkerCount)
+	}
+}
+
+func TestStopPushWorkersCancelsInFlightWork(t *testing.T) {
+	hub := NewHub(nil, slog.Default())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hub.StartPushWorkers(ctx)
+
+	started := make(chan struct{})
+	canceled := make(chan struct{})
+	if !hub.enqueuePushJob(func(ctx context.Context) {
+		close(started)
+		<-ctx.Done()
+		close(canceled)
+	}) {
+		t.Fatal("failed to enqueue cancellation test job")
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("push worker did not start cancellation test job")
+	}
+
+	hub.StopPushWorkers()
+	select {
+	case <-canceled:
+	default:
+		t.Fatal("in-flight push job did not observe worker cancellation")
+	}
+	if hub.enqueuePushJob(func(context.Context) {}) {
+		t.Fatal("push queue accepted a job after worker shutdown")
 	}
 }
 
