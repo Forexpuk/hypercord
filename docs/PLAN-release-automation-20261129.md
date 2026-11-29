@@ -101,3 +101,15 @@ The only known blocker to a signed Android release is the missing signing materi
 - [ ] Push the branch and verify hosted CI/Security on the exact PR head SHA.
 - [ ] After the PR is merged, verify GitHub reports both commit statuses from GitHub Actions integration `15368` on Release PR #25 and that `main-protection` recognizes them.
 - [ ] Keep Release PR #25 open for owner review; do not create a version tag or publish/deploy anything until separately authorized and Android signing prerequisites are met.
+
+
+## Commit-status response validation follow-up — 2026-11-30
+
+- The first post-merge Release Management E2E run (`46314333018`) reached the pending-status publisher and failed because the Commit Status API response does not include a `sha` property. GitHub had already created `CI / quality-gate` as `pending` on Release PR #25's current head `2cccafa37c274e0e849b90ebb171dde8e40e881e`; the returned creator was `github-actions[bot]`. CI/Security dispatch did not start, and no release or deployment ran.
+- Corrected response validation to verify the exact context, state, target URL and `github-actions[bot]` Bot creator. The SHA remains pinned in the POST request path; it is not inferred from the response.
+- [x] Local regression: 68/68 Python tests, `actionlint`, extracted Release Management Bash syntax, digest-pinned ShellCheck and deployment E2E passed. The validator also accepted the actual GitHub status response, including its `github-actions[bot]` creator and absence of a `sha` field.
+- [ ] Push the correction and verify hosted CI/Security.
+- [ ] Verify the next Release Management run creates both pending statuses, dispatches both workflows, finalizes each status, and GitHub recognizes both required contexts from integration `15368` on PR #25.
+- [ ] Keep PR #25 open for owner review; no release tag, artifact publication or production deployment.
+
+- PR #28 uses `[no-release] ci(release): ...` rather than `fix(release): ...`: the repository title policy permits explicit no-release maintenance types such as `ci`, not a release-triggering `fix` with a no-release marker.

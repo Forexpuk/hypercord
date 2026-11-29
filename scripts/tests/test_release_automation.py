@@ -82,6 +82,8 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('CI / quality-gate', publisher)
         self.assertIn('Security / security-gate', publisher)
         self.assertIn('repos/{repo}/statuses/{sha}', publisher)
+        self.assertIn('github-actions[bot]', publisher)
+        self.assertIn('target_url', publisher)
 
     def test_release_please_bot_identity_is_consistent_across_manager_and_ci(self):
         manager = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
