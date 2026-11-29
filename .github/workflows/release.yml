@@ -261,9 +261,10 @@ jobs:
       - name: Preserve Release Please release notes
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
         shell: bash
         run: |
-          gh release view "${{ needs.validate-tag.outputs.release_tag }}" --repo "$GITHUB_REPOSITORY" --json body --jq '.body // ""' > release/RELEASE_NOTES.md
+          gh release view "${RELEASE_TAG:-$GITHUB_REF_NAME}" --repo "$GITHUB_REPOSITORY" --json body --jq '.body // ""' > release/RELEASE_NOTES.md
           test -n "$(tr -d '[:space:]' < release/RELEASE_NOTES.md)"
           test -s release/RELEASE_NOTES.md
 
@@ -289,9 +290,12 @@ jobs:
 
       - name: Move rolling channel tags to this release commit
         shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
         run: |
-          git tag --force android-latest "${{ needs.validate-tag.outputs.release_sha }}"
-          git tag --force windows-latest "${{ needs.validate-tag.outputs.release_sha }}"
+          release_sha="${RELEASE_SHA:-$GITHUB_SHA}"
+          git tag --force android-latest "$release_sha"
+          git tag --force windows-latest "$release_sha"
           git push --force origin refs/tags/android-latest refs/tags/windows-latest
 
       - name: Update Android latest release alias
@@ -387,12 +391,14 @@ jobs:
         id: build
         env:
           IMAGE: ghcr.io/nexxrt/hypercord
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
         shell: bash
         run: |
           existing_manifest="$RUNNER_TEMP/hypercord-existing-version-index.json"
           inspect_error="$RUNNER_TEMP/hypercord-existing-version-index.err"
-          release_tag='${{ needs.validate-tag.outputs.release_tag }}'
-          release_sha='${{ needs.validate-tag.outputs.release_sha }}'
+          release_tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
+          release_sha="${RELEASE_SHA:-$GITHUB_SHA}"
           if docker buildx imagetools inspect --raw "$IMAGE:$release_tag" > "$existing_manifest" 2> "$inspect_error"; then
             # A previous attempt may have promoted the version tag before a later
             # job failed. Reuse and re-scan that exact immutable digest; never rebuild
@@ -447,11 +453,15 @@ jobs:
         env:
           IMAGE: ghcr.io/nexxrt/hypercord
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::Invalid scanned image digest.'; exit 1; }
-          tags=('${{ needs.validate-tag.outputs.release_tag }}' 'sha-${{ needs.validate-tag.outputs.release_sha }}')
+          release_tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
+          release_sha="${RELEASE_SHA:-$GITHUB_SHA}"
+          tags=("$release_tag" "sha-$release_sha")
           declare -A tag_state=()
 
           # Preflight every target before writing any tag. This prevents a
