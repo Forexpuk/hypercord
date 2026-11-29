@@ -15,8 +15,21 @@ configurations.configureEach {
         resolutionStrategy.activateDependencyLocking()
     }
 
-    // Kotlin's library-publishing validation configuration is not shipped in the APK, but it is
-    // still part of the build supply chain. Keep its BouncyCastle modules on patched 1.85.
+    // Keep build-tool-only dependencies patched too: Trivy scans the locked lint toolchain,
+    // and these modules remain part of the software supply chain even though they are not
+    // packaged into the application APK.
+    if (name == "androidLintTool") {
+        resolutionStrategy.eachDependency {
+            when {
+                requested.group == "com.google.guava" && requested.name == "guava" ->
+                    useVersion("33.7.2-jre")
+                requested.group == "org.bouncycastle" -> useVersion("1.85")
+            }
+        }
+    }
+
+    // Kotlin's library-publishing validation configuration is also build-only. Keep its
+    // Bouncy Castle modules on the patched release.
     if (name == "kotlinBouncyCastleConfiguration") {
         resolutionStrategy.eachDependency {
             if (requested.group == "org.bouncycastle") {
