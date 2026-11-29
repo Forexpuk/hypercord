@@ -40,7 +40,7 @@ Implement and verify correct SemVer versioning and automatic publication in the 
 
 The owner-authenticated PAT was used for repository administration; the PAT itself was not modified.
 
-- [x] Active `main-protection` ruleset `28334201`: PR required, squash-only merge, one approval, both aggregate CI/Security gates restricted to GitHub Actions integration `15368`, up-to-date branch, conversation resolution, no force-push/deletion, no bypass actors.
+- [x] Active `main-protection` ruleset `28334201`: PR required, squash-only merge, zero required approvals and no required reviewers, both aggregate CI/Security gates restricted to GitHub Actions integration `15368`, up-to-date branch, conversation resolution, no force-push/deletion, no bypass actors (re-verified after the owner removed the approval requirement on 2026-11-29).
 - [x] Active `immutable-version-tags` ruleset `28334202`: `v*` tags can be created but cannot be updated or deleted.
 - [x] Enabled Actions PR creation while keeping default `GITHUB_TOKEN` permissions read-only.
 - [x] Enforced full-length action SHA pinning.

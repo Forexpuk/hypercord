@@ -435,6 +435,26 @@ LOCK_PID=''
 [[ "$result" -ne 0 ]] || fail 'concurrent deployment lock was not enforced'
 [[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked while another deployment held the lock'
 
+# Empty stdin must reject a smoke probe before Docker, locks, backups or image changes.
+app="$(make_fixture missing-token)"
+state="$TMP/missing-token-state"
+docker_bin="$(make_fake_docker)"
+set +e
+SSH_ORIGINAL_COMMAND='deploy Forexpuk sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+  HYPERCORD_DEPLOY_DIR="$app" \
+  HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" \
+  DOCKER_BIN="$docker_bin" \
+  FAKE_DOCKER_STATE="$state" \
+  "$SCRIPT" </dev/null >"$TMP/missing-token.log" 2>&1
+result=$?
+set -e
+[[ "$result" -eq 1 ]] || fail 'missing GHCR token did not return the expected controlled rejection'
+grep -Fq 'Missing ephemeral GHCR read token on stdin.' "$TMP/missing-token.log" || fail 'missing-token rejection message was not emitted'
+[[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked for a no-token SSH smoke probe'
+[[ ! -e "$app/deploy/.deploy.lock" ]] || fail 'deployment lock was created before token validation'
+backup_files="$(find "$app/backups" -maxdepth 1 -type f -printf '%f\n' | sort)"
+[[ "$backup_files" == 'hypercord-data-stale.tar.gz' ]] || fail 'backup state changed before token validation'
+
 # Invalid SSH command must be rejected before Docker or filesystem state is changed.
 app="$(make_fixture invalid)"
 state="$TMP/invalid-state"
@@ -446,4 +466,4 @@ set -e
 [[ "$result" -ne 0 ]] || fail 'invalid SSH command was accepted'
 [[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked for an invalid SSH command'
 
-printf 'PASS: deployment success, pinned backup image, health failure, rollback, volume safety, architecture and forced-command validation\n'
+printf 'PASS: deployment success, pinned backup image, health failure, rollback, volume safety, architecture, no-token preflight and forced-command validation\n'

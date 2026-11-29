@@ -90,7 +90,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         container_needs = next(line.strip() for line in container_job.splitlines() if line.strip().startswith('needs:'))
         deploy_needs = next(line.strip() for line in deploy_job.splitlines() if line.strip().startswith('needs:'))
         self.assertEqual(container_needs, 'needs: [validate-tag, ci, security]')
-        self.assertEqual(deploy_needs, 'needs: [validate-tag, ci, security, container-publish]')
+        self.assertEqual(deploy_needs, 'needs: [validate-tag, ci, security, container-publish, production-ssh-smoke]')
 
     def test_deployment_ssh_uses_exact_root_owned_sudo_command(self):
         authorized_keys = (ROOT / 'deploy/authorized_keys.example').read_text(encoding='utf-8')
@@ -121,13 +121,39 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             self.assertRegex(workflow, r'(?m)^  push:\n    branches: \[main\]$')
             self.assertNotIn("'feature/**'", workflow)
 
-    def test_production_ssh_smoke_uses_secret_host_and_never_embeds_an_ip(self):
-        workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
-        smoke = workflow.split('  production-ssh-smoke:', 1)[1]
-        self.assertIn('PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}', smoke)
-        self.assertIn('[[ -n "$PRODUCTION_HOST" ]]', smoke)
-        self.assertIn('ssh-keygen -F "$PRODUCTION_HOST" -f "$ssh_dir/known_hosts"', smoke)
-        self.assertNotRegex(smoke, r'\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b')
+    def test_production_ssh_smoke_is_tag_scoped_and_uses_only_a_no_token_probe(self):
+        release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        smoke_job = release.split('  production-ssh-smoke:\n', 1)[1].split('\n  deploy-production:', 1)[0]
+        ci_workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        manual = (ROOT / '.github/workflows/production-smoke.yml').read_text(encoding='utf-8')
+        action = (ROOT / '.github/actions/production-ssh-smoke/action.yml').read_text(encoding='utf-8')
+        smoke_script = (ROOT / 'deploy/production-ssh-smoke.sh').read_text(encoding='utf-8')
+
+        self.assertNotIn('production-ssh-smoke:', ci_workflow)
+        self.assertIn("if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}", smoke_job)
+        self.assertIn('needs: [validate-tag, ci, security]', smoke_job)
+        self.assertIn('name: production', smoke_job)
+        self.assertIn('uses: ./.github/actions/production-ssh-smoke', smoke_job)
+
+        self.assertIn('workflow_dispatch:', manual)
+        self.assertIn('[[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF" == refs/tags/v* ]]', manual)
+        self.assertIn('git merge-base --is-ancestor "$GITHUB_SHA" origin/main', manual)
+        self.assertIn('environment:\n      name: production', manual)
+        self.assertIn('uses: ./.github/actions/production-ssh-smoke', manual)
+
+        self.assertIn('PRODUCTION_HOST: ${{ inputs.production-host }}', action)
+        self.assertIn('PRODUCTION_USER: ${{ inputs.production-user }}', action)
+        self.assertIn('PRODUCTION_SSH_PRIVATE_KEY: ${{ inputs.ssh-private-key }}', action)
+        self.assertIn('PRODUCTION_SSH_KNOWN_HOSTS: ${{ inputs.ssh-known-hosts }}', action)
+        self.assertIn('run: bash deploy/production-ssh-smoke.sh', action)
+        self.assertIn('ssh-keygen -F "$PRODUCTION_HOST" -f "$ssh_dir/known_hosts"', smoke_script)
+        self.assertIn('SHA256:qoM57uPukHaYEUDu7aevwhsT8htPK2T1QH8bKzZseoY', smoke_script)
+        self.assertIn('"deploy $GITHUB_ACTOR sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"', smoke_script)
+        self.assertIn('</dev/null 2>&1)', smoke_script)
+        self.assertIn('[[ "$status" -ne 1 ]]', smoke_script)
+        self.assertIn('Missing ephemeral GHCR read token on stdin.', smoke_script)
+        self.assertNotIn('GHCR_TOKEN', smoke_script)
+        self.assertNotRegex(smoke_script, r'\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b')
 
     def test_release_image_promotion_e2e_is_required_in_multiarch_ci(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')

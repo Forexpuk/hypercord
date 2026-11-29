@@ -8,7 +8,7 @@
 The repository owner authenticated as `nexxrt`; the GitHub API confirmed `admin=true`. The following settings were applied and read back successfully through the GitHub API. The PAT itself was not modified.
 
 - Active branch ruleset `main-protection` (ID `28334201`) targets only `refs/heads/main`.
-  - Squash merge only; pull requests require one approval; stale approvals are dismissed on new commits; conversation resolution is required. A separate last-push approval is not required, because stale-approval dismissal already invalidates approvals when the diff changes.
+  - Squash merge only; zero required approvals and no required reviewers; stale approvals are dismissed on new commits if present; conversation resolution is required.
   - Required checks: `CI / quality-gate` and `Security / security-gate`, restricted to the GitHub Actions integration (`integration_id=15368`).
   - Branch must be up to date before merging.
   - Force pushes and branch deletion are blocked.
@@ -22,7 +22,7 @@ The repository owner authenticated as `nexxrt`; the GitHub API confirmed `admin=
 - Environments `android-signing`, `release` and `production` exist. Each is restricted to deployment tags matching `v*`.
 - Repository variable `AUTO_DEPLOY_ENABLED` is absent, so the optional production deployment job remains disabled.
 
-The ruleset and settings were verified after creation. Effective branch rules for `main` include both required status checks, the PR approval policy, non-fast-forward protection and deletion protection.
+The ruleset and settings were re-verified on 2026-11-29. Effective branch rules for `main` include both required status checks, zero required approvals, conversation resolution, non-fast-forward protection and deletion protection.
 
 ## Remaining release prerequisite: Android signing
 
@@ -35,7 +35,7 @@ The repository has no repository-level Actions secrets, and the `android-signing
 
 Use the existing production signing key if the app has ever been distributed. Do not replace a previously used signing identity: losing or changing it can prevent users from installing future updates. If no production key exists and no signed build has been distributed, create one once, preserve a secure offline backup, and store its four values only in the `android-signing` Environment. Do not put signing material in the repository or repository-wide secrets.
 
-The `release` Environment needs no secrets. The `production` Environment currently has no secrets and must remain unused until the server has been migrated to the immutable-digest deployment flow. Do not set the repository variable `AUTO_DEPLOY_ENABLED=true` before that migration and a deliberate production rollout.
+The `release` Environment needs no secrets. The `production` Environment lists all four SSH secret names (`PRODUCTION_HOST`, `PRODUCTION_USER`, `PRODUCTION_SSH_PRIVATE_KEY`, `PRODUCTION_SSH_KNOWN_HOSTS`). The manual `production-smoke.yml` workflow validates them with a no-token SSH probe on a valid `v*` tag; `release.yml` repeats the probe before an actual rollout if auto-deploy is enabled. The repository variable `AUTO_DEPLOY_ENABLED` remains absent, so neither smoke workflow can trigger a production rollout. Do not enable automatic deployment until the smoke test succeeds and the owner explicitly authorizes the first rollout.
 
 ## Release workflow behavior
 

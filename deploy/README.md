@@ -63,14 +63,14 @@ Open the production firewall ports used by the stack: `80/tcp`, `443/tcp`, `3478
 
 ## GitHub configuration
 
-After the private repository is on a plan that supports protected environments, create a `production` Environment and restrict deployments to `v*` tags. Optionally require a reviewer for production deployment. Add these Environment secrets:
+The existing `production` Environment is restricted to `v*` tags. Keep the following four secrets in that Environment only; do not add them at repository scope. GitHub currently lists all four secret names. The manually dispatched `Production SSH smoke` workflow can validate them against a valid release tag while automatic deployment is disabled. The release workflow repeats the same no-token SSH check as a prerequisite whenever automatic deployment is enabled:
 
 - `PRODUCTION_HOST` — DNS name or IPv4 address, without a port.
 - `PRODUCTION_USER` — restricted deployment account.
 - `PRODUCTION_SSH_PRIVATE_KEY` — dedicated private key corresponding to the forced-command public key; no passphrase.
 - `PRODUCTION_SSH_KNOWN_HOSTS` — previously verified host key line(s), not output blindly copied from `ssh-keyscan`.
 
-Set the repository-level Actions variable AUTO_DEPLOY_ENABLED=true only after the deployment account, forced SSH command, sudoers rule, pinned host key and all four production Environment secrets have passed an end-to-end SSH validation. The first eligible release performs the one-time local-image rollback bootstrap and offline volume backup automatically. The workflow job is skipped by default. Keep this switch at repository level because GitHub evaluates a job-level if before the runner declares its Environment; Environment-level variables are not available at that point.
+Keep the repository-level Actions variable `AUTO_DEPLOY_ENABLED` absent until the restricted SSH smoke test has passed on a valid Release Please `v*` tag and the owner explicitly authorizes the first production rollout. After a valid tag exists, run `gh workflow run production-smoke.yml --ref vX.Y.Z` (replace the ref with the exact existing release tag). The smoke test sends no GHCR token and requires the forced command to reject before creating a deployment lock, calling Docker, backing up data or changing the image. The first eligible deployment performs the one-time local-image rollback bootstrap and offline volume backup automatically. The deployment job remains skipped by default. Keep this switch at repository level because GitHub evaluates a job-level `if` before the runner declares its Environment; Environment-level variables are not available at that point.
 
 The deployment job uses the short-lived `GITHUB_TOKEN` with `packages: read` to pull the private GHCR package. The package must grant access to this repository. No long-lived GHCR PAT is stored on the server.
 
@@ -79,7 +79,8 @@ The deployment job uses the short-lived `GITHUB_TOKEN` with `packages: read` to 
 1. A stable vMAJOR.MINOR.PATCH tag must point to a commit already merged into main and match the pending Release Please draft.
 2. CI and Security must pass for the exact release commit. The server image build does not depend on Android signing or Windows packaging jobs.
 3. The image is pushed to GHCR with BuildKit SBOM/provenance metadata and scanned for both supported platforms. The workflow passes the immutable digest to the production job.
-4. If AUTO_DEPLOY_ENABLED=true, the production job invokes the forced SSH command after the image scan. Otherwise the image is published but the server is not touched. Android/Windows artifact publication remains a separate release result; missing Android signing material must not block a validated server rollout.
+4. Before enabling automatic deployment, manually run `production-smoke.yml` against an existing valid `v*` tag. It validates the release ref and runs the no-token SSH probe in the `production` Environment without publishing artifacts or changing production data.
+5. If `AUTO_DEPLOY_ENABLED=true`, `release.yml` repeats the same SSH smoke test after CI/Security and before the production job; the deployment job depends on that successful result and then invokes the forced SSH command with the short-lived GHCR token after the image scan. Otherwise the image is published but the server is not touched. Android/Windows artifact publication remains a separate release result; missing Android signing material must not block a validated server rollout.
 
 
 

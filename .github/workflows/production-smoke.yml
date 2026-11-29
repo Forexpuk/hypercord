@@ -1,0 +1,59 @@
+name: Production SSH smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-release-ref:
+    name: Validate immutable release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout release tag and full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Require a canonical v* tag already merged into main
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF" == refs/tags/v* ]] || {
+            echo '::error::Production SSH smoke must be dispatched against a versioned v* tag.'
+            exit 1
+          }
+          python3 scripts/version.py check
+          python3 scripts/version.py check-tag "$GITHUB_REF_NAME"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo '::error::The selected release tag does not point to a commit on main.'
+            exit 1
+          }
+
+  production-ssh-smoke:
+    name: Production / Restricted SSH smoke test
+    needs: [validate-release-ref]
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout selected release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Run no-deployment SSH probe
+        uses: ./.github/actions/production-ssh-smoke
+        with:
+          production-host: ${{ secrets.PRODUCTION_HOST }}
+          production-user: ${{ secrets.PRODUCTION_USER }}
+          ssh-private-key: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+          ssh-known-hosts: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
