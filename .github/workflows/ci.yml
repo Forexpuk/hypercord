@@ -442,3 +442,70 @@ jobs:
             fi
           done
           exit "$failed"
+
+
+  production-ssh-smoke:
+    name: Production / Restricted SSH smoke test
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/fix/production-deploy-independent-of-client-signing'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - name: Verify the GitHub-held deploy identity and restricted SSH path
+        env:
+          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
+          PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
+          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+          PRODUCTION_SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ -n "$PRODUCTION_HOST" ]] || { echo '::error::PRODUCTION_HOST secret is required.'; exit 1; }
+          [[ -n "$PRODUCTION_SSH_PRIVATE_KEY" ]] || { echo '::error::PRODUCTION_SSH_PRIVATE_KEY secret is required.'; exit 1; }
+          [[ -n "$PRODUCTION_SSH_KNOWN_HOSTS" ]] || { echo '::error::PRODUCTION_SSH_KNOWN_HOSTS secret is required.'; exit 1; }
+          [[ "$PRODUCTION_USER" == 'hypercord-deploy' ]]
+
+          ssh_dir="$RUNNER_TEMP/hypercord-ssh-smoke"
+          install -d -m 700 "$ssh_dir"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$PRODUCTION_SSH_PRIVATE_KEY" > "$ssh_dir/id_ed25519"
+          printf '%s\n' "$PRODUCTION_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/id_ed25519" "$ssh_dir/known_hosts"
+
+          ssh-keygen -y -P '' -f "$ssh_dir/id_ed25519" > "$ssh_dir/id_ed25519.pub"
+          fingerprint="$(ssh-keygen -lf "$ssh_dir/id_ed25519.pub" | awk '{print $2}')"
+          [[ "$fingerprint" == 'SHA256:qoM57uPukHaYEUDu7aevwhsT8htPK2T1QH8bKzZseoY' ]] || {
+            echo '::error::GitHub deployment private key does not match the VPS authorized key.'
+            exit 1
+          }
+          ssh-keygen -F "$PRODUCTION_HOST" -f "$ssh_dir/known_hosts" > /dev/null
+
+          set +e
+          output="$(ssh \
+            -i "$ssh_dir/id_ed25519" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o PasswordAuthentication=no \
+            -o KbdInteractiveAuthentication=no \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -o GlobalKnownHostsFile=/dev/null \
+            -o ConnectTimeout=15 \
+            -o RequestTTY=no \
+            "$PRODUCTION_USER@$PRODUCTION_HOST" \
+            'deploy Forexpuk sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+            </dev/null 2>&1)"
+          status=$?
+          set -e
+
+          if [[ "$status" -eq 0 ]] || ! grep -Fq 'Missing ephemeral GHCR read token on stdin.' <<< "$output"; then
+            printf '%s\n' "$output"
+            echo '::error::Restricted SSH deployment path did not reach the expected safe pre-deployment rejection.'
+            exit 1
+          fi
+          echo 'PASS: pinned host key, GitHub private key, SSH forced command, sudo rule and SSH_ORIGINAL_COMMAND all verified; request stopped before Docker or production data operations.'

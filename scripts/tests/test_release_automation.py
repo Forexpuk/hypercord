@@ -121,6 +121,14 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             self.assertRegex(workflow, r'(?m)^  push:\n    branches: \[main\]$')
             self.assertNotIn("'feature/**'", workflow)
 
+    def test_production_ssh_smoke_uses_secret_host_and_never_embeds_an_ip(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        smoke = workflow.split('  production-ssh-smoke:', 1)[1]
+        self.assertIn('PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}', smoke)
+        self.assertIn('[[ -n "$PRODUCTION_HOST" ]]', smoke)
+        self.assertIn('ssh-keygen -F "$PRODUCTION_HOST" -f "$ssh_dir/known_hosts"', smoke)
+        self.assertNotRegex(smoke, r'\b(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b')
+
     def test_release_image_promotion_e2e_is_required_in_multiarch_ci(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         script = ROOT / 'scripts/tests/e2e/release-image-promotion.sh'
