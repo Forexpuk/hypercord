@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-29 — WebSocket fan-out and FCM queue measurements
+
+- Added repeatable Go benchmarks for 10/100/1000-client broadcast fan-out, 10/100/1000-device user rooms, slow consumers and bounded FCM/job queue behavior.
+- Added deterministic benchmark assertions for exactly 128 accepted queue slots and one rejected overflow, plus in-flight worker cancellation.
+- Local measurements are recorded with environment details and remain distinct from production-scale load; no sharding or delivery retries were implemented.
+- See [`changelogs/2026-11-29-websocket-fcm-measurements.md`](changelogs/2026-11-29-websocket-fcm-measurements.md) and [`docs/PLAN-measurement-first-followup.md`](docs/PLAN-measurement-first-followup.md).
+
 ## 2026-11-29 — Web and SQLite performance/reliability
 
 - Memoized derived chat/member maps and channel views, deferred local search work, and replaced full-array sorting for incoming messages with ordered insertion.
