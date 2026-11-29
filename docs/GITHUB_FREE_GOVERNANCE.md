@@ -41,7 +41,7 @@ The `release` Environment needs no secrets. The `production` Environment current
 
 The automated SemVer release manager uses Release Please with the scoped `GITHUB_TOKEN` to create/update one reviewed Release PR. The repository setting allowing Actions to create PRs is enabled; no long-lived PAT is stored in Actions. The release manager validates the exact Release PR head, dispatches CI and Security for that SHA, creates the draft release/tag after merge, explicitly dispatches `release.yml`, and waits for that run.
 
-The GHCR publisher scans a unique candidate digest on both architectures before promoting that same digest to version and commit tags. It refuses to move existing immutable tags. The `v*` tag ruleset allows new tag creation but blocks updates/deletion.
+The GHCR publisher targets `ghcr.io/nexxrt/hypercord`, matching the personal repository owner so the repository-scoped `GITHUB_TOKEN` can create and publish the package. The package does not exist yet; the first successful release will create it. The image carries `org.opencontainers.image.source=https://github.com/nexxrt/safkjkgfasgfkdjalkaffa` to link it to the source repository. The publisher scans a unique candidate digest on both architectures before promoting that same digest to version and commit tags, and refuses to move existing immutable tags. The `v*` Git tag ruleset allows new tag creation but blocks updates/deletion.
 
 ## Best-effort local guard
 

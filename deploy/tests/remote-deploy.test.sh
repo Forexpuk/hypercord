@@ -26,7 +26,7 @@ make_fixture() {
   printf 'example.com { reverse_proxy server:8080 }\n' > "$app/deploy/Caddyfile"
   printf 'listening-port=3478\n' > "$app/deploy/coturn/turnserver.conf"
   printf 'services: {}\n' > "$app/deploy/docker-compose.yml"
-  printf 'HYPERCORD_IMAGE=ghcr.io/pohek-ltd/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n' > "$app/deploy/image.env"
+  printf 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n' > "$app/deploy/image.env"
   printf 'stale backup payload\n' > "$app/backups/hypercord-data-stale.tar.gz"
   touch -d '30 days ago' "$app/backups/hypercord-data-stale.tar.gz"
   chmod 600 "$app/.env" "$app/firebase-sa.json" "$app/deploy/image.env"
@@ -79,7 +79,7 @@ case "${1:-}" in
     ;;
   inspect)
     format="${3:-}"
-    if [[ "$format" == *'.Config.Image'* ]]; then printf '%s\n' "${FAKE_RUNNING_IMAGE:-ghcr.io/pohek-ltd/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}"; exit 0; fi
+    if [[ "$format" == *'.Config.Image'* ]]; then printf '%s\n' "${FAKE_RUNNING_IMAGE:-ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}"; exit 0; fi
     if [[ "$format" == *'.Mounts'* ]]; then printf 'deploy_app_data\n'; exit 0; fi
     if [[ "$format" == *'.State.Health'* ]]; then
       count=0
@@ -134,7 +134,7 @@ DOCKER
 }
 
 run_deploy() {
-  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-ghcr.io/pohek-ltd/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   local docker_bin
   docker_bin="$(make_fake_docker)"
   printf 'synthetic-ghcr-token\n' | \
@@ -160,7 +160,7 @@ run_deploy() {
 app="$(make_fixture success)"
 state="$TMP/success-state"
 if run_deploy "$app" "$state" healthy; then :; else fail 'successful deployment returned non-zero'; fi
-assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/pohek-ltd/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'new immutable image reference was not recorded'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'new immutable image reference was not recorded'
 backup_count="$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' | wc -l)"
 assert_eq "$backup_count" '1' 'data-volume backup was not created or stale backup was not pruned after success'
 config_path="$(cat "$state/docker-config-path")"
@@ -180,7 +180,7 @@ else
   result=$?
 fi
 assert_eq "$result" '1' 'unhealthy release must fail the deployment job'
-assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/pohek-ltd/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'previous immutable image reference was not restored'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'previous immutable image reference was not restored'
 [[ -f "$app/backups/hypercord-data-stale.tar.gz" ]] || fail 'old backup was pruned before a successful deployment'
 rollback_backup_count="$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' | wc -l)"
 assert_eq "$rollback_backup_count" '2' 'failed deployment must retain both the previous backup and the new pre-deploy backup'
@@ -193,13 +193,13 @@ fi
 # If Compose partially stops the current container and then fails, rollback must still restart it.
 app="$(make_fixture partial-stop-failure)"
 state="$TMP/partial-stop-failure-state"
-if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true ghcr.io/pohek-ltd/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb true; then
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb true; then
   fail 'partial stop failure unexpectedly succeeded'
 else
   result=$?
 fi
 [[ "$result" -ne 0 ]] || fail 'partial stop failure did not fail deployment'
-assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/pohek-ltd/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'partial stop failure did not restore previous image reference'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'partial stop failure did not restore previous image reference'
 rollback_starts="$(grep -c 'up -d --no-deps' "$state/commands.log")"
 assert_eq "$rollback_starts" '1' 'partial stop failure must restart the previous container exactly once'
 [[ ! -f "$state/server-stopped" ]] || fail 'partial stop failure left the old server stopped'
@@ -214,17 +214,17 @@ grep -q 'stop server' "$state/commands.log" || fail 'stopped server was not pass
 # A running image that differs from image.env must be reconciled manually before deployment.
 app="$(make_fixture running-image-mismatch)"
 state="$TMP/running-image-mismatch-state"
-if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true ghcr.io/pohek-ltd/hypercord@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc; then
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true ghcr.io/nexxrt/hypercord@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc; then
   fail 'running image/image.env mismatch was accepted'
 fi
-[[ "$(cat "$app/deploy/image.env")" == 'HYPERCORD_IMAGE=ghcr.io/pohek-ltd/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' ]] || fail 'image.env was not restored after mismatch rejection'
+[[ "$(cat "$app/deploy/image.env")" == 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' ]] || fail 'image.env was not restored after mismatch rejection'
 if grep -q 'stop server' "$state/commands.log" || grep -q 'up -d --no-deps' "$state/commands.log"; then
   fail 'server was modified despite image.env mismatch'
 fi
 
 # Duplicate image.env values are ambiguous and must fail before contacting Docker.
 app="$(make_fixture duplicate-image-env)"
-printf 'HYPERCORD_IMAGE=ghcr.io/pohek-ltd/hypercord@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\n' >> "$app/deploy/image.env"
+printf 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\n' >> "$app/deploy/image.env"
 state="$TMP/duplicate-image-env-state"
 docker_bin="$(make_fake_docker)"
 if printf 'synthetic-ghcr-token\n' | SSH_ORIGINAL_COMMAND='deploy hypercord-test-actor sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' HYPERCORD_DEPLOY_DIR="$app" HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" DOCKER_BIN="$docker_bin" FAKE_DOCKER_STATE="$state" "$SCRIPT" >/dev/null 2>&1; then
@@ -316,7 +316,7 @@ set -e
 
 # A mutable image tag must not be accepted as the rollback target.
 app="$(make_fixture mutable-image-tag)"
-printf 'HYPERCORD_IMAGE=ghcr.io/pohek-ltd/hypercord:v1.0.0\n' > "$app/deploy/image.env"
+printf 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord:v1.0.0\n' > "$app/deploy/image.env"
 chmod 600 "$app/deploy/image.env"
 state="$TMP/mutable-image-tag-state"
 docker_bin="$(make_fake_docker)"

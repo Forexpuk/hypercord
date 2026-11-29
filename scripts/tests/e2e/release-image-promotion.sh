@@ -52,7 +52,8 @@ FROM scratch
 ARG HYPERCORD_VERSION=dev
 ARG HYPERCORD_REVISION=unknown
 ARG TARGETARCH
-LABEL org.opencontainers.image.version="${HYPERCORD_VERSION}" \
+LABEL org.opencontainers.image.source="https://github.com/nexxrt/safkjkgfasgfkdjalkaffa" \
+      org.opencontainers.image.version="${HYPERCORD_VERSION}" \
       org.opencontainers.image.revision="${HYPERCORD_REVISION}" \
       org.opencontainers.image.title="HyperCord release E2E fixture" \
       test.targetarch="${TARGETARCH}"

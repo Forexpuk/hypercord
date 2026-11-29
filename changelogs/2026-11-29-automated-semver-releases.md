@@ -6,6 +6,7 @@
 - Enforced squash-only PR merges so Release Please commit overrides remain effective, and restricted required aggregate status checks to GitHub Actions integration `15368`.
 - Corrected the title validator to treat build-only changes as maintenance (`[no-release] build`) while permitting breaking maintenance-type changes to produce MAJOR releases.
 - Kept `scripts/version.py set` usable as a recovery tool when version mirrors have drifted; it repairs them from canonical `VERSION` instead of requiring them to be consistent beforehand.
+- Aligned the GHCR image namespace with the personal repository owner (`ghcr.io/nexxrt/hypercord`) and added the OCI source label so the repository-scoped `GITHUB_TOKEN` can publish the linked package.
 - Kept `VERSION` canonical and made `.release-please-manifest.json` a checked/synchronized version mirror, including the manual version override path.
 - Added required PR-title validation and regression tests for title parsing, Release Please configuration, version-manifest synchronization and release workflow ordering. Added a Docker/Buildx E2E that executes the actual candidate/promotion shell steps against a disposable local registry, including retry and partial-promotion rejection, to the multi-architecture CI job.
 - Added a serialized release-management workflow. It validates Release PR titles, dispatches CI and Security on the exact Release PR SHA (avoiding GITHUB_TOKEN event suppression), checks both aggregate results, creates draft versioned releases/tags and explicitly dispatches the tag-based release workflow.
@@ -14,7 +15,7 @@
 ## Verification
 
 - `python3 scripts/version.py check`: passed (`1.1.0`, Android build code `1001000`).
-- Full Python regression suite: 51/51 passed (`test_version.py` 12/12, `test_pr_title.py` 9/9, `test_release_automation.py` 7/7, plus existing repository/security/OCI tests).
+- Full Python regression suite: 52/52 passed (`test_version.py` 12/12, `test_pr_title.py` 9/9, `test_release_automation.py` 8/8, plus existing repository/security/OCI tests).
 - Go: `gofmt`, `go vet ./...`, race-enabled unit tests and race-enabled server E2E passed.
 - Web: clean `npm ci`, `npm audit --audit-level=high` (0 vulnerabilities), TypeScript, Vitest 107/107, security tests 14/14 and production build passed.
 - Windows: locked `win-x64` restore, URL policy tests 32/32 and self-contained single-file win-x64 publish passed.

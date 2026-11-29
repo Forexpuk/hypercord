@@ -59,6 +59,16 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             with self.subTest(required=required):
                 self.assertIn(required, workflow)
 
+    def test_container_image_namespace_matches_personal_repository_owner(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        deploy = (ROOT / 'deploy/remote-deploy.sh').read_text(encoding='utf-8')
+        image_env = (ROOT / 'deploy/image.env.example').read_text(encoding='utf-8')
+        dockerfile = (ROOT / 'Dockerfile').read_text(encoding='utf-8')
+        self.assertIn('IMAGE: ghcr.io/nexxrt/hypercord', workflow)
+        self.assertIn("readonly IMAGE_NAME='ghcr.io/nexxrt/hypercord'", deploy)
+        self.assertIn('HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:', image_env)
+        self.assertIn('org.opencontainers.image.source=\"https://github.com/nexxrt/safkjkgfasgfkdjalkaffa\"', dockerfile)
+
     def test_release_workflow_requires_versioned_tag_and_scans_before_promotion(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         self.assertIn("tags: ['v*']", workflow)

@@ -4,7 +4,7 @@
 set -Eeuo pipefail
 umask 077
 
-readonly IMAGE_NAME='ghcr.io/pohek-ltd/hypercord'
+readonly IMAGE_NAME='ghcr.io/nexxrt/hypercord'
 readonly CONFIG_FILE="${HYPERCORD_DEPLOY_CONFIG:-/etc/hypercord-deploy.conf}"
 readonly DOCKER_BIN="${DOCKER_BIN:-docker}"
 
@@ -76,7 +76,7 @@ if [[ -e "$IMAGE_ENV" ]]; then
   (( ${#image_lines[@]} == 1 )) || die 'Existing image.env must contain exactly one HYPERCORD_IMAGE value.'
   previous_image="${image_lines[0]}"
 fi
-if [[ -n "$previous_image" && ! "$previous_image" =~ ^ghcr\.io/pohek-ltd/hypercord@sha256:[a-f0-9]{64}$ ]]; then
+if [[ -n "$previous_image" && ! "$previous_image" =~ ^ghcr\.io/nexxrt/hypercord@sha256:[a-f0-9]{64}$ ]]; then
   die 'Existing HYPERCORD_IMAGE must be an immutable GHCR digest; refusing a mutable tag or unexpected registry.'
 fi
 new_image="$IMAGE_NAME@$image_digest"

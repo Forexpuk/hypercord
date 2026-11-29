@@ -352,7 +352,7 @@ jobs:
       - name: Build and publish immutable release image
         id: build
         env:
-          IMAGE: ghcr.io/pohek-ltd/hypercord
+          IMAGE: ghcr.io/nexxrt/hypercord
         shell: bash
         run: |
           existing_manifest="$RUNNER_TEMP/hypercord-existing-version-index.json"
@@ -404,12 +404,12 @@ jobs:
               aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
               image --platform "$platform" --image-src remote --scanners vuln --pkg-types os,library \
               --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 \
-              "ghcr.io/pohek-ltd/hypercord@$IMAGE_DIGEST"
+              "ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST"
           done
 
       - name: Promote scanned digest to version and commit tags
         env:
-          IMAGE: ghcr.io/pohek-ltd/hypercord
+          IMAGE: ghcr.io/nexxrt/hypercord
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
         shell: bash
         run: |

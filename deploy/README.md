@@ -2,7 +2,7 @@
 
 ## Design
 
-Production images are built for `linux/amd64` and `linux/arm64`, then scanned separately for both platforms by `release.yml` only after the required CI and Security workflows pass. Images are published to the private GitHub Container Registry package `ghcr.io/pohek-ltd/hypercord` with a release tag and a commit tag. The server is deployed by the immutable multi-platform index digest (`ghcr.io/pohek-ltd/hypercord@sha256:...`), never by `latest`; Docker selects the matching platform on the production host. 32-bit ARM and other architectures are not currently supported.
+Production images are built for `linux/amd64` and `linux/arm64`, then scanned separately for both platforms by `release.yml` only after the required CI and Security workflows pass. Images are published to the private GitHub Container Registry package `ghcr.io/nexxrt/hypercord` with a release tag and a commit tag. The server is deployed by the immutable multi-platform index digest (`ghcr.io/nexxrt/hypercord@sha256:...`), never by `latest`; Docker selects the matching platform on the production host. 32-bit ARM and other architectures are not currently supported.
 
 The release workflow invokes a dedicated SSH forced command. A host-side `flock` lock prevents overlapping deployments. It sends the short-lived job `GITHUB_TOKEN` over SSH stdin; the server uses it to authenticate to GHCR, pulls the image, backs up the stopped `/data` volume, starts the new image, and waits for the container health check. If the new image does not become healthy, the script restores the previous image reference and restarts it. The token is not written to disk or passed in command-line arguments.
 
@@ -36,7 +36,7 @@ Open the production firewall ports used by the stack: `80/tcp`, `443/tcp`, `3478
 
 1. Install Docker Engine, the Docker Compose v2 plugin and `flock` (provided by `util-linux`). Confirm `docker compose version` and `flock --version` work.
 2. Create the deployment directory and copy the production Compose/Caddy/coturn files from the approved release. Preserve the current `.env`, `firebase-sa.json`, Docker Compose project name and named volumes.
-3. Create `/opt/hypercord/deploy/image.env` from `image.env.example`, replacing the all-zero placeholder with the exact digest of the first image to deploy. The deployment script rejects mutable tags and requires `ghcr.io/pohek-ltd/hypercord@sha256:<64 lowercase hex>` so rollback cannot silently resolve to a different image.
+3. Create `/opt/hypercord/deploy/image.env` from `image.env.example`, replacing the all-zero placeholder with the exact digest of the first image to deploy. The deployment script rejects mutable tags and requires `ghcr.io/nexxrt/hypercord@sha256:<64 lowercase hex>` so rollback cannot silently resolve to a different image.
 4. Perform the initial build-to-GHCR migration manually: log in with a read-only GHCR credential, pull the chosen release digest, verify the current data volume backup, then recreate only the `server` service. Verify `/healthz`, login, messaging, uploads and calls before enabling automation. The automatic rollback script intentionally refuses to replace an existing server that has no previous GHCR image reference.
 5. Install the deployment command and config as root:
 

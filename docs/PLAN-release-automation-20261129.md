@@ -16,6 +16,7 @@ Implement and verify correct SemVer versioning and automatic publication in the 
 - [x] Create a versioned draft/tag, explicitly dispatch the release workflow and wait for its result.
 - [x] Require the matching Release Please draft and exact `vVERSION` tag before the release workflow can publish.
 - [x] Scan GHCR candidate digest on both architectures before promotion; never overwrite an existing version/commit tag and preflight all tags before writing any.
+- [x] Align the GHCR image namespace with the personal repository owner and link the image to the source repository through OCI metadata.
 - [x] Preserve Release Please-generated release notes in the published GitHub Release.
 - [x] Disable shared Gradle caches in the signed release workflow.
 - [x] Use PR events as the canonical feature-branch CI/Security trigger; remove duplicate feature-branch push runs and duplicate check names.
@@ -30,8 +31,8 @@ Implement and verify correct SemVer versioning and automatic publication in the 
 - `origin/main` advanced through merged PR #22 to `44b84d872e24b415bfba8f56a681046d511f9f49`; the feature branch was cleanly rebased onto this exact main SHA on 2026-11-29.
 - Work branch: `feature/automated-release-pipeline`.
 - Implementation commit: `7c5868aec013fb2b6b8ebab72bdebb80233287d0` (`[no-release] build(release): automate SemVer release pipeline`).
-- Pull request: [#23](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/23), title `[no-release] build(release): automate SemVer release pipeline`, base `main`. The branch push and PR creation succeeded; the PR's first hosted CI/Security runs were still queued/in progress when this ledger update began.
-- Backup of original base: `/home/deadbabe/Dev/backups/HyperCord/automated-semver-20261129/hypercord-before-release-automation.bundle`; SHA-256 is in the adjacent `SHA256SUMS`.
+- Pull request: [#23](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/23), title `[no-release] build(release): automate SemVer release pipeline`, base `main`. Every PR head update triggers the canonical hosted CI and Security workflows; the two aggregate gates are enforced by the active main ruleset.
+- A verified pre-change Git bundle backup exists outside the repository; its SHA-256 is recorded in the local backup manifest.
 - Prepared version: `1.1.0`; no stable tags/releases existed at task start and none were created by this work.
 - Release Please labels `autorelease: pending` and `autorelease: tagged` exist in the repository.
 
@@ -53,13 +54,15 @@ The only known blocker to a signed Android release is the missing signing materi
 
 ## Local verification performed
 
-- Full Python regression suite: 51/51 passed (version 12/12, PR title policy 9/9, release automation 7/7, plus existing repository/security/OCI tests).
+- Full Python regression suite: 52/52 passed (version 12/12, PR title policy 9/9, release automation 8/8, plus existing repository/security/OCI tests).
 - `scripts/version.py check`: passed (`1.1.0`, Android build code `1001000`).
 - Release Please config and manifest: valid against upstream JSON schemas; JSONPath mirror paths validated.
 - `actionlint`: passed.
 - Zizmor 1.33.1 at the exact CI policy threshold (`--min-severity medium --min-confidence high`): no findings.
 - ShellCheck: all 24 Bash run steps extracted from release-management/release workflows passed.
 - Release image build/promotion E2E: passed against a digest-pinned local registry. The exact candidate digest was preserved for version/commit tags, retry reused the version digest, and a conflicting commit tag was rejected without partial tag creation.
+- Restricted deployment E2E: passed, including healthy rollout, failed health-check rollback, image mismatch refusal, legacy-volume refusal and forced-command validation.
+- GHCR path: corrected to `ghcr.io/nexxrt/hypercord` to match the personal repository owner. The package does not exist yet; the first successful release will create it using the repository-scoped `GITHUB_TOKEN`. The OCI source label links it to this repository.
 - Go: `gofmt`, `go vet ./...`, race-enabled unit tests and race-enabled server E2E passed.
 - Web: `npm ci`, `npm audit --audit-level=high` (0 vulnerabilities), typecheck, Vitest 107/107, security tests 14/14 and production build passed.
 - Windows: locked win-x64 restore, URL policy tests 32/32 and self-contained single-file win-x64 publish passed.
