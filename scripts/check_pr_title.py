@@ -55,25 +55,26 @@ def validate_title(
     if not match.group('subject').strip():
         raise ValueError('description must not be empty')
 
-    non_release_types = {'chore', 'ci', 'docs', 'refactor', 'style', 'test'}
-    if match.group('type') in non_release_types and not no_release:
-        raise ValueError(
-            f"'{match.group('type')}' PRs must start with '[no-release] ' so they do not create a PATCH release"
-        )
-    if no_release and match.group('type') not in non_release_types | {'build'}:
-        raise ValueError(
-            "'[no-release]' is reserved for maintenance types (build/chore/ci/docs/refactor/style/test); "
-            'feat/fix/perf/revert changes must trigger a release'
-        )
-
+    non_release_types = {'build', 'chore', 'ci', 'docs', 'refactor', 'style', 'test'}
     override = re.search(
         r'(?ms)^BEGIN_COMMIT_OVERRIDE\s*\n(?P<message>.*?)\nEND_COMMIT_OVERRIDE\s*$',
         body,
     )
     body_has_breaking_footer = re.search(r'(?im)^BREAKING[- ]CHANGE:', body) is not None
     is_breaking_title = match.group('breaking') == '!'
+    is_breaking_change = is_breaking_title or body_has_breaking_footer
 
-    if no_release and (override is not None or is_breaking_title or body_has_breaking_footer):
+    if match.group('type') in non_release_types and not no_release and not is_breaking_change:
+        raise ValueError(
+            f"'{match.group('type')}' PRs must start with '[no-release] ' unless they declare a breaking change"
+        )
+    if no_release and match.group('type') not in non_release_types:
+        raise ValueError(
+            "'[no-release]' is reserved for maintenance types (build/chore/ci/docs/refactor/style/test); "
+            'feat/fix/perf/revert changes must trigger a release'
+        )
+
+    if no_release and (override is not None or is_breaking_change):
         raise ValueError(
             'maintenance-only [no-release] PRs must not include a commit override or breaking change'
         )
@@ -84,7 +85,7 @@ def validate_title(
         if override_header != conventional_title:
             raise ValueError('BEGIN_COMMIT_OVERRIDE first line must exactly match the PR title')
 
-    if not no_release and (is_breaking_title or body_has_breaking_footer):
+    if not no_release and is_breaking_change:
         if override is None:
             raise ValueError(
                 'breaking changes require a BEGIN_COMMIT_OVERRIDE block in the PR body; '

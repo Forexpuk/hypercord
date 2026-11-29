@@ -39,13 +39,13 @@ PR titles are validated by the required `CI / quality-gate`:
 | PR title | Release effect |
 |---|---|
 | `feat(scope): ...` | MINOR |
-| `fix(scope): ...`, `perf(scope): ...`, `build(scope): ...`, `revert: ...` | PATCH |
+| `fix(scope): ...`, `perf(scope): ...`, `revert: ...` | PATCH |
 | Any release-triggering type with `!` | MAJOR |
 | `[no-release] build(scope): ...`, `[no-release] docs: ...`, `[no-release] test: ...`, `[no-release] ci: ...`, `[no-release] refactor: ...`, `[no-release] chore: ...`, `[no-release] style: ...` | No version bump or release |
 
-Release Please's default version strategy treats every parsed conventional commit other than `feat` and breaking changes as PATCH. Therefore maintenance-only PRs **must** use the explicit `[no-release] ` prefix; the prefix intentionally makes the title unparseable by Release Please while the remainder remains a Conventional Commit. The title validator rejects maintenance types without it and reserves the prefix for `build`, `chore`, `ci`, `docs`, `refactor`, `style`, and `test`; it cannot be used to suppress `feat`, `fix`, `perf`, or `revert` releases. Build/dependency updates are PATCH releases by policy (`build(deps): ...`), so the resulting binaries and container are versioned together. Runtime security/dependency fixes should use `fix(security): ...` or `fix(deps): ...`; standalone `security:` and `deps:` types are intentionally not accepted because Release Please's merge-message parser does not split those types consistently. Security maintenance that does not change shipped behavior should use `[no-release] chore(security): ...`; build-tool-only maintenance may use `[no-release] build(deps): ...`. Breaking changes cannot use `[no-release]` and must use `!` in the PR title with a `BEGIN_COMMIT_OVERRIDE` block as described below.
+Release Please's default SemVer policy is `feat` → MINOR, `fix`/`perf`/`revert` → PATCH, and a breaking change → MAJOR. Maintenance-only types (`build`, `chore`, `ci`, `docs`, `refactor`, `style`, `test`) do not create a release by themselves and **must** use the explicit `[no-release] ` prefix; the prefix intentionally makes the title unparseable by Release Please while the remainder remains a Conventional Commit. The title validator rejects maintenance types without the prefix, except when the PR explicitly declares a breaking change. The prefix cannot be used to suppress `feat`, `fix`, `perf`, or `revert` releases. Runtime dependency/security fixes that affect shipped artifacts should use `fix(security): ...` or `fix(deps): ...` so they produce a PATCH release; standalone `security:` and `deps:` types are intentionally not accepted because Release Please's merge-message parser does not split those types consistently. Build-tool-only changes use `[no-release] build(deps): ...`; security maintenance that does not change shipped behavior uses `[no-release] chore(security): ...`. Breaking changes may use any allowed type with `!` (or a `BREAKING CHANGE:` footer), but cannot use `[no-release]` and must include the matching `BEGIN_COMMIT_OVERRIDE` block as described below.
 
-For a breaking PR, the GitHub merge commit message must preserve the `!` marker. The Release Please parser does not split `feat!:` out of GitHub's default merge-commit subject, so add a matching override block to the PR description (the title and first override line must be identical):
+The `main-protection` ruleset enforces **squash merge only**. This is intentional: Release Please recommends linear squash-merged history, and its `BEGIN_COMMIT_OVERRIDE` support applies to squash merges (not ordinary merge commits). The squash commit uses the PR title, while the override block in the PR body preserves any additional breaking-change footer. For a breaking PR, add a matching override block (the title and first override line must be identical):
 
 ```text
 feat(api)!: replace the session protocol
@@ -59,7 +59,7 @@ Alternatively, put a `BREAKING CHANGE:` footer inside the override block. The re
 
 The generated Release PR uses the `release-please--branches--main` branch and a Conventional Commit title. The management workflow dispatches `ci.yml` and `security.yml` against that exact branch head on every run with an open Release PR, including retries for an unchanged head SHA. This is deliberate: GitHub suppresses normal follow-on workflow events from `GITHUB_TOKEN`-created PRs. The resulting workflow-dispatch check runs are attached to the exact PR head SHA. Run IDs are compared against a pre-dispatch high-water mark so a previous successful run for the same commit cannot be mistaken for the current dispatch. After the Release PR is merged, Release Please creates a draft GitHub Release and the matching `vX.Y.Z` tag. The management workflow explicitly dispatches `release.yml` on that tag and waits for the newly created run, again using a run-ID high-water mark.
 
-The prepared `1.1.0` remains a baseline, not an automatic initial release. The first automated release will include only releasable changes merged after the bootstrap SHA; a `fix`, `perf`, or `build` produces `1.1.1`, a `feat` produces `1.2.0`, and a breaking change produces `2.0.0`.
+The prepared `1.1.0` remains a baseline, not an automatic initial release. The first automated release will include only releasable changes merged after the bootstrap SHA; a `fix`, `perf`, or `revert` produces `1.1.1`, a `feat` produces `1.2.0`, and a breaking change produces `2.0.0`. Build-only maintenance does not bump the version; shipped dependency fixes use `fix(deps): ...` and therefore produce PATCH.
 
 A release tag must be exactly `v$(cat VERSION)`. The release validator rejects mismatched tags, tags not on `main`, and tags without the expected Release Please draft. A successful versioned release publishes:
 
@@ -72,10 +72,9 @@ A release tag must be exactly `v$(cat VERSION)`. The release validator rejects m
 There are deliberately no workflow path filters. A required check must not remain pending merely because a changed path caused a workflow to be skipped.
 Workflow permissions are empty by default. Only the release-management job receives `actions: write`, `checks: read`, `contents: write`, `issues: write` and `pull-requests: write` to manage Release Please PRs, labels and explicit workflow dispatches. The release publication job alone receives `contents: write`, `attestations: write` and `id-token: write`; the container job receives `packages: write`. Android signing secrets belong only in the `android-signing` Environment.
 
-**Required one-time repository setting:** under Settings → Actions → General, a repository administrator must enable **Allow GitHub Actions to create and approve pull requests**. Release Please uses the scoped `GITHUB_TOKEN`; no long-lived PAT is stored in Actions. If this setting is disabled, Release Please cannot create its PR and the workflow fails closed. The `autorelease: pending` and `autorelease: tagged` labels are managed by the release automation. The `v*` tag ruleset must allow creation but block updates and deletion.
+**Repository settings (verified 2026-11-29):** the owner applied and the GitHub API confirmed the active `main-protection` and `immutable-version-tags` rulesets, Actions PR-creation permission, read-only default `GITHUB_TOKEN` permissions and full-length SHA-pinning enforcement. The `android-signing`, `release` and `production` Environments exist and are restricted to `v*` tags. See [`GITHUB_FREE_GOVERNANCE.md`](GITHUB_FREE_GOVERNANCE.md) for exact ruleset IDs and settings. No long-lived PAT is stored in Actions.
 
-The live repository is public, so GitHub Free supports public-repository branch protection and Environments. On 2026-11-29, the API returned HTTP 404 for classic `main` branch protection and an empty repository ruleset list; `main` is currently unprotected. The Environments API returned `total_count=0`, so `release`, `android-signing` and `production` are not configured. The current `Forexpuk` identity has repository `Write`, not `Admin`; Actions policy endpoints return HTTP 403. A repository administrator must configure main protection, the `v*` tag ruleset, the **Allow GitHub Actions to create and approve pull requests** setting, SHA-pinning enforcement and the required Environments/secrets. Do not merge or publish a release on the assumption that these controls already exist.
-All current third-party GitHub Actions are pinned to full 40-character commit SHAs and are checked by actionlint. The repository-level `sha_pinning_required` setting is currently `false`; enable **Require actions to be pinned to a full-length commit SHA** under Settings → Actions → General so future workflow edits cannot silently introduce mutable action tags.
+The repository is public; GitHub Free supports these controls for public repositories. The only current release-publication prerequisite is the four Android signing secrets in the `android-signing` Environment. The repository-level Actions secret list and the `android-signing` Environment secret list were both empty at the last check. The optional production deployment remains disabled because the repository variable `AUTO_DEPLOY_ENABLED` is absent. Do not enable it until the server has been migrated to the immutable-digest deployment flow and production secrets are configured.
 
 ## Local verification commands
 
@@ -154,43 +153,37 @@ The multi-platform Dockerfile keeps the Node static-export and Go toolchain stag
 
 ## GitHub repository settings
 
-Configure branch protection for `main` now that the repository is public (GitHub Free supports branch protection for public repositories). Use a repository administrator account; the currently connected `Forexpuk` identity has only `Write` access and cannot open repository options. A classic branch-protection rule is sufficient:
+The following repository settings were applied and verified through the GitHub API on 2026-11-29:
 
-1. Require pull requests before merging.
-2. Require one approval and dismiss stale approvals if another maintainer is available. For a single-maintainer repository, use zero approvals but keep the PR requirement, required checks and admin enforcement.
-3. Require `CI / quality-gate` and `Security / security-gate`.
-4. Require branches to be up to date before merging.
-5. Require conversation resolution.
-6. Block force pushes and branch deletion.
-7. Do not configure bypass actors; enforce the rules for administrators as well.
+- Active `main-protection` ruleset on `main`: PR required, squash-only merging, one approval, stale approvals dismissed, last-push approval and conversation resolution required, `CI / quality-gate` and `Security / security-gate` required specifically from GitHub Actions integration `15368`, branches must be up to date, force-push and deletion blocked, no bypass actors.
+- Active `immutable-version-tags` ruleset on `v*`: creation allowed; updates and deletion blocked; no bypass actors.
+- Actions may create and approve PRs. Default `GITHUB_TOKEN` permissions remain read-only; individual jobs request only their declared permissions.
+- Full-length 40-character SHA pinning is enforced at repository level. Current workflow references are SHA-pinned and checked by actionlint.
+- `android-signing`, `release` and `production` Environments exist and each allows only `v*` tag deployments.
+- `AUTO_DEPLOY_ENABLED` is absent, so production deployment remains disabled.
 
-Configure a tag ruleset for `v*` that prevents updates and deletion. Keep `android-latest` and `windows-latest` outside that immutable pattern; the release workflow updates only those two rolling aliases with its scoped token.
-
-Because the repository is public, GitHub Free supports GitHub Environments, environment secrets and deployment protection rules. Configure `release`, `android-signing` and `production`; restrict release to `v*` tags, require an authorized reviewer for signing/production where operationally appropriate, and keep secrets scoped to the specific Environment. Do not move signing or production secrets to repository-wide secrets.
-Historical billing note (2026-11-27): the organization Actions budget was `$0.00 / $0.00` and blocked workflow startup at that time. Subsequent hosted CI and Security workflows have completed successfully on PR #12 and the merged `main` commit. The current Actions budget and billing configuration have not been re-inspected; do not assume the old blocker is still active.
+The repository is public and the settings are supported on GitHub Free. Do not weaken or bypass these controls to make a release pass.
 
 ## Android signing secrets
 
-Add these Environment secrets to `android-signing`:
+The `android-signing` Environment currently has no secrets, and the repository-level Actions secret list is also empty. A signed Android release will fail closed until these Environment secrets are configured:
 
 - `ANDROID_KEYSTORE_BASE64` — base64-encoded JKS/PKCS12 keystore.
 - `ANDROID_KEYSTORE_PASSWORD` — keystore password.
 - `ANDROID_KEY_ALIAS` — signing key alias.
 - `ANDROID_KEY_PASSWORD` — signing key password.
 
-Create and back up the keystore securely outside the repository. Example encoding on Linux:
+Use the existing production signing key if the app has ever been distributed. Do not replace an existing signing identity. If no production key exists and no signed build has been distributed, create one once, preserve a secure offline backup, and add the four values only to the `android-signing` Environment. Example encoding on Linux:
 
 ```bash
-base64 -w0 hypercord-release.jks
+base64 -w0 release.jks
 ```
 
-The workflow writes the keystore to the ephemeral runner's temporary directory, uses it only for the Release build, verifies the APK signature, and does not upload the keystore.
-
-Until these secrets are configured, the Android release job fails with an explicit missing-secret error. This is intentional: an unsigned or debug-signed APK must not be published as a production release.
+The `release` Environment requires no secrets. The `production` Environment remains intentionally empty until the server migration and restricted SSH deployment are ready. Do not add signing or production secrets at repository scope.
 
 ## Release procedure
 
-1. Merge ordinary feature/fix PRs only after `CI / quality-gate` and `Security / security-gate` pass. Their titles must follow the Conventional Commit policy above.
+1. Squash-merge ordinary feature/fix PRs only after `CI / quality-gate` and `Security / security-gate` pass. The main ruleset rejects merge commits and rebase merges. Titles must follow the Conventional Commit policy above.
 2. On every push to `main`, `release-management.yml` runs Release Please. If there are no releasable changes, it does nothing. Otherwise it creates or updates the single Release PR, including the calculated SemVer bump and generated changelog.
 3. The management workflow validates the generated PR title, dispatches CI and Security on the exact Release PR head SHA, waits for both workflows, and verifies both aggregate check runs on that SHA. Merge the Release PR only after those checks succeed.
 4. Merging the Release PR causes Release Please to create a draft GitHub Release and the matching immutable-by-policy `vX.Y.Z` tag. The management workflow explicitly dispatches `release.yml` against that tag because the tag was created with `GITHUB_TOKEN` and therefore does not trigger a normal `push` workflow.

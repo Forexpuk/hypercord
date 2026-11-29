@@ -20,7 +20,7 @@ Implement and verify correct SemVer versioning and automatic publication in the 
 - [x] Disable shared Gradle caches in the signed release workflow.
 - [x] Use PR events as the canonical feature-branch CI/Security trigger; remove duplicate feature-branch push runs and duplicate check names.
 - [x] Add a required Docker/Buildx E2E that executes the real release build/promotion steps against a digest-pinned local OCI registry, including retry and atomic conflict rejection.
-- [ ] Verify hosted CI and Security on the implementation PR.
+- [x] Verify hosted CI and Security on the implementation PR's exact head SHA; both required aggregate gates pass.
 - [ ] After merge, verify Release Please creates/updates a real Release PR and its dispatched checks appear on the exact PR SHA.
 - [ ] Verify the first real draft tag dispatch and publication after owner-controlled signing/configuration prerequisites are met.
 
@@ -35,19 +35,25 @@ Implement and verify correct SemVer versioning and automatic publication in the 
 - Prepared version: `1.1.0`; no stable tags/releases existed at task start and none were created by this work.
 - Release Please labels `autorelease: pending` and `autorelease: tagged` exist in the repository.
 
-## Owner/admin prerequisites — verified blockers
+## GitHub settings — applied and verified
 
-The connected `Forexpuk` identity has repository `Write`, not `Admin`.
+The owner-authenticated PAT was used for repository administration; the PAT itself was not modified.
 
-- `GET /branches/main/protection` returned HTTP 404 and the repository rulesets API returned an empty list. `main` is currently unprotected.
-- The Environments API returned `total_count=0`; `android-signing`, `release` and `production` are not configured.
-- Actions policy endpoints returned HTTP 403, so **Allow GitHub Actions to create and approve pull requests** and default workflow-token policy could not be inspected.
-- A repository administrator must restore main protection, enable GitHub Actions PR creation, create a `v*` ruleset that permits creation but blocks updates/deletion, and configure `android-signing`/`release` Environments and the existing signing secrets.
-- Do not merge or publish a release on the assumption that these settings/secrets already exist. The account cannot make these admin changes, and `AGENTS.md` forbids bypassing governance or merging without explicit owner permission.
+- [x] Active `main-protection` ruleset `28334201`: PR required, squash-only merge, one approval, both aggregate CI/Security gates restricted to GitHub Actions integration `15368`, up-to-date branch, conversation resolution, no force-push/deletion, no bypass actors.
+- [x] Active `immutable-version-tags` ruleset `28334202`: `v*` tags can be created but cannot be updated or deleted.
+- [x] Enabled Actions PR creation while keeping default `GITHUB_TOKEN` permissions read-only.
+- [x] Enforced full-length action SHA pinning.
+- [x] Restricted merge strategy to squash-only and bound required status checks to GitHub Actions integration `15368`.
+- [x] Corrected release-title validation: build-only maintenance cannot silently trigger a patch release; breaking changes remain major even when their Conventional Commit type is normally maintenance-only.
+- [x] Created `android-signing`, `release` and `production` Environments with `v*` tag deployment policies.
+- [x] Confirmed `AUTO_DEPLOY_ENABLED` is absent; production deployment remains disabled.
+- [ ] Populate the four `android-signing` Environment secrets. Both repository-level and environment-level secret lists are currently empty. Do not generate a replacement key if the app has previously been distributed under another signing identity.
+
+The only known blocker to a signed Android release is the missing signing material. No GitHub Release/tag has been published and no production deployment was enabled.
 
 ## Local verification performed
 
-- Full Python regression suite: 49/49 passed (version 11/11, PR title policy 8/8, release automation 7/7, plus existing repository/security/OCI tests).
+- Full Python regression suite: 50/50 passed (version 11/11, PR title policy 9/9, release automation 7/7, plus existing repository/security/OCI tests).
 - `scripts/version.py check`: passed (`1.1.0`, Android build code `1001000`).
 - Release Please config and manifest: valid against upstream JSON schemas; JSONPath mirror paths validated.
 - `actionlint`: passed.
@@ -63,6 +69,7 @@ The connected `Forexpuk` identity has repository `Write`, not `Admin`.
 ## Next actions
 
 1. [x] Push `feature/automated-release-pipeline` and open PR #23 with title `[no-release] build(release): automate SemVer release pipeline`; the prefix prevents this infrastructure PR from generating a product release.
-2. Wait for hosted `CI / quality-gate` and `Security / security-gate` on the new exact PR head after the feature-branch trigger change; fix any actual failures rather than bypassing checks.
-3. Ask a repository administrator to complete the owner/admin prerequisites above. Do not merge from this non-admin identity or publish `1.1.0` automatically.
-4. After an authorized merge and admin configuration, verify the first Release Please PR, exact-head CI/Security dispatches, draft tag, release workflow dispatch, signed artifacts, scanned GHCR digest promotion and final GitHub Release.
+2. Review the exact PR #23 diff and current hosted checks; both required aggregate gates pass on the exact head SHA. Investigate the non-required `Release metadata / Version consistency` check, which GitHub currently displays as pending despite the job conclusion being success.
+3. Approve and merge PR #23 under the newly active main ruleset only after the review is complete.
+4. After merge, verify Release Please creates/updates a real Release PR and its dispatched checks appear on the exact PR SHA.
+5. Configure the existing Android production signing secrets, then verify the first draft tag dispatch, signed artifact publication, scanned GHCR digest promotion and final GitHub Release. Keep production deployment disabled.

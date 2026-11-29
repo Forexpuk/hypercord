@@ -10,7 +10,6 @@ class PullRequestTitleTests(unittest.TestCase):
             'fix(voice): reject invalid session negotiation',
             'fix(security): prevent token replay',
             'fix(deps): update Firebase runtime',
-            'build(deps): bump Android build tooling',
             'perf(transport): reduce packet allocations',
             'revert: restore previous connection behavior',
         ):
@@ -46,6 +45,15 @@ class PullRequestTitleTests(unittest.TestCase):
             'END_COMMIT_OVERRIDE',
         )
 
+    def test_breaking_maintenance_type_can_trigger_major_release(self):
+        title = 'refactor(api)!: remove deprecated session endpoint'
+        body = (
+            'BEGIN_COMMIT_OVERRIDE\n'
+            'refactor(api)!: remove deprecated session endpoint\n'
+            'END_COMMIT_OVERRIDE'
+        )
+        validate_title(title, body)
+
     def test_breaking_change_footer_must_be_inside_commit_override(self):
         title = 'feat(api): replace the session protocol'
         body = 'BREAKING CHANGE: clients must upgrade.'
@@ -74,6 +82,7 @@ class PullRequestTitleTests(unittest.TestCase):
         for title in (
             'docs: update release procedure',
             'test(server): cover concurrent session cleanup',
+            'build(deps): bump Android build tooling',
             'chore(main): update repository metadata',
             'ci(release): maintain release workflow',
             'refactor(server): simplify test helpers',
