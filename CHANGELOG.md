@@ -8,6 +8,13 @@
 - Local strict Android lint, 15 JVM tests, Debug build and unsigned Release assembly passed. Python 32/32, Go race/vet, Web 103/103 Vitest + 14/14 Node security tests, npm audit, typecheck, production build and server E2E also passed.
 - GitHub CI/Security for the updated PR head still needs a fresh run; the local results do not replace hosted required checks. Details: [`changelogs/2026-11-29-android-agp-9.5-security.md`](changelogs/2026-11-29-android-agp-9.5-security.md).
 
+## 2026-11-29 — WebSocket fan-out and FCM queue measurements
+
+- Added repeatable Go benchmarks for 10/100/1000-client broadcast fan-out, 10/100/1000-device user rooms, slow consumers and bounded FCM/job queue behavior.
+- Added deterministic benchmark assertions for exactly 128 accepted queue slots and one rejected overflow, plus in-flight worker cancellation.
+- Local measurements are recorded with environment details and remain distinct from production-scale load; no sharding or delivery retries were implemented.
+- See [`changelogs/2026-11-29-websocket-fcm-measurements.md`](changelogs/2026-11-29-websocket-fcm-measurements.md) and [`docs/PLAN-measurement-first-followup.md`](docs/PLAN-measurement-first-followup.md).
+
 ## 2026-11-29 — Web and SQLite performance/reliability
 
 - Memoized derived chat/member maps and channel views, deferred local search work, and replaced full-array sorting for incoming messages with ordered insertion.
