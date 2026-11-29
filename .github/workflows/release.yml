@@ -217,7 +217,7 @@ jobs:
 
   publish:
     name: Publish versioned release and rolling aliases
-    needs: [android-release, windows-release, container-publish]
+    needs: [validate-tag, android-release, windows-release, container-publish]
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 20
