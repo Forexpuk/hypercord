@@ -85,5 +85,19 @@ The only known blocker to a signed Android release is the missing signing materi
 - Follow-up fix accepts only those two exact bot identities, requires the API `is_bot` flag, and aligns the CI title exception and restricted SSH actor grammar. It does not accept arbitrary app names or arbitrary slash-containing actors.
 - [x] Follow-up branch validation: `actionlint` passed; all 57 Python regression tests passed; deployment E2E passed; Bash syntax passed; digest-pinned ShellCheck passed.
 - [x] Keep the SSH forced-command actor allowlist unchanged: the Release PR author identity is not used to widen the deployment actor grammar.
-- [ ] Re-run Release Management after the fix merges; verify CI and Security are dispatched against the exact Release PR #25 head SHA and both aggregate checks pass.
+- [x] Re-run Release Management after the fix merges; CI and Security dispatches both passed against Release PR #25 head SHA `e50a88157573696b49acf1509ac8631c05edbbdc`.
+- [x] Confirmed from GitHub documentation and API state that `workflow_dispatch` job checks do not satisfy required PR checks; the PR rollup remained empty despite successful exact-SHA dispatch runs.
+- [x] Implemented the commit-status bridge on `fix/release-pr-required-statuses`; local tests verify both exact-SHA dispatch runs and aggregate jobs before publishing success. Hosted ruleset recognition remains to be verified after merge.
 - [ ] Do not merge Release PR #25 or create a release tag until the owner reviews the generated 1.1.1 release and its signing prerequisites.
+
+
+## Required-check bridge follow-up — 2026-11-30
+
+- Root cause: GitHub does not evaluate checks created by `workflow_dispatch` jobs as PR checks or as branch-ruleset required checks. This is why the exact-SHA CI/Security dispatch runs were successful but Release PR #25 remained blocked with an empty PR check rollup.
+- Implemented on `fix/release-pr-required-statuses`: Release Management sets the existing required commit-status contexts to pending before dispatch, waits for new CI/Security workflow-dispatch run IDs, validates each run's workflow name, event, branch, exact SHA, overall conclusion and unique aggregate job, then marks each context successful or failed according to its own verified aggregate result. No ruleset check names, source restrictions, required checks or deployment controls are weakened.
+- The status publisher uses only the repository-scoped `GITHUB_TOKEN` and the narrowly scoped `statuses: write` permission on the release-management job; it does not use a PAT or create check runs through the Checks API.
+- Regression coverage includes exact-SHA validation, wrong event/branch/workflow/SHA, failed or duplicate aggregate jobs, no success publication if either workflow fails, per-workflow success/failure publication, status API response validation, and pending/finalize context mapping.
+- [x] Full local regression: 68/68 Python tests, `actionlint`, extracted Release Management Bash syntax, digest-pinned ShellCheck and deployment E2E all passed.
+- [ ] Push the branch and verify hosted CI/Security on the exact PR head SHA.
+- [ ] After the PR is merged, verify GitHub reports both commit statuses from GitHub Actions integration `15368` on Release PR #25 and that `main-protection` recognizes them.
+- [ ] Keep Release PR #25 open for owner review; do not create a version tag or publish/deploy anything until separately authorized and Android signing prerequisites are met.
