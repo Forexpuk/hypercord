@@ -52,6 +52,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             'gh workflow run ci.yml',
             'gh workflow run security.yml',
             'gh workflow run release.yml',
+            '--ref main -f release_tag="$RELEASE_TAG"',
             'gh run watch',
             'local baseline="$2"',
             'databaseId > $baseline',
@@ -138,8 +139,10 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
 
     def test_release_workflow_requires_versioned_tag_and_scans_before_promotion(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
-        self.assertIn("tags: ['v*']", workflow)
         self.assertIn('workflow_dispatch:', workflow)
+        self.assertIn('release_tag:', workflow)
+        self.assertIn('Release workflows must be dispatched from main', workflow)
+        self.assertIn('environment: release-management', workflow)
         build = workflow.index('candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT')
         scan = workflow.index('Scan both published image platforms by immutable digest')
         promote = workflow.index('Promote scanned digest to version and commit tags')

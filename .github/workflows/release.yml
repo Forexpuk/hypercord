@@ -1,8 +1,6 @@
 name: Release
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       release_tag:
@@ -22,6 +20,7 @@ jobs:
     name: Validate release tag
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    environment: release-management
     outputs:
       release_tag: ${{ steps.resolve.outputs.release_tag }}
       release_sha: ${{ steps.resolve.outputs.release_sha }}
@@ -39,11 +38,8 @@ jobs:
           REQUESTED_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            release_tag="$GITHUB_REF_NAME"
-          else
-            release_tag="${REQUESTED_TAG:-$GITHUB_REF_NAME}"
-          fi
+          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::Release workflows must be dispatched from main.'; exit 1; }
+          release_tag="${REQUESTED_TAG:-}"
           [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Expected a canonical vMAJOR.MINOR.PATCH tag.'; exit 1; }
           release_sha="$(git rev-parse "refs/tags/$release_tag^{commit}")"
           printf 'release_tag=%s\nrelease_sha=%s\n' "$release_tag" "$release_sha" >> "$GITHUB_OUTPUT"
@@ -55,7 +51,7 @@ jobs:
 
       - name: Require the Release Please draft release
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
           GRAPHQL_QUERY: 'query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){tagName isDraft}}}'
         shell: bash
@@ -226,7 +222,7 @@ jobs:
     name: Publish versioned release and rolling aliases
     needs: [validate-tag, android-release, windows-release, container-publish]
     runs-on: ubuntu-latest
-    environment: release
+    environment: release-management
     timeout-minutes: 20
     permissions:
       actions: read
@@ -267,7 +263,7 @@ jobs:
 
       - name: Preserve Release Please release notes
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
           GRAPHQL_QUERY: 'query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){description}}}'
         shell: bash
@@ -314,6 +310,7 @@ jobs:
       - name: Update Android latest release alias
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           tag_name: android-latest
           target_commitish: ${{ needs.validate-tag.outputs.release_sha }}
           name: HyperCord Android (latest)
@@ -328,6 +325,7 @@ jobs:
       - name: Update Windows latest release alias
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           tag_name: windows-latest
           target_commitish: ${{ needs.validate-tag.outputs.release_sha }}
           name: HyperCord Windows (WebView2, latest)
@@ -342,6 +340,7 @@ jobs:
       - name: Publish immutable versioned release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           tag_name: ${{ needs.validate-tag.outputs.release_tag }}
           name: HyperCord ${{ needs.validate-tag.outputs.release_tag }}
           body_path: release/RELEASE_NOTES.md
