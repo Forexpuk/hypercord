@@ -44,7 +44,7 @@ extract_step \
   build-candidate.sh
 extract_step \
   'Promote scanned digest to version and commit tags' \
-  'Log out from GitHub Container Registry' \
+  'Remove temporary GitHub Container Registry credentials' \
   promote-digest.sh
 
 cat > "$WORK/Dockerfile" <<'DOCKERFILE'

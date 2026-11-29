@@ -59,6 +59,20 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             with self.subTest(required=required):
                 self.assertIn(required, workflow)
 
+    def test_private_ghcr_scan_receives_isolated_read_only_docker_credentials(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        self.assertIn('DOCKER_CONFIG: ${{ github.workspace }}/../hypercord-docker-config', workflow)
+        self.assertIn('install -d -m 700 "$DOCKER_CONFIG"', workflow)
+        self.assertIn('chmod 600 "$DOCKER_CONFIG/config.json"', workflow)
+        container_job = workflow.split('  container-publish:\n', 1)[1]
+        prepare_index = container_job.index('      - name: Prepare isolated Docker credentials directory\n')
+        qemu_index = container_job.index('      - name: Set up QEMU for ARM64 image builds\n')
+        self.assertLess(prepare_index, qemu_index)
+        scan_step = container_job.split('      - name: Scan both published image platforms by immutable digest\n', 1)[1].split('\n      - name:', 1)[0]
+        self.assertIn('-v "$DOCKER_CONFIG:/root/.docker:ro"', scan_step)
+        self.assertNotIn('-v "$HOME/.docker:/root/.docker:ro"', workflow)
+        self.assertIn('rm -rf "$DOCKER_CONFIG"', workflow)
+
     def test_container_image_namespace_matches_personal_repository_owner(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         deploy = (ROOT / 'deploy/remote-deploy.sh').read_text(encoding='utf-8')

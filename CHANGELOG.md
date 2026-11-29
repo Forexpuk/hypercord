@@ -11,6 +11,7 @@
 - Kept the manual version override capable of repairing drift in Release Please/version mirrors instead of refusing to run when a mirror is already inconsistent.
 - Matched the GHCR image namespace to the personal repository owner and linked the image to the source repository through OCI metadata.
 - Allowed the restricted production SSH command to accept the exact `[bot]` actor suffix used by GitHub Actions workflow dispatches.
+- Isolated private GHCR credentials to a temporary Docker config, mounted read-only into Trivy for remote digest scans, and removed after the job.
 - Full details and owner prerequisites: [`changelogs/2026-11-29-automated-semver-releases.md`](changelogs/2026-11-29-automated-semver-releases.md).
 
 ## 2026-11-29 — AndroidX dependency-lock regression after AppCompat 1.8.0

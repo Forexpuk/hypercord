@@ -322,6 +322,8 @@ jobs:
     needs: [validate-tag, ci, security, android-release, windows-release]
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      DOCKER_CONFIG: ${{ github.workspace }}/../hypercord-docker-config
     permissions:
       contents: read
       packages: write
@@ -333,6 +335,10 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+
+      - name: Prepare isolated Docker credentials directory
+        shell: bash
+        run: install -d -m 700 "$DOCKER_CONFIG"
 
       - name: Set up QEMU for ARM64 image builds
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -347,7 +353,9 @@ jobs:
           GHCR_TOKEN: ${{ github.token }}
         shell: bash
         run: |
+          install -d -m 700 "$DOCKER_CONFIG"
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          chmod 600 "$DOCKER_CONFIG/config.json"
 
       - name: Build and publish immutable release image
         id: build
@@ -399,7 +407,7 @@ jobs:
           for platform in linux/amd64 linux/arm64; do
             echo "Scanning $platform"
             docker run --rm \
-              -v "$HOME/.docker:/root/.docker:ro" \
+              -v "$DOCKER_CONFIG:/root/.docker:ro" \
               -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
               aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
               image --platform "$platform" --image-src remote --scanners vuln --pkg-types os,library \
@@ -453,9 +461,12 @@ jobs:
             fi
           done
 
-      - name: Log out from GitHub Container Registry
+      - name: Remove temporary GitHub Container Registry credentials
         if: ${{ always() }}
-        run: docker logout ghcr.io || true
+        shell: bash
+        run: |
+          docker logout ghcr.io || true
+          rm -rf "$DOCKER_CONFIG"
 
   deploy-production:
     name: Production / Deploy immutable image
