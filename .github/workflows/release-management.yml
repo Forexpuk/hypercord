@@ -36,7 +36,7 @@ jobs:
         shell: bash
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo '::error::Release management must run against main. For a release retry, dispatch release.yml from the existing vX.Y.Z tag.'
+            echo '::error::Release management must run against main.'
             exit 1
           fi
 
@@ -94,18 +94,17 @@ jobs:
             exit 1
           fi
 
-          # GITHUB_TOKEN-created tags do not emit another push-triggered workflow.
-          # workflow_dispatch is an explicit GitHub exception and runs the release
-          # workflow against this exact immutable version tag.
+          # Run the trusted workflow code from protected main. The exact immutable
+          # version tag is passed as input and validated before build/deploy.
           baseline="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --limit 100 \
             --json databaseId | jq 'map(.databaseId) | max // 0')"
-          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG"
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f release_tag="$RELEASE_TAG"
 
           run_id=''
           for _ in $(seq 1 60); do
             run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml \
-              --event workflow_dispatch --limit 100 --json databaseId,headSha | \
-              jq -r --arg sha "$tag_sha" --argjson baseline "$baseline" \
+              --branch main --event workflow_dispatch --limit 100 --json databaseId,headSha | \
+              jq -r --arg sha "$GITHUB_SHA" --argjson baseline "$baseline" \
                 'map(select(.headSha == $sha and .databaseId > $baseline)) | first | .databaseId // empty')"
             if [[ -n "$run_id" ]]; then
               break
@@ -113,11 +112,11 @@ jobs:
             sleep 5
           done
           if [[ -z "$run_id" ]]; then
-            echo "::error::The release workflow was dispatched for $RELEASE_TAG but no matching run appeared."
+            echo "::error::The release workflow was dispatched for $RELEASE_TAG from main but no matching run appeared."
             exit 1
           fi
 
-          echo "Waiting for release workflow run $run_id ($RELEASE_TAG, $tag_sha)."
+          echo "Waiting for release workflow run $run_id ($RELEASE_TAG, main $GITHUB_SHA)."
           gh run watch "$run_id" --exit-status --interval 10
 
       - name: Find and validate the pending Release PR
