@@ -15,7 +15,7 @@ Dependabot PR #11 proposed AGP 9.5.3. Its Actions run (`46186212029`) was red. T
 - Added narrowly scoped resolution rules for `androidLintTool`; locked Guava at `33.7.2-jre` and Bouncy Castle `bcpkix-jdk18on`, `bcprov-jdk18on` and `bcutil-jdk18on` at `1.85`. Kept the existing Kotlin build-tool Bouncy Castle override.
 - Added Gradle verification metadata for the resolved toolchain. All 233 newly introduced SHA-256 records were independently checked against repository sidecars: 103 Google Maven SHA-256 sidecars, 38 Maven Central SHA-256 sidecars, and 92 Maven Central SHA-1 sidecars followed by SHA-256 rehashing.
 - PR #14 was merged at its earlier head `e6bdd43f421b114aaefa2a2bc32aa591e98689fa` on 2026-11-29 08:49:31 UTC (merge commit `f539eaecfee88a00edf9f8e2ac4b91ad31c5919d`) while its dependency scan and Security quality gate were failing. The vulnerable lock entries therefore remained in `main` after the merge. No attempt was made to rewrite or revert that merge.
-- Incorporated latest `origin/main` (`f1be8bc04b01400a747f00ad36552399d3ba715a`, including PR #17) into a separate follow-up branch. One `CHANGELOG.md` conflict was resolved by preserving both the Android security entry and the new WebSocket/FCM measurement entry. Opened [PR #19](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/19) on `fix/android-agp-9.5-trivy-remediation`; its remote branch is synchronized with the local follow-up branch.
+- Incorporated latest `origin/main` (`f1be8bc04b01400a747f00ad36552399d3ba715a`, including PR #17) into a separate follow-up branch. One `CHANGELOG.md` conflict was resolved by preserving both the Android security entry and the new WebSocket/FCM measurement entry. Opened [PR #19](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/19) on `fix/android-agp-9.5-trivy-remediation`; it was merged as `efc54aa6628b666e349b0f0d17b9bbbd727a763d` after all PR checks passed.
 
 ## Verification
 
@@ -30,8 +30,8 @@ Dependabot PR #11 proposed AGP 9.5.3. Its Actions run (`46186212029`) was red. T
 - Web: `npm ci`, `npm audit --audit-level=high` (zero vulnerabilities), `npm run typecheck`, `npm test` (103 Vitest + 14 Node security tests) and `npm run build` passed.
 - Local Gradle used a temporary init script to use Google's Maven Central mirror because this host's direct Maven Central endpoint did not return the required artifacts. No repository-level Maven configuration was changed.
 
-## Not yet verified
+## Post-merge status and remaining limitations
 
-- PR #19 is open; fresh CI and Security runs are pending on its current head. Do not merge until both required quality gates pass on the exact same head.
+- PR #19 merge commit `efc54aa6628b666e349b0f0d17b9bbbd727a763d` passed post-merge CI run `46245304929` and Security run `46245305005` on the exact main SHA.
 - The local Release APK is unsigned; production signing still belongs to the protected release Environment.
 - No GitHub repository settings, branch protection, Environment secrets, production deployment or Git history were changed.
