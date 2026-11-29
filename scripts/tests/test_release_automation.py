@@ -149,7 +149,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('Preflight every target before writing any tag', workflow)
         self.assertIn('Require the Release Please draft release', workflow)
         self.assertIn('cache-disabled: true', workflow)
-        self.assertIn("--jq '.body // \"\"'", workflow)
+        self.assertIn('release(tagName:$tag){description}', workflow)
 
     def test_feature_branch_checks_are_pr_canonical_not_duplicated_on_push(self):
         for filename in ('.github/workflows/ci.yml', '.github/workflows/security.yml'):
