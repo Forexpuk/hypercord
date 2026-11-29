@@ -18,6 +18,7 @@ jobs:
     name: Release / SemVer automation
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    environment: release-management
     permissions:
       actions: write
       contents: write
@@ -39,11 +40,21 @@ jobs:
             exit 1
           fi
 
+      - name: Require the Release Please credential
+        env:
+          RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+        shell: bash
+        run: |
+          if [[ -z "$RELEASE_PLEASE_TOKEN" ]]; then
+            echo '::error::Configure the RELEASE_PLEASE_TOKEN Actions secret so Release Please can create PRs whose workflows run automatically.'
+            exit 1
+          fi
+
       - name: Create or update the Release PR and draft tag
         id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
-          token: ${{ github.token }}
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           target-branch: main
