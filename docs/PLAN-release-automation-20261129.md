@@ -111,3 +111,5 @@ The only known blocker to a signed Android release is the missing signing materi
 - [ ] Push the correction and verify hosted CI/Security.
 - [ ] Verify the next Release Management run creates both pending statuses, dispatches both workflows, finalizes each status, and GitHub recognizes both required contexts from integration `15368` on PR #25.
 - [ ] Keep PR #25 open for owner review; no release tag, artifact publication or production deployment.
+
+- PR #28 uses `[no-release] ci(release): ...` rather than `fix(release): ...`: the repository title policy permits explicit no-release maintenance types such as `ci`, not a release-triggering `fix` with a no-release marker.
