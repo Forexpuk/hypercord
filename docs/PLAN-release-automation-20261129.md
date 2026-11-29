@@ -28,7 +28,8 @@ Implement and verify correct SemVer versioning and automatic publication in the 
 - Initial base SHA: `512136478db4daf18187bb25293fc8a4c2f95830`.
 - `origin/main` advanced through merged PR #22 to `44b84d872e24b415bfba8f56a681046d511f9f49`; the feature branch was cleanly rebased onto this exact main SHA on 2026-11-29.
 - Work branch: `feature/automated-release-pipeline`.
-- Implementation commit before final PR publication: see `git log -1` on this branch.
+- Implementation commit: `7c5868aec013fb2b6b8ebab72bdebb80233287d0` (`[no-release] build(release): automate SemVer release pipeline`).
+- Pull request: [#23](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/23), title `[no-release] build(release): automate SemVer release pipeline`, base `main`. The branch push and PR creation succeeded; the PR's first hosted CI/Security runs were still queued/in progress when this ledger update began.
 - Backup of original base: `/home/deadbabe/Dev/backups/HyperCord/automated-semver-20261129/hypercord-before-release-automation.bundle`; SHA-256 is in the adjacent `SHA256SUMS`.
 - Prepared version: `1.1.0`; no stable tags/releases existed at task start and none were created by this work.
 - Release Please labels `autorelease: pending` and `autorelease: tagged` exist in the repository.
@@ -60,7 +61,7 @@ The connected `Forexpuk` identity has repository `Write`, not `Admin`.
 
 ## Next actions
 
-1. Push `feature/automated-release-pipeline` and open a PR with title `[no-release] build(release): automate SemVer release pipeline`; this prefix prevents the release-automation change itself from generating a product release.
+1. [x] Push `feature/automated-release-pipeline` and open PR #23 with title `[no-release] build(release): automate SemVer release pipeline`; the prefix prevents this infrastructure PR from generating a product release.
 2. Wait for hosted `CI / quality-gate` and `Security / security-gate` on the exact PR head; fix any actual failures rather than bypassing checks.
 3. Ask a repository administrator to complete the owner/admin prerequisites above. Do not merge from this non-admin identity or publish `1.1.0` automatically.
 4. After an authorized merge and admin configuration, verify the first Release Please PR, exact-head CI/Security dispatches, draft tag, release workflow dispatch, signed artifacts, scanned GHCR digest promotion and final GitHub Release.
