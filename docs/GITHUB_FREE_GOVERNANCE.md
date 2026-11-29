@@ -8,7 +8,7 @@
 The repository owner authenticated as `nexxrt`; the GitHub API confirmed `admin=true`. The following settings were applied and read back successfully through the GitHub API. The PAT itself was not modified.
 
 - Active branch ruleset `main-protection` (ID `28334201`) targets only `refs/heads/main`.
-  - Squash merge only; pull requests require one approval; stale approvals are dismissed on new commits; last-push approval and conversation resolution are required.
+  - Squash merge only; pull requests require one approval; stale approvals are dismissed on new commits; conversation resolution is required. A separate last-push approval is not required, because stale-approval dismissal already invalidates approvals when the diff changes.
   - Required checks: `CI / quality-gate` and `Security / security-gate`, restricted to the GitHub Actions integration (`integration_id=15368`).
   - Branch must be up to date before merging.
   - Force pushes and branch deletion are blocked.
