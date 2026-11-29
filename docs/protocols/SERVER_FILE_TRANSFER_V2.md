@@ -64,6 +64,7 @@ The server already keeps upload chunks on disk, assembles the completed blob usi
 ## Client memory and compatibility policy
 
 - New Flutter and Web uploads read and encrypt one chunk at a time; upload requests are sequential and backpressured.
+- The Web client performs v2 chunk AEAD in a dedicated module worker, transferring chunk and AAD buffers instead of cloning them. Worker key and working buffers are zeroed best-effort; the worker is disposed after each file. At most two workers run concurrently, with up to eight queued transfers. This does not change the packet format or the Flutter implementation.
 - Native Flutter downloads decrypt one packet at a time into a same-filesystem staging file. The final path is reserved as a zero-byte exclusive file and is replaced only after all chunks and the exact end-of-stream are authenticated; failures remove both staging data and the reservation.
 - Flutter Web uses the File System Access API when available. Browsers without it use a bounded Blob fallback of at most 256 MiB; larger downloads fail with an explicit message instead of attempting an unbounded allocation.
 - Image previews are limited to 15 MiB in memory.

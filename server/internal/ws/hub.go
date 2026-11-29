@@ -37,12 +37,37 @@ type Client struct {
 	Conn     *websocket.Conn
 	Send     chan []byte
 
+	sendMu               sync.RWMutex
+	sendClosed           bool
 	rateMu               sync.Mutex
 	rateTokens           float64
 	rateUpdated          time.Time
 	ephemeralRateTokens  float64
 	ephemeralRateUpdated time.Time
 	lastPong             atomic.Int64
+}
+
+func (c *Client) trySend(payload []byte) (sent, open bool) {
+	c.sendMu.RLock()
+	defer c.sendMu.RUnlock()
+	if c.sendClosed {
+		return false, false
+	}
+	select {
+	case c.Send <- payload:
+		return true, true
+	default:
+		return false, true
+	}
+}
+
+func (c *Client) closeSend() {
+	c.sendMu.Lock()
+	if !c.sendClosed {
+		c.sendClosed = true
+		close(c.Send)
+	}
+	c.sendMu.Unlock()
 }
 
 const (
@@ -128,7 +153,7 @@ func isMobileUA(ua string) bool {
 }
 
 type PushSender interface {
-	Send(fcmToken, title, body, kind string) error
+	Send(ctx context.Context, fcmToken, title, body, kind string) error
 }
 
 const (
@@ -142,7 +167,13 @@ const (
 	maxPendingSignalPayload  = 68 * 1024
 	maxPendingSignalBytes    = 16 * 1024 * 1024
 	pendingSignalTTL         = 60 * time.Second
+
+	pushWorkerCount = 4
+	pushQueueSize   = 128
+	pushSendTimeout = 12 * time.Second
 )
+
+type pushJob func(context.Context)
 
 type pendingSignal struct {
 	CallID         string
@@ -159,6 +190,11 @@ type Hub struct {
 	store                 *store.Store
 	log                   *slog.Logger
 	push                  PushSender
+	pushQueue             chan pushJob
+	pushCtx               context.Context
+	pushCancel            context.CancelFunc
+	pushWorkers           sync.WaitGroup
+	pushWorkersOnce       sync.Once
 	notifiedCalls         map[string]int64
 	lastCallNotification  map[string]int64
 	notifiedCallsPrunedAt int64
@@ -173,6 +209,7 @@ func NewHub(st *store.Store, log *slog.Logger) *Hub {
 		clients:              make(map[string]*Client),
 		store:                st,
 		log:                  log,
+		pushQueue:            make(chan pushJob, pushQueueSize),
 		notifiedCalls:        make(map[string]int64),
 		lastCallNotification: make(map[string]int64),
 		pendingSignals:       make(map[string][]pendingSignal),
@@ -193,6 +230,105 @@ func (h *Hub) SetPushSender(ps PushSender) {
 	h.mu.Lock()
 	h.push = ps
 	h.mu.Unlock()
+}
+
+func (h *Hub) StartPushWorkers(parent context.Context) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	h.pushWorkersOnce.Do(func() {
+		ctx, cancel := context.WithCancel(parent)
+		h.mu.Lock()
+		h.pushCtx = ctx
+		h.pushCancel = cancel
+		h.mu.Unlock()
+
+		for i := 0; i < pushWorkerCount; i++ {
+			h.pushWorkers.Add(1)
+			go func() {
+				defer h.pushWorkers.Done()
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case job := <-h.pushQueue:
+						if job != nil && ctx.Err() == nil {
+							job(ctx)
+						}
+					}
+				}
+			}()
+		}
+	})
+}
+
+func (h *Hub) StopPushWorkers() {
+	h.mu.RLock()
+	cancel := h.pushCancel
+	h.mu.RUnlock()
+	if cancel != nil {
+		cancel()
+	}
+	h.pushWorkers.Wait()
+}
+
+func (h *Hub) enqueuePushJob(job pushJob) bool {
+	h.mu.RLock()
+	ctx := h.pushCtx
+	h.mu.RUnlock()
+	if ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case h.pushQueue <- job:
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *Hub) enqueueOfflineNotification(kind string, job pushJob) {
+	h.mu.RLock()
+	enabled := h.push != nil
+	h.mu.RUnlock()
+	if !enabled {
+		return
+	}
+	if !h.enqueuePushJob(job) {
+		h.log.Warn("push notification dropped because queue is unavailable or full", "kind", kind)
+	}
+}
+
+func (h *Hub) enqueueFCMSend(ps PushSender, token, title, body, kind string) bool {
+	return h.enqueuePushJob(func(parent context.Context) {
+		ctx, cancel := context.WithTimeout(parent, pushSendTimeout)
+		defer cancel()
+		if err := ps.Send(ctx, token, title, body, kind); err != nil {
+			if parent.Err() != nil {
+				return
+			}
+			h.log.Warn("fcm push failed", "kind", kind, "err", err)
+			if strings.Contains(err.Error(), "UNREGISTERED") || strings.Contains(err.Error(), "HTTP 404") {
+				if h.store != nil {
+					if err := h.store.DeletePushTokenByFCM(token); err != nil {
+						h.log.Warn("delete unregistered FCM token failed", "err", err)
+					}
+				}
+			}
+		}
+	})
+}
+
+func (h *Hub) snapshotClients() []*Client {
+	h.mu.RLock()
+	clients := make([]*Client, 0, len(h.clients))
+	for _, client := range h.clients {
+		clients = append(clients, client)
+	}
+	h.mu.RUnlock()
+	return clients
 }
 
 func (h *Hub) IsUserOnline(userID string) bool {
@@ -365,8 +501,11 @@ func (h *Hub) IsUserActive(userID string) bool {
 	return false
 }
 
-func (h *Hub) notifyOfflineMessage(senderUserID, channelID string, silent bool) {
+func (h *Hub) notifyOfflineMessage(ctx context.Context, senderUserID, channelID string, silent bool) {
 	if silent {
+		return
+	}
+	if ctx.Err() != nil {
 		return
 	}
 	h.mu.RLock()
@@ -397,7 +536,11 @@ func (h *Hub) notifyOfflineMessage(senderUserID, channelID string, silent bool) 
 		return
 	}
 	seenTokens := make(map[string]bool)
+	dropped := 0
 	for _, pt := range tokens {
+		if ctx.Err() != nil {
+			return
+		}
 		if pt.UserID == senderUserID || h.IsUserActive(pt.UserID) {
 			continue
 		}
@@ -416,14 +559,12 @@ func (h *Hub) notifyOfflineMessage(senderUserID, channelID string, silent bool) 
 			continue
 		}
 		seenTokens[pt.FCMToken] = true
-		go func(tok string) {
-			if err := ps.Send(tok, "HyperCord — Новое сообщение", "От "+senderName+" (#"+channelID+")", "message"); err != nil {
-				h.log.Warn("fcm message push failed", "err", err)
-				if strings.Contains(err.Error(), "UNREGISTERED") || strings.Contains(err.Error(), "HTTP 404") {
-					_ = h.store.DeletePushTokenByFCM(tok)
-				}
-			}
-		}(pt.FCMToken)
+		if !h.enqueueFCMSend(ps, pt.FCMToken, "HyperCord — Новое сообщение", "От "+senderName+" (#"+channelID+")", "message") {
+			dropped++
+		}
+	}
+	if dropped > 0 {
+		h.log.Warn("fcm message pushes dropped because queue is full", "count", dropped)
 	}
 }
 
@@ -477,8 +618,11 @@ func (h *Hub) isUserLiveOnline(userID string) bool {
 	return false
 }
 
-func (h *Hub) notifyOfflineCall(fromUserID, toUserID, callID string) {
+func (h *Hub) notifyOfflineCall(ctx context.Context, fromUserID, toUserID, callID string) {
 	if toUserID == "" || callID == "" || h.isUserLiveOnline(toUserID) {
+		return
+	}
+	if ctx.Err() != nil {
 		return
 	}
 	h.mu.RLock()
@@ -501,19 +645,21 @@ func (h *Hub) notifyOfflineCall(fromUserID, toUserID, callID string) {
 		return
 	}
 	seenTokens := make(map[string]bool)
+	dropped := 0
 	for _, pt := range tokens {
+		if ctx.Err() != nil {
+			return
+		}
 		if pt.UserID != toUserID || pt.FCMToken == "" || seenTokens[pt.FCMToken] {
 			continue
 		}
 		seenTokens[pt.FCMToken] = true
-		go func(tok string) {
-			if err := ps.Send(tok, "Входящий звонок HyperCord", "Пользователь "+callerName+" звонит вам", "call"); err != nil {
-				h.log.Warn("fcm call push failed", "err", err)
-				if strings.Contains(err.Error(), "UNREGISTERED") || strings.Contains(err.Error(), "HTTP 404") {
-					_ = h.store.DeletePushTokenByFCM(tok)
-				}
-			}
-		}(pt.FCMToken)
+		if !h.enqueueFCMSend(ps, pt.FCMToken, "Входящий звонок HyperCord", "Пользователь "+callerName+" звонит вам", "call") {
+			dropped++
+		}
+	}
+	if dropped > 0 {
+		h.log.Warn("fcm call pushes dropped because queue is full", "count", dropped)
 	}
 }
 
@@ -572,7 +718,7 @@ func (h *Hub) hasOtherActiveClient(userID, excludeDeviceID string) bool {
 func (h *Hub) register(c *Client) {
 	h.mu.Lock()
 	if old, ok := h.clients[c.DeviceID]; ok {
-		close(old.Send)
+		old.closeSend()
 		_ = old.Conn.Close(websocket.StatusNormalClosure, "replaced")
 	}
 	h.clients[c.DeviceID] = c
@@ -586,7 +732,7 @@ func (h *Hub) unregister(c *Client) {
 	h.mu.Lock()
 	if cur, ok := h.clients[c.DeviceID]; ok && cur == c {
 		delete(h.clients, c.DeviceID)
-		close(c.Send)
+		c.closeSend()
 	}
 	h.mu.Unlock()
 	_ = c.Conn.Close(websocket.StatusNormalClosure, "bye")
@@ -636,16 +782,13 @@ func (h *Hub) BroadcastEvent(eventType string, payload any, excludeDeviceID stri
 	}
 	b, _ := json.Marshal(env)
 
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for id, c := range h.clients {
-		if id == excludeDeviceID {
+	for _, c := range h.snapshotClients() {
+		if c.DeviceID == excludeDeviceID {
 			continue
 		}
-		select {
-		case c.Send <- b:
-		default:
-			h.log.Warn("ws send buffer full", "device_id", id)
+		sent, open := c.trySend(b)
+		if !sent && open {
+			h.log.Warn("ws send buffer full", "device_id", c.DeviceID)
 		}
 	}
 }
@@ -664,16 +807,13 @@ func (h *Hub) BroadcastAdminEvent(eventType string, payload any, excludeDeviceID
 		h.log.Warn("admin envelope serialization failed", "event", eventType, "err", err)
 		return
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for id, client := range h.clients {
-		if id == excludeDeviceID || client.Role != "admin" {
+	for _, client := range h.snapshotClients() {
+		if client.DeviceID == excludeDeviceID || client.Role != "admin" {
 			continue
 		}
-		select {
-		case client.Send <- b:
-		default:
-			h.log.Warn("ws admin send buffer full", "device_id", id, "event", eventType)
+		sent, open := client.trySend(b)
+		if !sent && open {
+			h.log.Warn("ws admin send buffer full", "device_id", client.DeviceID, "event", eventType)
 		}
 	}
 }
@@ -705,10 +845,8 @@ func (h *Hub) BroadcastChannelEvent(channelID, eventType string, payload any, ex
 		h.log.Warn("channel envelope serialization failed", "channel_id", channelID, "event", eventType, "err", err)
 		return false
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	for id, client := range h.clients {
-		if id == excludeDeviceID {
+	for _, client := range h.snapshotClients() {
+		if client.DeviceID == excludeDeviceID {
 			continue
 		}
 		if client.Role != "admin" && len(allowed) > 0 {
@@ -716,10 +854,9 @@ func (h *Hub) BroadcastChannelEvent(channelID, eventType string, payload any, ex
 				continue
 			}
 		}
-		select {
-		case client.Send <- b:
-		default:
-			h.log.Warn("ws channel send buffer full", "device_id", id, "channel_id", channelID, "event", eventType)
+		sent, open := client.trySend(b)
+		if !sent && open {
+			h.log.Warn("ws channel send buffer full", "device_id", client.DeviceID, "channel_id", channelID, "event", eventType)
 		}
 	}
 	return true
@@ -860,26 +997,22 @@ func (h *Hub) SendToUser(userID string, eventType string, payload any, excludeDe
 	}
 	b, _ := json.Marshal(env)
 
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	clients := h.snapshotClients()
 	desktopOnly := false
 	if eventType == "signal" {
-		for id, c := range h.clients {
-			if c.UserID == userID && id != excludeDeviceID && !c.IsMobile {
+		for _, c := range clients {
+			if c.UserID == userID && c.DeviceID != excludeDeviceID && !c.IsMobile {
 				desktopOnly = true
 				break
 			}
 		}
 	}
-	for id, c := range h.clients {
-		if c.UserID == userID && id != excludeDeviceID {
+	for _, c := range clients {
+		if c.UserID == userID && c.DeviceID != excludeDeviceID {
 			if desktopOnly && c.IsMobile {
 				continue
 			}
-			select {
-			case c.Send <- b:
-			default:
-			}
+			c.trySend(b)
 		}
 	}
 }
@@ -1066,7 +1199,9 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 				"expires_at":       msg.ExpiresAt,
 				"silent":           p.Silent,
 			}, "")
-			go h.notifyOfflineMessage(c.UserID, msg.ChannelID, p.Silent)
+			h.enqueueOfflineNotification("message", func(ctx context.Context) {
+				h.notifyOfflineMessage(ctx, c.UserID, msg.ChannelID, p.Silent)
+			})
 		}
 		if requestID != "" {
 			ackPayload, _ := json.Marshal(map[string]any{"message_id": p.MessageID, "seq": seq})
@@ -1285,7 +1420,9 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			}
 			h.SendToUser(p.ToUserID, "signal", out, c.DeviceID)
 			if !p.Cancel {
-				go h.notifyOfflineCall(c.UserID, p.ToUserID, p.CallID)
+				h.enqueueOfflineNotification("call", func(ctx context.Context) {
+					h.notifyOfflineCall(ctx, c.UserID, p.ToUserID, p.CallID)
+				})
 			}
 		} else {
 			// Unaddressed signaling would disclose call metadata and SDP to every

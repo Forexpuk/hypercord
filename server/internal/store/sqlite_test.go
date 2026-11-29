@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -50,6 +51,63 @@ func TestOpenMigratesExistingDatabaseForTOTPReplayProtection(t *testing.T) {
 	}
 	if columnCount != 1 {
 		t.Fatalf("totp_last_step column count = %d, want 1", columnCount)
+	}
+}
+
+func TestMessageHistoryQueryUsesChannelSequenceIndex(t *testing.T) {
+	dataDir := t.TempDir()
+	db, err := sql.Open("sqlite", filepath.Join(dataDir, "hypercord.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE messages (
+		seq INTEGER PRIMARY KEY AUTOINCREMENT,
+		channel_id TEXT NOT NULL DEFAULT 'general',
+		deleted INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX idx_messages_seq ON messages(seq);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	rows, err := st.DB.Query(`EXPLAIN QUERY PLAN
+		SELECT seq FROM messages
+		WHERE channel_id = ? AND seq < ? AND deleted = 0
+		ORDER BY seq DESC LIMIT ?`, "general", int64(100), 51)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notUsed int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notUsed, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(plan, "\n"), "idx_messages_channel_seq") {
+		t.Fatalf("message history query plan does not use channel/sequence index: %v", plan)
+	}
+
+	var redundantIndexCount int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM pragma_index_list('messages') WHERE name = 'idx_messages_seq'`).Scan(&redundantIndexCount); err != nil {
+		t.Fatal(err)
+	}
+	if redundantIndexCount != 0 {
+		t.Fatalf("redundant sequence-only index still exists: count=%d", redundantIndexCount)
 	}
 }
 

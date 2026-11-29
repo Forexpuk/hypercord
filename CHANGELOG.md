@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-29 — Web and SQLite performance/reliability
+
+- Memoized derived chat/member maps and channel views, deferred local search work, and replaced full-array sorting for incoming messages with ordered insertion.
+- Added bounded exponential jitter to WebSocket reconnects, made status polling single-flight and visibility-aware, canceled stale Giphy requests, memoized rich-message rendering, and revoke pasted-image preview URLs when replaced or dismissed.
+- Added a `(channel_id, seq)` history index and migrate away the redundant sequence-only index; a regression test checks the SQLite query plan and upgrade path.
+- Chat history now uses a bounded sliding window (500 messages per channel, 2,000 total) with older and newer cursor paging; server `after_seq` paging stays channel-ACL-scoped. A focused hook owns the bounded message cache.
+- Browser file-v2 chunk encryption and decryption now run in a dedicated module worker using transferable buffers; at most two workers run and eight requests may wait. XChaCha packet format and AAD remain unchanged.
+- Extracted memoized message-body and reaction components, plus tested message content parsing and scroll-anchor capture/restore. Actual list virtualization remains deferred because of dynamic decrypted-media heights and existing element-based jump/anchor behavior; see the detailed performance changelog.
+- History page loads now merge already-ordered messages instead of sorting the complete state, and ACK sequence updates preserve that order. Hub broadcasts snapshot client pointers under the hub lock and send after releasing it; a per-client send/close guard preserves channel-close safety.
+- Replaced per-token push goroutines with a cancellable four-worker FCM queue (128 queued jobs); queue saturation drops best-effort notifications with an explicit warning. FCM OAuth and send requests now honor worker cancellation.
+- Follow-up verification: 103 Vitest tests, 14 Node security tests, Web typecheck/build, `go test -race -count=1 ./...`, `go vet ./...`, and `git diff --check` passed. Details and remaining work: [`changelogs/2026-11-29-performance-reliability.md`](changelogs/2026-11-29-performance-reliability.md).
+
 ## 2026-11-29 — Admin UI for MCP Keys and Chatbots
 
 - Added an **Администрирование** section inside `SettingsModal` (visible only when `role === "admin"`) plus a quick shield entry button next to Settings in the sidebar:

@@ -132,6 +132,7 @@
 - `GET /api/room/members` & `GET /api/room/keys` & `POST /api/room/keys` — участники и зашифрованные эпохи ключей
 - `DELETE /api/users/{id}` — отзыв/удаление участника (админ)
 - `GET/DELETE /api/devices...` — управление своими устройствами
+- `GET /api/messages?channel_id=...&before_seq=...|after_seq=...&limit=...` — постраничная история в пределах ACL канала; `after_seq` возвращает более новые сообщения, курсоры нельзя комбинировать.
 - `POST/PUT/GET/DELETE /api/files...` — чанковая загрузка/скачивание зашифрованных файлов
 - `GET /api/turn` — временные TURN-кредиты
 - `WSS /ws` — сигналинг (`signal`), чат (`msg.send`, `msg.new`, `msg.accepted`, `msg.rejected`, `msg.uncertain`, `msg.edit`, `msg.delete`, `msg.ack`, `msg.sync`), `typing`, `presence`, `room.key_needed`, `file.p2p.request`.

@@ -1,4 +1,5 @@
 import { decryptAeadBytes, encryptAeadBytes } from "./crypto";
+import { createFileAeadWorkerSession } from "./file-aead-worker-client";
 
 /**
  * File format v2 is shared byte-for-byte with client/lib/services/file_transfer_v2.dart.
@@ -105,30 +106,41 @@ export async function* encryptFileV2Chunks(
   };
   validateFileV2Metadata(metadata);
 
-  for (let index = 0; index < metadata.chunkCount; index++) {
-    const plainSize = fileV2PlainChunkSize(metadata.fileSize, index);
-    const start = index * FILE_V2_PLAIN_CHUNK_BYTES;
-    const plain = new Uint8Array(
-      await file.slice(start, start + plainSize).arrayBuffer(),
-    );
-    if (plain.length !== plainSize) {
-      plain.fill(0);
-      throw new Error("Source file changed while it was being encrypted.");
+  const worker = await createFileAeadWorkerSession(key);
+  try {
+    for (let index = 0; index < metadata.chunkCount; index++) {
+      const plainSize = fileV2PlainChunkSize(metadata.fileSize, index);
+      const start = index * FILE_V2_PLAIN_CHUNK_BYTES;
+      const plain = new Uint8Array(
+        await file.slice(start, start + plainSize).arrayBuffer(),
+      );
+      if (plain.length !== plainSize) {
+        plain.fill(0);
+        throw new Error("Source file changed while it was being encrypted.");
+      }
+      const aad = fileV2ChunkAad(metadata, index);
+      let packet: Uint8Array;
+      if (worker) {
+        packet = await worker.encrypt(plain, aad);
+      } else {
+        try {
+          packet = encryptAeadBytes(key, plain, aad);
+        } finally {
+          plain.fill(0);
+          aad.fill(0);
+        }
+      }
+      if (
+        packet.length !== plainSize + FILE_V2_AEAD_OVERHEAD_BYTES ||
+        packet.length > FILE_V2_MAX_ENCRYPTED_CHUNK_BYTES
+      ) {
+        packet.fill(0);
+        throw new Error("Encrypted file chunk has an invalid size.");
+      }
+      yield packet;
     }
-    let packet: Uint8Array;
-    try {
-      packet = encryptAeadBytes(key, plain, fileV2ChunkAad(metadata, index));
-    } finally {
-      plain.fill(0);
-    }
-    if (
-      packet.length !== plainSize + FILE_V2_AEAD_OVERHEAD_BYTES ||
-      packet.length > FILE_V2_MAX_ENCRYPTED_CHUNK_BYTES
-    ) {
-      packet.fill(0);
-      throw new Error("Encrypted file chunk has an invalid size.");
-    }
-    yield packet;
+  } finally {
+    await worker?.close();
   }
 }
 
@@ -241,20 +253,28 @@ export async function* decryptFileV2Stream(
 ): AsyncGenerator<Uint8Array> {
   const reader = new ByteStreamReader(source);
   let totalPlainBytes = 0;
+  let worker: Awaited<ReturnType<typeof createFileAeadWorkerSession>> = null;
   try {
     if (key.length !== 32)
       throw new Error("File decryption key must be 32 bytes.");
     validateFileV2Metadata(metadata);
+    worker = await createFileAeadWorkerSession(key);
     for (let index = 0; index < metadata.chunkCount; index++) {
       const plainSize = fileV2PlainChunkSize(metadata.fileSize, index);
       const packet = await reader.readExact(
         plainSize + FILE_V2_AEAD_OVERHEAD_BYTES,
       );
+      const aad = fileV2ChunkAad(metadata, index);
       let plain: Uint8Array;
-      try {
-        plain = decryptAeadBytes(key, packet, fileV2ChunkAad(metadata, index));
-      } finally {
-        packet.fill(0);
+      if (worker) {
+        plain = await worker.decrypt(packet, aad);
+      } else {
+        try {
+          plain = decryptAeadBytes(key, packet, aad);
+        } finally {
+          packet.fill(0);
+          aad.fill(0);
+        }
       }
       if (plain.length !== plainSize) {
         plain.fill(0);
@@ -267,6 +287,7 @@ export async function* decryptFileV2Stream(
       throw new Error("Decrypted file size does not match metadata.");
     await reader.ensureEnd();
   } finally {
+    await worker?.close();
     await reader.cancel();
   }
 }

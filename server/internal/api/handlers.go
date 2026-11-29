@@ -1184,11 +1184,28 @@ func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	role, _ := r.Context().Value(ctxRole).(string)
 	beforeSeq, _ := strconv.ParseInt(r.URL.Query().Get("before_seq"), 10, 64)
+	afterSeqRaw := r.URL.Query().Get("after_seq")
+	afterSeq, afterSeqErr := strconv.ParseInt(afterSeqRaw, 10, 64)
+	if afterSeqRaw != "" && (afterSeqErr != nil || afterSeq <= 0) {
+		writeErr(w, http.StatusBadRequest, "after_seq must be a positive sequence")
+		return
+	}
+	if beforeSeq > 0 && afterSeq > 0 {
+		writeErr(w, http.StatusBadRequest, "before_seq and after_seq cannot be combined")
+		return
+	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	msgs, hasMore, err := s.store.ListMessagesBeforeForUser(channelID, userID, role, beforeSeq, limit)
+	var msgs []store.Message
+	var hasMore bool
+	var err error
+	if afterSeq > 0 {
+		msgs, hasMore, err = s.store.ListMessagesAfterChannelForUser(channelID, userID, role, afterSeq, limit)
+	} else {
+		msgs, hasMore, err = s.store.ListMessagesBeforeForUser(channelID, userID, role, beforeSeq, limit)
+	}
 	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrChannelAccessDenied) {
 		writeErr(w, http.StatusNotFound, "channel not found")
 		return
