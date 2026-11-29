@@ -27,6 +27,7 @@ client/.idea/
 web/node_modules/
 web/.next/
 web/out/
+web/.e2e-chat-virtualization/
 
 # OS
 .DS_Store
