@@ -1,0 +1,210 @@
+name: Release management
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# One release manager at a time. It waits for the complete publication workflow
+# before another main update is allowed to create the next version tag.
+concurrency:
+  group: hypercord-release-management
+  cancel-in-progress: false
+
+jobs:
+  manage-release:
+    name: Release / SemVer automation
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      actions: write
+      checks: read
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Require the canonical main branch
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo '::error::Release management must run against main. For a release retry, dispatch release.yml from the existing vX.Y.Z tag.'
+            exit 1
+          fi
+
+      - name: Create or update the Release PR and draft tag
+        id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+          target-branch: main
+
+      - name: Dispatch and verify the versioned release pipeline
+        if: ${{ steps.release.outputs.release_created == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Release Please returned a non-canonical stable tag: $RELEASE_TAG"
+            exit 1
+          fi
+
+          tag_ref=''
+          for _ in $(seq 1 20); do
+            if tag_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" 2>/dev/null)"; then
+              break
+            fi
+            sleep 3
+          done
+          if [[ -z "$tag_ref" ]]; then
+            echo "::error::Release tag $RELEASE_TAG was not visible through the GitHub API after creation."
+            exit 1
+          fi
+
+          tag_type="$(jq -r '.object.type' <<<"$tag_ref")"
+          tag_sha="$(jq -r '.object.sha' <<<"$tag_ref")"
+          if [[ "$tag_type" == tag ]]; then
+            tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.object.sha')"
+          fi
+          if [[ ! "$tag_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::Could not resolve the Release Please tag to a commit SHA.'
+            exit 1
+          fi
+
+          # GITHUB_TOKEN-created tags do not emit another push-triggered workflow.
+          # workflow_dispatch is an explicit GitHub exception and runs the release
+          # workflow against this exact immutable version tag.
+          baseline="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --limit 100 \
+            --json databaseId | jq 'map(.databaseId) | max // 0')"
+          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_TAG"
+
+          run_id=''
+          for _ in $(seq 1 60); do
+            run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml \
+              --event workflow_dispatch --limit 100 --json databaseId,headSha | \
+              jq -r --arg sha "$tag_sha" --argjson baseline "$baseline" \
+                'map(select(.headSha == $sha and .databaseId > $baseline)) | first | .databaseId // empty')"
+            if [[ -n "$run_id" ]]; then
+              break
+            fi
+            sleep 5
+          done
+          if [[ -z "$run_id" ]]; then
+            echo "::error::The release workflow was dispatched for $RELEASE_TAG but no matching run appeared."
+            exit 1
+          fi
+
+          echo "Waiting for release workflow run $run_id ($RELEASE_TAG, $tag_sha)."
+          gh run watch "$run_id" --exit-status --interval 10
+
+      - name: Find and validate the pending Release PR
+        if: ${{ steps.release.outputs.release_created != 'true' }}
+        id: release-pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr_json=''
+          for _ in $(seq 1 10); do
+            pr_json="$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --base main --limit 100 \
+              --json number,title,headRefName,headRefOid,author \
+              --jq '[.[] | select(.headRefName == "release-please--branches--main")] | first // empty')"
+            if [[ -n "$pr_json" ]]; then
+              break
+            fi
+            sleep 3
+          done
+
+          if [[ -z "$pr_json" ]]; then
+            echo 'No pending Release PR; no releasable changes were found.'
+            echo 'exists=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          number="$(jq -r '.number' <<<"$pr_json")"
+          title="$(jq -r '.title' <<<"$pr_json")"
+          branch="$(jq -r '.headRefName' <<<"$pr_json")"
+          sha="$(jq -r '.headRefOid' <<<"$pr_json")"
+          author="$(jq -r '.author.login' <<<"$pr_json")"
+          if [[ "$branch" != release-please--branches--main || ! "$sha" =~ ^[0-9a-f]{40}$ || "$author" != github-actions\[bot\] ]]; then
+            echo '::error::Release Please returned an unexpected branch, commit SHA or PR author.'
+            exit 1
+          fi
+
+          python3 scripts/check_pr_title.py --allow-release-title "$title"
+          {
+            echo 'exists=true'
+            echo "number=$number"
+            echo "branch=$branch"
+            echo "sha=$sha"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run CI and Security on the exact Release PR head
+        if: ${{ steps.release.outputs.release_created != 'true' && steps.release-pr.outputs.exists == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BRANCH: ${{ steps.release-pr.outputs.branch }}
+          RELEASE_SHA: ${{ steps.release-pr.outputs.sha }}
+          RELEASE_PR_NUMBER: ${{ steps.release-pr.outputs.number }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest_run_id() {
+            gh run list --repo "$GITHUB_REPOSITORY" --workflow "$1" --limit 100 \
+              --json databaseId | jq 'map(.databaseId) | max // 0'
+          }
+
+          ci_baseline="$(latest_run_id ci.yml)"
+          security_baseline="$(latest_run_id security.yml)"
+          gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH"
+          gh workflow run security.yml --repo "$GITHUB_REPOSITORY" --ref "$RELEASE_BRANCH"
+
+          wait_for_workflow() {
+            local workflow="$1"
+            local baseline="$2"
+            local run_id=''
+            for _ in $(seq 1 60); do
+              run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" \
+                --branch "$RELEASE_BRANCH" --event workflow_dispatch --limit 100 \
+                --json databaseId,headSha | \
+                jq -r --arg sha "$RELEASE_SHA" --argjson baseline "$baseline" \
+                  'map(select(.headSha == $sha and .databaseId > $baseline)) | first | .databaseId // empty')"
+              if [[ -n "$run_id" ]]; then
+                break
+              fi
+              sleep 5
+            done
+            if [[ -z "$run_id" ]]; then
+              echo "::error::No $workflow workflow_dispatch run appeared for $RELEASE_SHA."
+              return 1
+            fi
+            echo "Waiting for $workflow run $run_id on $RELEASE_SHA."
+            gh run watch "$run_id" --exit-status --interval 10
+          }
+
+          wait_for_workflow ci.yml "$ci_baseline"
+          wait_for_workflow security.yml "$security_baseline"
+
+          checks="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_SHA/check-runs?per_page=100")"
+          for required in 'CI / quality-gate' 'Security / security-gate'; do
+            conclusion="$(jq -r --arg name "$required" \
+              '[.check_runs[] | select(.name == $name)] | first | .conclusion // ""' <<<"$checks")"
+            if [[ "$conclusion" != success ]]; then
+              echo "::error::Required check '$required' is not successful on Release PR #$RELEASE_PR_NUMBER ($RELEASE_SHA)."
+              exit 1
+            fi
+          done
+          echo "Release PR #$RELEASE_PR_NUMBER has successful CI and Security checks on its exact head SHA."

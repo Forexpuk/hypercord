@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-29 — Automated SemVer release management
+
+- Added Release Please with a `1.1.0` bootstrap baseline, Conventional Commit PR-title enforcement (including `[no-release]` maintenance titles), automatic version/CHANGELOG Release PRs and synchronized version manifest.
+- Added a serialized release manager that runs CI/Security on the exact Release PR head, creates draft version tags and explicitly dispatches the release pipeline without relying on GITHUB_TOKEN push-event chaining.
+- Changed GHCR publication to scan a unique candidate digest on both architectures before promoting that exact digest to version and commit tags without overwriting an existing immutable tag; versioned GitHub Releases retain Release Please-generated notes.
+- Disabled shared Gradle caches for signed release builds and added a digest-pinned local-registry E2E for candidate promotion, retry reuse and atomic immutable-tag conflict handling.
+- Full details and owner prerequisites: [`changelogs/2026-11-29-automated-semver-releases.md`](changelogs/2026-11-29-automated-semver-releases.md).
+
 ## 2026-11-29 — AndroidX dependency-lock regression after AppCompat 1.8.0
 
 - Dependabot PR #18 updated AppCompat to 1.8.0 but dropped AGP 9.5 runtime lock entries for `kotlin-stdlib-common:2.2.10`, breaking Android CI and Java/Kotlin CodeQL with `LockOutOfDateException`.

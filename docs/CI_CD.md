@@ -7,7 +7,8 @@
 | `ci.yml` | Pull request, pushes to `main` and `feature/**`, merge queue, manual, reusable call | Canonical version consistency, Go, Web, Android, .NET Windows, server/Web E2E, Docker build/healthcheck/scan, QEMU multi-platform OCI build and aggregate quality gate |
 | `security.yml` | Pull request, pushes to `main` and `feature/**`, merge queue, weekly schedule, manual, reusable call | Gitleaks, govulncheck, npm audit, Trivy, CodeQL, zizmor and actionlint |
 | `nightly.yml` | Daily schedule or manual | Five-minute TOTP fuzz run; Go, Web, Android, and Windows regression |
-| `release.yml` | Exact `v$(cat VERSION)` tag on `main` or manual dispatch from that tag | Signed Android APK, WebView2 Windows executable, checksums, SBOM, attestations, scanned GHCR image and optional production rollout |
+| `release-management.yml` | Push to `main` or manual dispatch from `main` | Release Please Conventional Commit analysis, Release PR/version/CHANGELOG updates, exact-head CI/Security dispatch, immutable tag creation and release-workflow dispatch |
+| `release.yml` | `v*` tag or explicit `workflow_dispatch` from Release management | Signed Android APK, WebView2 Windows executable, checksums, SBOM, attestations, scanned GHCR image and optional production rollout |
 
 The two required merge checks are:
 
@@ -18,18 +19,49 @@ These are the explicit job names in the workflows; keep them unique and unchange
 
 ## Canonical version and release artifacts
 
-The root `VERSION` file is the only product-version source. The current prepared version is `1.1.0`; it is **not a published SemVer release**. The repository currently has only the historical `android-latest` and `windows-latest` rolling releases, not a stable `vMAJOR.MINOR.PATCH` release.
+The root `VERSION` file is the only product-version source. `.release-please-manifest.json` is Release Please's last-released-version cursor and must always match `VERSION`; `scripts/version.py check` enforces this. The current prepared version is `1.1.0`; it is **not a published SemVer release**. There are no stable `vMAJOR.MINOR.PATCH` tags/releases yet. The Release Please bootstrap SHA is the current pre-automation `main` commit `512136478db4daf18187bb25293fc8a4c2f95830`, so old history is not accidentally included in the first automated changelog.
 
 Validate all mirrored metadata before changing or releasing a version:
 
 ```bash
 python3 scripts/version.py check
 python3 -m unittest discover -s scripts/tests -p 'test_version.py' -v
+python3 -m unittest discover -s scripts/tests -p 'test_release_automation.py' -v
+python3 -m unittest discover -s scripts/tests -p 'test_pr_title.py' -v
 ```
 
-Advance the version with `python3 scripts/version.py set 1.1.1` (use the next intended stable version). The command updates `VERSION` and the Web package/lockfile together. Android reads `VERSION` directly; its monotonically increasing `versionCode` uses `MAJOR*1,000,000 + MINOR*1,000 + PATCH` (each SemVer component is limited to 0–999). .NET assembly/file metadata and OCI image labels also read or receive the canonical version. Do not edit the mirrors independently.
+Normal releases do **not** require a manual version edit. Release Please analyzes merged PR titles and opens/updates one Release PR. It updates `VERSION`, `.release-please-manifest.json`, `CHANGELOG.md`, `web/package.json` and both root/package entries in `web/package-lock.json`. Android derives `versionName` and its monotonically increasing `versionCode` from `VERSION`; the version code is `MAJOR*1,000,000 + MINOR*1,000 + PATCH` (each component is limited to 0–999). .NET assembly/file metadata and OCI image labels also read or receive the canonical version. `scripts/version.py set MAJOR.MINOR.PATCH` remains an emergency/manual override and now updates the Release Please manifest as well; do not use it for routine releases or edit mirrors independently.
 
-A release tag must be exactly `v$(cat VERSION)`. The release validator rejects mismatched tags and commits not already contained in `main`. A successful versioned release publishes:
+### Conventional Commit and SemVer policy
+
+PR titles are validated by the required `CI / quality-gate`:
+
+| PR title | Release effect |
+|---|---|
+| `feat(scope): ...` | MINOR |
+| `fix(scope): ...`, `perf(scope): ...`, `build(scope): ...`, `revert: ...` | PATCH |
+| Any release-triggering type with `!` | MAJOR |
+| `[no-release] build(scope): ...`, `[no-release] docs: ...`, `[no-release] test: ...`, `[no-release] ci: ...`, `[no-release] refactor: ...`, `[no-release] chore: ...`, `[no-release] style: ...` | No version bump or release |
+
+Release Please's default version strategy treats every parsed conventional commit other than `feat` and breaking changes as PATCH. Therefore maintenance-only PRs **must** use the explicit `[no-release] ` prefix; the prefix intentionally makes the title unparseable by Release Please while the remainder remains a Conventional Commit. The title validator rejects maintenance types without it and reserves the prefix for `build`, `chore`, `ci`, `docs`, `refactor`, `style`, and `test`; it cannot be used to suppress `feat`, `fix`, `perf`, or `revert` releases. Build/dependency updates are PATCH releases by policy (`build(deps): ...`), so the resulting binaries and container are versioned together. Runtime security/dependency fixes should use `fix(security): ...` or `fix(deps): ...`; standalone `security:` and `deps:` types are intentionally not accepted because Release Please's merge-message parser does not split those types consistently. Security maintenance that does not change shipped behavior should use `[no-release] chore(security): ...`; build-tool-only maintenance may use `[no-release] build(deps): ...`. Breaking changes cannot use `[no-release]` and must use `!` in the PR title with a `BEGIN_COMMIT_OVERRIDE` block as described below.
+
+For a breaking PR, the GitHub merge commit message must preserve the `!` marker. The Release Please parser does not split `feat!:` out of GitHub's default merge-commit subject, so add a matching override block to the PR description (the title and first override line must be identical):
+
+```text
+feat(api)!: replace the session protocol
+
+BEGIN_COMMIT_OVERRIDE
+feat(api)!: replace the session protocol
+END_COMMIT_OVERRIDE
+```
+
+Alternatively, put a `BREAKING CHANGE:` footer inside the override block. The required title check validates the block and rejects a breaking title that would otherwise be silently treated as PATCH/MINOR.
+
+The generated Release PR uses the `release-please--branches--main` branch and a Conventional Commit title. The management workflow dispatches `ci.yml` and `security.yml` against that exact branch head on every run with an open Release PR, including retries for an unchanged head SHA. This is deliberate: GitHub suppresses normal follow-on workflow events from `GITHUB_TOKEN`-created PRs. The resulting workflow-dispatch check runs are attached to the exact PR head SHA. Run IDs are compared against a pre-dispatch high-water mark so a previous successful run for the same commit cannot be mistaken for the current dispatch. After the Release PR is merged, Release Please creates a draft GitHub Release and the matching `vX.Y.Z` tag. The management workflow explicitly dispatches `release.yml` on that tag and waits for the newly created run, again using a run-ID high-water mark.
+
+The prepared `1.1.0` remains a baseline, not an automatic initial release. The first automated release will include only releasable changes merged after the bootstrap SHA; a `fix`, `perf`, or `build` produces `1.1.1`, a `feat` produces `1.2.0`, and a breaking change produces `2.0.0`.
+
+A release tag must be exactly `v$(cat VERSION)`. The release validator rejects mismatched tags, tags not on `main`, and tags without the expected Release Please draft. A successful versioned release publishes:
 
 - `HyperCord-android.apk` — signed Android WebView + Push application.
 - `HyperCord-win-x64.exe` — existing .NET/WebView2 desktop wrapper (kept under the existing `windows-latest` alias for compatibility; currently unsigned).
@@ -38,7 +70,11 @@ A release tag must be exactly `v$(cat VERSION)`. The release validator rejects m
 
 
 There are deliberately no workflow path filters. A required check must not remain pending merely because a changed path caused a workflow to be skipped.
-Workflow tokens are read-only by default. The release publication job alone receives `actions: read`, `contents: write`, `attestations: write` and `id-token: write`; Android signing secrets belong in the `android-signing` Environment. The live repository is public, so GitHub Free supports public-repository branch protection and Environments. The current browser/PAT identity `Forexpuk` has repository `Write`, not `Admin`; GitHub Settings → Options reports that this identity cannot access repository options. Consequently branch protection, rulesets, Actions policy settings and Environment configuration must be inspected/configured by a repository administrator. Do not claim `main` is protected until an administrator verifies the active rule.
+Workflow permissions are empty by default. Only the release-management job receives `actions: write`, `checks: read`, `contents: write`, `issues: write` and `pull-requests: write` to manage Release Please PRs, labels and explicit workflow dispatches. The release publication job alone receives `contents: write`, `attestations: write` and `id-token: write`; the container job receives `packages: write`. Android signing secrets belong only in the `android-signing` Environment.
+
+**Required one-time repository setting:** under Settings → Actions → General, a repository administrator must enable **Allow GitHub Actions to create and approve pull requests**. Release Please uses the scoped `GITHUB_TOKEN`; no long-lived PAT is stored in Actions. If this setting is disabled, Release Please cannot create its PR and the workflow fails closed. The `autorelease: pending` and `autorelease: tagged` labels are managed by the release automation. The `v*` tag ruleset must allow creation but block updates and deletion.
+
+The live repository is public, so GitHub Free supports public-repository branch protection and Environments. On 2026-11-29, the API returned HTTP 404 for classic `main` branch protection and an empty repository ruleset list; `main` is currently unprotected. The Environments API returned `total_count=0`, so `release`, `android-signing` and `production` are not configured. The current `Forexpuk` identity has repository `Write`, not `Admin`; Actions policy endpoints return HTTP 403. A repository administrator must configure main protection, the `v*` tag ruleset, the **Allow GitHub Actions to create and approve pull requests** setting, SHA-pinning enforcement and the required Environments/secrets. Do not merge or publish a release on the assumption that these controls already exist.
 All current third-party GitHub Actions are pinned to full 40-character commit SHAs and are checked by actionlint. The repository-level `sha_pinning_required` setting is currently `false`; enable **Require actions to be pinned to a full-length commit SHA** under Settings → Actions → General so future workflow edits cannot silently introduce mutable action tags.
 
 ## Local verification commands
@@ -154,24 +190,16 @@ Until these secrets are configured, the Android release job fails with an explic
 
 ## Release procedure
 
-1. Before the release PR is merged, advance the version with `python3 scripts/version.py set MAJOR.MINOR.PATCH` and update `CHANGELOG.md` with the matching release heading and user-visible notes. Run the version, application and security checks; do not tag an unmerged feature branch.
-2. Merge the release commit into `main` only after the required CI and Security checks have actually executed and passed.
-3. Create and push an annotated tag that is derived from the merged `VERSION` file:
+1. Merge ordinary feature/fix PRs only after `CI / quality-gate` and `Security / security-gate` pass. Their titles must follow the Conventional Commit policy above.
+2. On every push to `main`, `release-management.yml` runs Release Please. If there are no releasable changes, it does nothing. Otherwise it creates or updates the single Release PR, including the calculated SemVer bump and generated changelog.
+3. The management workflow validates the generated PR title, dispatches CI and Security on the exact Release PR head SHA, waits for both workflows, and verifies both aggregate check runs on that SHA. Merge the Release PR only after those checks succeed.
+4. Merging the Release PR causes Release Please to create a draft GitHub Release and the matching immutable-by-policy `vX.Y.Z` tag. The management workflow explicitly dispatches `release.yml` against that tag because the tag was created with `GITHUB_TOKEN` and therefore does not trigger a normal `push` workflow.
+5. `release.yml` re-runs CI and Security, builds the signed Android APK and Windows WebView2 executable, and builds a uniquely named GHCR candidate image. Trivy scans both `linux/amd64` and `linux/arm64` from the candidate's immutable digest. Only after both scans pass does Buildx promote that exact digest to the version and commit tags; the workflow verifies each promoted tag resolves to the scanned digest.
+6. The publish job generates SHA-256 checksums, CycloneDX SBOM and provenance attestations, updates the rolling platform aliases, then publishes the versioned GitHub Release using the release notes generated by Release Please. Production deployment remains a separate optional step and uses only the immutable image digest.
+7. If a release run fails while the versioned release is still a draft, fix the cause and rerun `release.yml` on the existing tag; do not delete, move or recreate the tag. Example: `gh workflow run release.yml --ref v1.1.1`. The management workflow waits for the complete release run before it processes another `main` update.
+8. If `AUTO_DEPLOY_ENABLED` is not `true`, the image and artifacts are published but production is not touched. If enabled, the workflow uses the restricted SSH deployment command and immutable digest.
 
-   ```bash
-   git switch main
-   git pull --ff-only
-   python3 scripts/version.py check
-   VERSION="$(cat VERSION)"
-   git tag -a "v$VERSION" -m "HyperCord $VERSION"
-   git push origin "v$VERSION"
-   ```
-
-4. `release.yml` rejects any tag other than the exact `vVERSION` value and rejects commits that are not already contained in `main`.
-5. CI and Security run before release builds. Android is built and signed with the `android-signing` environment; the existing .NET/WebView2 wrapper is built as a self-contained x64 executable.
-6. The multi-platform GHCR image is built for `linux/amd64` and `linux/arm64`, pushed with release and commit tags, then scanned separately by immutable digest. The versioned GitHub Release and rolling aliases wait for that scan and all client builds to succeed.
-7. The publish job generates SHA-256 checksums and a CycloneDX SBOM, creates provenance attestations where supported, publishes the versioned release, and moves the rolling aliases to the same commit.
-8. If the repository-level Actions variable `AUTO_DEPLOY_ENABLED=true`, the workflow sends the immutable digest and short-lived `GITHUB_TOKEN` through a restricted SSH forced command. The server backs up its data volume, updates the container, checks health and rolls back to the previous image reference on failure. Otherwise the image is published but production is not touched.
+The release workflow deliberately refuses tags without a Release Please draft. Do not manually tag `main` or edit version mirrors to force a release. For a deliberate version override, update the canonical version and Release Please manifest together in a reviewed PR, then verify the release configuration and CI before merging.
 
 The Windows WebView2 executable is currently not Authenticode-signed. Its SHA-256 checksum and source provenance improve traceability but do not replace publisher code signing. Configure a trusted Windows code-signing certificate before broad distribution if SmartScreen reputation and publisher identity are required.
 

@@ -14,6 +14,9 @@ def make_project(root: Path, version: str = "1.1.0", *, include_legacy_flutter: 
     (root / "android/app").mkdir(parents=True)
     (root / "windows").mkdir(parents=True)
     (root / "VERSION").write_text(version + "\n", encoding="utf-8")
+    (root / ".release-please-manifest.json").write_text(
+        json.dumps({".": version}, indent=2) + "\n", encoding="utf-8"
+    )
     if include_legacy_flutter:
         (root / "client/pubspec.yaml").write_text(
             f"name: hypercord_client\nversion: {version}+{build_number}\n", encoding="utf-8"
@@ -82,6 +85,15 @@ class VersionMetadataTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "client/pubspec.yaml"):
                 check_repository(root)
 
+    def test_detects_release_please_manifest_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_project(root)
+            manifest_path = root / ".release-please-manifest.json"
+            manifest_path.write_text('{".": "1.0.9"}\n', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "release-please-manifest.json"):
+                check_repository(root)
+
     def test_detects_web_lockfile_drift(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -107,6 +119,7 @@ class VersionMetadataTests(unittest.TestCase):
             make_project(root)
             version, build_number = set_version(root, "1.2.0")
             self.assertEqual((version, build_number), ("1.2.0", 1_002_000))
+            self.assertEqual(json.loads((root / ".release-please-manifest.json").read_text()), {".": "1.2.0"})
             self.assertFalse((root / "client").exists())
             self.assertEqual(json.loads((root / "web/package.json").read_text())["version"], "1.2.0")
             lock = json.loads((root / "web/package-lock.json").read_text())

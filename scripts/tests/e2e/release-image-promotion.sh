@@ -1,0 +1,154 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+TEMP_ROOT="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+WORK="$(mktemp -d "$TEMP_ROOT/hypercord-release-image-e2e.XXXXXX")"
+SUFFIX="${GITHUB_RUN_ID:-local}-$$"
+BUILDER="hypercord-release-e2e-$SUFFIX"
+REGISTRY="hypercord-release-registry-e2e-$SUFFIX"
+IMAGE="localhost:5000/hypercord"
+
+cleanup() {
+  docker buildx rm "$BUILDER" >/dev/null 2>&1 || true
+  docker rm -f "$REGISTRY" >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT INT TERM
+
+extract_step() {
+  python3 - "$ROOT/.github/workflows/release.yml" "$WORK/$3" "$1" "$2" <<'PYTHON'
+from pathlib import Path
+import sys
+workflow_path, output_path, step_name, next_step_name = sys.argv[1:]
+workflow = Path(workflow_path).read_text(encoding='utf-8')
+start = workflow.index(f'      - name: {step_name}\n')
+body_start = workflow.index('        run: |\n', start) + len('        run: |\n')
+body_end = workflow.index(f'\n\n      - name: {next_step_name}', body_start)
+body = workflow[body_start:body_end]
+lines = []
+for line in body.splitlines():
+    if line.startswith('          '):
+        lines.append(line[10:])
+    elif not line.strip():
+        lines.append('')
+    else:
+        raise SystemExit(f'Unexpected YAML indentation in {step_name}: {line!r}')
+Path(output_path).write_text('\n'.join(lines) + '\n', encoding='utf-8')
+PYTHON
+}
+
+extract_step \
+  'Build and publish immutable release image' \
+  'Scan both published image platforms by immutable digest' \
+  build-candidate.sh
+extract_step \
+  'Promote scanned digest to version and commit tags' \
+  'Log out from GitHub Container Registry' \
+  promote-digest.sh
+
+cat > "$WORK/Dockerfile" <<'DOCKERFILE'
+FROM scratch
+ARG HYPERCORD_VERSION=dev
+ARG HYPERCORD_REVISION=unknown
+ARG TARGETARCH
+LABEL org.opencontainers.image.version="${HYPERCORD_VERSION}" \
+      org.opencontainers.image.revision="${HYPERCORD_REVISION}" \
+      org.opencontainers.image.title="HyperCord release E2E fixture" \
+      test.targetarch="${TARGETARCH}"
+DOCKERFILE
+cat > "$WORK/buildkitd.toml" <<'TOML'
+[registry."localhost:5000"]
+  http = true
+  insecure = true
+TOML
+printf '1.1.1\n' > "$WORK/VERSION"
+mkdir -p "$WORK/runner"
+
+# BuildKit runs in a container. Host networking makes the disposable local
+# registry reachable at localhost:5000 from both the runner and BuildKit.
+docker run -d --name "$REGISTRY" -p 5000:5000 registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
+registry_ready=false
+for _ in $(seq 1 30); do
+  if curl --silent --fail http://127.0.0.1:5000/v2/ >/dev/null; then
+    registry_ready=true
+    break
+  fi
+  sleep 1
+done
+[[ "$registry_ready" == true ]] || { echo 'Local test registry did not become ready.' >&2; exit 1; }
+
+docker buildx create \
+  --name "$BUILDER" \
+  --driver docker-container \
+  --driver-opt network=host \
+  --buildkitd-config "$WORK/buildkitd.toml" \
+  --use >/dev/null
+docker buildx inspect --bootstrap >/dev/null
+
+export IMAGE
+export GITHUB_REF_NAME=v1.1.1
+export GITHUB_SHA=abcdef0123456789abcdef0123456789abcdef01
+export GITHUB_RUN_ID="${GITHUB_RUN_ID:-1}"
+export GITHUB_RUN_ATTEMPT=1
+export RUNNER_TEMP="$WORK/runner"
+export GITHUB_OUTPUT="$WORK/build-output.txt"
+cd "$WORK"
+
+printf '%s\n' 'Build candidate using the exact release workflow shell step.'
+bash "$WORK/build-candidate.sh"
+DIGEST="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
+[[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+RAW_DIGEST="$(docker buildx imagetools inspect --raw "$IMAGE:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" | sha256sum | awk '{print "sha256:" $1}')"
+test "$RAW_DIGEST" = "$DIGEST"
+
+printf '%s\n' 'Promote the scanned digest using the exact release workflow shell step.'
+export IMAGE_DIGEST="$DIGEST"
+bash "$WORK/promote-digest.sh"
+for tag in "$GITHUB_REF_NAME" "sha-$GITHUB_SHA"; do
+  actual="$(docker buildx imagetools inspect --raw "$IMAGE:$tag" | sha256sum | awk '{print "sha256:" $1}')"
+  test "$actual" = "$DIGEST"
+done
+
+printf '%s\n' 'Verify reruns reuse the immutable version digest.'
+export GITHUB_RUN_ID="${GITHUB_RUN_ID}-retry"
+export GITHUB_OUTPUT="$WORK/retry-output.txt"
+bash "$WORK/build-candidate.sh"
+REUSED="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
+test "$REUSED" = "$DIGEST"
+
+printf '%s\n' 'Create a conflicting commit tag and verify promotion fails atomically.'
+mkdir -p "$WORK/other"
+cat > "$WORK/other/Dockerfile" <<'DOCKERFILE'
+FROM scratch
+ARG HYPERCORD_VERSION=9.9.9
+LABEL org.opencontainers.image.version="${HYPERCORD_VERSION}"
+DOCKERFILE
+other_metadata="$WORK/other-metadata.json"
+docker buildx build \
+  --platform linux/amd64,linux/arm64 \
+  --build-arg HYPERCORD_VERSION=9.9.9 \
+  --provenance=true \
+  --sbom=true \
+  --push \
+  --tag "$IMAGE:other-candidate" \
+  --metadata-file "$other_metadata" \
+  "$WORK/other"
+OTHER_DIGEST="$(jq -r '.["containerimage.digest"] // empty' "$other_metadata")"
+[[ "$OTHER_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+CONFLICT_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+docker buildx imagetools create --tag "$IMAGE:sha-$CONFLICT_SHA" "$IMAGE@$OTHER_DIGEST"
+export GITHUB_REF_NAME=v1.1.2
+export GITHUB_SHA="$CONFLICT_SHA"
+export IMAGE_DIGEST="$DIGEST"
+if bash "$WORK/promote-digest.sh" > "$WORK/negative-promotion.log" 2>&1; then
+  echo 'Promotion unexpectedly accepted a conflicting immutable commit tag.' >&2
+  exit 1
+fi
+grep -q 'Refusing to overwrite immutable tag sha-' "$WORK/negative-promotion.log"
+if docker buildx imagetools inspect --raw "$IMAGE:$GITHUB_REF_NAME" >/dev/null 2>&1; then
+  echo 'Promotion partially created the version tag before rejecting the conflicting commit tag.' >&2
+  exit 1
+fi
+
+printf '%s\n' 'Release image promotion E2E passed: candidate digest, immutable tags, retry reuse and atomic conflict rejection.'
