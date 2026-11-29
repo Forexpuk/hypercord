@@ -6,7 +6,7 @@
 - Fixed the Trivy findings in the build-only Android lint toolchain: Guava `33.7.2-jre` (CVE-2026-102554) and Bouncy Castle `1.85` (CVE-2026-8763, CVE-2026-13506). Dependency locks and strict SHA-256 verification remain enforced.
 - Verified the new artifact checksums against Maven repository sidecars and reran the pinned Trivy source scan: zero High/Critical findings.
 - Local strict Android lint, 15 JVM tests, Debug build and unsigned Release assembly passed. Python 32/32, Go race/vet, Web 103/103 Vitest + 14/14 Node security tests, npm audit, typecheck, production build and server E2E also passed.
-- GitHub CI/Security for the updated PR head still needs a fresh run; the local results do not replace hosted required checks. Details: [`changelogs/2026-11-29-android-agp-9.5-security.md`](changelogs/2026-11-29-android-agp-9.5-security.md).
+- PR #14 was merged at its earlier head (`e6bdd43`) while the Security gate was failing; the dependency fix is isolated in follow-up PR [#19](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/19). Merge remains gated on fresh hosted CI and Security results; local results do not replace required checks. Details: [`changelogs/2026-11-29-android-agp-9.5-security.md`](changelogs/2026-11-29-android-agp-9.5-security.md).
 
 ## 2026-11-29 — WebSocket fan-out and FCM queue measurements
 

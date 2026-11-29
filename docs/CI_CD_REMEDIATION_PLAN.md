@@ -316,11 +316,11 @@ PR #12 has been merged into `main`. No Dependabot PR was merged or closed by thi
 
 ## 2026-11-29 — Android AGP 9.5.3 and build-tool dependency remediation
 
-**PR:** [#14 — build(android): migrate to AGP 9.5 built-in Kotlin](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/14)
-**Branch:** `fix/android-agp-9.5-built-in-kotlin` (local verification checkout tracks the same remote branch).
-**Baseline before follow-up:** `e6bdd43f421b114aaefa2a2bc32aa591e98689fa`.
-**Latest main incorporated locally:** `0ab435c3767a1ccd287fc65c5082b9cb56346624`.
-**Backup:** `/home/deadbabe/Dev/backups/HyperCord/agp-9.5-security-followup-20261129/hypercord-before-agp-security-followup.bundle` (bundle verification and SHA-256 recorded in `SHA256SUMS`).
+- **Original migration PR:** [#14 — build(android): migrate to AGP 9.5 built-in Kotlin](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/14), merged at old head `e6bdd43f421b114aaefa2a2bc32aa591e98689fa` on 2026-11-29 08:49:31 UTC as `f539eaecfee88a00edf9f8e2ac4b91ad31c5919d`. Its dependency scan and Security gate were failing at merge time.
+- **Security follow-up PR:** [#19 — fix(android): patch AGP lint toolchain vulnerabilities](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/19).
+- **Branch:** `fix/android-agp-9.5-trivy-remediation`.
+- **Latest main incorporated:** `f1be8bc04b01400a747f00ad36552399d3ba715a` (includes PR #17).
+- **Backup:** `/home/deadbabe/Dev/backups/HyperCord/agp-9.5-trivy-followup-20261129/hypercord-before-followup-pr.bundle` (bundle verification and SHA-256 recorded in `SHA256SUMS`).
 
 ### Evidence and changes
 
@@ -329,7 +329,7 @@ PR #12 has been merged into `main`. No Dependabot PR was merged or closed by thi
 - PR #14 CI passed, including Android lint/tests/build and CodeQL Java/Kotlin. Its Security run failed only in Trivy: the `androidLintTool` lock contained Guava `33.4.0-jre` (CVE-2026-102554) and Bouncy Castle `1.80.2` (CVE-2026-8763 and CVE-2026-13506).
 - Added narrow resolution rules to the `androidLintTool` configuration and refreshed its locks: Guava `33.7.2-jre`; Bouncy Castle `bcpkix-jdk18on`, `bcprov-jdk18on` and `bcutil-jdk18on` `1.85`. The existing Kotlin build-tool Bouncy Castle override remains. No scanner exclusion or dependency-verification bypass was added.
 - Added verification metadata for the new artifacts. All 233 newly introduced SHA-256 verification records were independently checked against repository sidecars: 103 Google Maven SHA-256 sidecars, 38 Maven Central SHA-256 sidecars, and 92 Maven Central SHA-1 sidecars followed by SHA-256 rehashing.
-- Merged current `origin/main` into the PR branch without conflicts so the PR includes the latest performance and chat-virtualization changes. The merge is local until the branch update is pushed; `main` itself was not changed.
+- After PR #14 had already merged without the dependency fix, merged latest `origin/main` (including PR #17) into a separate follow-up branch. Resolved one `CHANGELOG.md` conflict by preserving both dated entries. Published PR #19; the branch is based on current main and `main` itself was not changed by this follow-up.
 
 ### Local verification after the changes
 
@@ -341,7 +341,6 @@ PR #12 has been merged into `main`. No Dependabot PR was merged or closed by thi
 
 ### Remaining verification
 
-- [ ] Commit the merge of latest `origin/main` and the Android dependency fix as separate, reviewable commits; push to the existing PR #14 branch.
-- [ ] Wait for fresh GitHub CI and Security runs on the exact pushed PR head. Required `CI / quality-gate` and `Security / security-gate` must both pass; in particular, Trivy must report no High/Critical findings and Android CodeQL must complete.
-- [ ] Review the updated PR diff and only then merge PR #14. Do not merge the related open Dependabot Gradle PRs merely because this PR passes; reassess each exact head independently.
+- [ ] Wait for fresh GitHub CI and Security runs on the current PR #19 head. Required `CI / quality-gate` and `Security / security-gate` must both pass; in particular, Trivy must report no High/Critical findings and Android CodeQL must complete.
+- [ ] Review PR #19 final diff and hosted results, then merge only after both quality gates pass. Do not merge the related open Dependabot Gradle PRs merely because PR #19 passes; reassess each exact head independently.
 - Existing administrative tasks (branch protection, repository Actions policy settings, Environment/secrets and any public Git-history rewrite) remain explicitly deferred; no such settings or history were changed here.

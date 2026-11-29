@@ -14,7 +14,8 @@ Dependabot PR #11 proposed AGP 9.5.3. Its Actions run (`46186212029`) was red. T
   - Bouncy Castle `1.80.2` — CVE-2026-8763 and CVE-2026-13506, fixed in `1.85`.
 - Added narrowly scoped resolution rules for `androidLintTool`; locked Guava at `33.7.2-jre` and Bouncy Castle `bcpkix-jdk18on`, `bcprov-jdk18on` and `bcutil-jdk18on` at `1.85`. Kept the existing Kotlin build-tool Bouncy Castle override.
 - Added Gradle verification metadata for the resolved toolchain. All 233 newly introduced SHA-256 records were independently checked against repository sidecars: 103 Google Maven SHA-256 sidecars, 38 Maven Central SHA-256 sidecars, and 92 Maven Central SHA-1 sidecars followed by SHA-256 rehashing.
-- Incorporated current `origin/main` (`0ab435c3767a1ccd287fc65c5082b9cb56346624`) into the existing PR branch without conflicts. The merge is local until pushed; `main` was not modified.
+- PR #14 was merged at its earlier head `e6bdd43f421b114aaefa2a2bc32aa591e98689fa` on 2026-11-29 08:49:31 UTC (merge commit `f539eaecfee88a00edf9f8e2ac4b91ad31c5919d`) while its dependency scan and Security quality gate were failing. The vulnerable lock entries therefore remained in `main` after the merge. No attempt was made to rewrite or revert that merge.
+- Incorporated latest `origin/main` (`f1be8bc04b01400a747f00ad36552399d3ba715a`, including PR #17) into a separate follow-up branch. One `CHANGELOG.md` conflict was resolved by preserving both the Android security entry and the new WebSocket/FCM measurement entry. Opened [PR #19](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/19) on `fix/android-agp-9.5-trivy-remediation`; its remote branch is synchronized with the local follow-up branch.
 
 ## Verification
 
@@ -31,6 +32,6 @@ Dependabot PR #11 proposed AGP 9.5.3. Its Actions run (`46186212029`) was red. T
 
 ## Not yet verified
 
-- Fresh GitHub CI and Security runs on the updated PR #14 head are pending. Do not merge until both required quality gates pass on the exact pushed SHA.
+- PR #19 is open; fresh CI and Security runs are pending on its current head. Do not merge until both required quality gates pass on the exact same head.
 - The local Release APK is unsigned; production signing still belongs to the protected release Environment.
 - No GitHub repository settings, branch protection, Environment secrets, production deployment or Git history were changed.
