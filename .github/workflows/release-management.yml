@@ -18,6 +18,7 @@ jobs:
     name: Release / SemVer automation
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    environment: release-management
     permissions:
       actions: write
       contents: write
