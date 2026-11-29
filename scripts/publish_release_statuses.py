@@ -122,12 +122,21 @@ def _publish_status(
             f"target_url={target_url}",
         ]
     )
+    creator = response.get("creator")
+    # The Commit Status API response does not include a `sha` field; the request
+    # path pins the SHA. Verify the returned context, state, target and bot actor.
     if (
         response.get("state") != state
         or response.get("context") != context
-        or response.get("sha") != sha
+        or response.get("target_url") != target_url
+        or not isinstance(creator, dict)
+        or creator.get("login") != "github-actions[bot]"
+        or creator.get("type") != "Bot"
     ):
-        raise ValueError(f"GitHub did not confirm the {context!r} {state} status for {sha}.")
+        raise ValueError(
+            f"GitHub did not confirm the {context!r} {state} status, target URL, "
+            f"and GitHub Actions bot creator for {sha}."
+        )
 
 
 def publish_release_statuses(

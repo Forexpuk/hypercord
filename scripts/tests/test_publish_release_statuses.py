@@ -128,7 +128,8 @@ class ReleaseStatusValidationTests(unittest.TestCase):
             calls.append(args)
             context = next(value.split("=", 1)[1] for value in args if value.startswith("context="))
             state = next(value.split("=", 1)[1] for value in args if value.startswith("state="))
-            return {"sha": SHA, "context": context, "state": state}
+            target_url = next(value.split("=", 1)[1] for value in args if value.startswith("target_url="))
+            return {"context": context, "state": state, "target_url": target_url, "creator": {"login": "github-actions[bot]", "type": "Bot"}}
 
         publish_release_statuses(
             repo=REPO,
@@ -162,7 +163,8 @@ class ReleaseStatusValidationTests(unittest.TestCase):
                 )
             context = next(value.split("=", 1)[1] for value in args if value.startswith("context="))
             state = next(value.split("=", 1)[1] for value in args if value.startswith("state="))
-            return {"sha": SHA, "context": context, "state": state}
+            target_url = next(value.split("=", 1)[1] for value in args if value.startswith("target_url="))
+            return {"context": context, "state": state, "target_url": target_url, "creator": {"login": "github-actions[bot]", "type": "Bot"}}
 
         all_passed = publish_release_statuses(
             repo=REPO,
@@ -193,7 +195,8 @@ class ReleaseStatusValidationTests(unittest.TestCase):
                 return workflow_run("Security", "Security / security-gate", headSha="b" * 40)
             context = next(value.split("=", 1)[1] for value in args if value.startswith("context="))
             state = next(value.split("=", 1)[1] for value in args if value.startswith("state="))
-            return {"sha": SHA, "context": context, "state": state}
+            target_url = next(value.split("=", 1)[1] for value in args if value.startswith("target_url="))
+            return {"context": context, "state": state, "target_url": target_url, "creator": {"login": "github-actions[bot]", "type": "Bot"}}
 
         with self.assertRaisesRegex(ValueError, "headSha"):
             publish_release_statuses(
@@ -224,7 +227,8 @@ class ReleaseStatusValidationTests(unittest.TestCase):
                 )
             context = next(value.split("=", 1)[1] for value in args if value.startswith("context="))
             state = next(value.split("=", 1)[1] for value in args if value.startswith("state="))
-            return {"sha": SHA, "context": context, "state": state}
+            target_url = next(value.split("=", 1)[1] for value in args if value.startswith("target_url="))
+            return {"context": context, "state": state, "target_url": target_url, "creator": {"login": "github-actions[bot]", "type": "Bot"}}
 
         all_passed = publish_release_statuses(
             repo=REPO,
@@ -245,22 +249,29 @@ class ReleaseStatusValidationTests(unittest.TestCase):
         self.assertIn(f"target_url=https://github.com/{REPO}/actions/runs/101", calls[2])
         self.assertIn(f"target_url=https://github.com/{REPO}/actions/runs/102", calls[3])
 
-    def test_rejects_status_api_response_for_another_sha_or_context(self):
-        def fake_gh(args):
-            context = next(value.split("=", 1)[1] for value in args if value.startswith("context="))
-            state = next(value.split("=", 1)[1] for value in args if value.startswith("state="))
-            return {"sha": "b" * 40, "context": context, "state": state}
+    def test_rejects_status_api_response_for_wrong_context_or_creator(self):
+        responses = (
+            {"context": "unexpected", "creator": {"login": "github-actions[bot]", "type": "Bot"}},
+            {"context": "CI / quality-gate", "creator": {"login": "nexxrt", "type": "User"}},
+        )
+        for response in responses:
+            with self.subTest(response=response):
+                def fake_gh(args):
+                    context = next(value.split("=", 1)[1] for value in args if value.startswith("context="))
+                    state = next(value.split("=", 1)[1] for value in args if value.startswith("state="))
+                    target_url = next(value.split("=", 1)[1] for value in args if value.startswith("target_url="))
+                    return {"state": state, "target_url": target_url, **response}
 
-        with self.assertRaisesRegex(ValueError, "did not confirm"):
-            publish_release_statuses(
-                repo=REPO,
-                sha=SHA,
-                branch=BRANCH,
-                pr_number=25,
-                state="pending",
-                management_run_url=MANAGEMENT_URL,
-                gh_json=fake_gh,
-            )
+                with self.assertRaisesRegex(ValueError, "GitHub did not confirm"):
+                    publish_release_statuses(
+                        repo=REPO,
+                        sha=SHA,
+                        branch=BRANCH,
+                        pr_number=25,
+                        state="pending",
+                        management_run_url=MANAGEMENT_URL,
+                        gh_json=fake_gh,
+                    )
 
 
 if __name__ == "__main__":
