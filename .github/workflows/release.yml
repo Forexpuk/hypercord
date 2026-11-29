@@ -4,6 +4,11 @@ on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing Release Please version tag to build and deploy
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -17,6 +22,9 @@ jobs:
     name: Validate release tag
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      release_sha: ${{ steps.resolve.outputs.release_sha }}
     steps:
       - name: Checkout full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,21 +32,37 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Resolve and validate selected release tag
+        id: resolve
+        shell: bash
+        env:
+          REQUESTED_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            release_tag="$GITHUB_REF_NAME"
+          else
+            release_tag="${REQUESTED_TAG:-$GITHUB_REF_NAME}"
+          fi
+          [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Expected a canonical vMAJOR.MINOR.PATCH tag.'; exit 1; }
+          release_sha="$(git rev-parse "refs/tags/$release_tag^{commit}")"
+          printf 'release_tag=%s\nrelease_sha=%s\n' "$release_tag" "$release_sha" >> "$GITHUB_OUTPUT"
+
       - name: Validate canonical version and release tag
         run: |
           python3 scripts/version.py check
-          python3 scripts/version.py check-tag "$GITHUB_REF_NAME"
+          python3 scripts/version.py check-tag "${{ steps.resolve.outputs.release_tag }}"
 
       - name: Require the Release Please draft release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          release_json="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" 2>/dev/null)" || {
+          release_state="$(gh release view "${{ steps.resolve.outputs.release_tag }}" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null)" || {
             echo '::error::Versioned releases must be created by Release Please. No draft GitHub Release exists for this tag.'
             exit 1
           }
-          if [[ "$(jq -r '.draft' <<<"$release_json")" != true ]]; then
+          if [[ "$release_state" != true ]]; then
             echo '::error::This versioned release is already published or is not a Release Please draft. Published releases are immutable; use a new version.'
             exit 1
           fi
@@ -47,7 +71,7 @@ jobs:
         shell: bash
         run: |
           # fetch-depth: 0 includes origin/main without retaining a write-capable credential.
-          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+          if ! git merge-base --is-ancestor "${{ steps.resolve.outputs.release_sha }}" origin/main; then
             echo "::error::Release tag must point to a commit already merged into main"
             exit 1
           fi
@@ -76,7 +100,7 @@ jobs:
       - name: Checkout release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
 
       - name: Set up JDK 17
@@ -154,7 +178,7 @@ jobs:
       - name: Checkout release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
 
       - name: Set up .NET 10 LTS
@@ -206,7 +230,7 @@ jobs:
       - name: Checkout release commit with tag write access
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.validate-tag.outputs.release_sha }}
           fetch-depth: 0
           persist-credentials: true
 
@@ -239,7 +263,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq '.body // ""' > release/RELEASE_NOTES.md
+          gh release view "${{ needs.validate-tag.outputs.release_tag }}" --repo "$GITHUB_REPOSITORY" --json body --jq '.body // ""' > release/RELEASE_NOTES.md
           test -n "$(tr -d '[:space:]' < release/RELEASE_NOTES.md)"
           test -s release/RELEASE_NOTES.md
 
@@ -266,17 +290,17 @@ jobs:
       - name: Move rolling channel tags to this release commit
         shell: bash
         run: |
-          git tag --force android-latest "$GITHUB_SHA"
-          git tag --force windows-latest "$GITHUB_SHA"
+          git tag --force android-latest "${{ needs.validate-tag.outputs.release_sha }}"
+          git tag --force windows-latest "${{ needs.validate-tag.outputs.release_sha }}"
           git push --force origin refs/tags/android-latest refs/tags/windows-latest
 
       - name: Update Android latest release alias
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
           tag_name: android-latest
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ needs.validate-tag.outputs.release_sha }}
           name: HyperCord Android (latest)
-          body: Rolling alias for ${{ github.ref_name }}. The APK is signed; verify HyperCord-android.apk.sha256 before installation.
+          body: Rolling alias for ${{ needs.validate-tag.outputs.release_tag }}. The APK is signed; verify HyperCord-android.apk.sha256 before installation.
           fail_on_unmatched_files: true
           overwrite_files: true
           make_latest: false
@@ -288,9 +312,9 @@ jobs:
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
           tag_name: windows-latest
-          target_commitish: ${{ github.sha }}
+          target_commitish: ${{ needs.validate-tag.outputs.release_sha }}
           name: HyperCord Windows (WebView2, latest)
-          body: Rolling alias for ${{ github.ref_name }}. This is the WebView2 desktop wrapper. The executable is unsigned; verify HyperCord-win-x64.exe.sha256 before use.
+          body: Rolling alias for ${{ needs.validate-tag.outputs.release_tag }}. This is the WebView2 desktop wrapper. The executable is unsigned; verify HyperCord-win-x64.exe.sha256 before use.
           fail_on_unmatched_files: true
           overwrite_files: true
           make_latest: false
@@ -301,8 +325,8 @@ jobs:
       - name: Publish immutable versioned release
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3
         with:
-          tag_name: ${{ github.ref_name }}
-          name: HyperCord ${{ github.ref_name }}
+          tag_name: ${{ needs.validate-tag.outputs.release_tag }}
+          name: HyperCord ${{ needs.validate-tag.outputs.release_tag }}
           body_path: release/RELEASE_NOTES.md
           draft: false
           overwrite_files: true
@@ -335,7 +359,7 @@ jobs:
       - name: Checkout release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
 
       - name: Prepare isolated Docker credentials directory
@@ -367,12 +391,14 @@ jobs:
         run: |
           existing_manifest="$RUNNER_TEMP/hypercord-existing-version-index.json"
           inspect_error="$RUNNER_TEMP/hypercord-existing-version-index.err"
-          if docker buildx imagetools inspect --raw "$IMAGE:$GITHUB_REF_NAME" > "$existing_manifest" 2> "$inspect_error"; then
+          release_tag='${{ needs.validate-tag.outputs.release_tag }}'
+          release_sha='${{ needs.validate-tag.outputs.release_sha }}'
+          if docker buildx imagetools inspect --raw "$IMAGE:$release_tag" > "$existing_manifest" 2> "$inspect_error"; then
             # A previous attempt may have promoted the version tag before a later
             # job failed. Reuse and re-scan that exact immutable digest; never rebuild
             # and silently move an already-created version tag.
             digest="$(sha256sum "$existing_manifest" | awk '{print "sha256:" $1}')"
-            echo "Reusing existing version tag $IMAGE:$GITHUB_REF_NAME at $digest."
+            echo "Reusing existing version tag $IMAGE:$release_tag at $digest."
           else
             if ! grep -Eiq 'manifest unknown|no such manifest|not found|404' "$inspect_error"; then
               cat "$inspect_error" >&2
@@ -382,7 +408,7 @@ jobs:
             docker buildx build \
               --platform linux/amd64,linux/arm64 \
               --build-arg HYPERCORD_VERSION="$(cat VERSION)" \
-              --build-arg HYPERCORD_REVISION="$GITHUB_SHA" \
+              --build-arg HYPERCORD_REVISION="$release_sha" \
               --push \
               --pull \
               --provenance=true \
@@ -425,7 +451,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::Invalid scanned image digest.'; exit 1; }
-          tags=("$GITHUB_REF_NAME" "sha-$GITHUB_SHA")
+          tags=('${{ needs.validate-tag.outputs.release_tag }}' 'sha-${{ needs.validate-tag.outputs.release_sha }}')
           declare -A tag_state=()
 
           # Preflight every target before writing any tag. This prevents a
@@ -484,7 +510,7 @@ jobs:
       - name: Checkout release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
 
       - name: Run no-deployment SSH probe
