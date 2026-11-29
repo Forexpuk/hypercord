@@ -98,6 +98,7 @@ import {
   setSdpMaxBitrate,
 } from "@/lib/media-quality";
 import { SerialTaskQueue } from "@/lib/serial_task_queue";
+import { attemptIceRestart } from "@/lib/ice-restart";
 import {
   MEDIA_E2EE_PROTOCOL_VERSION,
   getMediaE2EEVideoCodecPreferences,
@@ -2812,6 +2813,38 @@ export default function HyperCordPage() {
       ...(mediaE2EEForCallRef.current ? { encodedInsertableStreams: true } : {}),
     } as RTCConfiguration);
     setIceState(pc.iceConnectionState);
+    const scheduleIceRestart = (delayMs: number) => {
+      if (iceRestartTimerRef.current) return;
+      iceRestartTimerRef.current = setTimeout(() => {
+        iceRestartTimerRef.current = null;
+        if (
+          pcRef.current !== pc ||
+          (pc.iceConnectionState !== "disconnected" &&
+            pc.iceConnectionState !== "failed")
+        ) {
+          return;
+        }
+        void attemptIceRestart(pc, (offer) =>
+          sendEncryptedSignal({
+            kind: "call.offer",
+            sdp: offer.sdp,
+            sdpType: offer.type,
+            video: camOn || screenOnRef.current,
+          }),
+        )
+          .then((result) => {
+            if (result === "retry") scheduleIceRestart(1000);
+          })
+          .catch((error: unknown) => {
+            logger.warn(
+              "RTC",
+              "ICE restart attempt failed; retrying",
+              error instanceof Error ? error.message : String(error),
+            );
+            scheduleIceRestart(1000);
+          });
+      }, delayMs);
+    };
     pc.oniceconnectionstatechange = () => {
       const st = pc.iceConnectionState;
       setIceState(st);
@@ -2823,19 +2856,7 @@ export default function HyperCordPage() {
         }
       } else if (st === "disconnected" || st === "failed") {
         logger.warn("RTC", `ICE ${st}, scheduling restart`);
-        if (!iceRestartTimerRef.current) {
-          iceRestartTimerRef.current = setTimeout(async () => {
-            iceRestartTimerRef.current = null;
-            if (pcRef.current === pc && (pc.iceConnectionState === "disconnected" || pc.iceConnectionState === "failed")) {
-              try {
-                pc.restartIce();
-                const offer = await pc.createOffer({ iceRestart: true });
-                await pc.setLocalDescription(offer);
-                sendEncryptedSignal({ kind: "call.offer", sdp: offer.sdp, sdpType: offer.type, video: camOn || screenOnRef.current });
-              } catch {}
-            }
-          }, st === "failed" ? 300 : 2500);
-        }
+        scheduleIceRestart(st === "failed" ? 300 : 2500);
       }
     };
     pc.onicecandidate = (ev) => {

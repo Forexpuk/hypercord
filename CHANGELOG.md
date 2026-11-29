@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-29 — Voice call ICE restart recovery
+
+- Prevented ICE recovery from being abandoned when a restart timer overlaps an SDP renegotiation or the signaling WebSocket is temporarily unavailable; restart attempts now defer/retry and unsent local offers are rolled back.
+- Added deterministic ICE/SDP race regression tests. See [`changelogs/2026-11-29-voice-call-ice-restart.md`](changelogs/2026-11-29-voice-call-ice-restart.md).
+
 ## 2026-11-29 — WebSocket fan-out and FCM queue measurements
 
 - Added repeatable Go benchmarks for 10/100/1000-client broadcast fan-out, 10/100/1000-device user rooms, slow consumers and bounded FCM/job queue behavior.
