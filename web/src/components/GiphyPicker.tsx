@@ -28,12 +28,14 @@ export function GiphyPicker({
 
   useEffect(() => {
     let alive = true;
+    const controller = new AbortController();
     const t = setTimeout(() => {
       setLoading(true);
       setError(null);
       setHiddenIds(new Set());
       fetch(`/api/giphy?q=${encodeURIComponent(query)}`, {
         headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
       })
         .then(async (r) => {
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -44,7 +46,7 @@ export function GiphyPicker({
           setItems(Array.isArray(d.items) ? d.items : []);
         })
         .catch((e) => {
-          if (!alive) return;
+          if (!alive || controller.signal.aborted) return;
           setItems([]);
           setError((e as Error).message || "Ошибка загрузки GIF");
         })
@@ -55,6 +57,7 @@ export function GiphyPicker({
     return () => {
       alive = false;
       clearTimeout(t);
+      controller.abort();
     };
   }, [query, token, reloadNonce]);
 

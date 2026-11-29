@@ -55,11 +55,13 @@ func main() {
 
 	am := auth.NewManager()
 	hub := ws.NewHub(st, log)
+	pushEnabled := false
 	if credFile := strings.TrimSpace(os.Getenv("FIREBASE_CREDENTIALS_FILE")); credFile != "" {
 		if ps, err := push.NewSender(credFile, log); err != nil {
 			log.Warn("fcm push disabled", "err", err)
 		} else if ps != nil {
 			hub.SetPushSender(ps)
+			pushEnabled = true
 			log.Info("fcm push enabled")
 		}
 	}
@@ -75,6 +77,10 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if pushEnabled {
+		hub.StartPushWorkers(ctx)
+		defer hub.StopPushWorkers()
+	}
 
 	go func() {
 		ticker := time.NewTicker(1 * time.Hour)

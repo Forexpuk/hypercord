@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1602,6 +1603,74 @@ func TestPrivateChannelHistoryAndChannelPatchPreservesACL(t *testing.T) {
 	}
 	if len(history.Messages) != 1 || history.Messages[0].MessageID != "private-history-message" {
 		t.Fatalf("authorized history = %#v, want private message", history.Messages)
+	}
+	for _, messageID := range []string{"private-history-message-2", "private-history-message-3"} {
+		if _, _, err := srv.store.InsertMessageForUser(store.Message{
+			MessageID:      messageID,
+			ChannelID:      channel.ChannelID,
+			SenderUserID:   alice.UserID,
+			SenderDeviceID: "acl-alice-device",
+			KeyEpoch:       1,
+			Ciphertext:     "private-ciphertext",
+			Nonce:          "private-nonce",
+			CreatedAt:      time.Now().Unix(),
+		}, "member"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forwardHistory := doJSON(
+		t,
+		h,
+		http.MethodGet,
+		"/api/messages?channel_id="+channel.ChannelID+"&after_seq="+strconv.FormatInt(history.Messages[0].Seq, 10)+"&limit=1",
+		aliceToken,
+		nil,
+	)
+	if forwardHistory.Code != http.StatusOK {
+		t.Fatalf("forward history status=%d body=%s", forwardHistory.Code, forwardHistory.Body.String())
+	}
+	var forwardPage struct {
+		Messages []store.Message `json:"messages"`
+		HasMore  bool            `json:"has_more"`
+	}
+	if err := json.Unmarshal(forwardHistory.Body.Bytes(), &forwardPage); err != nil {
+		t.Fatal(err)
+	}
+	if len(forwardPage.Messages) != 1 || forwardPage.Messages[0].MessageID != "private-history-message-2" || !forwardPage.HasMore {
+		t.Fatalf("forward history page = %#v, want next private message and has_more", forwardPage)
+	}
+	bobForwardHistory := doJSON(
+		t,
+		h,
+		http.MethodGet,
+		"/api/messages?channel_id="+channel.ChannelID+"&after_seq="+strconv.FormatInt(history.Messages[0].Seq, 10),
+		bobToken,
+		nil,
+	)
+	if bobForwardHistory.Code != http.StatusNotFound {
+		t.Fatalf("unauthorized forward history status=%d body=%s; want hidden 404", bobForwardHistory.Code, bobForwardHistory.Body.String())
+	}
+	invalidCursor := doJSON(
+		t,
+		h,
+		http.MethodGet,
+		"/api/messages?channel_id="+channel.ChannelID+"&after_seq=bad",
+		aliceToken,
+		nil,
+	)
+	if invalidCursor.Code != http.StatusBadRequest {
+		t.Fatalf("invalid forward cursor status=%d body=%s; want 400", invalidCursor.Code, invalidCursor.Body.String())
+	}
+	conflictingCursors := doJSON(
+		t,
+		h,
+		http.MethodGet,
+		"/api/messages?channel_id="+channel.ChannelID+"&before_seq=1&after_seq=1",
+		aliceToken,
+		nil,
+	)
+	if conflictingCursors.Code != http.StatusBadRequest {
+		t.Fatalf("conflicting history cursors status=%d body=%s; want 400", conflictingCursors.Code, conflictingCursors.Body.String())
 	}
 
 	bobChannels := doJSON(t, h, http.MethodGet, "/api/channels", bobToken, nil)

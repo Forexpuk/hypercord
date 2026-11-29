@@ -62,7 +62,13 @@ function GifBubble({ url }: { url: string }) {
   );
 }
 
-export function MarkdownMessage({ text, token }: { text: string; token: string }) {
+export const MarkdownMessage = React.memo(function MarkdownMessage({
+  text,
+  token,
+}: {
+  text: string;
+  token: string;
+}) {
   const blocks = splitCodeBlocks(text);
   const urls = Array.from(new Set(text.match(/https?:\/\/[^\s]+/g) || []));
 
@@ -89,7 +95,7 @@ export function MarkdownMessage({ text, token }: { text: string; token: string }
       })}
     </div>
   );
-}
+});
 
 function CodeBlock({ code, lang }: { code: string; lang: string }) {
   const [copied, setCopied] = useState(false);
