@@ -317,9 +317,10 @@ PR #12 has been merged into `main`. No Dependabot PR was merged or closed by thi
 ## 2026-11-29 — Android AGP 9.5.3 and build-tool dependency remediation
 
 - **Original migration PR:** [#14 — build(android): migrate to AGP 9.5 built-in Kotlin](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/14), merged at old head `e6bdd43f421b114aaefa2a2bc32aa591e98689fa` on 2026-11-29 08:49:31 UTC as `f539eaecfee88a00edf9f8e2ac4b91ad31c5919d`. Its dependency scan and Security gate were failing at merge time.
-- **Security follow-up PR:** [#19 — fix(android): patch AGP lint toolchain vulnerabilities](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/19).
+- **Security follow-up PR:** [#19 — fix(android): patch AGP lint toolchain vulnerabilities](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/19), merged as `efc54aa6628b666e349b0f0d17b9bbbd727a763d` after both quality gates passed.
 - **Branch:** `fix/android-agp-9.5-trivy-remediation`.
-- **Latest main incorporated:** `f1be8bc04b01400a747f00ad36552399d3ba715a` (includes PR #17).
+- **Latest main incorporated before PR #19:** `f1be8bc04b01400a747f00ad36552399d3ba715a` (includes PR #17).
+- **Post-merge verification:** CI run `46245304929` and Security run `46245305005` both passed on the exact PR #19 merge commit.
 - **Backup:** `/home/deadbabe/Dev/backups/HyperCord/agp-9.5-trivy-followup-20261129/hypercord-before-followup-pr.bundle` (bundle verification and SHA-256 recorded in `SHA256SUMS`).
 
 ### Evidence and changes
@@ -329,7 +330,7 @@ PR #12 has been merged into `main`. No Dependabot PR was merged or closed by thi
 - PR #14 CI passed, including Android lint/tests/build and CodeQL Java/Kotlin. Its Security run failed only in Trivy: the `androidLintTool` lock contained Guava `33.4.0-jre` (CVE-2026-102554) and Bouncy Castle `1.80.2` (CVE-2026-8763 and CVE-2026-13506).
 - Added narrow resolution rules to the `androidLintTool` configuration and refreshed its locks: Guava `33.7.2-jre`; Bouncy Castle `bcpkix-jdk18on`, `bcprov-jdk18on` and `bcutil-jdk18on` `1.85`. The existing Kotlin build-tool Bouncy Castle override remains. No scanner exclusion or dependency-verification bypass was added.
 - Added verification metadata for the new artifacts. All 233 newly introduced SHA-256 verification records were independently checked against repository sidecars: 103 Google Maven SHA-256 sidecars, 38 Maven Central SHA-256 sidecars, and 92 Maven Central SHA-1 sidecars followed by SHA-256 rehashing.
-- After PR #14 had already merged without the dependency fix, merged latest `origin/main` (including PR #17) into a separate follow-up branch. Resolved one `CHANGELOG.md` conflict by preserving both dated entries. Published PR #19; the branch is based on current main and `main` itself was not changed by this follow-up.
+- After PR #14 had already merged without the dependency fix, merged latest `origin/main` (including PR #17) into a separate follow-up branch. Resolved one `CHANGELOG.md` conflict by preserving both dated entries. PR #19 then passed CI and Security, was merged as `efc54aa`, and passed both post-merge workflows.
 
 ### Local verification after the changes
 
@@ -339,8 +340,20 @@ PR #12 has been merged into `main`. No Dependabot PR was merged or closed by thi
 - Python repository tests: 32/32. Go: `gofmt`, `go vet ./...`, and `go test -race ./...` passed across all packages, including server E2E. Web: `npm ci`, `npm audit --audit-level=high` (0 vulnerabilities), TypeScript, Vitest 103/103, Node security tests 14/14 and production build passed. Server E2E passed against the built Web output.
 - Local Gradle used an ephemeral init script to route Maven Central artifacts through Google's Maven Central mirror because this host's direct Maven Central endpoint did not return valid artifacts. No project repository configuration was changed.
 
-### Remaining verification
+### Close-out
 
-- [ ] Wait for fresh GitHub CI and Security runs on the current PR #19 head. Required `CI / quality-gate` and `Security / security-gate` must both pass; in particular, Trivy must report no High/Critical findings and Android CodeQL must complete.
-- [ ] Review PR #19 final diff and hosted results, then merge only after both quality gates pass. Do not merge the related open Dependabot Gradle PRs merely because PR #19 passes; reassess each exact head independently.
+- [x] PR #19 passed both required CI and Security quality gates and was merged as `efc54aa`.
+- [x] Post-merge CI run `46245304929` and Security run `46245305005` passed on the exact merge SHA.
 - Existing administrative tasks (branch protection, repository Actions policy settings, Environment/secrets and any public Git-history rewrite) remain explicitly deferred; no such settings or history were changed here.
+
+## 2026-11-29 — AndroidX lockfile regression after AppCompat 1.8.0
+
+- **Cause:** Dependabot PR #18 (`androidx.appcompat` 1.7.0 → 1.8.0) updated the dependency graph but dropped three AGP 9.5 runtime lock configurations for `org.jetbrains.kotlin:kotlin-stdlib-common:2.2.10`: `debugRuntimeClasspath`, `debugUnitTestRuntimeClasspath`, and `releaseRuntimeClasspath`. AGP 9.5's `processDebugNavigationResources` resolves this module from runtime variants although Gradle's dependency report emits it only as a constraint.
+- **Observed failures:** main CI run `46245883825` failed `Client / Android`; Security run `46245883797` failed `CodeQL / java-kotlin`. Both failed with `LockOutOfDateException` for `kotlin-stdlib-common:2.2.10`. The Android failure was reproduced locally on unmodified main before the fix.
+- **Strict verification issue:** the AppCompat 1.8.0 graph also introduced nine artifacts absent from `verification-metadata.xml`: AppCompat/AppCompat Resources 1.8.0 AARs and Gradle module metadata, Collection/Collection-JVM 1.4.2 module metadata, ProfileInstaller 1.4.0 AAR/module metadata, and JSpecify 1.0.0 module metadata. Gradle added 12 SHA-256 records across seven components; all 12 were independently verified against published sidecars (10 Google Maven SHA-256, 2 Maven Central SHA-256).
+- **Fix:** restored the three runtime lock entries; added `scripts/tests/test_android_dependency_lock.py` to assert they remain present; wired it into the required CI metadata job (the Security workflow already discovers all `test_*.py` files). The regression test failed before the lock repair and passed after it. Strict dependency verification remains enabled.
+- **Repository hygiene:** normalized the stored `android/gradlew.bat` blob to LF in Git while retaining CRLF in Windows worktrees as required by `.gitattributes` (`i/lf`, `w/crlf`). This removes a persistent Linux-only dirty-worktree artifact without changing Windows checkout bytes.
+- **Local verification:** clean Gradle 9.9.2 / AGP 9.5.3 strict build passed `lintDebug`, `testDebugUnitTest`, `assembleDebug`, `assembleRelease`; 15 JVM tests passed. Python suite 33/33. Pinned Trivy source scan including dev dependencies reported 0 High/Critical. `actionlint` and `git diff --check` passed. Debug APK and unsigned Release APK were produced; no production signing material was used.
+- **Backup:** `/home/deadbabe/Dev/backups/HyperCord/android-lock-regression-20261129/hypercord-before-android-lock-regression.bundle` (verified; SHA-256 in `SHA256SUMS`).
+- **Follow-up PR:** [#21 — fix(android): restore runtime dependency locks after AppCompat 1.8.0](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/21), branch `fix/android-stdlib-runtime-lock`. Hosted CI and Security checks on this exact PR head are required before merge.
+- Administrative repository settings remain deferred; no branch protection, Actions policy, Environment secret or Git-history changes were made.

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-29 — AndroidX dependency-lock regression after AppCompat 1.8.0
+
+- Dependabot PR #18 updated AppCompat to 1.8.0 but dropped AGP 9.5 runtime lock entries for `kotlin-stdlib-common:2.2.10`, breaking Android CI and Java/Kotlin CodeQL with `LockOutOfDateException`.
+- Restored the three required runtime configurations, added a regression test to the required CI job, and added 12 SHA-256 verification records for the new AndroidX dependency graph. All 12 were independently checked against Google Maven / Maven Central sidecars.
+- Clean strict Android lint, 15 JVM tests, Debug and unsigned Release builds passed locally. Python tests 33/33; pinned Trivy scan 0 High/Critical.
+- Follow-up: [PR #21](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/21). Fresh hosted CI and Security checks must pass before merge. Details: [`changelogs/2026-11-29-android-lockfile-regression.md`](changelogs/2026-11-29-android-lockfile-regression.md).
+
 ## 2026-11-29 — Voice call ICE restart recovery
 
 - Prevented ICE recovery from being abandoned when a restart timer overlaps an SDP renegotiation or the signaling WebSocket is temporarily unavailable; restart attempts now defer/retry and unsent local offers are rolled back.
@@ -10,7 +17,7 @@
 - Fixed the Trivy findings in the build-only Android lint toolchain: Guava `33.7.2-jre` (CVE-2026-102554) and Bouncy Castle `1.85` (CVE-2026-8763, CVE-2026-13506). Dependency locks and strict SHA-256 verification remain enforced.
 - Verified the new artifact checksums against Maven repository sidecars and reran the pinned Trivy source scan: zero High/Critical findings.
 - Local strict Android lint, 15 JVM tests, Debug build and unsigned Release assembly passed. Python 32/32, Go race/vet, Web 103/103 Vitest + 14/14 Node security tests, npm audit, typecheck, production build and server E2E also passed.
-- PR #14 was merged at its earlier head (`e6bdd43`) while the Security gate was failing; the dependency fix is isolated in follow-up PR [#19](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/19). Merge remains gated on fresh hosted CI and Security results; local results do not replace required checks. Details: [`changelogs/2026-11-29-android-agp-9.5-security.md`](changelogs/2026-11-29-android-agp-9.5-security.md).
+- PR #14 was merged at its earlier head (`e6bdd43`) while the Security gate was failing; follow-up PR [#19](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/19) fixed the Trivy findings and was merged as `efc54aa` after CI, Security and post-merge checks passed. The later AppCompat 1.8.0 lockfile regression is tracked separately above. Details: [`changelogs/2026-11-29-android-agp-9.5-security.md`](changelogs/2026-11-29-android-agp-9.5-security.md).
 
 ## 2026-11-29 — WebSocket fan-out and FCM queue measurements
 
