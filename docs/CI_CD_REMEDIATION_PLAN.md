@@ -39,9 +39,9 @@ Backup directory: `/home/deadbabe/Dev/backups/HyperCord/ci-cd-hardening-20261127
 
 ### 3. Make builds reproducible
 
-- [x] Add a Gradle 8.13 Wrapper and verify the official distribution checksum.
+- [x] Upgrade Android to the Gradle 9.9.2 Wrapper and AGP 9.5.3 built-in Kotlin; verify the official Gradle distribution checksum and keep strict dependency verification enabled.
 - [x] Add Gradle dependency locks and SHA-256 verification metadata; independently verify newly added Android artifacts against Google Maven / Maven Central checksum sidecars.
-- [x] Upgrade Kotlin build-tool BouncyCastle dependencies to patched `1.85` and lock the tooling configuration rather than excluding it from dependency scanning.
+- [x] Lock and patch Android build-tool dependencies rather than excluding them from scanning: Guava `33.7.2-jre` and Bouncy Castle `1.85` in `androidLintTool` (plus the Kotlin build-tools Bouncy Castle configuration).
 - [x] Add NuGet lock files for the Windows application and tests.
 - [x] Update Docker build stages to Go 1.26.11 and Alpine 3.23; pin Go, Node, Alpine, Caddy and coturn base/runtime images to verified multi-platform OCI index digests and track them with Dependabot.
 - [x] Reduce Docker build context and exclude local secrets and unrelated client products.
@@ -52,7 +52,7 @@ Backup directory: `/home/deadbabe/Dev/backups/HyperCord/ci-cd-hardening-20261127
 - [x] Next.js typecheck, unit tests, dependency audit and static build.
 - [x] Server E2E against the web artifact built in the same workflow run.
 - [x] Flutter analyze, tests, Web build and Windows x64 release build.
-- [x] Android lint, 10 real JVM unit tests and debug build with strict dependency verification; verify a signed Release APK using a temporary test keystore.
+- [x] Android lint, 15 real JVM unit tests, strict Debug build and Release assembly pass locally; signed Release was previously verified with a temporary test keystore on the earlier toolchain and must be revalidated against AGP 9.5.3 before a production release.
 - [x] Windows URL-policy tests and self-contained x64 publish.
 - [x] Compose validation, both Docker image builds/scans and production-container runtime smoke (`/healthz` plus static Web entrypoint).
 - [x] Production Compose now consumes a GHCR image reference rather than building from source on the VPS; release images are multi-platform (`linux/amd64`, `linux/arm64`) and server healthcheck checks the DB-backed `/healthz` endpoint.
@@ -313,3 +313,35 @@ PR #12 has been merged into `main`. No Dependabot PR was merged or closed by thi
 - The intended `main` protection policy is: require PRs; require `CI / quality-gate` and `Security / security-gate`; require the branch to be up to date; require conversation resolution; block force pushes and deletion; enforce for administrators; use one approval when an independent maintainer is available, otherwise zero approvals while retaining PR and required-check enforcement.
 - Current tracked files were audited for the retired identifier. Five occurrences existed only as fake GitHub actor strings in `deploy/tests/remote-deploy.test.sh`; they are replaced with the neutral test actor `hypercord-test-actor`. No production command, API, deployment identity or runtime behavior changes. The initial Git commit still contains the old string in its historical file snapshot; removing that historical object would require rewriting public Git history and force-updating branches, which is intentionally not done as part of this cleanup.
 - Backup: `/home/deadbabe/Dev/backups/HyperCord/public-governance-cleanup-20261129/hypercord-before-public-governance.bundle`; verified before edits.
+
+## 2026-11-29 — Android AGP 9.5.3 and build-tool dependency remediation
+
+**PR:** [#14 — build(android): migrate to AGP 9.5 built-in Kotlin](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/14)
+**Branch:** `fix/android-agp-9.5-built-in-kotlin` (local verification checkout tracks the same remote branch).
+**Baseline before follow-up:** `e6bdd43f421b114aaefa2a2bc32aa591e98689fa`.
+**Latest main incorporated locally:** `0ab435c3767a1ccd287fc65c5082b9cb56346624`.
+**Backup:** `/home/deadbabe/Dev/backups/HyperCord/agp-9.5-security-followup-20261129/hypercord-before-agp-security-followup.bundle` (bundle verification and SHA-256 recorded in `SHA256SUMS`).
+
+### Evidence and changes
+
+- The original Actions run `46186212029` failed Android because the wrapper was not executable and failed the deployment test because `deploy/remote-deploy.sh` was not executable. Both Git modes were restored in PR #12 and are present on current `main`; the original run is historical and must not be treated as a current-main failure.
+- The AGP 9.5.3 Dependabot update required the Gradle 9.9.2 wrapper and AGP built-in Kotlin. The separate `org.jetbrains.kotlin.android` plugin and legacy `kotlinOptions` block were removed; strict dependency verification and dependency locking remain enabled.
+- PR #14 CI passed, including Android lint/tests/build and CodeQL Java/Kotlin. Its Security run failed only in Trivy: the `androidLintTool` lock contained Guava `33.4.0-jre` (CVE-2026-102554) and Bouncy Castle `1.80.2` (CVE-2026-8763 and CVE-2026-13506).
+- Added narrow resolution rules to the `androidLintTool` configuration and refreshed its locks: Guava `33.7.2-jre`; Bouncy Castle `bcpkix-jdk18on`, `bcprov-jdk18on` and `bcutil-jdk18on` `1.85`. The existing Kotlin build-tool Bouncy Castle override remains. No scanner exclusion or dependency-verification bypass was added.
+- Added verification metadata for the new artifacts. All 233 newly introduced SHA-256 verification records were independently checked against repository sidecars: 103 Google Maven SHA-256 sidecars, 38 Maven Central SHA-256 sidecars, and 92 Maven Central SHA-1 sidecars followed by SHA-256 rehashing.
+- Merged current `origin/main` into the PR branch without conflicts so the PR includes the latest performance and chat-virtualization changes. The merge is local until the branch update is pushed; `main` itself was not changed.
+
+### Local verification after the changes
+
+- Android: clean strict-dependency build passed for `:app:lintDebug`, `:app:testDebugUnitTest`, `:app:assembleDebug` and `:app:assembleRelease`; 15 JVM tests, 0 failures/errors/skips. Debug APK and unsigned Release APK were produced. No production signing secrets were used.
+- Android lint completed successfully with 18 non-blocking findings. They include existing target-SDK/PiP recommendations, outdated library-lint metadata, newer available SDK/dependency versions, obsolete SDK checks, unused resources and KTX suggestions. These were not hidden or auto-upgraded as part of this dependency remediation.
+- Pinned Trivy 0.76.2 source scan (`--include-dev-deps`, vulnerability and misconfiguration scanners) reported 0 High/Critical findings after the lockfile update.
+- Python repository tests: 32/32. Go: `gofmt`, `go vet ./...`, and `go test -race ./...` passed across all packages, including server E2E. Web: `npm ci`, `npm audit --audit-level=high` (0 vulnerabilities), TypeScript, Vitest 103/103, Node security tests 14/14 and production build passed. Server E2E passed against the built Web output.
+- Local Gradle used an ephemeral init script to route Maven Central artifacts through Google's Maven Central mirror because this host's direct Maven Central endpoint did not return valid artifacts. No project repository configuration was changed.
+
+### Remaining verification
+
+- [ ] Commit the merge of latest `origin/main` and the Android dependency fix as separate, reviewable commits; push to the existing PR #14 branch.
+- [ ] Wait for fresh GitHub CI and Security runs on the exact pushed PR head. Required `CI / quality-gate` and `Security / security-gate` must both pass; in particular, Trivy must report no High/Critical findings and Android CodeQL must complete.
+- [ ] Review the updated PR diff and only then merge PR #14. Do not merge the related open Dependabot Gradle PRs merely because this PR passes; reassess each exact head independently.
+- Existing administrative tasks (branch protection, repository Actions policy settings, Environment/secrets and any public Git-history rewrite) remain explicitly deferred; no such settings or history were changed here.

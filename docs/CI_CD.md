@@ -85,7 +85,7 @@ cd android
   :app:lintDebug :app:testDebugUnitTest :app:assembleDebug --no-daemon
 ```
 
-The Gradle 8.13 Wrapper, dependency lock file and verification metadata are committed. BouncyCastle build-tool dependencies are locked at patched `1.85`; checksum metadata is verified against repository sidecars. Debug APKs are CI test artifacts only; they are not published as production releases.
+The Gradle 9.9.2 Wrapper and Android Gradle Plugin 9.5.3 are committed. AGP 9 provides built-in Kotlin, so the project does not apply a second `org.jetbrains.kotlin.android` plugin. Strict dependency verification remains enabled. The scanned, build-only `androidLintTool` configuration locks Guava at patched `33.7.2-jre` and Bouncy Castle (`bcprov`, `bcpkix`, `bcutil`) at `1.85`; these dependencies are part of the build supply chain even though they are not packaged into the APK. All 233 newly introduced SHA-256 verification records were independently checked against repository sidecars: 103 Google Maven SHA-256 sidecars, 38 Maven Central SHA-256 sidecars, and 92 Maven Central SHA-1 sidecars followed by SHA-256 rehashing (including `failureaccess:1.0.3`, for which SHA-256 sidecars are not published). Debug APKs are CI test artifacts only; they are not published as production releases.
 
 ### Windows desktop wrapper
 

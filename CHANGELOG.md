@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-29 — Android AGP 9.5 build and dependency security
+
+- Migrated the Android build to Gradle 9.9.2 and AGP 9.5.3 built-in Kotlin; removed the redundant Kotlin Android plugin and legacy `kotlinOptions` DSL.
+- Fixed the Trivy findings in the build-only Android lint toolchain: Guava `33.7.2-jre` (CVE-2026-102554) and Bouncy Castle `1.85` (CVE-2026-8763, CVE-2026-13506). Dependency locks and strict SHA-256 verification remain enforced.
+- Verified the new artifact checksums against Maven repository sidecars and reran the pinned Trivy source scan: zero High/Critical findings.
+- Local strict Android lint, 15 JVM tests, Debug build and unsigned Release assembly passed. Python 32/32, Go race/vet, Web 103/103 Vitest + 14/14 Node security tests, npm audit, typecheck, production build and server E2E also passed.
+- GitHub CI/Security for the updated PR head still needs a fresh run; the local results do not replace hosted required checks. Details: [`changelogs/2026-11-29-android-agp-9.5-security.md`](changelogs/2026-11-29-android-agp-9.5-security.md).
+
 ## 2026-11-29 — Web and SQLite performance/reliability
 
 - Memoized derived chat/member maps and channel views, deferred local search work, and replaced full-array sorting for incoming messages with ordered insertion.
