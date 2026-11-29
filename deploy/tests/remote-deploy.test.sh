@@ -134,11 +134,11 @@ DOCKER
 }
 
 run_deploy() {
-  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" actor="${12:-hypercord-test-actor}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   local docker_bin
   docker_bin="$(make_fake_docker)"
   printf 'synthetic-ghcr-token\n' | \
-    SSH_ORIGINAL_COMMAND="deploy hypercord-test-actor $digest" \
+    SSH_ORIGINAL_COMMAND="deploy $actor $digest" \
     HYPERCORD_DEPLOY_DIR="$app" \
     HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" \
     HYPERCORD_BACKUP_RETENTION_DAYS=14 \
@@ -155,6 +155,12 @@ run_deploy() {
     FAKE_VOLUME_LIST_FAIL="$volume_list_fail" \
     "$SCRIPT"
 }
+
+# The Actions actor is commonly `github-actions[bot]` for workflow_dispatch.
+# The forced command must accept that literal bot suffix without widening the actor grammar.
+app="$(make_fixture github-actions-bot)"
+state="$TMP/github-actions-bot-state"
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true "" false 'github-actions[bot]'; then :; else fail 'GitHub Actions bot actor was rejected by the forced command'; fi
 
 # Success: update image reference, stop/backup the data volume, start and health-check.
 app="$(make_fixture success)"

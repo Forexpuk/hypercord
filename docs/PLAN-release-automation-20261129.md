@@ -61,7 +61,7 @@ The only known blocker to a signed Android release is the missing signing materi
 - Zizmor 1.33.1 at the exact CI policy threshold (`--min-severity medium --min-confidence high`): no findings.
 - ShellCheck: all 24 Bash run steps extracted from release-management/release workflows passed.
 - Release image build/promotion E2E: passed against a digest-pinned local registry. The exact candidate digest was preserved for version/commit tags, retry reused the version digest, and a conflicting commit tag was rejected without partial tag creation.
-- Restricted deployment E2E: passed, including healthy rollout, failed health-check rollback, image mismatch refusal, legacy-volume refusal and forced-command validation.
+- Restricted deployment E2E: passed, including healthy rollout, failed health-check rollback, image mismatch refusal, legacy-volume refusal, forced-command validation and the `github-actions[bot]` actor used by workflow dispatch.
 - GHCR path: corrected to `ghcr.io/nexxrt/hypercord` to match the personal repository owner. The package does not exist yet; the first successful release will create it using the repository-scoped `GITHUB_TOKEN`. The OCI source label links it to this repository.
 - Go: `gofmt`, `go vet ./...`, race-enabled unit tests and race-enabled server E2E passed.
 - Web: `npm ci`, `npm audit --audit-level=high` (0 vulnerabilities), typecheck, Vitest 107/107, security tests 14/14 and production build passed.
