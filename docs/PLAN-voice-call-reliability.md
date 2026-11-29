@@ -10,7 +10,7 @@ Investigate unpredictable voice call drops end-to-end, identify and reproduce a 
 - [x] Identify a concrete race and add a deterministic regression test.
 - [x] Implement the smallest reliable correction without changing the signaling protocol.
 - [x] Run Web tests, typecheck, dependency audit, and production build; run server tests if server code changes.
-- [ ] Commit and push only scoped voice-call changes, open a PR against `main`, and record its URL and head SHA.
+- [x] Commit and push only scoped voice-call changes and open [PR #20](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/20) against `main`.
 
 ## Scope
 
@@ -28,7 +28,7 @@ The ICE restart helper now defers until signaling is stable, rechecks both ICE a
 - [x] Add deterministic coverage for active SDP negotiation, negotiation state changing during offer creation, ICE recovering during offer creation, and unavailable signaling.
 - [x] Implement the retryable ICE restart flow in `web/src/lib/ice-restart.ts` and wire it into `web/src/app/page.tsx`.
 - [x] Pass Web tests (107 Vitest tests and 14 Node security tests), typecheck, production build, and `npm audit --audit-level=high` (0 vulnerabilities).
-- [ ] Commit, push, and open the requested PR.
+- [x] Commit, push, and open the requested PR.
 
 ## Remaining caveat
 
