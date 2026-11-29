@@ -319,7 +319,9 @@ jobs:
 
   container-publish:
     name: Container / Publish immutable GHCR image
-    needs: [validate-tag, ci, security, android-release, windows-release]
+    # Server deployment is independent of mobile client signing. The image is
+    # built only from the validated release commit and still passes both scans.
+    needs: [validate-tag, ci, security]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -468,10 +470,38 @@ jobs:
           docker logout ghcr.io || true
           rm -rf "$DOCKER_CONFIG"
 
+  production-ssh-smoke:
+    name: Production / Restricted SSH smoke test
+    if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}
+    needs: [validate-tag, ci, security]
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    timeout-minutes: 3
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Run no-deployment SSH probe
+        uses: ./.github/actions/production-ssh-smoke
+        with:
+          production-host: ${{ secrets.PRODUCTION_HOST }}
+          production-user: ${{ secrets.PRODUCTION_USER }}
+          ssh-private-key: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
+          ssh-known-hosts: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
+
   deploy-production:
     name: Production / Deploy immutable image
     if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}
-    needs: [publish, container-publish]
+    # Do not couple server rollout to Android/Windows artifact publication.
+    # A signed-client release can be repaired independently without blocking
+    # a validated server image from reaching production.
+    needs: [validate-tag, ci, security, container-publish, production-ssh-smoke]
     runs-on: ubuntu-latest
     environment:
       name: production

@@ -1,0 +1,26 @@
+name: Production SSH no-deployment smoke test
+description: Verify the pinned production SSH identity and forced command without sending a GHCR token or changing production state.
+inputs:
+  production-host:
+    description: Production DNS name or IPv4 address, without a port.
+    required: true
+  production-user:
+    description: Restricted production SSH account.
+    required: true
+  ssh-private-key:
+    description: Dedicated unencrypted ED25519 private key.
+    required: true
+  ssh-known-hosts:
+    description: Previously verified SSH host key entries.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Run no-deployment SSH probe
+      env:
+        PRODUCTION_HOST: ${{ inputs.production-host }}
+        PRODUCTION_USER: ${{ inputs.production-user }}
+        PRODUCTION_SSH_PRIVATE_KEY: ${{ inputs.ssh-private-key }}
+        PRODUCTION_SSH_KNOWN_HOSTS: ${{ inputs.ssh-known-hosts }}
+      shell: bash
+      run: bash deploy/production-ssh-smoke.sh

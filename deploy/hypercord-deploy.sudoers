@@ -1,0 +1,4 @@
+# The SSH forced command is the only path to this root-owned deployment script.
+# Preserve only sshd's validated original command; no shell or arbitrary sudo command is allowed.
+Defaults:hypercord-deploy env_keep += "SSH_ORIGINAL_COMMAND"
+hypercord-deploy ALL=(root) NOPASSWD: /usr/local/sbin/hypercord-deploy ""

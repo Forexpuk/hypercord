@@ -63,7 +63,10 @@ case "${1:-}" in
       fi
       exit 0
     fi
-    if [[ "$args" == *" pull server "* ]]; then exit 0; fi
+    if [[ "$args" == *" pull server "* ]]; then
+      [[ "$FAKE_PULL_FAIL" != true ]] || exit 1
+      exit 0
+    fi
     if [[ "$args" == *" stop server "* ]]; then
       touch "$state/server-stopped"
       rm -f "$state/server-running"
@@ -79,7 +82,8 @@ case "${1:-}" in
     ;;
   inspect)
     format="${3:-}"
-    if [[ "$format" == *'.Config.Image'* ]]; then printf '%s\n' "${FAKE_RUNNING_IMAGE:-ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}"; exit 0; fi
+    if [[ "$format" == *'.Config.Image'* ]]; then printf '%s\n' "$FAKE_RUNNING_IMAGE"; exit 0; fi
+    if [[ "$format" == *'.Image'* ]]; then printf '%s\n' "$FAKE_RUNNING_IMAGE_ID"; exit 0; fi
     if [[ "$format" == *'.Mounts'* ]]; then printf 'deploy_app_data\n'; exit 0; fi
     if [[ "$format" == *'.State.Health'* ]]; then
       count=0
@@ -94,6 +98,23 @@ case "${1:-}" in
       exit 0
     fi
     exit 0
+    ;;
+  image)
+    if [[ "$2" == tag ]]; then
+      touch "$state/bootstrap-tag-created"
+      exit 0
+    fi
+    if [[ "$2" == inspect ]]; then
+      if [[ "$3" == --format ]]; then target="$5"; else target="$3"; fi
+      if [[ "$target" == hypercord-local:rollback-* ]]; then
+        [[ -f "$state/bootstrap-tag-created" ]] || exit 1
+        printf '%s\n' "$FAKE_RUNNING_IMAGE_ID"
+      else
+        printf '%s\n' "$FAKE_PREVIOUS_IMAGE_ID"
+      fi
+      exit 0
+    fi
+    exit 1
     ;;
   volume)
     if [[ "${2:-}" == inspect ]]; then
@@ -134,7 +155,7 @@ DOCKER
 }
 
 run_deploy() {
-  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" actor="${12:-hypercord-test-actor}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" actor="${12:-hypercord-test-actor}" pull_fail="${13:-false}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   local docker_bin
   docker_bin="$(make_fake_docker)"
   printf 'synthetic-ghcr-token\n' | \
@@ -149,7 +170,10 @@ run_deploy() {
     FAKE_SERVER_RUNNING="$server_running" \
     FAKE_SERVER_EXISTS="$server_exists" \
     FAKE_STOP_FAIL="$stop_fail" \
-    FAKE_RUNNING_IMAGE="$running_image" \
+    FAKE_RUNNING_IMAGE=hypercord-local:fe663cf \
+    FAKE_RUNNING_IMAGE_ID="$running_image" \
+    FAKE_PREVIOUS_IMAGE_ID=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
+    FAKE_PULL_FAIL="$pull_fail" \
     FAKE_VOLUME_EXISTS="$volume_exists" \
     FAKE_VOLUME_LIST="$volume_list" \
     FAKE_VOLUME_LIST_FAIL="$volume_list_fail" \
@@ -199,7 +223,7 @@ fi
 # If Compose partially stops the current container and then fails, rollback must still restart it.
 app="$(make_fixture partial-stop-failure)"
 state="$TMP/partial-stop-failure-state"
-if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb true; then
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb true; then
   fail 'partial stop failure unexpectedly succeeded'
 else
   result=$?
@@ -220,7 +244,7 @@ grep -q 'stop server' "$state/commands.log" || fail 'stopped server was not pass
 # A running image that differs from image.env must be reconciled manually before deployment.
 app="$(make_fixture running-image-mismatch)"
 state="$TMP/running-image-mismatch-state"
-if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true ghcr.io/nexxrt/hypercord@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc; then
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc; then
   fail 'running image/image.env mismatch was accepted'
 fi
 [[ "$(cat "$app/deploy/image.env")" == 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' ]] || fail 'image.env was not restored after mismatch rejection'
@@ -238,20 +262,57 @@ if printf 'synthetic-ghcr-token\n' | SSH_ORIGINAL_COMMAND='deploy hypercord-test
 fi
 [[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked with an ambiguous image.env'
 
-# Existing server without a recorded GHCR reference must not be stopped during first-time migration.
-app="$(make_fixture bootstrap-guard)"
+# A failed GHCR pull leaves the active rollback image reference and running service untouched.
+app="$(make_fixture pull-failure)"
+state="$TMP/pull-failure-state"
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb false hypercord-test-actor true; then
+  fail 'failed GHCR pull unexpectedly succeeded'
+fi
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'failed pull changed the active rollback image reference'
+if grep -q 'stop server' "$state/commands.log"; then fail 'failed pull stopped the running production server'; fi
+if grep -q 'image tag' "$state/commands.log"; then fail 'bootstrap image tag was created before the new image pull succeeded'; fi
+if find "$app/deploy" -maxdepth 1 -name '.image.env.pending.*' -print -quit | grep -q .; then fail 'failed pull left a pending image environment file'; fi
+
+# First-time bootstrap also leaves the live service and absent image.env untouched when pull fails.
+app="$(make_fixture bootstrap-pull-failure)"
 rm -f "$app/deploy/image.env"
-state="$TMP/bootstrap-guard-state"
-if run_deploy "$app" "$state" healthy; then
-  fail 'existing server without a previous GHCR reference was accepted'
+state="$TMP/bootstrap-pull-failure-state"
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb false hypercord-test-actor true; then
+  fail 'first-time bootstrap with failed pull unexpectedly succeeded'
+fi
+[[ ! -e "$app/deploy/image.env" ]] || fail 'failed bootstrap pull created an active image.env'
+if grep -q 'stop server' "$state/commands.log"; then fail 'failed bootstrap pull stopped the running production server'; fi
+if grep -q 'image tag' "$state/commands.log"; then fail 'failed bootstrap pull created a rollback tag unnecessarily'; fi
+
+# First-time migration pins the running local image by immutable image ID before downtime.
+app="$(make_fixture bootstrap-migration)"
+rm -f "$app/deploy/image.env"
+state="$TMP/bootstrap-migration-state"
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc; then :; else fail 'first-time bootstrap migration failed'; fi
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'bootstrap deployment did not persist the new immutable GHCR image'
+grep -Fq 'image tag sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc hypercord-local:rollback-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc' "$state/commands.log" || fail 'bootstrap did not pin the running local image for rollback'
+[[ -s "$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' -print -quit)" ]] || fail 'bootstrap did not back up the existing data volume'
+
+# An invalid running image ID must fail closed before stopping the current server.
+app="$(make_fixture bootstrap-invalid-image-id)"
+rm -f "$app/deploy/image.env"
+state="$TMP/bootstrap-invalid-image-id-state"
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true not-a-sha256; then
+  fail 'invalid running image ID was accepted during bootstrap'
 else
   result=$?
 fi
-[[ "$result" -ne 0 ]] || fail 'bootstrap guard returned success'
-if grep -q 'stop server' "$state/commands.log"; then
-  fail 'bootstrap guard stopped the existing server before manual migration'
-fi
-[[ ! -f "$app/deploy/image.env" ]] || fail 'bootstrap guard did not restore the missing image.env state'
+[[ "$result" -ne 0 ]] || fail 'invalid running image ID did not fail deployment'
+if grep -q 'stop server' "$state/commands.log"; then fail 'invalid image ID stopped the production service'; fi
+
+# A persisted local bootstrap rollback tag is accepted only when it matches the running image ID.
+app="$(make_fixture persisted-local-rollback)"
+printf 'HYPERCORD_IMAGE=hypercord-local:rollback-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n' > "$app/deploy/image.env"
+chmod 600 "$app/deploy/image.env"
+state="$TMP/persisted-local-rollback-state"
+mkdir -p "$state"
+touch "$state/bootstrap-tag-created"
+if run_deploy "$app" "$state" healthy; then :; else fail 'persisted local bootstrap rollback tag was rejected'; fi
 
 # If Docker volume inventory fails, fail closed rather than creating a new empty volume.
 app="$(make_fixture volume-list-error)"
@@ -374,6 +435,26 @@ LOCK_PID=''
 [[ "$result" -ne 0 ]] || fail 'concurrent deployment lock was not enforced'
 [[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked while another deployment held the lock'
 
+# Empty stdin must reject a smoke probe before Docker, locks, backups or image changes.
+app="$(make_fixture missing-token)"
+state="$TMP/missing-token-state"
+docker_bin="$(make_fake_docker)"
+set +e
+SSH_ORIGINAL_COMMAND='deploy Forexpuk sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+  HYPERCORD_DEPLOY_DIR="$app" \
+  HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" \
+  DOCKER_BIN="$docker_bin" \
+  FAKE_DOCKER_STATE="$state" \
+  "$SCRIPT" </dev/null >"$TMP/missing-token.log" 2>&1
+result=$?
+set -e
+[[ "$result" -eq 1 ]] || fail 'missing GHCR token did not return the expected controlled rejection'
+grep -Fq 'Missing ephemeral GHCR read token on stdin.' "$TMP/missing-token.log" || fail 'missing-token rejection message was not emitted'
+[[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked for a no-token SSH smoke probe'
+[[ ! -e "$app/deploy/.deploy.lock" ]] || fail 'deployment lock was created before token validation'
+backup_files="$(find "$app/backups" -maxdepth 1 -type f -printf '%f\n' | sort)"
+[[ "$backup_files" == 'hypercord-data-stale.tar.gz' ]] || fail 'backup state changed before token validation'
+
 # Invalid SSH command must be rejected before Docker or filesystem state is changed.
 app="$(make_fixture invalid)"
 state="$TMP/invalid-state"
@@ -385,4 +466,4 @@ set -e
 [[ "$result" -ne 0 ]] || fail 'invalid SSH command was accepted'
 [[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked for an invalid SSH command'
 
-printf 'PASS: deployment success, pinned backup image, health failure, rollback, volume safety, architecture and forced-command validation\n'
+printf 'PASS: deployment success, pinned backup image, health failure, rollback, volume safety, architecture, no-token preflight and forced-command validation\n'
