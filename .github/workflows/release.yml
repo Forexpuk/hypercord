@@ -56,12 +56,18 @@ jobs:
       - name: Require the Release Please draft release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
         shell: bash
         run: |
-          release_state="$(gh release view "${{ steps.resolve.outputs.release_tag }}" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null)" || {
+          owner="${GITHUB_REPOSITORY%%/*}"
+          name="${GITHUB_REPOSITORY#*/}"
+          release_json="$(gh api graphql \
+            -f query='query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){tagName isDraft}}}' \
+            -F owner="$owner" -F name="$name" -F tag="${RELEASE_TAG:-$GITHUB_REF_NAME}")" || {
             echo '::error::Versioned releases must be created by Release Please. No draft GitHub Release exists for this tag.'
             exit 1
           }
+          release_state="$(jq -r '.data.repository.release.isDraft // false' <<<"$release_json")"
           if [[ "$release_state" != true ]]; then
             echo '::error::This versioned release is already published or is not a Release Please draft. Published releases are immutable; use a new version.'
             exit 1
@@ -264,7 +270,12 @@ jobs:
           RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
         shell: bash
         run: |
-          gh release view "${RELEASE_TAG:-$GITHUB_REF_NAME}" --repo "$GITHUB_REPOSITORY" --json body --jq '.body // ""' > release/RELEASE_NOTES.md
+          owner="${GITHUB_REPOSITORY%%/*}"
+          name="${GITHUB_REPOSITORY#*/}"
+          gh api graphql \
+            -f query='query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){description}}}' \
+            -F owner="$owner" -F name="$name" -F tag="${RELEASE_TAG:-$GITHUB_REF_NAME}" \
+            --jq '.data.repository.release.description // ""' > release/RELEASE_NOTES.md
           test -n "$(tr -d '[:space:]' < release/RELEASE_NOTES.md)"
           test -s release/RELEASE_NOTES.md
 
