@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   Bell,
   Bot,
@@ -29,10 +30,22 @@ import {
 } from "lucide-react";
 import { soundManager } from "@/lib/sound";
 import { logger, type LogLevel } from "@/lib/logger";
-import { AdminMcpKeysTab } from "@/components/AdminMcpKeysTab";
-import { AdminBotsTab } from "@/components/AdminBotsTab";
+const AdminMcpKeysTab = dynamic(
+  () => import("@/components/AdminMcpKeysTab").then((m) => m.AdminMcpKeysTab),
+  { ssr: false },
+);
+const AdminBotsTab = dynamic(
+  () => import("@/components/AdminBotsTab").then((m) => m.AdminBotsTab),
+  { ssr: false },
+);
 import type { AdminChannelOption, AdminMemberOption } from "@/lib/mcp-admin";
 import { fetchActiveDevices, type ActiveDevice } from "@/lib/device-sessions";
+import {
+  DEFAULT_PROFILE_FIELDS,
+  extractProfileFromMember,
+  PROFILE_SETTING_KEYS,
+  stripProfileSettings,
+} from "@/lib/profile-settings";
 
 export type SettingsTab =
   | "profile"
@@ -228,15 +241,58 @@ export function SettingsModal({
     });
   }, [isOpen]);
 
-  // Load persisted settings
+  // Load persisted device/app settings (never load profile fields from global storage)
   const [settings, setSettings] = useState<ClientSettings>(() => {
     if (typeof window === "undefined") return DEFAULT_SETTINGS;
     try {
       const raw = localStorage.getItem("hc_client_settings");
-      if (raw) return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+      if (raw) return { ...DEFAULT_SETTINGS, ...stripProfileSettings(JSON.parse(raw)) };
     } catch {}
     return DEFAULT_SETTINGS;
   });
+
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  const profileDirtyRef = useRef(false);
+  const lastProfileUserRef = useRef(userId);
+  const wasOpenRef = useRef(isOpen);
+
+  useEffect(() => {
+    const userChanged = lastProfileUserRef.current !== userId;
+    const justOpened = isOpen && !wasOpenRef.current;
+    const justClosed = !isOpen && wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+
+    if (userChanged) {
+      lastProfileUserRef.current = userId;
+      profileDirtyRef.current = false;
+    } else if (justOpened || justClosed) {
+      profileDirtyRef.current = false;
+    }
+
+    if (!userChanged && !justOpened && profileDirtyRef.current) {
+      return;
+    }
+
+    const currentMember = members.find((m) => m.user_id === userId);
+    const nextProfile = extractProfileFromMember(currentMember, DEFAULT_PROFILE_FIELDS);
+    const prev = settingsRef.current;
+    if (
+      prev.displayName === nextProfile.displayName &&
+      prev.bio === nextProfile.bio &&
+      prev.avatarColor === nextProfile.avatarColor &&
+      (prev.avatarUrl || "") === nextProfile.avatarUrl &&
+      prev.statusText === nextProfile.statusText &&
+      prev.statusColor === nextProfile.statusColor
+    ) {
+      return;
+    }
+    const next = { ...prev, ...nextProfile };
+    settingsRef.current = next;
+    setSettings(next);
+    onSettingsChange(next);
+  }, [userId, members, isOpen, onSettingsChange]);
 
   // Media devices
   const [audioInputs, setAudioInputs] = useState<MediaDeviceInfo[]>([]);
@@ -289,10 +345,16 @@ export function SettingsModal({
   }, [isOpen]);
 
   const saveSettings = (partial: Partial<ClientSettings>) => {
+    for (const k of PROFILE_SETTING_KEYS) {
+      if (k in partial) {
+        profileDirtyRef.current = true;
+        break;
+      }
+    }
     setSettings((prev) => {
       const next = { ...prev, ...partial };
       if (typeof window !== "undefined") {
-        localStorage.setItem("hc_client_settings", JSON.stringify(next));
+        localStorage.setItem("hc_client_settings", JSON.stringify(stripProfileSettings(next)));
       }
       onSettingsChange(next);
       return next;
@@ -309,6 +371,8 @@ export function SettingsModal({
         settings.avatarColor,
         settings.avatarUrl || ""
       );
+      profileDirtyRef.current = false;
+      await onMembersChanged?.();
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2000);
     } catch {}
