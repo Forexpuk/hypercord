@@ -379,6 +379,76 @@ CREATE TABLE IF NOT EXISTS mcp_api_keys (
 
 CREATE INDEX IF NOT EXISTS idx_mcp_keys_owner ON mcp_api_keys(owner_user_id);
 CREATE INDEX IF NOT EXISTS idx_mcp_keys_bot ON mcp_api_keys(bot_id);
+
+CREATE TABLE IF NOT EXISTS mcp_key_room_keys (
+  key_id             TEXT NOT NULL REFERENCES mcp_api_keys(key_id) ON DELETE CASCADE,
+  epoch              INTEGER NOT NULL,
+  encrypted_room_key TEXT NOT NULL,
+  granted_by         TEXT NOT NULL,
+  created_at         INTEGER NOT NULL,
+  PRIMARY KEY (key_id, epoch)
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  audit_id      INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at    INTEGER NOT NULL,
+  actor_user_id TEXT NOT NULL DEFAULT '',
+  actor_role    TEXT NOT NULL DEFAULT '',
+  ip            TEXT NOT NULL DEFAULT '',
+  action        TEXT NOT NULL,
+  target        TEXT NOT NULL DEFAULT '',
+  outcome       TEXT NOT NULL DEFAULT 'ok',
+  detail        TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS totp_recovery_codes (
+  code_id    TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  code_hash  TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  used_at    INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_recovery_codes_user ON totp_recovery_codes(user_id);
+
+CREATE TABLE IF NOT EXISTS webauthn_credentials (
+  cred_id     TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+  name        TEXT NOT NULL DEFAULT 'Passkey',
+  pubkey_spki BLOB NOT NULL,
+  alg         INTEGER NOT NULL DEFAULT -7,
+  sign_count  INTEGER NOT NULL DEFAULT 0,
+  created_at  INTEGER NOT NULL,
+  last_used   INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_webauthn_user ON webauthn_credentials(user_id);
+
+CREATE TABLE IF NOT EXISTS kanban_comments (
+  comment_id     TEXT PRIMARY KEY,
+  task_id        TEXT NOT NULL REFERENCES kanban_tasks(task_id) ON DELETE CASCADE,
+  author_user_id TEXT NOT NULL,
+  body           TEXT NOT NULL,
+  created_at     INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_kanban_comments_task ON kanban_comments(task_id, created_at);
+
+CREATE TABLE IF NOT EXISTS poll_votes (
+  message_id TEXT NOT NULL,
+  option_idx INTEGER NOT NULL,
+  user_id    TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (message_id, option_idx, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS server_counters (
+  name       TEXT PRIMARY KEY,
+  val        INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL
+);
 `
 	if _, err := s.DB.Exec(schema); err != nil {
 		return err
@@ -406,9 +476,17 @@ CREATE INDEX IF NOT EXISTS idx_mcp_keys_bot ON mcp_api_keys(bot_id);
 		{"users", "totp_reset_required", "INTEGER NOT NULL DEFAULT 0"},
 		{"users", "presence_status", "TEXT NOT NULL DEFAULT 'online'"},
 		{"users", "is_bot", "INTEGER NOT NULL DEFAULT 0"},
+		{"users", "pqc_kem_pubkey", "BLOB"},
 		{"channels", "allowed_users", "TEXT NOT NULL DEFAULT '[]'"},
 		{"whiteboard_elements", "board_id", "TEXT NOT NULL DEFAULT 'default'"},
 		{"kanban_tasks", "updated_by", "TEXT NOT NULL DEFAULT ''"},
+		{"kanban_tasks", "due_at", "INTEGER"},
+		{"kanban_tasks", "tags_json", "TEXT NOT NULL DEFAULT '[]'"},
+		{"kanban_tasks", "checklist_json", "TEXT NOT NULL DEFAULT '[]'"},
+		{"kanban_tasks", "attachments_json", "TEXT NOT NULL DEFAULT '[]'"},
+		{"mcp_api_keys", "e2ee_pubkey", "BLOB"},
+		{"bots", "has_client_e2ee_key", "INTEGER NOT NULL DEFAULT 0"},
+		{"push_tokens", "installation_id", "TEXT NOT NULL DEFAULT ''"},
 	}
 	for _, migration := range migrations {
 		if err := s.ensureColumn(migration.table, migration.column, migration.definition); err != nil {
@@ -1319,6 +1397,33 @@ func (s *Store) GetMessageChannelID(messageID string) (string, error) {
 		return "", ErrNotFound
 	}
 	return channelID, err
+}
+
+func (s *Store) GetMessageByID(messageID string) (Message, error) {
+	var m Message
+	var edited, exp sql.NullInt64
+	var deleted, pinned int
+	err := s.DB.QueryRow(
+		`SELECT seq, message_id, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, created_at, edited_at, deleted, pinned, expires_at
+		 FROM messages WHERE message_id = ?`, messageID,
+	).Scan(&m.Seq, &m.MessageID, &m.ChannelID, &m.SenderUserID, &m.SenderDeviceID, &m.KeyEpoch, &m.Ciphertext, &m.Nonce, &m.CreatedAt, &edited, &deleted, &pinned, &exp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return m, ErrNotFound
+	}
+	if err != nil {
+		return m, err
+	}
+	if edited.Valid {
+		v := edited.Int64
+		m.EditedAt = &v
+	}
+	if exp.Valid {
+		v := exp.Int64
+		m.ExpiresAt = &v
+	}
+	m.Deleted = deleted != 0
+	m.Pinned = pinned != 0
+	return m, nil
 }
 
 // withMessageChannelAccess serializes the ACL check and a message mutation in
@@ -2317,18 +2422,27 @@ type PushToken struct {
 }
 
 func (s *Store) UpsertPushToken(deviceID, userID, fcmToken, platform string) error {
+	return s.UpsertPushTokenWithInstallation(deviceID, userID, fcmToken, platform, "")
+}
+
+func (s *Store) UpsertPushTokenWithInstallation(deviceID, userID, fcmToken, platform, installationID string) error {
 	if platform == "" {
 		platform = "android"
 	}
+	if installationID != "" {
+		// Remove stale push registrations for the same Firebase installation ID on re-login/re-install
+		_, _ = s.DB.Exec(`DELETE FROM push_tokens WHERE installation_id = ? AND device_id != ?`, installationID, deviceID)
+	}
 	_, err := s.DB.Exec(
-		`INSERT INTO push_tokens (device_id, user_id, fcm_token, platform, updated_at)
-		 VALUES (?, ?, ?, ?, ?)
+		`INSERT INTO push_tokens (device_id, user_id, fcm_token, platform, installation_id, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(device_id) DO UPDATE SET
 		   user_id = excluded.user_id,
 		   fcm_token = excluded.fcm_token,
 		   platform = excluded.platform,
+		   installation_id = excluded.installation_id,
 		   updated_at = excluded.updated_at`,
-		deviceID, userID, fcmToken, platform, time.Now().Unix(),
+		deviceID, userID, fcmToken, platform, installationID, time.Now().Unix(),
 	)
 	return err
 }

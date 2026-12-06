@@ -30,6 +30,9 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                 ('web/package.json', '$.version'),
                 ('web/package-lock.json', '$.version'),
                 ('web/package-lock.json', "$.packages[''].version"),
+                ('linux/Cargo.toml', '$.package.version'),
+                ('linux/Cargo.lock', "$.package[?(@.name=='hypercord-linux')].version"),
+                ('linux/tauri.conf.json', '$.version'),
             },
         )
         self.assertTrue(self.config['draft'])

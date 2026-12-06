@@ -5,7 +5,9 @@ import { b64uDecode, b64uEncode, decryptMessage, randomBytes, sealRoomKey, type 
 import { getAndroidBridge, requestNotifyPermission, showBrowserNotification, soundManager } from "@/lib/sound";
 import { upsertOrderedChatMessage } from "@/lib/chat-message-order";
 import { MAX_CHAT_MESSAGES_PER_CHANNEL } from "@/lib/chat-message-window";
-import type { ChatMessage, Member } from "@/lib/chat-types";
+import type { ChatMessage, Member, PollVote } from "@/lib/chat-types";
+import { loadChannelNotifyModes, shouldNotifyForChannelMessage, textMentionsUser } from "@/lib/channel-notifications";
+import { upsertEncryptedSearchEntries } from "@/lib/encrypted-search-index";
 import { getWebSocketReconnectDelay } from "@/lib/reconnect-backoff";
 import {
   WS_DISCONNECT_BANNER_GRACE_MS,
@@ -22,6 +24,7 @@ import type { ClientSettings } from "@/components/SettingsModal";
 import type { BoardStroke, WbElement } from "@/components/WhiteboardModal";
 
 export interface ServerMetricsState {
+  version?: string;
   uptime_sec: number;
   goroutines: number;
   num_cpu: number;
@@ -30,6 +33,14 @@ export interface ServerMetricsState {
   ws_clients: number;
   db_messages: number;
   load_high: boolean;
+  ssh_failed_since_boot?: number;
+  ssh_failed_total?: number;
+  ssh_log_available?: boolean;
+  storage_used_bytes?: number;
+  storage_quota_bytes?: number;
+  active_bots?: number;
+  active_mcp_keys?: number;
+  fips140_enabled?: boolean;
 }
 
 export interface WbRemoteEventState {
@@ -71,6 +82,7 @@ export interface UseWebSocketConnectionParams {
     direction?: "older" | "newer",
   ) => Promise<void>;
   sendChannelRead: (channelId: string, upToSeq: number) => void;
+  syncVisibleReadReceipts: () => void;
   restoreOutboxForUser: (userId: string) => void;
   flushOutbox: (ws: WebSocket | null) => void;
   markMessageDelivered: (msgId: string, seq?: number) => void;
@@ -78,6 +90,7 @@ export interface UseWebSocketConnectionParams {
   handleIncomingTyping: (channelId: string, userId: string, active: boolean) => void;
   clearPeerTyping: (channelId: string, userId: string) => void;
   handleIncomingCallSignal: (payload: Record<string, unknown>, sess: SessionData) => void;
+  handleIncomingSfuEvent?: (eventType: string, payload: Record<string, unknown>) => void;
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
   setMembers: React.Dispatch<React.SetStateAction<Member[]>>;
   setHasMoreByChannel: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
@@ -125,6 +138,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     decodeWireMessage,
     loadChannelMessages,
     sendChannelRead,
+    syncVisibleReadReceipts,
     restoreOutboxForUser,
     flushOutbox,
     markMessageDelivered,
@@ -132,6 +146,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     handleIncomingTyping,
     clearPeerTyping,
     handleIncomingCallSignal,
+    handleIncomingSfuEvent,
     setMessages,
     setMembers,
     setHasMoreByChannel,
@@ -184,8 +199,10 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
   useEffect(() => {
     if (!wsConnected || !session) return;
     const registerFcm = async () => {
-      const tok = getAndroidBridge()?.getFcmToken?.();
+      const bridge = getAndroidBridge();
+      const tok = bridge?.getFcmToken?.();
       if (!tok) return false;
+      const installationId = bridge?.getInstallationId?.() || "";
       try {
         const res = await fetch("/api/push/register", {
           method: "POST",
@@ -193,7 +210,11 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
             "Content-Type": "application/json",
             Authorization: `Bearer ${session.token}`,
           },
-          body: JSON.stringify({ fcm_token: tok, platform: "android" }),
+          body: JSON.stringify({
+            fcm_token: tok,
+            platform: "android",
+            ...(installationId ? { installation_id: installationId } : {}),
+          }),
         });
         return res.ok;
       } catch {
@@ -213,15 +234,11 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     if (!wsConnected) return;
     const sendFocus = () => {
       const visible = !document.hidden;
-      const active = visible && document.hasFocus();
       sendWsEvent(wsRef.current, "client.focus", { active: visible });
-      if ((visible || active) && activeChannelRef.current) {
-        const chId = activeChannelRef.current;
-        let maxSeq = 0;
-        for (const m of messagesRef.current) {
-          if (m.channel_id === chId && m.seq > maxSeq) maxSeq = m.seq;
-        }
-        if (maxSeq > 0) sendChannelRead(chId, maxSeq);
+      if (visible && activeChannelRef.current) {
+        requestAnimationFrame(() => {
+          syncVisibleReadReceipts();
+        });
       }
     };
     sendFocus();
@@ -257,7 +274,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
       window.removeEventListener("touchstart", resetIdle);
       if (idleTimer) clearTimeout(idleTimer);
     };
-  }, [activeChannelRef, messagesRef, sendChannelRead, wsConnected, wsRef]);
+  }, [activeChannelRef, syncVisibleReadReceipts, wsConnected, wsRef]);
 
   useEffect(() => {
     if (!session) return;
@@ -333,6 +350,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     decodeWireMessage,
     flushOutbox,
     handleIncomingCallSignal,
+    handleIncomingSfuEvent,
     handleIncomingTyping,
     loadChannelMessages,
     markMessageDelivered,
@@ -342,6 +360,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     refreshMembers,
     restoreOutboxForUser,
     sendChannelRead,
+    syncVisibleReadReceipts,
     syncRoomKeys,
   });
   wsHandlersRef.current = {
@@ -350,6 +369,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     decodeWireMessage,
     flushOutbox,
     handleIncomingCallSignal,
+    handleIncomingSfuEvent,
     handleIncomingTyping,
     loadChannelMessages,
     markMessageDelivered,
@@ -359,6 +379,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     refreshMembers,
     restoreOutboxForUser,
     sendChannelRead,
+    syncVisibleReadReceipts,
     syncRoomKeys,
   };
 
@@ -489,14 +510,26 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                     }),
                   );
                 }
+                if (sess.kekB64) {
+                  void upsertEncryptedSearchEntries(b64uDecode(sess.kekB64), [
+                    {
+                      message_id: m.message_id,
+                      channel_id: m.channel_id,
+                      sender_user_id: m.sender_user_id,
+                      created_at: m.created_at,
+                      text: m.text,
+                      file_name: m.file_name,
+                    },
+                  ]).catch(() => {});
+                }
                 const isMentioned =
-                  m.sender_user_id !== sess.userId &&
-                  (m.text.includes(`@${sess.username}`) || m.text.includes("@all"));
+                  m.sender_user_id !== sess.userId && textMentionsUser(m.text, sess.username);
                 if (m.channel_id === activeChannelRef.current) {
                   if (m.sender_user_id === sess.userId || isAtBottomRef.current) {
                     setTimeout(() => {
                       if (feedRef.current) {
                         feedRef.current.scrollTop = feedRef.current.scrollHeight;
+                        wsHandlersRef.current.syncVisibleReadReceipts();
                       }
                     }, 40);
                   } else {
@@ -508,7 +541,10 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                 if (m.sender_user_id !== sess.userId) {
                   const isSilent = Boolean(p.silent);
                   const isDnd = myPresenceStatusRef.current === "dnd";
-                  if (!isSilent && !isDnd) {
+                  const notifyMode = loadChannelNotifyModes()[m.channel_id] || "all";
+                  const allowNotify =
+                    !isDnd && shouldNotifyForChannelMessage(notifyMode, m.text, sess.username, isSilent);
+                  if (allowNotify) {
                     if (clientSettingsRef.current.messageSounds || isMentioned) soundManager.playMessage();
                     if (document.hidden || !document.hasFocus()) {
                       if (isMentioned) {
@@ -518,8 +554,8 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                       }
                     }
                   }
-                  if (!document.hidden && m.channel_id === activeChannelRef.current && m.seq > 0) {
-                    wsHandlersRef.current.sendChannelRead(m.channel_id, m.seq);
+                  if (!document.hidden && m.channel_id === activeChannelRef.current && isAtBottomRef.current) {
+                    requestAnimationFrame(() => wsHandlersRef.current.syncVisibleReadReceipts());
                   }
                 }
               }
@@ -613,6 +649,13 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
             case "kanban.updated":
               setKanbanSyncNonce((n) => n + 1);
               break;
+            case "sfu.answer":
+            case "sfu.offer":
+            case "sfu.ice":
+            case "sfu.peer_left":
+            case "sfu.error":
+              wsHandlersRef.current.handleIncomingSfuEvent?.(env.t, p);
+              break;
             case "msg.edit": {
               const id = String(p.message_id || "");
               setMessages((prev) =>
@@ -672,6 +715,15 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                   return { ...m, todo_checks: cur };
                 }),
               );
+              break;
+            }
+            case "msg.poll.vote": {
+              const mid = String(p.message_id || "");
+              if (mid && Array.isArray(p.votes)) {
+                setMessages((prev) =>
+                  prev.map((m) => (m.message_id === mid ? { ...m, poll_votes: p.votes as PollVote[] } : m)),
+                );
+              }
               break;
             }
             case "typing": {

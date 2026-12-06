@@ -38,6 +38,10 @@ const AdminBotsTab = dynamic(
   () => import("@/components/AdminBotsTab").then((m) => m.AdminBotsTab),
   { ssr: false },
 );
+const SecurityV2Panel = dynamic(
+  () => import("@/components/SecurityV2Panel").then((m) => m.SecurityV2Panel),
+  { ssr: false },
+);
 import type { AdminChannelOption, AdminMemberOption } from "@/lib/mcp-admin";
 import { fetchActiveDevices, type ActiveDevice } from "@/lib/device-sessions";
 import {
@@ -46,6 +50,7 @@ import {
   PROFILE_SETTING_KEYS,
   stripProfileSettings,
 } from "@/lib/profile-settings";
+import { formatPttKeyLabel } from "@/lib/push-to-talk";
 
 export type SettingsTab =
   | "profile"
@@ -64,8 +69,12 @@ export interface ClientSettings {
   videoInputId: string;
   echoCancellation: boolean;
   noiseSuppression: boolean;
+  rnnoiseEnabled?: boolean;
   autoGainControl: boolean;
   stereoAudio: boolean;
+  pushToTalk?: boolean;
+  pttKey?: string;
+  sfuEnabled?: boolean;
   audioBitrateKbps: "32" | "64" | "128" | "256";
   hardwareAcceleration: boolean;
   videoCodec: "auto" | "AV1" | "H264" | "VP9" | "VP8";
@@ -102,8 +111,12 @@ const DEFAULT_SETTINGS: ClientSettings = {
   videoInputId: "",
   echoCancellation: true,
   noiseSuppression: true,
+  rnnoiseEnabled: false,
   autoGainControl: true,
   stereoAudio: false,
+  pushToTalk: false,
+  pttKey: "KeyV",
+  sfuEnabled: true,
   audioBitrateKbps: "64",
   hardwareAcceleration: true,
   videoCodec: "AV1",
@@ -150,6 +163,7 @@ export function SettingsModal({
   members = [],
   channels = [],
   onGrantBotRoomKeys,
+  onGrantMcpKeyRoomKeys,
   onMembersChanged,
   onReissueRoomKey,
   onLogout,
@@ -169,6 +183,7 @@ export function SettingsModal({
   members?: AdminMemberOption[];
   channels?: AdminChannelOption[];
   onGrantBotRoomKeys?: (botUserId: string, identityPubkeyB64: string) => Promise<number>;
+  onGrantMcpKeyRoomKeys?: (keyId: string, e2eePubkeyB64: string) => Promise<number>;
   onMembersChanged?: () => Promise<void> | void;
   onReissueRoomKey: () => Promise<void>;
   onLogout: () => void;
@@ -895,6 +910,61 @@ export function SettingsModal({
                         />
                       </label>
                     ))}
+                    <label className="flex items-center justify-between rounded-lg border border-emerald-700/50 bg-[#1e1f22] px-3 py-2 cursor-pointer">
+                      <span className="text-xs text-emerald-300">AudioWorklet RNNoise (DSP)</span>
+                      <input
+                        data-testid="toggle-rnnoise"
+                        type="checkbox"
+                        checked={Boolean(settings.rnnoiseEnabled)}
+                        onChange={(e) => saveSettings({ rnnoiseEnabled: e.target.checked })}
+                        className="h-4 w-4 rounded border-zinc-700 bg-zinc-800 text-emerald-600"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between rounded-lg border border-indigo-700/50 bg-[#1e1f22] px-3 py-2 cursor-pointer">
+                      <span className="text-xs text-indigo-300">Go-SFU (5–10 участников)</span>
+                      <input
+                        data-testid="toggle-sfu"
+                        type="checkbox"
+                        checked={settings.sfuEnabled !== false}
+                        onChange={(e) => saveSettings({ sfuEnabled: e.target.checked })}
+                        className="h-4 w-4 rounded border-zinc-700 bg-zinc-800 text-indigo-600"
+                      />
+                    </label>
+                  </div>
+                  <div className="rounded-lg border border-zinc-700/70 bg-[#1e1f22] p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <div className="text-xs font-semibold text-zinc-200">Режим рации (Push-to-Talk)</div>
+                        <div className="text-[11px] text-zinc-400">
+                          Микрофон включается только при удержании клавиши (работает и через глобальный хоткей в десктоп-клиенте)
+                        </div>
+                      </div>
+                      <input
+                        data-testid="toggle-ptt"
+                        type="checkbox"
+                        checked={Boolean(settings.pushToTalk)}
+                        onChange={(e) => saveSettings({ pushToTalk: e.target.checked })}
+                        className="h-4 w-4 rounded border-zinc-700 bg-zinc-800 text-indigo-600"
+                      />
+                    </div>
+                    {settings.pushToTalk && (
+                      <div className="flex items-center justify-between gap-2 border-t border-zinc-800 pt-2">
+                        <span className="text-[11px] text-zinc-400">Клавиша активации:</span>
+                        <input
+                          data-testid="ptt-key-input"
+                          readOnly
+                          value={formatPttKeyLabel(settings.pttKey)}
+                          onKeyDown={(e) => {
+                            e.preventDefault();
+                            if (e.code && e.code !== "Escape") {
+                              saveSettings({ pttKey: e.code });
+                            }
+                          }}
+                          title="Нажмите любую клавишу для переназначения"
+                          className="w-28 cursor-pointer rounded border border-indigo-500/60 bg-[#2b2d31] px-2 py-1 text-center font-mono text-xs font-bold text-indigo-300 outline-none focus:ring-2 focus:ring-indigo-500"
+                        />
+                      </div>
+                    )}
                   </div>
                   <div>
                     <label className="block text-[11px] text-zinc-400 mb-1">Битрейт голоса (Opus)</label>
@@ -1388,6 +1458,8 @@ export function SettingsModal({
                   <div className="text-sm font-semibold text-white">Эпоха #{currentEpoch || 1}</div>
                 </div>
 
+                <SecurityV2Panel token={token} role={role} />
+
                 <div className="border-t border-zinc-800 pt-4">
                   <div className="mb-3 flex items-center justify-between">
                     <div>
@@ -1664,6 +1736,7 @@ export function SettingsModal({
                 members={members}
                 channels={channels}
                 isOpen={isOpen}
+                onGrantMcpKeyRoomKeys={onGrantMcpKeyRoomKeys}
               />
             )}
 

@@ -72,6 +72,9 @@ type WebSocketTicket struct {
 	DeviceID         string
 	Role             string
 	SessionTokenHash string
+	MCPKeyID         string
+	AllowedChannels  []string
+	Scopes           []string
 	ExpiresAt        time.Time
 }
 
@@ -95,6 +98,7 @@ type Manager struct {
 	globalMCPRequests       []time.Time
 	mcpAuthFailures         map[string][]time.Time
 	globalMCPAuthFailures   []time.Time
+	webAuthnChallenges      map[string]WebAuthnChallenge
 }
 
 func NewManager() *Manager {
@@ -507,22 +511,37 @@ func (m *Manager) NewChallenge(username, deviceID string) (Challenge, error) {
 }
 
 func (m *Manager) NewWebSocketTicket(userID, deviceID, role, sessionTokenHash string) (string, time.Time, error) {
+	return m.newWebSocketTicket(WebSocketTicket{
+		UserID:           userID,
+		DeviceID:         deviceID,
+		Role:             role,
+		SessionTokenHash: sessionTokenHash,
+	})
+}
+
+func (m *Manager) NewMCPWebSocketTicket(userID, deviceID, role, mcpKeyID string, scopes, allowedChannels []string) (string, time.Time, error) {
+	return m.newWebSocketTicket(WebSocketTicket{
+		UserID:          userID,
+		DeviceID:        deviceID,
+		Role:            role,
+		MCPKeyID:        mcpKeyID,
+		Scopes:          append([]string(nil), scopes...),
+		AllowedChannels: append([]string(nil), allowedChannels...),
+	})
+}
+
+func (m *Manager) newWebSocketTicket(value WebSocketTicket) (string, time.Time, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", time.Time{}, err
 	}
 	ticket := base64.RawURLEncoding.EncodeToString(b)
 	now := time.Now()
-	value := WebSocketTicket{
-		UserID:           userID,
-		DeviceID:         deviceID,
-		Role:             role,
-		SessionTokenHash: sessionTokenHash,
-		ExpiresAt:        now.Add(WebSocketTicketTTL),
-	}
+	value.ExpiresAt = now.Add(WebSocketTicketTTL)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pruneLocked(now)
+	deviceID := value.DeviceID
 	if last, ok := m.wsTicketIssuedAt[deviceID]; ok && now.Sub(last) < wsTicketDeviceInterval {
 		return "", time.Time{}, ErrWSTicketRateLimited
 	}
@@ -535,6 +554,19 @@ func (m *Manager) NewWebSocketTicket(userID, deviceID, role, sessionTokenHash st
 	m.wsTicketIssuedAt[deviceID] = now
 	m.webSocketTickets[ticket] = value
 	return ticket, value.ExpiresAt, nil
+}
+
+func (m *Manager) RevokeWebSocketTicketsForMCPKey(mcpKeyID string) {
+	if mcpKeyID == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for ticket, value := range m.webSocketTickets {
+		if value.MCPKeyID == mcpKeyID {
+			delete(m.webSocketTickets, ticket)
+		}
+	}
 }
 
 func (m *Manager) RevokeWebSocketTicketsForUser(userID string) {

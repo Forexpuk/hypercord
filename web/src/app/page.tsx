@@ -31,10 +31,14 @@ import { MessageContextMenu } from "@/components/chat/MessageContextMenu";
 import { ChatComposer, type ChatComposerHandle } from "@/components/chat/ChatComposer";
 import { TypingIndicatorBar } from "@/components/chat/TypingIndicatorBar";
 import { AppSidebar } from "@/components/sidebar/AppSidebar";
+import { ServerMonitorModal, type TelemetryPoint } from "@/components/ServerMonitorModal";
 import { ChatHeader } from "@/components/chat/ChatHeader";
 import { FilesPanel } from "@/components/chat/FilesPanel";
+import { EncryptedSearchDrawer } from "@/components/chat/EncryptedSearchDrawer";
+import { ThreadDrawer } from "@/components/chat/ThreadDrawer";
 import { CallStage } from "@/components/call/CallStage";
 import { MessageRow } from "@/components/chat/MessageRow";
+import { loadChannelNotifyModes, saveChannelNotifyMode, type ChannelNotifyMode } from "@/lib/channel-notifications";
 import { useDragResize } from "@/hooks/useDragResize";
 import { useTypingIndicator } from "@/hooks/useTypingIndicator";
 import { useOutboxAndSync } from "@/hooks/useOutboxAndSync";
@@ -119,11 +123,19 @@ export default function HyperCordPage() {
   const [inviteCopied, setInviteCopied] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [showMonitor, setShowMonitor] = useState(false);
+  const [telemetryHistory, setTelemetryHistory] = useState<TelemetryPoint[]>([]);
   const [cipherEmojis, setCipherEmojis] = useState<string[] | null>(null);
   const [showSoundpad, setShowSoundpad] = useState(false);
   const [showBoard, setShowBoard] = useState(false);
   const [showKanban, setShowKanban] = useState(false);
+  const [kanbanFocusTaskId, setKanbanFocusTaskId] = useState<string | null>(null);
+  const [kanbanInitialDraft, setKanbanInitialDraft] = useState<{ title?: string; description?: string } | null>(null);
   const [kanbanSyncNonce, setKanbanSyncNonce] = useState(0);
+  const [showEncryptedSearch, setShowEncryptedSearch] = useState(false);
+  const [activeThreadRootId, setActiveThreadRootId] = useState<string | null>(null);
+  const [channelNotifyModes, setChannelNotifyModes] = useState<Record<string, ChannelNotifyMode>>(() =>
+    loadChannelNotifyModes(),
+  );
   const [wbRemoteEvent, setWbRemoteEvent] = useState<WbRemoteEventState | null>(null);
   const [wbRemoteCursors, setWbRemoteCursors] = useState<WbRemoteCursorsState>({});
   const [incomingStroke, setIncomingStroke] = useState<BoardStroke | null>(null);
@@ -257,6 +269,7 @@ export default function HyperCordPage() {
     chat.setChannels([]);
     chat.setMembers([]);
     call.cleanupCall(false);
+    void chat.clearLocalSearchIndex().catch(() => {});
   };
 
   const wsConn = useWebSocketConnection({
@@ -280,6 +293,7 @@ export default function HyperCordPage() {
     decodeWireMessage: chat.decodeWireMessage,
     loadChannelMessages: chat.loadChannelMessages,
     sendChannelRead: chat.sendChannelRead,
+    syncVisibleReadReceipts: chat.syncVisibleReadReceipts,
     restoreOutboxForUser: outbox.restoreOutboxForUser,
     flushOutbox: outbox.flushOutbox,
     markMessageDelivered: outbox.markMessageDelivered,
@@ -287,6 +301,7 @@ export default function HyperCordPage() {
     handleIncomingTyping: typing.handleIncomingTyping,
     clearPeerTyping: typing.clearPeerTyping,
     handleIncomingCallSignal: call.handleIncomingCallSignal,
+    handleIncomingSfuEvent: call.handleIncomingSfuEvent,
     setMessages: chat.setMessages,
     setMembers: chat.setMembers,
     setHasMoreByChannel: chat.setHasMoreByChannel,
@@ -337,6 +352,24 @@ export default function HyperCordPage() {
         .catch(() => {});
     }
   }, [activeChannelId, auth.sessionRef]);
+
+  // Register static-only PWA Service Worker + Android Share Sheet text handoff
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if ("serviceWorker" in navigator && window.isSecureContext) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+    const w = window as unknown as { __hcNativeShareText?: (text: string) => void };
+    w.__hcNativeShareText = (sharedText: string) => {
+      if (typeof sharedText === "string" && sharedText.trim()) {
+        composerRef.current?.appendText(sharedText);
+        composerRef.current?.focus();
+      }
+    };
+    return () => {
+      delete w.__hcNativeShareText;
+    };
+  }, []);
 
   // Global keyboard shortcuts: Ctrl+K quick switcher, Esc closes lightbox/quick switcher
   useEffect(() => {
@@ -389,6 +422,32 @@ export default function HyperCordPage() {
     const latestMatch = searchMatches[searchMatches.length - 1];
     if (latestMatch) jumpToMessageRef.current(latestMatch.message_id);
   }, [deferredSearchQuery, searchMatches, searchQuery]);
+
+  const telemetryLatestRef = useRef({ pingMs: 0, wsConnected: false, packetLossPct: 0 });
+  telemetryLatestRef.current = {
+    pingMs: wsConn.pingMs,
+    wsConnected,
+    packetLossPct: call.packetLossPct,
+  };
+  useEffect(() => {
+    if (!auth.session) {
+      setTelemetryHistory([]);
+      return;
+    }
+    const sample = () => {
+      const cur = telemetryLatestRef.current;
+      const point: TelemetryPoint = {
+        ts: Date.now(),
+        pingMs: cur.wsConnected ? cur.pingMs : 0,
+        available: cur.wsConnected ? 100 : 0,
+        packetLossPct: cur.packetLossPct,
+      };
+      setTelemetryHistory((prev) => [...prev.slice(-59), point]);
+    };
+    sample();
+    const timer = setInterval(sample, 5000);
+    return () => clearInterval(timer);
+  }, [auth.session]);
 
   if (!auth.session) {
     return (
@@ -584,6 +643,8 @@ export default function HyperCordPage() {
         petScared={peeActive || doodooActive || megadoodooActive}
         pingMs={wsConn.pingMs}
         serverLoadHigh={Boolean(wsConn.serverMetrics?.load_high)}
+        clientVersion={packageJson.version}
+        serverVersion={wsConn.serverMetrics?.version}
         onCloseMobileMenu={() => setMobileMenuOpen(false)}
         onSwapSidebarSide={() => {
           const next = sidebarSide === "left" ? "right" : "left";
@@ -761,15 +822,25 @@ export default function HyperCordPage() {
 
         <ChatHeader
           channelName={chat.channels.find((c) => c.channel_id === activeChannelId)?.name || "общий"}
+          channelNotifyMode={channelNotifyModes[activeChannelId] || "all"}
           showMediaPlayer={showMediaPlayer}
           showFilesDrawer={showFilesDrawer}
+          showEncryptedSearch={showEncryptedSearch}
           pinnedCount={chat.pinnedMsgs.length}
           searchQuery={searchQuery}
           searchMatchCount={searchMatches.length}
           searchMatchIdx={searchMatchIdx}
           onOpenMobileMenu={() => setMobileMenuOpen((v) => !v)}
+          onCycleChannelNotify={() => {
+            const cur = channelNotifyModes[activeChannelId] || "all";
+            const next: ChannelNotifyMode = cur === "all" ? "mentions" : cur === "mentions" ? "muted" : "all";
+            setChannelNotifyModes(saveChannelNotifyMode(activeChannelId, next));
+          }}
           onToggleMediaPlayer={() => setShowMediaPlayer((v) => !v)}
           onToggleFilesDrawer={() => setShowFilesDrawer((v) => !v)}
+          onToggleEncryptedSearch={() => setShowEncryptedSearch((v) => !v)}
+          onJoinSfuCall={() => void call.joinSfuRoom(activeChannelId, false)}
+          callActive={call.callStatus !== "idle"}
           onOpenPinnedModal={() => setShowPinnedModal(true)}
           onSearchChange={(val) => {
             setSearchQuery(val);
@@ -817,6 +888,7 @@ export default function HyperCordPage() {
         {showFilesDrawer && (
           <FilesPanel
             messages={chat.messages}
+            fileTransfers={chat.fileTransfers}
             filesViewMode={filesViewMode}
             filesSearch={filesSearch}
             filesFilter={filesFilter}
@@ -829,6 +901,31 @@ export default function HyperCordPage() {
             onFetchDecryptedFile={chat.fetchDecryptedFile}
             onSaveFileAs={chat.saveFileAs}
             onClose={() => setShowFilesDrawer(false)}
+          />
+        )}
+
+        <EncryptedSearchDrawer
+          isOpen={showEncryptedSearch}
+          kekB64={session.kekB64}
+          channels={chat.channels}
+          members={chat.members}
+          activeChannelId={activeChannelId}
+          onJumpToMessage={chat.jumpToMessage}
+          onClose={() => setShowEncryptedSearch(false)}
+        />
+
+        {activeThreadRootId && (
+          <ThreadDrawer
+            rootMessage={chat.msgMap[activeThreadRootId] || null}
+            replies={chat.messages.filter((m) => m.thread_root_id === activeThreadRootId)}
+            memberMap={chat.memberMap}
+            sessionToken={session.token}
+            onSendReply={(rootId, text) => chat.sendThreadReply(rootId, text, outbox)}
+            onOpenKanbanTask={(taskId) => {
+              setKanbanFocusTaskId(taskId);
+              setShowKanban(true);
+            }}
+            onClose={() => setActiveThreadRootId(null)}
           />
         )}
 
@@ -923,6 +1020,7 @@ export default function HyperCordPage() {
               );
             } catch {}
             if (atBottom && chat.unreadBelow > 0) chat.setUnreadBelow(0);
+            chat.syncVisibleReadReceipts();
             if (
               el.scrollTop < 120 &&
               chat.hasMoreByChannel[activeChannelId] &&
@@ -988,6 +1086,8 @@ export default function HyperCordPage() {
                   channelReads={chat.readUpToByChannelPeer[m.channel_id] || {}}
                   allFilesDeleted={chat.allFilesDeleted}
                   deletedBlobIds={chat.deletedBlobIds}
+                  fileTransfer={chat.fileTransfers[m.message_id]}
+                  threadReplyCount={chat.messages.filter((x) => x.thread_root_id === m.message_id).length}
                   recentEmojis={recentEmojis}
                   msgRefs={chat.msgRefs}
                   longPressTimerRef={longPressTimerRef}
@@ -1019,6 +1119,12 @@ export default function HyperCordPage() {
                   onRetryOutbox={outbox.retryOutboxMessage}
                   onDeleteOutbox={outbox.deleteOutboxMessage}
                   onTodoToggle={chat.toggleTodoItem}
+                  onVotePoll={chat.votePoll}
+                  onOpenThread={(msg) => setActiveThreadRootId(msg.thread_root_id || msg.message_id)}
+                  onOpenKanbanTask={(taskId) => {
+                    setKanbanFocusTaskId(taskId);
+                    setShowKanban(true);
+                  }}
                   onToggleReaction={chat.toggleReaction}
                   onQuickReact={(messageId, em) => {
                     setRecentEmojis(pushRecentEmoji(em).slice(0, 5));
@@ -1069,6 +1175,7 @@ export default function HyperCordPage() {
             replyingTo={chat.replyingTo}
             editingMsg={chat.editingMsg}
             uploadingFile={chat.uploadingFile}
+            uploadProgress={chat.activeUploadProgress}
             silentSend={silentSend}
             onToggleSilentSend={() => setSilentSend((v) => !v)}
             onCancelReplyEdit={() => {
@@ -1306,6 +1413,27 @@ export default function HyperCordPage() {
         onMembersChanged={async () => {
           await chat.refreshMembers(session.token);
         }}
+        onGrantMcpKeyRoomKeys={async (keyId, e2eePubkeyB64) => {
+          const pubBytes = b64uDecode(e2eePubkeyB64);
+          if (pubBytes.length !== 32) {
+            throw new Error("Некорректный X25519 e2ee_pubkey MCP-ключа");
+          }
+          const entries = Object.entries(session.bundle.room_keys)
+            .map(([epochStr, rkB64]) => ({ epoch: Number(epochStr), rkB64 }))
+            .filter((item) => Number.isInteger(item.epoch) && item.epoch > 0 && Boolean(item.rkB64));
+          if (entries.length === 0) {
+            throw new Error("Локальные ключи комнаты отсутствуют");
+          }
+          const keysPayload = entries.map(({ epoch, rkB64 }) => ({
+            epoch,
+            encrypted_room_key: sealRoomKey(b64uDecode(rkB64), pubBytes),
+          }));
+          await auth.apiFetch(`/api/admin/mcp-keys/${encodeURIComponent(keyId)}/room-keys`, {
+            method: "POST",
+            body: JSON.stringify({ keys: keysPayload }),
+          });
+          return keysPayload.length;
+        }}
         onGrantBotRoomKeys={async (botUserId, identityPubkeyB64) => {
           const pubBytes = b64uDecode(identityPubkeyB64);
           if (pubBytes.length !== 32) {
@@ -1341,6 +1469,24 @@ export default function HyperCordPage() {
             encrypted_room_key: sealRoomKey(newKey, b64uDecode(m.identity_pubkey)),
           }));
           await auth.apiFetch("/api/room/keys", { method: "POST", body: JSON.stringify({ keys: keysPayload }) });
+          // Automatically rotate new room-key epoch to active non-revoked E2EE MCP keys as well (forward secrecy).
+          try {
+            const membersRes = await auth.apiFetch("/api/room/members");
+            const activeE2EEKeys: Array<{ key_id: string; e2ee_pubkey: string }> = Array.isArray(membersRes?.e2ee_mcp_keys)
+              ? membersRes.e2ee_mcp_keys
+              : [];
+            for (const mk of activeE2EEKeys) {
+              if (!mk?.key_id || !mk?.e2ee_pubkey) continue;
+              const pub = b64uDecode(mk.e2ee_pubkey);
+              if (pub.length !== 32) continue;
+              await auth.apiFetch(`/api/admin/mcp-keys/${encodeURIComponent(mk.key_id)}/room-keys`, {
+                method: "POST",
+                body: JSON.stringify({
+                  keys: [{ epoch: nextEpoch, encrypted_room_key: sealRoomKey(newKey, pub) }],
+                }),
+              });
+            }
+          } catch {}
           const encB = encryptBundle(nextBundle, b64uDecode(session.kekB64));
           await auth.apiFetch("/api/users/me/bundle", {
             method: "PUT",
@@ -1387,6 +1533,16 @@ export default function HyperCordPage() {
           onReply={(cm) => {
             chat.setReplyingTo(cm);
             composerRef.current?.focus();
+          }}
+          onOpenThread={(cm) => setActiveThreadRootId(cm.thread_root_id || cm.message_id)}
+          onCreateKanbanFromMessage={(cm) => {
+            const firstLine = (cm.text || "").split("\n")[0].slice(0, 120);
+            const author = chat.memberMap[cm.sender_user_id]?.username || cm.sender_user_id;
+            setKanbanInitialDraft({
+              title: firstLine || "Задача из чата",
+              description: `Создано из сообщения @${author}:\n\n${cm.text || ""}`,
+            });
+            setShowKanban(true);
           }}
           onPin={(messageId, pinned) => {
             sendWsEvent(wsRef.current, "msg.pin", { message_id: messageId, pinned });
@@ -1477,78 +1633,17 @@ export default function HyperCordPage() {
         </div>
       )}
 
-      {showMonitor && (
-        <div
-          data-testid="server-monitor-modal"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-          onClick={() => setShowMonitor(false)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-zinc-700 bg-[#2b2d31] p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">Мониторинг сервера и связи</h3>
-              <button onClick={() => setShowMonitor(false)} className="text-zinc-400 hover:text-white">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-                <div className="text-zinc-400">Пинг (RTT)</div>
-                <div className={`mt-1 text-lg font-bold ${wsConn.pingMs > 300 ? "text-rose-400" : "text-emerald-400"}`}>
-                  {wsConn.pingMs} ms
-                </div>
-              </div>
-              <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-                <div className="text-zinc-400">Статус WS</div>
-                <div className={`mt-1 text-lg font-bold ${wsConnected ? "text-emerald-400" : "text-rose-400"}`}>
-                  {wsConnected ? "Подключено" : "Обрыв"}
-                </div>
-              </div>
-              <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-                <div className="text-zinc-400">Память Go (Alloc / Sys)</div>
-                <div className="mt-1 text-sm font-bold text-white">
-                  {wsConn.serverMetrics ? `${wsConn.serverMetrics.alloc_mb} / ${wsConn.serverMetrics.sys_mb} МБ` : "—"}
-                </div>
-              </div>
-              <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-                <div className="text-zinc-400">Горутины / CPU</div>
-                <div className="mt-1 text-sm font-bold text-white">
-                  {wsConn.serverMetrics ? `${wsConn.serverMetrics.goroutines} / ${wsConn.serverMetrics.num_cpu} ядер` : "—"}
-                </div>
-              </div>
-              <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-                <div className="text-zinc-400">Онлайн-устройств / Сообщений</div>
-                <div className="mt-1 text-sm font-bold text-white">
-                  {wsConn.serverMetrics ? `${wsConn.serverMetrics.ws_clients} / ${wsConn.serverMetrics.db_messages}` : "—"}
-                </div>
-              </div>
-              <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-                <div className="text-zinc-400">Аптайм</div>
-                <div className="mt-1 text-sm font-bold text-white">
-                  {wsConn.serverMetrics ? formatDuration(wsConn.serverMetrics.uptime_sec) : "—"}
-                </div>
-              </div>
-              <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-                <div className="text-zinc-400">Установленная версия</div>
-                <div data-testid="monitor-app-version" className="mt-1 text-sm font-bold font-mono text-white">
-                  v{packageJson.version}
-                </div>
-              </div>
-              <div className="col-span-2 rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-                <div className="text-zinc-400">Потеря пакетов (WebRTC)</div>
-                <div
-                  data-testid="monitor-packet-loss"
-                  className={`mt-1 text-sm font-bold ${call.packetLossPct > 2 ? "text-rose-400" : "text-emerald-400"}`}
-                >
-                  {call.packetLossPct.toFixed(1)}%
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <ServerMonitorModal
+        isOpen={showMonitor}
+        onClose={() => setShowMonitor(false)}
+        wsConnected={wsConnected}
+        pingMs={wsConn.pingMs}
+        packetLossPct={call.packetLossPct}
+        serverMetrics={wsConn.serverMetrics}
+        clientVersion={packageJson.version}
+        telemetryHistory={telemetryHistory}
+        formatDuration={formatDuration}
+      />
 
       {cipherEmojis && (
         <div
@@ -1640,7 +1735,17 @@ export default function HyperCordPage() {
         token={session.token}
         members={chat.members}
         syncNonce={kanbanSyncNonce}
-        onClose={() => setShowKanban(false)}
+        focusTaskId={kanbanFocusTaskId}
+        initialDraft={kanbanInitialDraft}
+        onClearFocus={() => {
+          setKanbanFocusTaskId(null);
+          setKanbanInitialDraft(null);
+        }}
+        onClose={() => {
+          setShowKanban(false);
+          setKanbanFocusTaskId(null);
+          setKanbanInitialDraft(null);
+        }}
       />
 
       {showQuickSwitcher && (
