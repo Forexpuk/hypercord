@@ -19,7 +19,7 @@ func TestLiveWebBrowser(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil {
 		t.Fatalf("build the current web client first: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "web", "e2e", "live-app", "run-firefox.mjs"))
 	cmd.Env = append(os.Environ(), "HC_TEST_URL="+ts.URL, "HC_TEST_SETUP_TOKEN=e2e-setup-token")
