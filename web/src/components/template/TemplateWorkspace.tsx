@@ -14,6 +14,7 @@ import {
 } from "@/lib/app-types";
 import type { ClientSettings } from "@/components/SettingsModal";
 import type { TelemetryPoint } from "@/components/ServerMonitorModal";
+import { TamagotchiPet } from "@/components/TamagotchiPet";
 import type { ServerMetricsState } from "@/hooks/useWebSocketConnection";
 import type { FileTransferProgress } from "@/lib/file-transfer-v3";
 import { ChatMessageBody } from "@/components/ChatMessageBody";
@@ -35,6 +36,7 @@ import {
   type ModuleState,
 } from "@/modules/contracts";
 import { isExternalFileDrag } from "@/lib/drag-drop-guard";
+import { computeGroupReceiptSeq, isMessageGroupedWithPrev } from "@/lib/message-receipts";
 import { formatMessagePreview, getChatMessageContent, resolveCallPeerDisplayName } from "@/lib/chat-message-content";
 import {
   EMPTY_CHANNEL_COMPOSER_STATE,
@@ -277,6 +279,8 @@ export interface TemplateWorkspaceProps {
   onCreateKanbanFromMessage?: (draft: { title: string; description: string }) => void;
   onSendThreadReply?: (rootMessageId: string, text: string) => Promise<void>;
   onOpenTamagotchi?: () => void;
+  lastMessageAt?: number;
+  tamagotchiEnabled?: boolean;
   onOpenMediaPlayer?: () => void;
   onOpenSoundpad?: () => void;
   // Unified Graphite Files & Settings props (HC-06, HC-07, HC-14)
@@ -428,6 +432,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     onOpenKanbanTask,
     onCreateKanbanFromMessage,
     onSendThreadReply,
+    onOpenTamagotchi,
+    lastMessageAt = 0,
+    tamagotchiEnabled = true,
     onOpenSoundpad,
     activeUploadProgress = null,
     onDismissUploadProgress,
@@ -1733,6 +1740,19 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           </div>
 
           <div className="rail-footer">
+            {tamagotchiEnabled && isModuleEnabled("builtin.tamagotchi") && onOpenTamagotchi && (
+              <TamagotchiPet
+                compact
+                lastMessageAt={lastMessageAt}
+                wsConnected={wsConnected}
+                pingMs={pingMs ?? 0}
+                serverLoadHigh={Boolean(serverMetrics?.load_high)}
+                clientVersion={clientVersion || ""}
+                serverVersion={serverMetrics?.version || ""}
+                ramPercent={serverMetrics?.ram_available ? serverMetrics.ram_percent : undefined}
+                onClick={onOpenTamagotchi}
+              />
+            )}
             <button
               type="button"
               className="icon"
@@ -2125,6 +2145,19 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <TIcon id="search" />
               <span>Команды</span>
             </button>
+            {tamagotchiEnabled && isModuleEnabled("builtin.tamagotchi") && onOpenTamagotchi && (
+              <button
+                type="button"
+                data-open-tamagotchi=""
+                onClick={() => {
+                  setNavOpenMobile(false);
+                  onOpenTamagotchi();
+                }}
+              >
+                <TIcon id="activity" />
+                <span>Монитор</span>
+              </button>
+            )}
             <button
               type="button"
               data-open-settings=""
@@ -2392,11 +2425,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               {messages.map((m, idx) => {
                 const prev = idx > 0 ? messages[idx - 1] : null;
                 const showDate = !prev || dayKeyFromUnix(prev.created_at) !== dayKeyFromUnix(m.created_at);
-                const sameAuthor =
-                  !showDate &&
-                  prev &&
-                  prev.sender_user_id === m.sender_user_id &&
-                  m.created_at - prev.created_at < 300;
+                const sameAuthor = !showDate && isMessageGroupedWithPrev(prev, m);
                 const sender = members.find((u) => u.user_id === m.sender_user_id);
                 const authorName = memberDisplayName(sender, m.sender_user_id.slice(0, 8));
                 const isOwn = m.sender_user_id === session.userId;
@@ -2407,7 +2436,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 const replyMsg = m.reply_to ? messages.find((x) => x.message_id === m.reply_to) : null;
                 const isImg = Boolean(m.file_blob_id && isImageName(m.file_name));
                 const imgUrl = m.file_blob_id ? inlineImageUrls[m.file_blob_id] : undefined;
-                const isRead = isOwn && m.seq > 0 && maxPeerReadSeq >= m.seq;
+                const groupReceiptSeq = isOwn && !sameAuthor ? computeGroupReceiptSeq(messages, idx) : 0;
+                const isRead = isOwn && groupReceiptSeq > 0 && maxPeerReadSeq >= groupReceiptSeq;
 
                 // Aggregate reactions by emoji
                 const reactionCounts = new Map<string, { count: number; mine: boolean }>();
@@ -2452,7 +2482,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       }}
                       data-message-id={m.message_id}
                       data-message-seq={m.seq > 0 ? m.seq : undefined}
-                      className={`entry${isOwn ? " own" : ""}${sameAuthor ? " cont" : ""}${highlightedMsgId === m.message_id ? " match" : ""}`}
+                      className={`entry${isOwn ? " own" : ""}${sameAuthor ? " continuation" : ""}${highlightedMsgId === m.message_id ? " match" : ""}`}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         openCtxForTarget({
@@ -2492,7 +2522,20 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                             {m.edited_at && <span style={{ fontSize: "10px", opacity: 0.6 }}>(ред.)</span>}
                             {m.pinned && <span style={{ fontSize: "10px", opacity: 0.7 }} title="Закреплено">📌</span>}
                             {isOwn && (
-                              <span className="receipt" aria-label={isRead ? "Прочитано" : "Отправлено"}>
+                              <span
+                                className="receipt"
+                                data-read={isRead ? "true" : "false"}
+                                title={
+                                  m.delivery_status === "sending"
+                                    ? "Отправка…"
+                                    : m.delivery_status === "failed"
+                                      ? "Не доставлено"
+                                      : isRead
+                                        ? "Прочитано"
+                                        : "Отправлено"
+                                }
+                                aria-label={isRead ? "Прочитано" : "Отправлено"}
+                              >
                                 {m.delivery_status === "sending"
                                   ? "…"
                                   : m.delivery_status === "failed"
@@ -2625,19 +2668,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                             />
                           )}
 
-                          {sameAuthor && isOwn && (
+                          {sameAuthor && isOwn && m.delivery_status === "sending" && (
                             <span className="entry-cont-meta">
-                              <span
-                                className="receipt cont-receipt"
-                                aria-label={isRead ? "Прочитано" : "Отправлено"}
-                              >
-                                {m.delivery_status === "sending"
-                                  ? "…"
-                                  : m.delivery_status === "failed"
-                                    ? "!"
-                                    : isRead
-                                      ? "✓✓"
-                                      : "✓"}
+                              <span className="receipt" aria-label="Отправка">
+                                …
                               </span>
                             </span>
                           )}

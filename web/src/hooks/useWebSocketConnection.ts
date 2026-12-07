@@ -30,6 +30,10 @@ export interface ServerMetricsState {
   num_cpu: number;
   alloc_mb: number;
   sys_mb: number;
+  ram_available?: boolean;
+  ram_used_mb?: number;
+  ram_total_mb?: number;
+  ram_percent?: number;
   ws_clients: number;
   db_messages: number;
   load_high: boolean;
@@ -41,6 +45,9 @@ export interface ServerMetricsState {
   active_bots?: number;
   active_mcp_keys?: number;
   fips140_enabled?: boolean;
+  sfu_rooms?: number;
+  sfu_peers?: number;
+  tamagotchi_enabled?: boolean;
 }
 
 export interface WbRemoteEventState {
@@ -944,12 +951,14 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
             case "voice.room_update":
             case "voice.speaking":
             case "voice.key_dist":
+            case "voice.key_request":
             case "voice.evicted":
             case "voice.error": {
               wsHandlersRef.current.handleIncomingVoiceEvent?.(env.t, p);
               break;
             }
             case "sfu.track_meta":
+            case "sfu.telemetry":
             case "sfu.evicted":
             case "sfu.rejoin_required": {
               wsHandlersRef.current.handleIncomingSfuEvent?.(env.t, p);

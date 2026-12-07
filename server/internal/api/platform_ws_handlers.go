@@ -31,22 +31,29 @@ func (s *Server) handleTurn(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	exp := time.Now().Add(time.Duration(s.cfg.TurnTTLHours) * time.Hour).Unix()
+	ttlHours := s.cfg.TurnTTLHours
+	if ttlHours <= 0 {
+		ttlHours = 12
+	}
+	exp := time.Now().Add(time.Duration(ttlHours) * time.Hour).Unix()
 	username := fmt.Sprintf("%d:%s", exp, userID)
 	mac := hmac.New(sha1.New, []byte(s.cfg.TurnSecret))
 	mac.Write([]byte(username))
 	credential := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	uris := []string{
+		"stun:stun.l.google.com:19302",
+		fmt.Sprintf("stun:%s:%d", s.cfg.TurnHost, s.cfg.TurnPort),
+		fmt.Sprintf("turn:%s:%d?transport=udp", s.cfg.TurnHost, s.cfg.TurnPort),
+		fmt.Sprintf("turn:%s:%d?transport=tcp", s.cfg.TurnHost, s.cfg.TurnPort),
+	}
+	if s.cfg.TurnTLSPort > 0 {
+		uris = append(uris, fmt.Sprintf("turns:%s:%d?transport=tcp", s.cfg.TurnHost, s.cfg.TurnTLSPort))
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"username":   username,
 		"credential": credential,
-		"ttl":        s.cfg.TurnTTLHours * 3600,
-		"uris": []string{
-			"stun:stun.l.google.com:19302",
-			fmt.Sprintf("stun:%s:%d", s.cfg.TurnHost, s.cfg.TurnPort),
-			fmt.Sprintf("turn:%s:%d?transport=udp", s.cfg.TurnHost, s.cfg.TurnPort),
-			fmt.Sprintf("turn:%s:%d?transport=tcp", s.cfg.TurnHost, s.cfg.TurnPort),
-			fmt.Sprintf("turns:%s:%d?transport=tcp", s.cfg.TurnHost, s.cfg.TurnTLSPort),
-		},
+		"ttl":        ttlHours * 3600,
+		"uris":       uris,
 	})
 }
 
@@ -74,7 +81,8 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wsClients := len(s.hub.OnlineDeviceIDs())
-	loadHigh := goroutines > 500 || allocMB > 512
+	ram := readHostRAMMetrics()
+	loadHigh := goroutines > 500 || allocMB > 512 || (ram.Available && ram.Percent >= 90)
 	sshStats := s.getSSHFailureMetrics()
 	usedBytes, _ := s.store.TotalStoredBytesAt(time.Now().Unix())
 	botCount, _ := s.store.BotCount()
@@ -95,6 +103,10 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		"num_cpu":                runtime.NumCPU(),
 		"alloc_mb":               float64(int(allocMB*10)) / 10,
 		"sys_mb":                 float64(int(sysMB*10)) / 10,
+		"ram_available":          ram.Available,
+		"ram_used_mb":            ram.UsedMB,
+		"ram_total_mb":           ram.TotalMB,
+		"ram_percent":            ram.Percent,
 		"ws_clients":             wsClients,
 		"db_messages":            msgCount,
 		"legacy_bundle_accounts": legacyBundles,
@@ -126,7 +138,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	wsClients := len(s.hub.OnlineDeviceIDs())
-	loadHigh := goroutines > 500 || allocMB > 512
+	ram := readHostRAMMetrics()
+	loadHigh := goroutines > 500 || allocMB > 512 || (ram.Available && ram.Percent >= 90)
 	sshStats := s.getSSHFailureMetrics()
 	sfuStats := s.hub.SFUMetrics()
 	tamagotchiEnabled := s.modules == nil || s.modules.IsEnabled("builtin.tamagotchi")
@@ -137,6 +150,10 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"num_cpu":               runtime.NumCPU(),
 		"alloc_mb":              float64(int(allocMB*10)) / 10,
 		"sys_mb":                float64(int(sysMB*10)) / 10,
+		"ram_available":         ram.Available,
+		"ram_used_mb":           ram.UsedMB,
+		"ram_total_mb":          ram.TotalMB,
+		"ram_percent":           ram.Percent,
 		"ws_clients":            wsClients,
 		"db_messages":           msgCount,
 		"load_high":             loadHigh,
