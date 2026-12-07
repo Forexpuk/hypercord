@@ -44,9 +44,36 @@ const mimeTypes = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
 };
+const heldResponses = new Map();
 const staticServer = createServer(async (request, response) => {
   try {
     const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
+    // Test-only loopback endpoints: hold the real HTTP response until the
+    // browser has transitioned to the next session. No product API is mocked.
+    const fixture = /^\/__fixture\/session\/([a-z]+)\/(hold|pending|release)$/.exec(requestUrl.pathname);
+    if (fixture) {
+      const [, id, action] = fixture;
+      if (action === "hold" && request.method === "GET" && !heldResponses.has(id)) {
+        heldResponses.set(id, response);
+        response.on("close", () => { if (heldResponses.get(id) === response) heldResponses.delete(id); });
+        return;
+      }
+      if (action === "pending" && request.method === "GET") {
+        response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        response.end(JSON.stringify({ pending: heldResponses.has(id) }));
+        return;
+      }
+      if (action === "release" && request.method === "POST" && heldResponses.has(id)) {
+        const held = heldResponses.get(id);
+        heldResponses.delete(id);
+        held.writeHead(401, { "content-type": "application/json", "cache-control": "no-store" });
+        held.end(JSON.stringify({ error: "fixture unauthorized" }));
+        response.writeHead(204).end();
+        return;
+      }
+      response.writeHead(400).end();
+      return;
+    }
     const requestedPath = requestUrl.pathname === "/" ? "/index.html" : requestUrl.pathname;
     const filePath = resolve(distRoot, `.${decodeURIComponent(requestedPath)}`);
     if (!filePath.startsWith(`${distRoot}${sep}`)) {
@@ -154,5 +181,7 @@ try {
     await fetchJson(`${driverUrl}/session/${sessionId}`, { method: "DELETE" }).catch(() => {});
   }
   driver.kill("SIGTERM");
+  for (const response of heldResponses.values()) response.destroy();
+  heldResponses.clear();
   await new Promise((resolveClose) => staticServer.close(() => resolveClose()));
 }

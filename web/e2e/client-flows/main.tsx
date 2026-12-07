@@ -11,6 +11,7 @@ import {
   setCachedImageUrl,
 } from "../../src/lib/decrypted-image-cache";
 import { clearSessionClientStorage } from "../../src/lib/session-cleanup";
+import { SessionAuthorityFixture } from "./session-authority";
 
 declare global {
   interface Window {
@@ -32,6 +33,7 @@ function App() {
   const [sentTexts, setSentTexts] = useState<string[]>([]);
   const [typingEvents, setTypingEvents] = useState<Array<{ channelId: string; active: boolean }>>([]);
   const composerRef = useRef<ChatComposerHandle | null>(null);
+  const sessionAuthorityRunRef = useRef<(() => Promise<string[]>) | null>(null);
 
   const stateRef = useRef({
     channelId,
@@ -127,12 +129,15 @@ function App() {
       }
       checks.push("logout-cache-storage-wipe");
 
+      if (!sessionAuthorityRunRef.current) throw new Error("session authority fixture missing");
+      checks.push(...await sessionAuthorityRunRef.current());
       return { ok: true, checks };
     };
   }, []);
 
   return (
     <div style={{ padding: 16 }}>
+      <SessionAuthorityFixture register={run => { sessionAuthorityRunRef.current = run; }} />
       <CallDurationTimer callStatus={callConnectedAt ? "connected" : "idle"} callConnectedAt={callConnectedAt} />
       <TypingIndicatorBar typingNames={typingNames} />
       <ChatComposer

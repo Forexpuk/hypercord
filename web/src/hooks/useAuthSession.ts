@@ -19,6 +19,7 @@ import { shouldAcceptSyncedRoomKey } from "@/lib/p2p-signal-guard";
 import { getAndroidBridge } from "@/lib/sound";
 import { clearDecryptedImageCache } from "@/lib/decrypted-image-cache";
 import { clearSessionClientStorage } from "@/lib/session-cleanup";
+import { isCurrentSessionRequest, sameSessionAuthority } from "@/lib/session-authority";
 import type { SessionData } from "@/lib/app-types";
 
 export interface PendingTotpState {
@@ -58,6 +59,15 @@ export function useAuthSession({
   const [adminResetTempCode, setAdminResetTempCode] = useState<{ username: string; code: string } | null>(null);
 
   const sessionRef = useRef<SessionData | null>(null);
+  const sessionGenerationRef = useRef(0);
+  // Publish authority synchronously, before any async completion can observe
+  // a previous session while React has not committed the next render yet.
+  const replaceSession = useCallback((next: SessionData | null) => {
+    if (!sameSessionAuthority(sessionRef.current, next)) sessionGenerationRef.current++;
+    sessionRef.current = next;
+    setSession(next);
+  }, []);
+
   const bcRef = useRef<BroadcastChannel | null>(null);
   const onLogoutCleanupRef = useRef(onLogoutCleanup);
   onLogoutCleanupRef.current = onLogoutCleanup;
@@ -67,7 +77,6 @@ export function useAuthSession({
   onInitialChannelRestoredRef.current = onInitialChannelRestored;
 
   useEffect(() => {
-    sessionRef.current = session;
     const android = getAndroidBridge();
     if (session?.token) {
       android?.setSession?.(session.token, session.userId, window.location.origin);
@@ -101,7 +110,7 @@ export function useAuthSession({
               sessionStorage.setItem("hc_tab_device_id", parsed.deviceId);
             } catch {}
           }
-          setSession(parsed);
+          replaceSession(parsed);
         }
       }
     } catch {}
@@ -117,19 +126,22 @@ export function useAuthSession({
             headers: { Authorization: `Bearer ${current.token}` },
           }).catch(() => {});
         }
+        replaceSession(null);
         clearDecryptedImageCache();
         clearSessionClientStorage(localStorage);
         onLogoutCleanupRef.current();
-        setSession(null);
       } else if (ev.data?.type === "channel") {
         onChannelFromBroadcastRef.current(String(ev.data.channelId || "general"));
       }
     };
-    return () => bc.close();
-  }, []);
+    return () => {
+      sessionGenerationRef.current++;
+      bc.close();
+    };
+  }, [replaceSession]);
 
   const persistSession = useCallback((s: SessionData | null) => {
-    setSession(s);
+    replaceSession(s);
     if (s) {
       try {
         localStorage.setItem("hc_web_session", JSON.stringify(s));
@@ -141,7 +153,7 @@ export function useAuthSession({
       onLogoutCleanupRef.current();
       bcRef.current?.postMessage({ type: "logout" });
     }
-  }, []);
+  }, [replaceSession]);
 
   const currentRoomKey = useMemo(() => {
     if (!session) return null;
@@ -160,6 +172,7 @@ export function useAuthSession({
   const apiFetch = useCallback(
     async (path: string, opts: RequestInit = {}, tok?: string) => {
       const token = tok ?? sessionRef.current?.token;
+      const requestGeneration = sessionGenerationRef.current;
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         ...(opts.headers as Record<string, string>),
@@ -167,7 +180,9 @@ export function useAuthSession({
       if (token) headers["Authorization"] = `Bearer ${token}`;
       const res = await fetch(path, { ...opts, headers });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 401 && sessionRef.current) {
+      if (res.status === 401 && isCurrentSessionRequest(
+        token, requestGeneration, sessionRef.current, sessionGenerationRef.current,
+      )) {
         persistSession(null);
       }
       if (!res.ok) {
