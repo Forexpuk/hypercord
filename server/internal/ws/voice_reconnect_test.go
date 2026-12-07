@@ -44,6 +44,9 @@ func openVoiceTestHub(t *testing.T) (*Hub, *store.Store) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	for _, id := range []string{"u1", "u2", "u3"} {
+		seedHubTestPrincipal(t, st, id, "member")
+	}
 	return NewHub(st, slog.Default()), st
 }
 
