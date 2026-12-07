@@ -274,20 +274,9 @@ func (s *Server) callModuleWebhook(ctx context.Context, rawURL string, body map[
 	}
 	defer s.releaseExternalFetch()
 
-	rawBody, err := json.Marshal(body)
+	req, err := newModuleWebhookRequest(ctx, parsed.String(), body, secrets["webhook_secret"], time.Now())
 	if err != nil {
 		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, parsed.String(), bytes.NewReader(rawBody))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "HyperCord-Modules/2.0")
-	if secret := strings.TrimSpace(secrets["webhook_secret"]); secret != "" {
-		mac := hmac.New(sha256.New, []byte(secret))
-		mac.Write(rawBody)
-		req.Header.Set("X-HyperCord-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	}
 
 	client := newSafeHTTPSOnlyHTTPClient(5 * time.Second)
@@ -309,6 +298,35 @@ func (s *Server) callModuleWebhook(ctx context.Context, rawURL string, body map[
 		return out, nil
 	}
 	return map[string]any{"ok": true, "status": resp.StatusCode}, nil
+}
+
+// newModuleWebhookRequest builds the exact request sent by the webhook transport.
+func newModuleWebhookRequest(ctx context.Context, target string, body map[string]any, secret string, now time.Time) (*http.Request, error) {
+	rawBody, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(rawBody))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "HyperCord-Modules/2.0")
+	if secret := strings.TrimSpace(secret); secret != "" {
+		mac := hmac.New(sha256.New, []byte(secret))
+		mac.Write(rawBody)
+		req.Header.Set("X-HyperCord-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+		// Preserve the legacy header for deployed receivers, and also send
+		// the documented timestamp-bound signature used by the SDK template.
+		timestamp := strconv.FormatInt(now.Unix(), 10)
+		mac.Reset()
+		mac.Write([]byte(timestamp + "."))
+		mac.Write(rawBody)
+		req.Header.Set("X-HyperCord-Timestamp", timestamp)
+		req.Header.Set("X-HyperCord-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
+
+	return req, nil
 }
 
 func (s *Server) requireModuleEnabled(moduleID string, next http.HandlerFunc) http.HandlerFunc {

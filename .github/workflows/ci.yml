@@ -232,6 +232,12 @@ jobs:
           HC_RUN_BROWSER_E2E: '1'
         run: go test -race ./e2e
 
+      - name: Verify signed webhook compatibility with the server plugin template
+        working-directory: server
+        env:
+          HC_RUN_WEBHOOK_TEMPLATE_E2E: '1'
+        run: go test -race -count=1 ./internal/api -run '^TestWebhookSignatureTemplateE2E$'
+
   android:
     name: Client / Android
     runs-on: ubuntu-latest
