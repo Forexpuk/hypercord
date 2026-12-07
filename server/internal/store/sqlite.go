@@ -1680,7 +1680,9 @@ func (s *Store) EditMessageForUser(messageID, senderUserID, role, ciphertext, no
 }
 
 func (s *Store) DeleteMessageForUser(messageID, requesterUserID, role string) error {
-	return s.DeleteMessageWithPerm(messageID, requesterUserID, role, true, role == "admin")
+	// This entry point has no caller permission snapshot. The persisted
+	// permissions checked inside the transaction remain the authority.
+	return s.DeleteMessageWithPerm(messageID, requesterUserID, role, true, true)
 }
 
 func (s *Store) DeleteMessageWithPerm(messageID, requesterUserID, role string, canDeleteOwn, canDeleteAny bool) error {
@@ -1688,11 +1690,34 @@ func (s *Store) DeleteMessageWithPerm(messageID, requesterUserID, role string, c
 		return ErrChannelAccessDenied
 	}
 	return s.withMessageChannelAccess(messageID, requesterUserID, role, func(tx *sql.Tx) error {
-		query := `UPDATE messages SET ciphertext = '', nonce = '', deleted = 1 WHERE message_id = ? AND sender_user_id = ? AND is_system = 0`
-		args := []any{messageID, requesterUserID}
-		if role == "admin" || canDeleteAny {
-			query = `UPDATE messages SET ciphertext = '', nonce = '', deleted = 1 WHERE message_id = ? AND is_system = 0`
-			args = []any{messageID}
+		var currentRole, permissionsJSON string
+		var disabled int
+		err := tx.QueryRow(`SELECT role, permissions_json, disabled FROM users WHERE user_id = ?`, requesterUserID).Scan(&currentRole, &permissionsJSON, &disabled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrChannelAccessDenied
+		}
+		if err != nil {
+			return err
+		}
+		if disabled != 0 || currentRole != role {
+			return ErrChannelAccessDenied
+		}
+		// Intersect the caller snapshot with current permissions; never
+		// expand a captured grant. Own and other-message grants are distinct.
+		perms := ResolveUserPermissions(currentRole, permissionsJSON)
+		own := canDeleteOwn && perms.CanDeleteOwnMessages
+		other := canDeleteAny && perms.CanDeleteAnyMessages
+		if !own && !other {
+			return ErrChannelAccessDenied
+		}
+		query := `UPDATE messages SET ciphertext = '', nonce = '', deleted = 1 WHERE message_id = ? AND is_system = 0`
+		args := []any{messageID}
+		if !other {
+			query += " AND sender_user_id = ?"
+			args = append(args, requesterUserID)
+		} else if !own {
+			query += " AND sender_user_id <> ?"
+			args = append(args, requesterUserID)
 		}
 		res, err := tx.Exec(query, args...)
 		if err != nil {
