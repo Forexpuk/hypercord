@@ -3,6 +3,10 @@ import { createHmac } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import net from "node:net";
+import { mkdtemp, rm } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { createDriverRequest } from "./webdriver-request.mjs";
 
 const base = new URL(process.env.HC_TEST_URL);
 assert.equal(base.protocol, "http:");
@@ -14,11 +18,34 @@ listener.listen(0, "127.0.0.1");
 await once(listener, "listening");
 const port = listener.address().port;
 await new Promise((resolve, reject) => listener.close(e => e ? reject(e) : resolve()));
-const driver = spawn(process.env.GECKODRIVER || "geckodriver", ["--host", "127.0.0.1", "--port", String(port)], {stdio:"ignore"});
+// Keep the generated profile accessible to both driver and packaged Firefox.
+const profileRoot = await mkdtemp(join(homedir(), "hypercord-browser-e2e-"));
+const driver = spawn(process.env.GECKODRIVER || "geckodriver", [
+  "--host", "127.0.0.1", "--port", String(port),
+  "--websocket-port", "0", "--profile-root", profileRoot, "--log", "warn",
+], {stdio:["ignore","pipe","pipe"], detached:process.platform !== "win32"});
 const driverUrl = "http://127.0.0.1:" + port;
+const runSignal = AbortSignal.timeout(150_000);
 let session;
 let spawnError;
+let startupLog = "";
 driver.on("error", err => { spawnError = err; });
+for (const stream of [driver.stdout, driver.stderr]) {
+  stream.on("data", chunk => {
+    // Capture only startup diagnostics, before navigation or auth commands.
+    if (!session) startupLog = (startupLog + chunk.toString()).slice(-2048);
+  });
+}
+const exited = () => driver.exitCode !== null || driver.signalCode !== null;
+const stop = signal => {
+  if (!driver.pid) return;
+  try {
+    if (process.platform === "win32") driver.kill(signal);
+    else process.kill(-driver.pid, signal);
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+};
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function wait(name, fn, timeout = 20000) {
   const end = Date.now() + timeout;
@@ -29,13 +56,7 @@ async function wait(name, fn, timeout = 20000) {
   } while (Date.now() < end);
   throw new Error("Timed out: " + name);
 }
-async function request(path, method = "GET", data, allowMissing = false) {
-  const res = await fetch(driverUrl + path, {method, headers:{"content-type":"application/json"}, body:data === undefined ? undefined : JSON.stringify(data), signal:AbortSignal.timeout(10000)});
-  const result = await res.json();
-  if (allowMissing && result.value?.error === "no such element") return null;
-  if (!res.ok || result.value?.error) throw new Error("WebDriver " + method + " " + path.replace(/\/session\/[^/]+/, "/session/<id>") + " failed: " + (result.value?.error || res.status));
-  return result.value;
-}
+const request = createDriverRequest(driverUrl, runSignal);
 const command = (path, method, data, missing) => request("/session/" + session + path, method, data, missing);
 async function find(selector) {
   return wait("element " + selector, async () => {
@@ -69,11 +90,13 @@ const api = (path, token) => fetch(new URL(path,base),{headers:token?{authorizat
 const checks=[];
 try {
   await wait("WebDriver startup",async()=>{
-    if(spawnError || driver.exitCode!==null) throw new Error("geckodriver failed to start");
-    try{return await request("/status");}catch{return false;}
+    if(spawnError || exited()) throw new Error("geckodriver failed to start");
+    try{return (await request("/status"))?.ready === true;}catch{return false;}
   });
+  console.log("WebDriver ready; creating Firefox session");
   const result=await request("/session","POST",{capabilities:{alwaysMatch:{browserName:"firefox","moz:firefoxOptions":{args:["-headless"]}}}});
   session=result.sessionId;assert.ok(session,"missing browser session");
+  console.log("Firefox session ready");
   await command("/timeouts","POST",{script:10000,pageLoad:30000,implicit:0});
   await command("/window/rect","POST",{width:1440,height:1000});
   await command("/url","POST",{url:base.href});
@@ -125,7 +148,19 @@ try {
   assert.equal(await evaluate("return Boolean(document.querySelector('#messages'))"),false,"authenticated workspace after logout");
   checks.push("logout revokes session and survives reload");
   console.log(JSON.stringify({browser:"Firefox",checks,ok:true}));
+} catch (error) {
+  if (!session && startupLog.trim()) console.error("Driver startup diagnostics:\n" + startupLog.trim());
+  throw error;
 } finally {
-  if(session) await request("/session/"+session,"DELETE").catch(()=>{});
-  if(driver.exitCode===null){driver.kill("SIGTERM");await Promise.race([once(driver,"exit"),sleep(3000)]);if(driver.exitCode===null)driver.kill("SIGKILL");}
+  try {
+    if(session) await request("/session/"+session,"DELETE",undefined,false,true).catch(()=>{});
+    stop("SIGTERM");
+    if (!exited() && driver.pid) await Promise.race([once(driver,"exit"),sleep(3000)]);
+    // The session creation response may have been lost. Terminate any
+    // remaining members of our dedicated process group, not other browsers.
+    if (process.platform !== "win32" || !exited()) stop("SIGKILL");
+    if (!exited() && driver.pid) await Promise.race([once(driver,"exit"),sleep(3000)]);
+  } finally {
+    await rm(profileRoot,{recursive:true,force:true});
+  }
 }
