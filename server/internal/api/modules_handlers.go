@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hypercord/server/internal/kanban"
 	"hypercord/server/internal/modules"
@@ -296,19 +297,30 @@ func (s *Server) callModuleWebhook(ctx context.Context, rawURL string, body map[
 		return nil, err
 	}
 	defer resp.Body.Close()
+	return readModuleWebhookResponse(resp)
+}
 
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
-	if err != nil {
-		return nil, err
-	}
+func readModuleWebhookResponse(resp *http.Response) (map[string]any, error) {
+	const maxResponseBytes = 256 * 1024
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("webhook returned status %d", resp.StatusCode)
 	}
-	var out map[string]any
-	if len(respBytes) > 0 && json.Unmarshal(respBytes, &out) == nil && out != nil {
-		return out, nil
+	// Read one extra byte to distinguish an exact-limit response from truncation.
+	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
+	if err != nil {
+		return nil, err
 	}
-	return map[string]any{"ok": true, "status": resp.StatusCode}, nil
+	if len(respBytes) > maxResponseBytes {
+		return nil, errors.New("webhook response exceeds size limit")
+	}
+	if len(respBytes) == 0 {
+		return map[string]any{"ok": true, "status": resp.StatusCode}, nil
+	}
+	var out map[string]any
+	if !utf8.Valid(respBytes) || json.Unmarshal(respBytes, &out) != nil || out == nil {
+		return nil, errors.New("invalid webhook response: expected JSON object")
+	}
+	return out, nil
 }
 
 func (s *Server) requireModuleEnabled(moduleID string, next http.HandlerFunc) http.HandlerFunc {
