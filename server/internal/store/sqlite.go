@@ -2797,14 +2797,18 @@ func (s *Store) SetTempTotpCode(userID, code string) error {
 }
 
 func (s *Store) ConsumeTempTotpCode(userID, code string) bool {
-	var stored string
-	var req int
-	err := s.DB.QueryRow(`SELECT COALESCE(temp_totp_code, ''), COALESCE(totp_reset_required, 0) FROM users WHERE user_id = ?`, userID).Scan(&stored, &req)
-	if err != nil || req == 0 || stored == "" || stored != code {
+	if code == "" {
 		return false
 	}
-	_, _ = s.DB.Exec(`UPDATE users SET temp_totp_code = '' WHERE user_id = ?`, userID)
-	return true
+	// Match and clear the pending code in one write. Never authorize a
+	// consumption that did not durably change the matching row.
+	res, err := s.DB.Exec(`UPDATE users SET temp_totp_code = ''
+		WHERE user_id = ? AND totp_reset_required <> 0 AND temp_totp_code = ?`, userID, code)
+	if err != nil {
+		return false
+	}
+	n, err := res.RowsAffected()
+	return err == nil && n == 1
 }
 
 func (s *Store) GetUserTotpResetRequired(userID string) bool {
