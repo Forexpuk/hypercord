@@ -138,6 +138,46 @@ try {
   await command("/refresh","POST",{});
   await wait("decrypted history after reload",()=>evaluate("return document.querySelector('#messages')?.innerText.includes(arguments[0]) || false",[text]));
   checks.push("reload restores history");
+
+  // The actual authenticated browser exercises all permitted message actions
+  // on its disposable message. Verify durable server state, not just clicks.
+  const history=async()=>{
+    const res=await api("/api/messages?channel_id=general",token);
+    assert.equal(res.status,200);
+    return (await res.json()).messages;
+  };
+  const initial=(await history())[0];
+  assert.ok(initial?.message_id,"missing message fixture");
+  const actionSelector='[data-message-id="'+initial.message_id+'"] .ctx-row-control';
+  const openMessageMenu=async()=>{
+    await evaluate("const el=document.querySelector(arguments[0]); if(el){el.scrollIntoView({block:'center'});el.focus()}",[actionSelector]);
+    await click(actionSelector);
+    await find("#ctx-menu");
+  };
+  await openMessageMenu();
+  await clickText("Закрепить");
+  await wait("pin persisted",async()=>(await history()).find(m=>m.message_id===initial.message_id)?.pinned===true);
+  await openMessageMenu();
+  await clickText("Открепить");
+  await wait("unpin persisted",async()=>(await history()).find(m=>m.message_id===initial.message_id)?.pinned===false);
+  await openMessageMenu();
+  await clickText("Редактировать");
+  await wait("editing draft",()=>evaluate("return document.querySelector('#draft')?.value===arguments[0]",[text]));
+  await command("/element/"+await find("#draft")+"/clear","POST",{});
+  const editedText=text+"-edited";
+  await type("#draft",editedText);
+  await click('#composer button[type="submit"]');
+  await wait("edited message rendered",()=>evaluate("return document.querySelector('#messages')?.innerText.includes(arguments[0])||false",[editedText]));
+  await wait("edit persisted",async()=>{
+    const m=(await history()).find(m=>m.message_id===initial.message_id);
+    return m?.edited_at>0 && m.ciphertext!==initial.ciphertext && !JSON.stringify(m).includes(editedText);
+  });
+  await openMessageMenu();
+  await clickText("Удалить");
+  await click("#delete-confirm-submit");
+  await wait("delete persisted",async()=>(await history()).every(m=>m.message_id!==initial.message_id||m.deleted===true));
+  await wait("deleted message removed from UI",()=>evaluate("return !document.querySelector('[data-message-id=\"'+arguments[0]+'\"]')",[initial.message_id]));
+  checks.push("permitted real pin, unpin, edit and delete with persisted results");
   await click('[aria-label="Мой профиль"]');
   await clickText("Выйти");
   await find(".hc-auth-card");

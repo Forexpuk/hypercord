@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, Member } from "@/lib/chat-types";
+import { messageActionPermissions } from "@/lib/message-action-permissions";
 import {
   dayKeyFromUnix,
   filterSlashCommands,
@@ -909,6 +910,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     () => members.find((m) => m.user_id === session.userId) || null,
     [members, session.userId],
   );
+  const contextActions = ctxMenuState?.kind === "message"
+    ? messageActionPermissions(ctxMenuState.msg, selfMember)
+    : null;
+  const editAllowed = !editingMsg || messageActionPermissions(editingMsg, selfMember).edit;
+  const deleteAllowed = Boolean(pendingDeleteMsg && messageActionPermissions(pendingDeleteMsg, selfMember).delete);
   const textChannels = useMemo(
     () => channels.filter((c) => !c.kind || c.kind === "text"),
     [channels],
@@ -1336,7 +1342,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     setSlashDismissed(false);
     if (draftRef.current) draftRef.current.style.height = "auto";
     if (editingMsg) {
-      if (!text) return;
+      if (!text || !editAllowed) return;
       const target = editingMsg;
       const restore = preEditDraftRef.current;
       preEditDraftRef.current = null;
@@ -3089,7 +3095,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 <div className="ctx-reply" id="ctx-reply-banner" aria-live="polite">
                   <span className="ctx-reply-text">
                     {editingMsg
-                      ? `Редактирование: ${formatMessagePreview(editingMsg, members).slice(0, 70)}`
+                      ? (editAllowed ? `Редактирование: ${formatMessagePreview(editingMsg, members).slice(0, 70)}` : "Редактирование недоступно: нет разрешения")
                       : `Ответ для ${memberDisplayName(
                           members.find((u) => u.user_id === replyingTo?.sender_user_id),
                           "участника",
@@ -3321,7 +3327,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 type="submit"
                 aria-label={silentSend ? "Отправить без уведомления" : "Отправить"}
                 title={silentSend ? "Отправить без уведомления" : "Отправить"}
-                disabled={uploadingFile || (!draft.trim() && pendingFiles.length === 0)}
+                disabled={uploadingFile || !editAllowed || (!draft.trim() && pendingFiles.length === 0)}
               >
                 <TIcon id="up" />
               </button>
@@ -3463,25 +3469,22 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 <TIcon id="file" />
                 Копировать текст
               </button>
-              {!(
-                ctxMenuState.msg.is_system ||
-                !ctxMenuState.msg.sender_user_id ||
-                ctxMenuState.msg.sender_user_id === "system" ||
-                getChatMessageContent(ctxMenuState.msg).kind === "call"
-              ) && (
+              {contextActions && (
                 <>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      onPinMessage(ctxMenuState.msg.message_id, !ctxMenuState.msg.pinned);
-                      closeCtxMenu(false);
-                    }}
-                  >
-                    <TIcon id="pin" />
-                    {ctxMenuState.msg.pinned ? "Открепить" : "Закрепить"}
-                  </button>
-                  {ctxMenuState.msg.sender_user_id === session.userId && (
+                  {contextActions.pin && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        onPinMessage(ctxMenuState.msg.message_id, !ctxMenuState.msg.pinned);
+                        closeCtxMenu(false);
+                      }}
+                    >
+                      <TIcon id="pin" />
+                      {ctxMenuState.msg.pinned ? "Открепить" : "Закрепить"}
+                    </button>
+                  )}
+                  {contextActions.edit && (
                     <button
                       type="button"
                       role="menuitem"
@@ -3494,9 +3497,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       Редактировать
                     </button>
                   )}
-                  {(ctxMenuState.msg.sender_user_id === session.userId ||
-                    session.role === "admin" ||
-                    selfMember?.permissions?.can_delete_any_messages) && (
+                  {contextActions.delete && (
                     <button
                       type="button"
                       role="menuitem"
@@ -4035,7 +4036,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               </p>
             </div>
             <footer className="modal-foot">
-              <p>Права проверяются на сервере</p>
+              <p>{deleteAllowed ? "Права проверяются на сервере" : "Удаление недоступно: нет разрешения"}</p>
               <div className="actions">
                 <button type="button" className="secondary" onClick={() => setPendingDeleteMsg(null)}>
                   Отмена
@@ -4043,9 +4044,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 <button
                   type="button"
                   id="delete-confirm-submit"
+                  disabled={!deleteAllowed}
                   className="primary"
                   style={{ background: "#c94c4c", color: "#fff" }}
                   onClick={() => {
+                    if (!deleteAllowed) return;
                     const id = pendingDeleteMsg.message_id;
                     setPendingDeleteMsg(null);
                     onDeleteMessage(id);

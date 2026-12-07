@@ -521,3 +521,25 @@ describe("v2.3.0 Track A regressions (permissions & immutable system call-ended 
     expect(html).toContain("https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
   });
 });
+
+describe("message editing permission affordances", () => {
+  it("reports a revoked edit grant despite an older administrator session role", () => {
+    const message: ChatMessage = {
+      seq: 1, message_id: "fixture-edit", channel_id: "dm-bob", sender_user_id: "u-bob",
+      sender_device_id: "dev-2", key_epoch: 1, text: "existing message", created_at: 1700000000,
+    };
+    const props = makeWorkspaceProps({
+      session: { ...MEMBER_SESSION, role: "admin" },
+      editingMsg: message,
+      members: BASE_MEMBERS.map(member => member.user_id === MEMBER_SESSION.userId
+        ? { ...member, permissions: { ...DEFAULT_MEMBER_PERMS, can_edit_own_messages: false } }
+        : member),
+    });
+    const markup = renderToStaticMarkup(<TemplateWorkspace {...props} />);
+    expect(markup).toContain("Редактирование недоступно: нет разрешения");
+    expect(markup).not.toContain("Редактирование: existing message");
+    const allowed = renderToStaticMarkup(<TemplateWorkspace {...props} members={BASE_MEMBERS} />);
+    expect(allowed).toContain("Редактирование: existing message");
+    expect(allowed).not.toContain("Редактирование недоступно: нет разрешения");
+  });
+});
