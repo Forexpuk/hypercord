@@ -136,17 +136,29 @@ func RegisterWhiteboardWSModule(h *Hub) {
 		if _, perms, active := hub.liveClientAccess(c); !active || !perms.CanUseWhiteboard {
 			return
 		}
-		var p struct {
-			BoardID string `json:"board_id"`
+		var p *struct {
+			BoardID json.RawMessage `json:"board_id"`
 		}
-		_ = json.Unmarshal(payload, &p)
-		if p.BoardID == "" {
-			p.BoardID = "default"
+		if err := json.Unmarshal(payload, &p); err != nil || p == nil {
+			return
 		}
-		if hub.store != nil {
-			_ = hub.store.ClearWhiteboard(p.BoardID)
+		boardID := "default"
+		if len(p.BoardID) != 0 {
+			var requested *string
+			if err := json.Unmarshal(p.BoardID, &requested); err != nil || requested == nil || len(*requested) > 64 {
+				return
+			}
+			if *requested != "" {
+				boardID = *requested
+			}
 		}
-		hub.BroadcastEvent("wb.clear", map[string]any{"board_id": p.BoardID, "from_user_id": c.UserID}, "")
+		if hub.store == nil {
+			return
+		}
+		if err := hub.store.ClearWhiteboard(boardID); err != nil {
+			return
+		}
+		hub.BroadcastEvent("wb.clear", map[string]any{"board_id": boardID, "from_user_id": c.UserID}, "")
 	})
 
 	h.RegisterModuleWSHandler(wsModuleWhiteboardID, "wb.cursor", func(hub *Hub, c *Client, _ string, payload json.RawMessage) {

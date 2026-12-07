@@ -442,6 +442,35 @@ func TestMCPFullPlatformE2E(t *testing.T) {
 	if len(wbGet["elements"].([]any)) != 1 {
 		t.Fatalf("expected 1 whiteboard element, got %v", wbGet)
 	}
+	// Reject invalid clear requests without changing stored board contents.
+	sendWS(t, wsA, "wb.clear", []string{"invalid board payload"})
+	sendWSWithID(t, wsA, "ping", "whiteboard-clear-barrier", nil)
+	for {
+		ev := readNextWSEvent(t, wsA)
+		if ev["t"] == "wb.clear" {
+			t.Fatal("invalid clear emitted a board change")
+		}
+		if ev["t"] == "pong" && ev["id"] == "whiteboard-clear-barrier" {
+			break
+		}
+	}
+	wbGet = mcpToolCall(t, ts.URL, adminMCPKey, "whiteboard_get_elements", map[string]any{"board_id": "default"})
+	if len(wbGet["elements"].([]any)) != 1 {
+		t.Fatal("invalid clear changed stored board")
+	}
+	// A valid request on the same connection remains functional.
+	sendWS(t, wsA, "wb.clear", map[string]any{})
+	_ = readWSEvent(t, wsA, "wb.clear")
+	_ = readWSEvent(t, wsB, "wb.clear")
+	wbGet = mcpToolCall(t, ts.URL, adminMCPKey, "whiteboard_get_elements", map[string]any{"board_id": "default"})
+	if len(wbGet["elements"].([]any)) != 0 {
+		t.Fatal("valid clear did not persist")
+	}
+	// Keep the existing MCP clear positive control, with a new element.
+	mcpToolCall(t, ts.URL, adminMCPKey, "whiteboard_upsert_element", map[string]any{
+		"id": "wb-2", "board_id": "default", "kind": "rect", "data": map[string]any{"x": 10, "y": 20},
+	})
+	_ = readWSEvent(t, wsB, "wb.upsert")
 	mcpToolCall(t, ts.URL, adminMCPKey, "whiteboard_clear", map[string]any{"board_id": "default"})
 	_ = readWSEvent(t, wsB, "wb.clear")
 
