@@ -2,7 +2,9 @@ package api
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -24,23 +26,24 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
 		onlineSet[did] = true
 	}
 	type memberDTO struct {
-		UserID          string         `json:"user_id"`
-		Username        string         `json:"username"`
-		DisplayName     string         `json:"display_name"`
-		Bio             string         `json:"bio"`
-		AvatarColor     string         `json:"avatar_color"`
-		AvatarURL       string         `json:"avatar_url"`
-		Role            string         `json:"role"`
-		IsBot           bool           `json:"is_bot"`
-		IdentityPubkey  string         `json:"identity_pubkey"`
-		PQCKEMPubkey    string         `json:"pqc_kem_pubkey,omitempty"`
-		StatusText      string         `json:"status_text"`
-		StatusColor     string         `json:"status_color"`
-		Devices         []store.Device `json:"devices"`
-		OnlineDeviceIDs []string       `json:"online_device_ids"`
-		Online          bool           `json:"online"`
-		Platforms       []string       `json:"platforms"`
-		PresenceStatus  string         `json:"presence_status"`
+		UserID          string                `json:"user_id"`
+		Username        string                `json:"username"`
+		DisplayName     string                `json:"display_name"`
+		Bio             string                `json:"bio"`
+		AvatarColor     string                `json:"avatar_color"`
+		AvatarURL       string                `json:"avatar_url"`
+		Role            string                `json:"role"`
+		IsBot           bool                  `json:"is_bot"`
+		IdentityPubkey  string                `json:"identity_pubkey"`
+		PQCKEMPubkey    string                `json:"pqc_kem_pubkey,omitempty"`
+		StatusText      string                `json:"status_text"`
+		StatusColor     string                `json:"status_color"`
+		Devices         []store.Device        `json:"devices"`
+		OnlineDeviceIDs []string              `json:"online_device_ids"`
+		Online          bool                  `json:"online"`
+		Platforms       []string              `json:"platforms"`
+		PresenceStatus  string                `json:"presence_status"`
+		Permissions     store.UserPermissions `json:"permissions"`
 	}
 	out := make([]memberDTO, 0, len(users))
 	for _, u := range users {
@@ -74,6 +77,7 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
 			Online:          len(onlineDevs) > 0,
 			Platforms:       s.hub.UserPlatforms(u.UserID),
 			PresenceStatus:  s.store.GetUserPresenceStatus(u.UserID),
+			Permissions:     u.Permissions,
 		})
 	}
 	resp := map[string]any{"members": out}
@@ -104,8 +108,28 @@ func (s *Server) handleGetRoomKeys(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
 }
 
+func isValidSealedRoomKeyEnvelope(raw string) bool {
+	if len(raw) == 0 || len(raw) > 4096 {
+		return false
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+		return false
+	}
+	// Accept classic v1 sealed envelope ({epk,n,c}) or hybrid v2 envelope ({v:2,epk,n,c,...}).
+	epk, _ := obj["epk"].(string)
+	n, _ := obj["n"].(string)
+	c, _ := obj["c"].(string)
+	return epk != "" && n != "" && c != ""
+}
+
 func (s *Server) handleSaveRoomKeys(w http.ResponseWriter, r *http.Request) {
 	granterID, _ := r.Context().Value(ctxUserID).(string)
+	role, _ := r.Context().Value(ctxRole).(string)
+	if role != "admin" {
+		writeErr(w, http.StatusForbidden, "admin only")
+		return
+	}
 	var req struct {
 		Keys []struct {
 			Epoch            int    `json:"epoch"`
@@ -121,11 +145,46 @@ func (s *Server) handleSaveRoomKeys(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if len(req.Keys) > 1000 {
+		writeErr(w, http.StatusBadRequest, "too many room keys in batch")
+		return
+	}
+	currentMaxEpoch, err := s.store.MaxRoomKeyEpoch()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	// Allow existing epochs 1..currentMaxEpoch plus at most one new rotated epoch
+	// (when room_keys is empty right after initial setup, epoch 1 is in admin bundle so 1..2 are valid).
+	maxAllowedEpoch := currentMaxEpoch + 1
+	if maxAllowedEpoch < 2 {
+		maxAllowedEpoch = 2
+	}
+
+	activeUsers, err := s.store.ListActiveUsers()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "db error")
+		return
+	}
+	activeUserIDs := make(map[string]bool, len(activeUsers))
+	for _, u := range activeUsers {
+		activeUserIDs[u.UserID] = true
+	}
+
 	now := time.Now().Unix()
 	toSave := make([]store.RoomKey, 0, len(req.Keys))
 	for _, k := range req.Keys {
-		if k.Epoch <= 0 || k.UserID == "" || k.EncryptedRoomKey == "" {
-			continue
+		if k.Epoch <= 0 || k.Epoch > maxAllowedEpoch {
+			writeErr(w, http.StatusBadRequest, "invalid room key epoch")
+			return
+		}
+		if k.UserID == "" || !activeUserIDs[k.UserID] {
+			writeErr(w, http.StatusBadRequest, "invalid or inactive target user")
+			return
+		}
+		if !isValidSealedRoomKeyEnvelope(k.EncryptedRoomKey) {
+			writeErr(w, http.StatusBadRequest, "invalid sealed room key envelope")
+			return
 		}
 		toSave = append(toSave, store.RoomKey{
 			Epoch:            k.Epoch,
@@ -135,10 +194,15 @@ func (s *Server) handleSaveRoomKeys(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:        now,
 		})
 	}
+	if len(toSave) == 0 {
+		writeErr(w, http.StatusBadRequest, "invalid keys")
+		return
+	}
 	if err := s.store.SaveRoomKeys(toSave); err != nil {
 		writeErr(w, http.StatusInternalServerError, "db error")
 		return
 	}
+	s.auditLog(r, granterID, role, "room.keys_saved", "room_keys", "ok", fmt.Sprintf("count=%d", len(toSave)))
 	s.hub.BroadcastEvent("room.key_updated", map[string]any{"granted_by": granterID}, "")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
@@ -375,11 +439,119 @@ func (s *Server) handleUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
-	role, _ := r.Context().Value(ctxRole).(string)
+func (s *Server) currentUserPermissions(r *http.Request) (string, store.UserPermissions, bool) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
-	if role != "admin" {
+	role, _ := r.Context().Value(ctxRole).(string)
+	if userID == "" {
+		return role, store.DefaultUserPermissions(role), false
+	}
+	u, err := s.store.GetUserByID(userID)
+	if err != nil || u.Disabled {
+		return role, store.DefaultUserPermissions(role), false
+	}
+	return u.Role, u.Permissions, true
+}
+
+func (s *Server) handleGetMyPermissions(w http.ResponseWriter, r *http.Request) {
+	role, perms, ok := s.currentUserPermissions(r)
+	if !ok {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"role":        role,
+		"permissions": perms,
+	})
+}
+
+func (s *Server) handleAdminUpdateUserPermissions(w http.ResponseWriter, r *http.Request) {
+	actorID, _ := r.Context().Value(ctxUserID).(string)
+	actorRole, _ := r.Context().Value(ctxRole).(string)
+	if actorRole != "admin" {
 		writeErr(w, http.StatusForbidden, "admin only")
+		return
+	}
+	targetID := strings.TrimSpace(r.PathValue("id"))
+	if targetID == "" {
+		writeErr(w, http.StatusBadRequest, "missing user id")
+		return
+	}
+	var req struct {
+		Role        *string         `json:"role,omitempty"`
+		Permissions map[string]bool `json:"permissions,omitempty"`
+	}
+	if err := decodeJSONBody(w, r, &req, 32*1024); err != nil {
+		writeJSONDecodeError(w, err)
+		return
+	}
+	if req.Role == nil && len(req.Permissions) == 0 {
+		writeErr(w, http.StatusBadRequest, "role or permissions patch required")
+		return
+	}
+	if req.Role != nil {
+		newRole := strings.TrimSpace(*req.Role)
+		if newRole != "admin" && newRole != "member" {
+			writeErr(w, http.StatusBadRequest, "role must be admin or member")
+			return
+		}
+		if err := s.store.UpdateUserRole(targetID, newRole); err != nil {
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				writeErr(w, http.StatusNotFound, "user not found")
+			case errors.Is(err, store.ErrConflict):
+				writeErr(w, http.StatusConflict, "cannot demote last admin or modify bot role")
+			default:
+				writeErr(w, http.StatusInternalServerError, "db error")
+			}
+			return
+		}
+	}
+	var updated store.User
+	var err error
+	if len(req.Permissions) > 0 {
+		updated, err = s.store.UpdateUserPermissions(targetID, req.Permissions)
+		if err != nil {
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				writeErr(w, http.StatusNotFound, "user not found")
+			case errors.Is(err, store.ErrConflict):
+				writeErr(w, http.StatusBadRequest, err.Error())
+			default:
+				writeErr(w, http.StatusInternalServerError, "db error")
+			}
+			return
+		}
+	} else {
+		updated, err = s.store.GetUserByID(targetID)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "user not found")
+			return
+		}
+	}
+	if !updated.Permissions.CanUseVoice && s.hub != nil {
+		s.hub.EvictVoiceUser(targetID)
+	}
+	s.auditLog(r, actorID, actorRole, "user.permissions_updated", targetID, "ok", fmt.Sprintf("role=%s", updated.Role))
+	if s.hub != nil {
+		s.hub.BroadcastEvent("user.permissions_updated", map[string]any{
+			"user_id":     targetID,
+			"role":        updated.Role,
+			"permissions": updated.Permissions,
+		}, "")
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"user_id":     updated.UserID,
+		"role":        updated.Role,
+		"permissions": updated.Permissions,
+	})
+}
+
+func (s *Server) handleCreateChannel(w http.ResponseWriter, r *http.Request) {
+	role, perms, ok := s.currentUserPermissions(r)
+	userID, _ := r.Context().Value(ctxUserID).(string)
+	if !ok || (role != "admin" && !perms.CanCreateChannels) {
+		writeErr(w, http.StatusForbidden, "permission denied: can_create_channels")
 		return
 	}
 	var req struct {

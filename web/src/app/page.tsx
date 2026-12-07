@@ -137,6 +137,7 @@ export default function HyperCordPage() {
   const builtinAdapters = useMemo(() => createBuiltinClientAdapters(), []);
   const modulesMgr = useModules({
     token: auth.session?.token ?? null,
+    userId: auth.session?.userId ?? null,
     apiFetch: auth.apiFetch,
     adapters: builtinAdapters,
   });
@@ -367,8 +368,6 @@ export default function HyperCordPage() {
       setActiveChannelId(channelId);
       chat.setUnreadBelow(0);
       chat.setUnreadByChannel((prev) => ({ ...prev, [channelId]: 0 }));
-      chat.isAtBottomRef.current = true;
-      chat.setIsAtBottom(true);
       auth.bcRef.current?.postMessage({ type: "channel", channelId });
       chat.loadChannelMessages(channelId, 0).catch(() => {});
     },
@@ -585,9 +584,7 @@ export default function HyperCordPage() {
         onVotePoll={(msgId, idx) => void chat.votePoll(msgId, idx)}
         onRetryMessage={outbox.retryOutboxMessage}
         onDeleteFailedMessage={outbox.deleteOutboxMessage}
-        onUploadFile={async (file) => {
-          await chat.uploadEncryptedFile(file);
-        }}
+        onUploadFile={async (file, caption) => chat.uploadEncryptedFile(file, caption)}
         uploadingFile={chat.uploadingFile}
         onDownloadFile={chat.saveFileAs}
         inlineImageUrls={inlineImageUrls}
@@ -652,6 +649,9 @@ export default function HyperCordPage() {
         p2pSendProgress={p2p.p2pSendProgress}
         p2pRecvProgress={p2p.p2pRecvProgress}
         p2pPendingOffer={p2p.p2pPendingOffer}
+        pendingFileP2PConnect={call.pendingFileP2PConnect}
+        onAcceptFileP2PConnect={() => void call.acceptIncomingFileP2P()}
+        onRejectFileP2PConnect={call.rejectIncomingFileP2P}
         p2pReceivedFiles={p2p.p2pReceivedFiles}
         onP2PDecision={(accept) => p2p.p2pReceiverDecisionRef.current?.(accept)}
         onRemoveP2PFile={(fileId) =>
@@ -675,6 +675,7 @@ export default function HyperCordPage() {
         resolveModuleContributions={modulesMgr.resolveContributions}
         onSetModuleEnabled={modulesMgr.setModuleEnabled}
         onInstallModule={modulesMgr.installModule}
+        onInstallLocalModule={modulesMgr.installLocalClientModule}
         onUpdateModule={modulesMgr.updateModule}
         onUninstallModule={modulesMgr.uninstallModule}
         onUpdateModuleSettings={modulesMgr.updateModuleSettings}

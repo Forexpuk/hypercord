@@ -4,14 +4,17 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import {
   dayKeyFromUnix,
+  filterSlashCommands,
   formatBytes,
   formatDayLabel,
   isImageName,
   QUICK_REACTIONS,
+  SLASH_COMMANDS_WITH_ARGS,
   type Channel,
   type SessionData,
   type VoiceRoomsMap,
 } from "@/lib/app-types";
+import { attachSmoothWheelScroll } from "@/lib/smooth-wheel";
 import type { ClientSettings } from "@/components/SettingsModal";
 import type { TelemetryPoint } from "@/components/ServerMonitorModal";
 import { TamagotchiPet } from "@/components/TamagotchiPet";
@@ -25,6 +28,7 @@ import type {
   StreamStatsState,
 } from "@/hooks/useCallManager";
 import type { P2PTransferState } from "@/hooks/useP2PFileTransfer";
+import type { IncomingFileP2PConsent } from "@/lib/p2p-signal-guard";
 import { useResizableLayout } from "@/hooks/useResizableLayout";
 import {
   type EmitEventAck,
@@ -171,7 +175,7 @@ export interface TemplateWorkspaceProps {
   onVotePoll: (msgId: string, optionIdx: number) => void;
   onRetryMessage: (msgId: string) => void;
   onDeleteFailedMessage: (msgId: string) => void;
-  onUploadFile: (file: File) => Promise<void>;
+  onUploadFile: (file: File, caption?: string) => Promise<boolean | void>;
   uploadingFile: boolean;
   onDownloadFile: (msg: ChatMessage) => Promise<void>;
   inlineImageUrls: Record<string, string>;
@@ -232,6 +236,9 @@ export interface TemplateWorkspaceProps {
   p2pSendProgress: P2PTransferState | null;
   p2pRecvProgress: P2PTransferState | null;
   p2pPendingOffer?: { id: string; name: string; size: number } | null;
+  pendingFileP2PConnect?: IncomingFileP2PConsent | null;
+  onAcceptFileP2PConnect?: () => void;
+  onRejectFileP2PConnect?: () => void;
   p2pReceivedFiles?: { id: string; name: string; size: number; url: string }[];
   onP2PDecision?: (accept: boolean) => void;
   onRemoveP2PFile?: (fileId: string) => void;
@@ -249,6 +256,7 @@ export interface TemplateWorkspaceProps {
   resolveModuleContributions?: (ctx: ModuleContributionContext) => ModuleContributions[];
   onSetModuleEnabled: (moduleId: string, enabled: boolean) => Promise<unknown>;
   onInstallModule: (manifest: ModuleManifest) => Promise<unknown>;
+  onInstallLocalModule?: (manifest: ModuleManifest) => Promise<unknown>;
   onUpdateModule?: (moduleId: string, manifest: ModuleManifest) => Promise<unknown>;
   onUninstallModule: (moduleId: string) => Promise<unknown>;
   onUpdateModuleSettings: (moduleId: string, settings: Record<string, unknown>) => Promise<unknown>;
@@ -400,6 +408,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     p2pSendProgress,
     p2pRecvProgress,
     p2pPendingOffer,
+    pendingFileP2PConnect,
+    onAcceptFileP2PConnect,
+    onRejectFileP2PConnect,
     p2pReceivedFiles,
     onP2PDecision,
     onRemoveP2PFile,
@@ -416,6 +427,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     resolveModuleContributions,
     onSetModuleEnabled,
     onInstallModule,
+    onInstallLocalModule,
     onUpdateModule,
     onUninstallModule,
     onUpdateModuleSettings,
@@ -620,6 +632,99 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
   const draft = getChannelDraft(composerState, activeChannelId);
   const resolvedQuiet = resolveChannelQuiet(composerState, activeChannelId, uiPrefs.quietByDefault);
+
+  // Staged file attachments (Kanban 519bb8a8: send attachment + caption in a single E2EE message)
+  type PendingAttachment = { id: string; file: File; previewUrl?: string };
+  const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([]);
+  const pendingFilesRef = useRef<PendingAttachment[]>([]);
+  pendingFilesRef.current = pendingFiles;
+
+  const stagePendingFiles = useCallback((files: File[]) => {
+    if (!files.length) return;
+    setPendingFiles((prev) => {
+      const next = [...prev];
+      for (const file of files) {
+        if (next.length >= 10) break;
+        const previewUrl =
+          typeof URL !== "undefined" && (file.type.startsWith("image/") || isImageName(file.name))
+            ? URL.createObjectURL(file)
+            : undefined;
+        next.push({
+          id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+          file,
+          previewUrl,
+        });
+      }
+      return next;
+    });
+    setTimeout(() => draftRef.current?.focus(), 0);
+  }, []);
+
+  const removePendingFile = useCallback((id: string) => {
+    setPendingFiles((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target?.previewUrl) {
+        try {
+          URL.revokeObjectURL(target.previewUrl);
+        } catch {}
+      }
+      return prev.filter((item) => item.id !== id);
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const item of pendingFilesRef.current) {
+        if (item.previewUrl) {
+          try {
+            URL.revokeObjectURL(item.previewUrl);
+          } catch {}
+        }
+      }
+    };
+  }, []);
+
+  // Slash command autocomplete state (Kanban ae925464)
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashActiveIdx, setSlashActiveIdx] = useState(0);
+  const slashMenuRef = useRef<HTMLDivElement | null>(null);
+  const slashMatches = useMemo(
+    () =>
+      slashDismissed
+        ? []
+        : filterSlashCommands(draft, {
+            soundpadEnabled: Boolean(onOpenSoundpad),
+            editing: Boolean(editingMsg),
+          }),
+    [draft, editingMsg, onOpenSoundpad, slashDismissed],
+  );
+  const slashMenuOpen = slashMatches.length > 0;
+
+  useEffect(() => {
+    setSlashActiveIdx(0);
+  }, [draft]);
+
+  useEffect(() => {
+    if (!slashMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (
+        target &&
+        !slashMenuRef.current?.contains(target) &&
+        !draftRef.current?.contains(target)
+      ) {
+        setSlashDismissed(true);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [slashMenuOpen]);
+
+  // Real interruptible rAF smooth mouse-wheel scroll on chat feed (Kanban 6540f85e)
+  useEffect(() => {
+    if (!uiPrefs.smoothScroll) return;
+    return attachSmoothWheelScroll(feedRef.current);
+  }, [uiPrefs.smoothScroll, activeChannelId, feedRef]);
 
   const setDraft = useCallback(
     (next: string | ((prev: string) => string)) => {
@@ -1209,23 +1314,57 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     [feedRef, uiPrefs.smoothScroll],
   );
 
+  const applySlashCommand = useCallback(
+    (cmd: string) => {
+      setSlashDismissed(false);
+      if (SLASH_COMMANDS_WITH_ARGS.has(cmd)) {
+        setDraft(`${cmd} `);
+        setTimeout(() => draftRef.current?.focus(), 0);
+      } else {
+        setDraft(cmd);
+        setTimeout(() => draftRef.current?.focus(), 0);
+      }
+    },
+    [setDraft],
+  );
+
   const handleSubmitComposer = async (e?: React.FormEvent) => {
     e?.preventDefault();
     const text = draft.trim();
-    if (!text) return;
+    const queued = pendingFilesRef.current;
+    if (!text && queued.length === 0) return;
+    setSlashDismissed(false);
     if (draftRef.current) draftRef.current.style.height = "auto";
     if (editingMsg) {
+      if (!text) return;
       const target = editingMsg;
       const restore = preEditDraftRef.current;
       preEditDraftRef.current = null;
       setEditingMsg(null);
       setDraft(restore && restore.channelId === activeChannelId ? restore.text : "");
       await onSaveEditMessage(target, text);
-    } else {
-      triggerSendFlight(text);
-      setDraft("");
-      await onSendMessage(text);
+      return;
     }
+    if (queued.length > 0) {
+      let captionUsed = false;
+      for (const item of queued) {
+        const caption = !captionUsed ? text : "";
+        const res = await onUploadFile(item.file, caption);
+        if (res === false) {
+          // Stop on first failed upload so user keeps remaining files and unsent caption.
+          return;
+        }
+        removePendingFile(item.id);
+        if (!captionUsed) {
+          captionUsed = true;
+          if (text) setDraft("");
+        }
+      }
+      return;
+    }
+    triggerSendFlight(text);
+    setDraft("");
+    await onSendMessage(text);
   };
 
   const pendingJumpMsgRef = useRef<string | null>(null);
@@ -1239,7 +1378,12 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       }
       const el = msgDomMapRef.current.get(msg.message_id);
       if (el) {
-        el.scrollIntoView({ block: "center", behavior: uiPrefs.smoothScroll ? "smooth" : "instant" });
+        const reducedMotion =
+          typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+        el.scrollIntoView({
+          block: "center",
+          behavior: uiPrefs.smoothScroll && !reducedMotion ? "smooth" : ("instant" as ScrollBehavior),
+        });
         setHighlightedMsgId(msg.message_id);
         setTimeout(() => setHighlightedMsgId((cur) => (cur === msg.message_id ? null : cur)), 2000);
       } else {
@@ -1607,8 +1751,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           if (!isExternalFileDrag(e, internalDragRef.current)) return;
           e.preventDefault();
           const files = e.dataTransfer?.files ? Array.from(e.dataTransfer.files) : [];
-          for (const f of files) {
-            void onUploadFile(f);
+          if (files.length > 0) {
+            stagePendingFiles(files);
           }
         }}
       >
@@ -1886,7 +2030,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <section className="nav-group" id="channels">
               <h2 style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <span>ТЕКСТОВЫЕ КАНАЛЫ</span>
-                {session.role === "admin" && (
+                {(session.role === "admin" || selfMember?.permissions?.can_create_channels) && (
                   <button
                     type="button"
                     className="icon"
@@ -1943,7 +2087,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <section className="nav-group voice-channels" id="voice-channels" aria-labelledby="voice-heading">
               <h2 id="voice-heading" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <span>ГОЛОСОВЫЕ КАНАЛЫ</span>
-                {session.role === "admin" && (
+                {(session.role === "admin" || selfMember?.permissions?.can_create_channels) && (
                   <button
                     type="button"
                     className="icon"
@@ -2109,7 +2253,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       aria-current={isCurrent ? "true" : undefined}
                       onClick={() => {
                         setNavOpenMobile(false);
-                        void onOpenOrCreateDM(peer.user_id);
+                        if (existingDm) {
+                          onSelectChannel(existingDm.channel_id);
+                        } else {
+                          void onOpenOrCreateDM(peer.user_id);
+                        }
                       }}
                       onContextMenu={(e) => {
                         e.preventDefault();
@@ -2393,6 +2541,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             p2pSendProgress={p2pSendProgress}
             p2pRecvProgress={p2pRecvProgress}
             p2pPendingOffer={p2pPendingOffer}
+            pendingFileP2PConnect={pendingFileP2PConnect}
+            onAcceptFileP2PConnect={onAcceptFileP2PConnect}
+            onRejectFileP2PConnect={onRejectFileP2PConnect}
             p2pReceivedFiles={p2pReceivedFiles}
             onP2PDecision={onP2PDecision}
             onRemoveP2PFile={onRemoveP2PFile}
@@ -2424,11 +2575,22 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
               {messages.map((m, idx) => {
                 const prev = idx > 0 ? messages[idx - 1] : null;
+                const parsedContent = getChatMessageContent(m);
+                const isSystemMsg = Boolean(
+                  m.is_system || !m.sender_user_id || m.sender_user_id === "system" || parsedContent.kind === "call",
+                );
+                const prevIsSystem = Boolean(
+                  prev &&
+                    (prev.is_system ||
+                      !prev.sender_user_id ||
+                      prev.sender_user_id === "system" ||
+                      getChatMessageContent(prev).kind === "call"),
+                );
                 const showDate = !prev || dayKeyFromUnix(prev.created_at) !== dayKeyFromUnix(m.created_at);
-                const sameAuthor = !showDate && isMessageGroupedWithPrev(prev, m);
-                const sender = members.find((u) => u.user_id === m.sender_user_id);
-                const authorName = memberDisplayName(sender, m.sender_user_id.slice(0, 8));
-                const isOwn = m.sender_user_id === session.userId;
+                const sameAuthor = !showDate && !isSystemMsg && !prevIsSystem && isMessageGroupedWithPrev(prev, m);
+                const sender = isSystemMsg ? undefined : members.find((u) => u.user_id === m.sender_user_id);
+                const authorName = isSystemMsg ? "" : memberDisplayName(sender, m.sender_user_id.slice(0, 8));
+                const isOwn = !isSystemMsg && m.sender_user_id === session.userId;
                 const timeStr = new Date(m.created_at * 1000).toLocaleTimeString("ru-RU", {
                   hour: "2-digit",
                   minute: "2-digit",
@@ -2449,7 +2611,6 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }
 
                 // Unified typed message parsing (HC-03 / ARCH-09)
-                const parsedContent = getChatMessageContent(m);
                 const callPeerName =
                   parsedContent.kind === "call"
                     ? resolveCallPeerDisplayName(parsedContent.peerId, members)
@@ -2466,6 +2627,60 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                   y,
                   trigger: el.querySelector<HTMLElement>(".ctx-row-control") || el,
                 }));
+
+                if (isSystemMsg) {
+                  return (
+                    <React.Fragment key={m.message_id}>
+                      {showDate && <div className="date">{formatDayLabel(m.created_at)}</div>}
+                      <div
+                        ref={(el) => {
+                          if (el) {
+                            msgDomMapRef.current.set(m.message_id, el);
+                            if (msgRefs) msgRefs.current[m.message_id] = el;
+                          } else {
+                            msgDomMapRef.current.delete(m.message_id);
+                            if (msgRefs) delete msgRefs.current[m.message_id];
+                          }
+                        }}
+                        data-message-id={m.message_id}
+                        data-message-seq={m.seq > 0 ? m.seq : undefined}
+                        data-system-message={m.system_type || "call_ended"}
+                        className={`entry system-entry${highlightedMsgId === m.message_id ? " match" : ""}`}
+                        style={{
+                          gridTemplateColumns: "minmax(0, 1fr)",
+                          justifyItems: "center",
+                          paddingBlock: "4px",
+                        }}
+                      >
+                        <div
+                          className="system-message-pill"
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            padding: "4px 12px",
+                            borderRadius: "999px",
+                            background: "rgba(255,255,255,0.04)",
+                            border: "1px solid rgba(255,255,255,0.08)",
+                            fontSize: "12px",
+                            color: "var(--muted)",
+                          }}
+                        >
+                          <ChatMessageBody
+                            message={m}
+                            sessionToken={session.token}
+                            selfUserId={session.userId}
+                            callPeerName={callPeerName}
+                            onTodoToggle={onToggleTodoItem}
+                            onVotePoll={onVotePoll}
+                            onOpenKanbanTask={onOpenKanbanTask}
+                          />
+                          <time style={{ fontSize: "10.5px", opacity: 0.65 }}>{timeStr}</time>
+                        </div>
+                      </div>
+                    </React.Fragment>
+                  );
+                }
 
                 return (
                   <React.Fragment key={m.message_id}>
@@ -2810,6 +3025,65 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               ))}
             </div>
 
+            {slashMenuOpen && (
+              <div
+                ref={slashMenuRef}
+                id="slash-cmd-menu"
+                data-testid="slash-command-menu"
+                role="listbox"
+                aria-label="Команды чата"
+                className="slash-cmd-menu"
+              >
+                {slashMatches.map((item, idx) => (
+                  <button
+                    key={item.cmd}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === slashActiveIdx}
+                    className={`slash-cmd-item${idx === slashActiveIdx ? " is-active" : ""}`}
+                    onMouseEnter={() => setSlashActiveIdx(idx)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      applySlashCommand(item.cmd);
+                    }}
+                  >
+                    <code className="slash-cmd-name">{item.cmd}</code>
+                    <span className="slash-cmd-desc">{item.desc}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {pendingFiles.length > 0 && !editingMsg && (
+              <div className="composer-attachments" data-testid="composer-attachments" aria-label="Прикреплённые файлы">
+                {pendingFiles.map((item) => (
+                  <div key={item.id} className="composer-attachment-chip">
+                    {item.previewUrl ? (
+                      <img src={item.previewUrl} alt={item.file.name} className="composer-attachment-thumb" />
+                    ) : (
+                      <span className="composer-attachment-icon" aria-hidden="true">
+                        <TIcon id="file" />
+                      </span>
+                    )}
+                    <div className="composer-attachment-meta">
+                      <strong title={item.file.name}>{item.file.name}</strong>
+                      <small>{formatBytes(item.file.size)}</small>
+                    </div>
+                    <button
+                      type="button"
+                      className="composer-attachment-remove"
+                      aria-label={`Убрать файл ${item.file.name}`}
+                      title="Убрать вложение"
+                      disabled={uploadingFile}
+                      onClick={() => removePendingFile(item.id)}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
             <form className="composer" id="composer" onSubmit={(e) => void handleSubmitComposer(e)}>
               {(replyingTo || editingMsg) && (
                 <div className="ctx-reply" id="ctx-reply-banner" aria-live="polite">
@@ -2848,10 +3122,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <input
                 ref={fileInputRef}
                 type="file"
+                multiple
                 hidden
                 onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void onUploadFile(f);
+                  const files = e.target.files ? Array.from(e.target.files) : [];
+                  if (files.length > 0) stagePendingFiles(files);
                   e.target.value = "";
                 }}
               />
@@ -2925,10 +3200,19 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 ref={draftRef}
                 id="draft"
                 rows={1}
-                placeholder={uploadingFile ? "Шифрование и отправка файла…" : "Написать сообщение…"}
+                placeholder={
+                  uploadingFile
+                    ? "Шифрование и отправка файла…"
+                    : pendingFiles.length > 0
+                      ? "Добавить подпись к вложению…"
+                      : "Написать сообщение…"
+                }
                 aria-label="Сообщение"
+                aria-expanded={slashMenuOpen ? true : undefined}
+                aria-controls={slashMenuOpen ? "slash-cmd-menu" : undefined}
                 value={draft}
                 onChange={(e) => {
+                  setSlashDismissed(false);
                   setDraft(e.target.value);
                   onComposerTyping();
                   const el = e.currentTarget;
@@ -2936,6 +3220,37 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                   el.style.height = `${Math.min(140, el.scrollHeight)}px`;
                 }}
                 onKeyDown={(e) => {
+                  if (slashMenuOpen) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setSlashActiveIdx((i) => (i + 1) % slashMatches.length);
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setSlashActiveIdx((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+                      return;
+                    }
+                    if (e.key === "Tab") {
+                      e.preventDefault();
+                      const chosen = slashMatches[slashActiveIdx] || slashMatches[0];
+                      if (chosen) applySlashCommand(chosen.cmd);
+                      return;
+                    }
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setSlashDismissed(true);
+                      return;
+                    }
+                    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                      const chosen = slashMatches[slashActiveIdx] || slashMatches[0];
+                      if (chosen && (draft.trim().toLowerCase() !== chosen.cmd || SLASH_COMMANDS_WITH_ARGS.has(chosen.cmd))) {
+                        e.preventDefault();
+                        applySlashCommand(chosen.cmd);
+                        return;
+                      }
+                    }
+                  }
                   if (e.key === "Escape" && (editingMsg || replyingTo)) {
                     e.preventDefault();
                     setReplyingTo(null);
@@ -2961,10 +3276,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                   }
                 }}
                 onPaste={(e) => {
-                  const files = e.clipboardData?.files;
-                  if (files && files.length > 0) {
+                  const files = e.clipboardData?.files ? Array.from(e.clipboardData.files) : [];
+                  if (files.length > 0) {
                     e.preventDefault();
-                    void onUploadFile(files[0]);
+                    stagePendingFiles(files);
                   }
                 }}
               />
@@ -3006,7 +3321,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 type="submit"
                 aria-label={silentSend ? "Отправить без уведомления" : "Отправить"}
                 title={silentSend ? "Отправить без уведомления" : "Отправить"}
-                disabled={!draft.trim()}
+                disabled={uploadingFile || (!draft.trim() && pendingFiles.length === 0)}
               >
                 <TIcon id="up" />
               </button>
@@ -3148,43 +3463,54 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 <TIcon id="file" />
                 Копировать текст
               </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  onPinMessage(ctxMenuState.msg.message_id, !ctxMenuState.msg.pinned);
-                  closeCtxMenu(false);
-                }}
-              >
-                <TIcon id="pin" />
-                {ctxMenuState.msg.pinned ? "Открепить" : "Закрепить"}
-              </button>
-              {ctxMenuState.msg.sender_user_id === session.userId && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setEditingMsg(ctxMenuState.msg);
-                    closeCtxMenu(false);
-                  }}
-                >
-                  <TIcon id="tune" />
-                  Редактировать
-                </button>
-              )}
-              {(ctxMenuState.msg.sender_user_id === session.userId || session.role === "admin") && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="ctx-danger"
-                  onClick={() => {
-                    setPendingDeleteMsg(ctxMenuState.msg);
-                    closeCtxMenu(false);
-                  }}
-                >
-                  <TIcon id="studio-x" />
-                  Удалить
-                </button>
+              {!(
+                ctxMenuState.msg.is_system ||
+                !ctxMenuState.msg.sender_user_id ||
+                ctxMenuState.msg.sender_user_id === "system" ||
+                getChatMessageContent(ctxMenuState.msg).kind === "call"
+              ) && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      onPinMessage(ctxMenuState.msg.message_id, !ctxMenuState.msg.pinned);
+                      closeCtxMenu(false);
+                    }}
+                  >
+                    <TIcon id="pin" />
+                    {ctxMenuState.msg.pinned ? "Открепить" : "Закрепить"}
+                  </button>
+                  {ctxMenuState.msg.sender_user_id === session.userId && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setEditingMsg(ctxMenuState.msg);
+                        closeCtxMenu(false);
+                      }}
+                    >
+                      <TIcon id="tune" />
+                      Редактировать
+                    </button>
+                  )}
+                  {(ctxMenuState.msg.sender_user_id === session.userId ||
+                    session.role === "admin" ||
+                    selfMember?.permissions?.can_delete_any_messages) && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="ctx-danger"
+                      onClick={() => {
+                        setPendingDeleteMsg(ctxMenuState.msg);
+                        closeCtxMenu(false);
+                      }}
+                    >
+                      <TIcon id="studio-x" />
+                      Удалить
+                    </button>
+                  )}
+                </>
               )}
             </>
           )}
@@ -3431,6 +3757,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         messages={messages}
         channels={channels}
         members={members}
+        selfUserId={session.userId}
         activeChannelId={activeChannelId}
         initialChannelFilter={filesChannelFilter}
         initialSelectedMessageId={filesSelectedMsgId}
@@ -3473,6 +3800,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         open={pluginsOpen}
         onClose={() => setPluginsOpen(false)}
         isAdmin={session.role === "admin"}
+        canInstallClientPlugins={
+          session.role === "admin" || (selfMember?.permissions?.can_install_client_plugins ?? true)
+        }
         modules={modules}
         localDisabledIds={localDisabledIds}
         onSetModuleLocallyDisabled={onSetModuleLocallyDisabled}
@@ -3484,6 +3814,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         onOpenModule={openModuleByState}
         onSetModuleEnabled={onSetModuleEnabled}
         onInstallModule={onInstallModule}
+        onInstallLocalModule={onInstallLocalModule}
         onUpdateModule={onUpdateModule}
         onUninstallModule={onUninstallModule}
         onUpdateModuleSettings={onUpdateModuleSettings}
