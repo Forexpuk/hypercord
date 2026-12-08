@@ -4,6 +4,7 @@
 export function driverTimeout(method, path) {
   if (method === "POST" && path === "/session") return 75_000;
   if (method === "POST" && /^\/session\/[^/]+\/(url|refresh)$/.test(path)) return 35_000;
+  if (method === "POST" && /^\/session\/[^/]+\/execute\/async$/.test(path)) return 65_000;
   if (method === "GET" && path === "/status") return 2_000;
   return 15_000;
 }

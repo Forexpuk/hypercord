@@ -8,6 +8,7 @@ test("WebDriver budgets cover driver startup and browser navigation", () => {
   assert.ok(driverTimeout("POST", "/session") > 60_000);
   assert.ok(driverTimeout("POST", "/session/test/url") > 30_000);
   assert.ok(driverTimeout("POST", "/session/test/refresh") > 30_000);
+  assert.ok(driverTimeout("POST", "/session/test/execute/async") > 60_000);
   assert.ok(driverTimeout("GET", "/status") < 5_000);
   assert.ok(driverTimeout("POST", "/session/test/element") < 30_000);
 });

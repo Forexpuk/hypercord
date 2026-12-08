@@ -179,7 +179,10 @@ jobs:
       - name: Run Firefox client lifecycle regressions
         working-directory: web
         timeout-minutes: 5
-        run: npm run test:e2e:client-flows
+        run: |
+          firefox --version
+          geckodriver --version
+          npm run test:e2e:client-flows
 
       - name: Build static web client
         working-directory: web

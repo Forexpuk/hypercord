@@ -1,10 +1,12 @@
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, rm } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { extname, resolve, sep } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
+import { createDriverRequest } from "../live-app/webdriver-request.mjs";
 
 const here = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const webRoot = resolve(here, "../..");
@@ -23,20 +25,6 @@ async function reservePort() {
     server.close((error) => (error ? rejectClose(error) : resolveClose())),
   );
   return port;
-}
-
-async function fetchJson(url, options = {}) {
-  const response = await fetch(url, {
-    ...options,
-    signal: options.signal ?? AbortSignal.timeout(15_000),
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(
-      `${options.method ?? "GET"} ${url} failed (${response.status}): ${JSON.stringify(body)}`,
-    );
-  }
-  return body;
 }
 
 const mimeTypes = {
@@ -139,64 +127,61 @@ const staticServer = createServer(async (request, response) => {
 });
 
 const staticPort = await reservePort();
-staticServer.listen(staticPort, "127.0.0.1");
-await once(staticServer, "listening");
 const driverPort = await reservePort();
-const driver = spawn(gecko, ["--host", "127.0.0.1", "--port", String(driverPort)], {
-  stdio: "ignore",
-});
-const driverUrl = `http://127.0.0.1:${driverPort}`;
+const profileRoot = await mkdtemp(join(homedir(), "hypercord-client-flows-e2e-"));
+let driver;
 let sessionId;
+let spawnError;
+let startupLog = "";
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const exited = () => driver?.exitCode !== null || driver?.signalCode !== null;
+const stop = signal => {
+  if (!driver?.pid) return;
+  try {
+    if (process.platform === "win32") driver.kill(signal);
+    else process.kill(-driver.pid, signal);
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+};
+const request = createDriverRequest("http://127.0.0.1:" + driverPort, AbortSignal.timeout(180_000));
 
 try {
+  staticServer.listen(staticPort, "127.0.0.1");
+  await once(staticServer, "listening");
+  driver = spawn(gecko, [
+    "--host", "127.0.0.1", "--port", String(driverPort),
+    "--websocket-port", "0", "--profile-root", profileRoot, "--log", "warn",
+  ], { stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+  driver.on("error", err => { spawnError = err; });
+  for (const stream of [driver.stdout, driver.stderr]) {
+    stream.on("data", chunk => {
+      if (!sessionId) startupLog = (startupLog + chunk.toString()).slice(-2048);
+    });
+  }
+  const startupDeadline = Date.now() + 20_000;
   let ready = false;
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (driver.exitCode !== null) {
-      throw new Error(`geckodriver exited with ${driver.exitCode}`);
-    }
+  while (Date.now() < startupDeadline) {
+    if (spawnError || exited()) throw new Error("geckodriver failed to start");
     try {
-      await fetchJson(`${driverUrl}/status`);
-      ready = true;
-      break;
-    } catch {
-      await new Promise((resolveWait) => setTimeout(resolveWait, 100));
-    }
+      if ((await request("/status"))?.ready === true) { ready = true; break; }
+    } catch {}
+    await sleep(100);
   }
   if (!ready) throw new Error("geckodriver did not become ready");
-
-  const created = await fetchJson(`${driverUrl}/session`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      capabilities: {
-        alwaysMatch: {
-          browserName: "firefox",
-          "moz:firefoxOptions": { args: ["-headless"] },
-        },
-      },
-    }),
+  console.log("WebDriver ready; creating Firefox client-flow session");
+  const created = await request("/session", "POST", {
+    capabilities: { alwaysMatch: {
+      browserName: "firefox",
+      "moz:firefoxOptions": { args: ["-headless"] },
+    } },
   });
-  sessionId = created.value?.sessionId ?? created.sessionId;
-  if (!sessionId) {
-    throw new Error(`WebDriver returned no session ID: ${JSON.stringify(created)}`);
-  }
-
-  await fetchJson(`${driverUrl}/session/${sessionId}/timeouts`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ script: 60_000, pageLoad: 30_000, implicit: 0 }),
-  });
-  await fetchJson(`${driverUrl}/session/${sessionId}/url`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ url: `http://127.0.0.1:${staticPort}/` }),
-  });
-
-  const execution = await fetchJson(`${driverUrl}/session/${sessionId}/execute/async`, {
-    signal: AbortSignal.timeout(90_000),
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
+  sessionId = created?.sessionId;
+  if (!sessionId) throw new Error("WebDriver returned no session ID");
+  console.log("Firefox client-flow session ready");
+  await request(`/session/${sessionId}/timeouts`, "POST", { script: 60_000, pageLoad: 30_000, implicit: 0 });
+  await request(`/session/${sessionId}/url`, "POST", { url: `http://127.0.0.1:${staticPort}/` });
+  const result = await request(`/session/${sessionId}/execute/async`, "POST", {
       script: [
         "const done = arguments[arguments.length - 1];",
         "const wait = async () => {",
@@ -209,26 +194,27 @@ try {
         "wait().then(done).catch((error) => done({ error: `${error?.message || error}\\n${error?.stack || ''}` }));",
       ].join("\n"),
       args: [],
-    }),
   });
-  const result = execution.value;
   if (!result || result.error || result.ok !== true) {
-    throw new Error(result?.error ?? `Unexpected browser result: ${JSON.stringify(execution)}`);
+    throw new Error(result?.error ?? "Unexpected browser result");
   }
-
-  await fetchJson(`${driverUrl}/session/${sessionId}/execute/sync`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ script: "window.unmountClientFlowsFixture?.();", args: [] }),
-  });
-
+  await request(`/session/${sessionId}/execute/sync`, "POST", { script: "window.unmountClientFlowsFixture?.();", args: [] });
   console.log(JSON.stringify({ browser: "Firefox", ...result }));
+} catch (error) {
+  if (!sessionId && startupLog.trim()) console.error("Driver startup diagnostics:\n" + startupLog.trim());
+  throw error;
 } finally {
-  if (sessionId) {
-    await fetchJson(`${driverUrl}/session/${sessionId}`, { method: "DELETE" }).catch(() => {});
+  try {
+    if (sessionId) await request(`/session/${sessionId}`, "DELETE", undefined, false, true).catch(() => {});
+    stop("SIGTERM");
+    if (driver?.pid && !exited()) await Promise.race([once(driver, "exit"), sleep(3000)]);
+    if (process.platform !== "win32" || !exited()) stop("SIGKILL");
+    if (driver?.pid && !exited()) await Promise.race([once(driver, "exit"), sleep(3000)]);
+  } finally {
+    for (const response of heldResponses.values()) response.destroy();
+    heldResponses.clear();
+    staticServer.closeAllConnections();
+    await new Promise(resolveClose => staticServer.close(() => resolveClose()));
+    await rm(profileRoot, { recursive: true, force: true });
   }
-  driver.kill("SIGTERM");
-  for (const response of heldResponses.values()) response.destroy();
-  heldResponses.clear();
-  await new Promise((resolveClose) => staticServer.close(() => resolveClose()));
 }
