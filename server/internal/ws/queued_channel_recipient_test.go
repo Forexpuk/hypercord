@@ -106,3 +106,47 @@ func TestQueuedDirectFrameKeepsTrustedRecipientMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestQueuedVoiceFrameMembershipIncarnation(t *testing.T) {
+	hub := NewHub(nil, slog.Default())
+	source := &Client{UserID: "source", DeviceID: "source-device", Send: make(chan outboundFrame, 4)}
+	target := &Client{UserID: "target", DeviceID: "target-device", Send: make(chan outboundFrame, 4)}
+	const room = "voice-fixture"
+	hub.clients[source.DeviceID], hub.clients[target.DeviceID] = source, target
+	hub.voiceDeviceRoom[source.DeviceID], hub.voiceDeviceRoom[target.DeviceID] = room, room
+	old := &VoiceParticipant{UserID: target.UserID, DeviceID: target.DeviceID}
+	hub.voiceRooms[room] = map[string]*VoiceParticipant{
+		source.DeviceID: {UserID: source.UserID, DeviceID: source.DeviceID},
+		target.DeviceID: old,
+	}
+	hub.queueVoiceKey(source, room, target.DeviceID, "voice.key_dist", map[string]string{"channel_id": "untrusted"})
+	if len(target.Send) != 1 {
+		t.Fatal("authorized key frame not queued")
+	}
+	frame := <-target.Send
+	if frame.channelID != room || frame.voiceMember != old || frame.adminOnly || frame.directRecipient || !hub.currentVoiceRecipient(target, room, frame.voiceMember) {
+		t.Fatal("trusted membership metadata missing")
+	}
+	old.Muted = true
+	if !hub.currentVoiceRecipient(target, room, frame.voiceMember) {
+		t.Fatal("in-room state change invalidated membership")
+	}
+	delete(hub.voiceRooms[room], target.DeviceID)
+	if hub.currentVoiceRecipient(target, room, frame.voiceMember) {
+		t.Fatal("departed recipient remains authorized")
+	}
+	hub.voiceRooms[room][target.DeviceID] = &VoiceParticipant{UserID: target.UserID, DeviceID: target.DeviceID}
+	if hub.currentVoiceRecipient(target, room, frame.voiceMember) {
+		t.Fatal("new membership authorized old frame")
+	}
+	replacement := &Client{UserID: target.UserID, DeviceID: target.DeviceID, Send: make(chan outboundFrame, 4)}
+	hub.clients[target.DeviceID] = replacement
+	if hub.currentVoiceRecipient(target, room, hub.voiceRooms[room][target.DeviceID]) {
+		t.Fatal("replaced connection remains authorized")
+	}
+	delete(hub.clients, source.DeviceID)
+	hub.queueVoiceKey(source, room, replacement.DeviceID, "voice.key_dist", nil)
+	if len(replacement.Send) != 0 {
+		t.Fatal("stale sender enqueued a key packet")
+	}
+}

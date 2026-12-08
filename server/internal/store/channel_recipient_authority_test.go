@@ -194,3 +194,64 @@ func TestDirectRecipientAuthority(t *testing.T) {
 	}
 	check("store-error", "peer", "", "", false)
 }
+
+func TestVoiceRecipientAuthority(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, id := range []string{"actor", "peer"} {
+		if err := st.CreateUserAndDevice(User{UserID: id, Username: id, Role: "member", KdfSalt: "fixture", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32), EncKeyBundle: "fixture", CreatedAt: 1}, Device{DeviceID: id + "-device", UserID: id, CreatedAt: 1, LastSeenAt: 1}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.CreateChannelWithACL(Channel{ChannelID: "voice", Name: "voice", Kind: "voice", CreatedBy: "peer", CreatedAt: 1, AllowedUsers: []string{"actor", "peer"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession("active", "actor", "actor-device", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name, channelID, userID, deviceID, hash string, want bool) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			got, err := st.CanVoiceRecipientReceive(channelID, userID, deviceID, hash)
+			if got != want || (want && err != nil) {
+				t.Fatalf("voice allowed=%v err=%v want=%v", got, err, want)
+			}
+		})
+	}
+	check("active", "voice", "actor", "actor-device", "active", true)
+	check("text", "general", "actor", "actor-device", "active", false)
+	check("missing-channel", "missing", "actor", "actor-device", "active", false)
+	check("wrong-owner", "voice", "peer", "peer-device", "active", false)
+	check("wrong-device", "voice", "actor", "peer-device", "active", false)
+	check("wrong-hash", "voice", "actor", "actor-device", "wrong", false)
+	if _, err := st.UpdateUserPermissions("actor", map[string]bool{"can_use_voice": false}); err != nil {
+		t.Fatal(err)
+	}
+	check("permission-denied", "voice", "actor", "actor-device", "active", false)
+	if _, err := st.UpdateUserPermissions("actor", map[string]bool{"can_use_voice": true}); err != nil {
+		t.Fatal(err)
+	}
+	check("permission-restored", "voice", "actor", "actor-device", "active", true)
+	if err := st.UpdateChannel("voice", "voice", []string{"peer"}); err != nil {
+		t.Fatal(err)
+	}
+	check("acl-denied", "voice", "actor", "actor-device", "active", false)
+	if err := st.UpdateChannel("voice", "voice", []string{"actor", "peer"}); err != nil {
+		t.Fatal(err)
+	}
+	check("acl-restored", "voice", "actor", "actor-device", "active", true)
+	if _, err := st.DB.Exec("UPDATE sessions SET expires_at=1 WHERE token_hash='active'"); err != nil {
+		t.Fatal(err)
+	}
+	check("expired", "voice", "actor", "actor-device", "active", false)
+	if _, err := st.DB.Exec("UPDATE sessions SET expires_at=? WHERE token_hash='active'", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RevokeDevice("actor", "actor-device"); err != nil {
+		t.Fatal(err)
+	}
+	check("revoked-device", "voice", "actor", "actor-device", "active", false)
+}

@@ -1737,12 +1737,20 @@ func (s *Store) CanDirectRecipientReceive(userID, deviceID, sessionHash string) 
 	return s.canQueuedRecipientReceive("", userID, deviceID, sessionHash, queuedDirectRecipient)
 }
 
+// CanVoiceRecipientReceive checks the current voice permission, voice channel
+// and ACL together with the active recipient/session in one Store snapshot.
+// Live room membership is owned separately by the Hub.
+func (s *Store) CanVoiceRecipientReceive(channelID, userID, deviceID, sessionHash string) (bool, error) {
+	return s.canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash, queuedVoiceRecipient)
+}
+
 type queuedRecipientAudience uint8
 
 const (
 	queuedChannelRecipient queuedRecipientAudience = iota + 1
 	queuedAdminRecipient
 	queuedDirectRecipient
+	queuedVoiceRecipient
 )
 
 func (s *Store) canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash string, audience queuedRecipientAudience) (bool, error) {
@@ -1769,6 +1777,17 @@ func (s *Store) canQueuedRecipientReceive(channelID, userID, deviceID, sessionHa
 		allowed = role == "admin"
 	case queuedDirectRecipient:
 		allowed = true // The addressed recipient passed the identity check above.
+	case queuedVoiceRecipient:
+		var kind, permissions string
+		err = tx.QueryRow("SELECT kind FROM channels WHERE channel_id = ?", channelID).Scan(&kind)
+		if err != nil || kind != "voice" {
+			return false, err
+		}
+		err = tx.QueryRow("SELECT permissions_json FROM users WHERE user_id = ?", userID).Scan(&permissions)
+		if err != nil || !ResolveUserPermissions(role, permissions).CanUseVoice {
+			return false, err
+		}
+		allowed, err = channelAccessAllowed(tx, channelID, userID, role)
 	}
 	if err != nil || !allowed {
 		return false, err

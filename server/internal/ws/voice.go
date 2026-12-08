@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/pion/webrtc/v4"
 
 	"hypercord/server/internal/sfu"
@@ -419,20 +420,51 @@ func (h *Hub) handleVoiceState(c *Client, muted, deafened, speaking, camOn, scre
 	}
 }
 
+// queueVoiceKey binds a key packet to the current recipient connection and
+// membership incarnation. The participant object is stable across in-room
+// state changes, but a leave/rejoin creates a different object.
+func (h *Hub) queueVoiceKey(sender *Client, channelID, deviceID, eventType string, payload any) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	b, err := json.Marshal(Envelope{Type: eventType, ID: uuid.NewString(), TS: time.Now().Unix(), Payload: raw})
+	if err != nil {
+		return
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	target := h.clients[deviceID]
+	members := h.voiceRooms[channelID]
+	sourceMember, targetMember := members[sender.DeviceID], members[deviceID]
+	if h.clients[sender.DeviceID] != sender || sourceMember == nil || sourceMember.UserID != sender.UserID ||
+		target == nil || target.isMCPClient() || targetMember == nil || targetMember.UserID != target.UserID ||
+		h.voiceDeviceRoom[sender.DeviceID] != channelID || h.voiceDeviceRoom[deviceID] != channelID {
+		return
+	}
+	select {
+	case target.Send <- outboundFrame{payload: b, channelID: channelID, voiceMember: targetMember}:
+	default:
+	}
+}
+
+// currentVoiceRecipient performs the final in-memory audience check without
+// holding the Hub lock across SQLite queries or network writes.
+func (h *Hub) currentVoiceRecipient(c *Client, channelID string, member *VoiceParticipant) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return member != nil && h.clients[c.DeviceID] == c &&
+		h.voiceDeviceRoom[c.DeviceID] == channelID &&
+		h.voiceRooms[channelID][c.DeviceID] == member && member.UserID == c.UserID
+}
+
 // handleVoiceKeyDist relays an E2EE media key distribution packet strictly between two
 // devices currently joined to the exact same voice channel.
 func (h *Hub) handleVoiceKeyDist(c *Client, channelID, toDeviceID string, epoch int64, sealedKey, nonce string, revokeOld bool) {
 	if c == nil || c.isMCPClient() || channelID == "" || toDeviceID == "" || epoch <= 0 || sealedKey == "" || len(sealedKey) > 8192 || len(nonce) > 256 {
 		return
 	}
-	h.mu.RLock()
-	senderRoom := h.voiceDeviceRoom[c.DeviceID]
-	targetRoom := h.voiceDeviceRoom[toDeviceID]
-	h.mu.RUnlock()
-	if senderRoom != channelID || targetRoom != channelID {
-		return
-	}
-	h.SendToDevice(toDeviceID, "voice.key_dist", map[string]any{
+	h.queueVoiceKey(c, channelID, toDeviceID, "voice.key_dist", map[string]any{
 		"channel_id":      channelID,
 		"from_user_id":    c.UserID,
 		"from_device_id":  c.DeviceID,
@@ -475,7 +507,7 @@ func (h *Hub) handleVoiceKeyRequest(c *Client, channelID, toDeviceID, reason str
 		"reason":         reason,
 	}
 	for _, devID := range recipients {
-		h.SendToDevice(devID, "voice.key_request", payload)
+		h.queueVoiceKey(c, channelID, devID, "voice.key_request", payload)
 	}
 }
 

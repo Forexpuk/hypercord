@@ -53,6 +53,7 @@ type outboundFrame struct {
 	channelID       string
 	adminOnly       bool
 	directRecipient bool
+	voiceMember     *VoiceParticipant
 }
 
 type Client struct {
@@ -1510,7 +1511,15 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 					continue
 				}
 			}
-			if frame.channelID != "" {
+			if frame.voiceMember != nil {
+				if h.store == nil || c.isMCPClient() {
+					continue
+				}
+				allowed, err := h.store.CanVoiceRecipientReceive(frame.channelID, c.UserID, c.DeviceID, c.sessionTokenHash)
+				if err != nil || !allowed || !h.currentVoiceRecipient(c, frame.channelID, frame.voiceMember) {
+					continue
+				}
+			} else if frame.channelID != "" {
 				if h.store == nil || !c.allowsChannel(frame.channelID) {
 					continue
 				}
