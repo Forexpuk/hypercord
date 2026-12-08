@@ -1129,12 +1129,42 @@ func (s *Store) CreateSession(tokenHash, userID, deviceID string, expiresAt int6
 	return nil
 }
 
-func (s *Store) DeleteSessionsForDevice(userID, deviceID string) (int64, error) {
-	res, err := s.DB.Exec(`DELETE FROM sessions WHERE user_id = ? AND device_id = ?`, userID, deviceID)
+// RevokeDeviceSessionsForSession checks the initiating credential at the
+// mutation boundary. A previously admitted but revoked request cannot revoke
+// a later session of the same device.
+func (s *Store) RevokeDeviceSessionsForSession(tokenHash, userID, deviceID string, now int64) (int64, error) {
+	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, err
 	}
-	return res.RowsAffected()
+	defer tx.Rollback()
+
+	var active int
+	err = tx.QueryRow(`
+		SELECT 1 FROM sessions s
+		JOIN users u ON u.user_id = s.user_id
+		JOIN devices d ON d.device_id = s.device_id AND d.user_id = s.user_id
+		WHERE s.token_hash = ? AND s.user_id = ? AND s.device_id = ?
+		  AND s.expires_at >= ? AND u.disabled = 0 AND d.revoked = 0`,
+		tokenHash, userID, deviceID, now).Scan(&active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	res, err := tx.Exec(`DELETE FROM sessions WHERE user_id = ? AND device_id = ?`, userID, deviceID)
+	if err != nil {
+		return 0, err
+	}
+	count, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 func (s *Store) ValidateSession(tokenHash string, now int64) (string, string, error) {

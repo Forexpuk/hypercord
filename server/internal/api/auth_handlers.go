@@ -510,7 +510,17 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "unauthorized")
 		return
 	}
-	count, err := s.store.DeleteSessionsForDevice(userID, deviceID)
+	authorization := r.Header.Get("Authorization")
+	if !strings.HasPrefix(authorization, "Bearer ") {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	token := strings.TrimSpace(strings.TrimPrefix(authorization, "Bearer "))
+	if token == "" {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	count, err := s.store.RevokeDeviceSessionsForSession(auth.HashString(token), userID, deviceID, time.Now().Unix())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "session revocation failed")
 		return
