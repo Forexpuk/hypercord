@@ -1,6 +1,8 @@
 package store
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -115,6 +117,7 @@ type Message struct {
 	Deleted        bool        `json:"deleted"`
 	Pinned         bool        `json:"pinned"`
 	HasFile        bool        `json:"has_file,omitempty"`
+	Silent         bool        `json:"-"` // Original send hint, bound to retry identity only.
 	IsSystem       bool        `json:"is_system,omitempty"`
 	SystemType     string      `json:"system_type,omitempty"`
 	ExpiresAt      *int64      `json:"expires_at,omitempty"`
@@ -505,6 +508,7 @@ CREATE TABLE IF NOT EXISTS module_secrets (
 		{"messages", "has_file", "INTEGER NOT NULL DEFAULT 0"},
 		{"messages", "is_system", "INTEGER NOT NULL DEFAULT 0"},
 		{"messages", "system_type", "TEXT NOT NULL DEFAULT ''"},
+		{"messages", "send_attempt_digest", "BLOB"},
 		{"users", "permissions_json", "TEXT NOT NULL DEFAULT '{}'"},
 		{"users", "totp_secret", "TEXT NOT NULL DEFAULT ''"},
 		{"users", "totp_verified", "INTEGER NOT NULL DEFAULT 0"},
@@ -1463,6 +1467,26 @@ func (s *Store) insertSystemMessageForUser(actorUserID, role, sessionHash string
 	return seq, inserted, nil
 }
 
+// messageAttemptDigestV1 binds the original wire attempt without retaining
+// a second copy of its ciphertext. Length-framed fields are unambiguous,
+// including arbitrary byte strings. Do not change this encoding in place.
+func messageAttemptDigestV1(m Message) []byte {
+	h := sha256.New()
+	expiry := ""
+	if m.ExpiresAt != nil {
+		expiry = fmt.Sprint(*m.ExpiresAt)
+	}
+	for _, field := range []string{
+		"hypercord/message-send/v1", m.MessageID, m.ChannelID,
+		m.SenderUserID, m.SenderDeviceID, fmt.Sprint(m.KeyEpoch),
+		m.Ciphertext, m.Nonce, expiry, fmt.Sprint(m.HasFile),
+		fmt.Sprint(m.IsSystem), m.SystemType, fmt.Sprint(m.Silent),
+	} {
+		_, _ = fmt.Fprintf(h, "%d:%s", len(field), field)
+	}
+	return h.Sum(nil)
+}
+
 func insertMessageWith(queryer messageQueryExecutor, m Message) (seq int64, inserted bool, err error) {
 	if m.ChannelID == "" {
 		m.ChannelID = "general"
@@ -1476,9 +1500,9 @@ func insertMessageWith(queryer messageQueryExecutor, m Message) (seq int64, inse
 		isSystemInt = 1
 	}
 	res, insertErr := queryer.Exec(
-		`INSERT INTO messages (message_id, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, created_at, deleted, pinned, has_file, is_system, system_type, expires_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?)`,
-		m.MessageID, m.ChannelID, m.SenderUserID, m.SenderDeviceID, m.KeyEpoch, m.Ciphertext, m.Nonce, m.CreatedAt, hasFileInt, isSystemInt, m.SystemType, m.ExpiresAt,
+		`INSERT INTO messages (message_id, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, created_at, deleted, pinned, has_file, is_system, system_type, expires_at, send_attempt_digest)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?)`,
+		m.MessageID, m.ChannelID, m.SenderUserID, m.SenderDeviceID, m.KeyEpoch, m.Ciphertext, m.Nonce, m.CreatedAt, hasFileInt, isSystemInt, m.SystemType, m.ExpiresAt, messageAttemptDigestV1(m),
 	)
 	if insertErr == nil {
 		seq, insertErr = res.LastInsertId()
@@ -1514,11 +1538,14 @@ func findExactMessageRetryWith(queryer messageQueryExecutor, m Message) (int64, 
 		isSystem     bool
 		systemType   string
 		expiresAt    sql.NullInt64
+		editedAt     sql.NullInt64
+		digest       []byte
+		hasDigest    bool
 	)
 	err := queryer.QueryRow(
-		`SELECT seq, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, deleted, has_file, is_system, system_type, expires_at
+		`SELECT seq, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, deleted, has_file, is_system, system_type, expires_at, edited_at, send_attempt_digest, send_attempt_digest IS NOT NULL
 		 FROM messages WHERE message_id = ?`, m.MessageID,
-	).Scan(&seq, &channelID, &senderUserID, &senderDevice, &keyEpoch, &ciphertext, &nonce, &deleted, &hasFile, &isSystem, &systemType, &expiresAt)
+	).Scan(&seq, &channelID, &senderUserID, &senderDevice, &keyEpoch, &ciphertext, &nonce, &deleted, &hasFile, &isSystem, &systemType, &expiresAt, &editedAt, &digest, &hasDigest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -1531,9 +1558,17 @@ func findExactMessageRetryWith(queryer messageQueryExecutor, m Message) (int64, 
 		expectedExpiry = sql.NullInt64{Int64: *m.ExpiresAt, Valid: true}
 	}
 	if deleted != 0 || channelID != m.ChannelID || senderUserID != m.SenderUserID ||
-		senderDevice != m.SenderDeviceID || keyEpoch != m.KeyEpoch ||
-		ciphertext != m.Ciphertext || nonce != m.Nonce || expiresAt != expectedExpiry ||
+		senderDevice != m.SenderDeviceID || keyEpoch != m.KeyEpoch || expiresAt != expectedExpiry ||
 		hasFile != m.HasFile || isSystem != m.IsSystem || systemType != m.SystemType {
+		return 0, true, ErrConflict
+	}
+	if hasDigest {
+		if !bytes.Equal(digest, messageAttemptDigestV1(m)) {
+			return 0, true, ErrConflict
+		}
+	} else if editedAt.Valid || ciphertext != m.Ciphertext || nonce != m.Nonce {
+		// Pre-migration edits destroyed the original attempt. Never infer
+		// its identity from the edited representation or backfill a digest.
 		return 0, true, ErrConflict
 	}
 	return seq, true, nil
@@ -1933,7 +1968,7 @@ func (s *Store) deleteMessageWithPerm(messageID, requesterUserID, role, deviceID
 		if !own && !other {
 			return ErrChannelAccessDenied
 		}
-		query := `UPDATE messages SET ciphertext = '', nonce = '', deleted = 1 WHERE message_id = ? AND is_system = 0`
+		query := `UPDATE messages SET ciphertext = '', nonce = '', send_attempt_digest = NULL, deleted = 1 WHERE message_id = ? AND is_system = 0`
 		args := []any{messageID}
 		if !other {
 			query += " AND sender_user_id = ?"
