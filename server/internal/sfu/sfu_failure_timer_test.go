@@ -12,7 +12,7 @@ import (
 )
 
 func TestSFUFailureTimerGeneration(t *testing.T) {
-	for _, scenario := range []string{"restart_cancels_expired_callback", "older_generation_cannot_remove", "current_timer_expires"} {
+	for _, scenario := range []string{"restart_cancels_expired_callback", "older_generation_cannot_remove", "current_timer_on_connected_retires"} {
 		t.Run(scenario, func(t *testing.T) {
 			bus := newSignalBus()
 			mgr := NewManager(bus.dispatch, nil, []webrtc.ICEServer{})
@@ -57,15 +57,30 @@ func TestSFUFailureTimerGeneration(t *testing.T) {
 				}
 				return ref.peer.failGeneration
 			}
-			if scenario == "current_timer_expires" {
+			if scenario == "current_timer_on_connected_retires" {
+				// Model an expiry whose recovery callback has not cancelled it.
+				// Genuine failed-state expiry remains covered by the VNet suite.
 				arm(20 * time.Millisecond)
-				select {
-				case got := <-events:
-					if got != ref || mgr.IsCurrentPeer(ref, c.roomID, c.userID, c.deviceID) {
-						t.Fatal("active expiry did not remove the admitted peer")
+				deadline := time.Now().Add(5 * time.Second)
+				for {
+					ref.peer.mu.Lock()
+					retired := ref.peer.failTimer == nil
+					ref.peer.mu.Unlock()
+					if retired {
+						break
 					}
-				case <-time.After(5 * time.Second):
-					t.Fatal("active failure timer did not expire")
+					if time.Now().After(deadline) {
+						t.Fatal("active timer was not retired")
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				if !mgr.IsCurrentPeer(ref, c.roomID, c.userID, c.deviceID) {
+					t.Fatal("current timer removed a live connected peer")
+				}
+				select {
+				case <-events:
+					t.Fatal("connected peer received recovery event")
+				default:
 				}
 				return
 			}
@@ -118,7 +133,7 @@ func TestSFUFailureTimerGeneration(t *testing.T) {
 // a packet-filtered virtual network. Only ICE detection timeouts are shortened;
 // the Manager's eight-second eviction grace remains untouched.
 func TestSFUFailureTimerNetworkLifecycle(t *testing.T) {
-	for _, scenario := range []string{"recover_same_peer", "unrecovered_peer_expires", "second_failure_ignores_retired_timer"} {
+	for _, scenario := range []string{"recover_same_peer", "unrecovered_peer_expires", "second_failure_ignores_retired_timer", "recovered_before_callback_expires"} {
 		t.Run(scenario, func(t *testing.T) {
 			router, err := vnet.NewRouter(&vnet.RouterConfig{
 				CIDR: "192.0.2.0/24", LoggerFactory: logging.NewDefaultLoggerFactory(),
@@ -279,6 +294,63 @@ func TestSFUFailureTimerNetworkLifecycle(t *testing.T) {
 				return
 			}
 			pass.Store(true)
+			if scenario == "recovered_before_callback_expires" {
+				// Isolate the expiry decision from BOTH cancellation paths:
+				// postpone state notifications and exchange genuine restart SDP
+				// directly on the same Pion PC rather than through Manager offer
+				// handling (which eagerly cancels the timer).
+				serverPC.OnConnectionStateChange(func(webrtc.PeerConnectionState) {})
+				offer := gatherOffer(true)
+				if err := serverPC.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: offer}); err != nil {
+					t.Fatal(err)
+				}
+				answer, err := serverPC.CreateAnswer(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := serverPC.SetLocalDescription(answer); err != nil {
+					t.Fatal(err)
+				}
+				applyAnswer()
+				wait("actual same-PC recovery before Manager callback", 8*time.Second, func() bool {
+					return serverPC.ConnectionState() == webrtc.PeerConnectionStateConnected &&
+						pc.ConnectionState() == webrtc.PeerConnectionStateConnected
+				})
+				ref.peer.mu.Lock()
+				stillArmed := ref.peer.connState == webrtc.PeerConnectionStateFailed.String() &&
+					ref.peer.failTimer != nil && ref.peer.failGeneration == generation
+				ref.peer.mu.Unlock()
+				if !stillArmed {
+					t.Fatal("fixture did not preserve the pending failed-state timer")
+				}
+				// Wait for the real, unmodified eight-second timer to fire.
+				wait("current expiry retirement", iceFailEvictionGrace+5*time.Second, func() bool {
+					ref.peer.mu.Lock()
+					defer ref.peer.mu.Unlock()
+					return ref.peer.failTimer == nil
+				})
+				if !mgr.IsCurrentPeerForSession(ref, room, user, device, session) ||
+					serverPC.ConnectionState() != webrtc.PeerConnectionStateConnected {
+					t.Fatal("current timer evicted recovered PC before its state callback")
+				}
+				select {
+				case ev := <-events:
+					t.Fatalf("recovered PC received eviction: %s", ev.reason)
+				default:
+				}
+				// Release the delayed notification, then ensure a subsequent real
+				// failure can allocate a new timer and expire normally.
+				serverPC.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+					mgr.handlePeerConnectionState(ref.peer, serverPC, state)
+				})
+				mgr.handlePeerConnectionState(ref.peer, serverPC, webrtc.PeerConnectionStateConnected)
+				pass.Store(false)
+				if next := waitFailure(); next == generation {
+					t.Fatal("new actual failure reused expired generation")
+				}
+				expectExpiry()
+				return
+			}
 			answer, got, err := mgr.HandleCapturedOffer(ref, gatherOffer(true))
 			if err != nil || got != ref || answer == "" {
 				t.Fatalf("restart of same peer failed: %v", err)

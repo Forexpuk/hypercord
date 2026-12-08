@@ -1430,7 +1430,17 @@ func (m *Manager) leaveIfSameWithGeneration(roomID, deviceID string, expected *p
 	}
 	if generation != nil {
 		peer.mu.Lock()
-		if peer.closed || peer.failTimer == nil || peer.failGeneration != *generation {
+		if peer.closed || peer.pc == nil || peer.failTimer == nil || peer.failGeneration != *generation {
+			peer.mu.Unlock()
+			m.mu.Unlock()
+			return false
+		}
+		// A recovery notification can still be queued when the timer fires.
+		// Consult the live PC before claiming removal of this generation.
+		switch peer.pc.ConnectionState() {
+		case webrtc.PeerConnectionStateConnected, webrtc.PeerConnectionStateConnecting:
+			peer.failTimer.Stop()
+			peer.failTimer = nil
 			peer.mu.Unlock()
 			m.mu.Unlock()
 			return false
