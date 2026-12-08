@@ -28,6 +28,10 @@ func TestQueuedSFUTelemetryRecipientAuthority(t *testing.T) {
 	testQueuedSFUPeerEventAuthority(t, "sfu.telemetry")
 }
 
+func TestQueuedSFUTrackMetaRecipientAuthority(t *testing.T) {
+	testQueuedSFUPeerEventAuthority(t, "sfu.track_meta")
+}
+
 func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 	t.Helper()
 	for _, change := range []string{"voice", "text", "acl", "permission", "expiry", "logout", "device", "disabled", "deleted", "dm", "malformed_acl", "storage_error", "leave", "rejoin"} {
@@ -49,7 +53,7 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			publishers := 0
-			if eventType == "sfu.offer" {
+			if eventType == "sfu.offer" || eventType == "sfu.track_meta" {
 				startSFUOfferPublisher(t, ctx, h, admin, room)
 				publishers = 1
 			}
@@ -300,6 +304,13 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 								t.Fatal(err)
 							}
 							send("sfu.answer", map[string]any{"room_id": room, "sdp": answer.SDP})
+							continue
+						}
+						if eventType == "sfu.track_meta" {
+							var p map[string]any
+							if err := json.Unmarshal(ev.Payload, &p); err != nil || len(p) != 6 || p["room_id"] != room || p["track_id"] != "dev-admin-fixture-audio" || p["stream_id"] != admin || p["user_id"] != admin || p["device_id"] != "dev-admin" || p["kind"] != "audio" {
+								t.Fatalf("invalid track metadata: %v %v", p, err)
+							}
 							continue
 						}
 						if eventType == "sfu.telemetry" {

@@ -46,6 +46,9 @@ type PeerOfferFunc func(roomID, deviceID string, ref PeerRef, offer webrtc.Sessi
 // PeerTelemetryFunc binds a captured telemetry snapshot to its producing peer.
 type PeerTelemetryFunc func(roomID, deviceID string, ref PeerRef, payload map[string]any)
 
+// PeerTrackMetaFunc binds track metadata to the original subscribing peer.
+type PeerTrackMetaFunc func(roomID, deviceID string, ref PeerRef, payload map[string]any)
+
 // MetricsSnapshot captures live SFU operational telemetry.
 type MetricsSnapshot struct {
 	ActiveRooms      int    `json:"active_rooms"`
@@ -130,6 +133,7 @@ type Manager struct {
 	peerICE        PeerICEFunc
 	peerOffer      PeerOfferFunc
 	peerTelemetry  PeerTelemetryFunc
+	peerTrackMeta  PeerTrackMetaFunc
 	onPeerRemoved  func(roomID, deviceID, reason string)
 	log            *slog.Logger
 	ice            []webrtc.ICEServer
@@ -165,11 +169,11 @@ func NewManager(signal SignalFunc, log *slog.Logger, iceServers []webrtc.ICEServ
 // NewManagerWithPeerICE sets the ICE-specific delivery callback before any peer
 // can be admitted. Existing Manager callers retain the legacy signal contract.
 func NewManagerWithPeerICE(signal SignalFunc, peerICE PeerICEFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
-	return NewManagerWithPeerSignaling(signal, peerICE, nil, nil, log, iceServers)
+	return NewManagerWithPeerSignaling(signal, peerICE, nil, nil, nil, log, iceServers)
 }
 
 // NewManagerWithPeerSignaling sets scoped delivery callbacks before admission.
-func NewManagerWithPeerSignaling(signal SignalFunc, peerICE PeerICEFunc, peerOffer PeerOfferFunc, peerTelemetry PeerTelemetryFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
+func NewManagerWithPeerSignaling(signal SignalFunc, peerICE PeerICEFunc, peerOffer PeerOfferFunc, peerTelemetry PeerTelemetryFunc, peerTrackMeta PeerTrackMetaFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -186,6 +190,7 @@ func NewManagerWithPeerSignaling(signal SignalFunc, peerICE PeerICEFunc, peerOff
 		peerICE:        peerICE,
 		peerOffer:      peerOffer,
 		peerTelemetry:  peerTelemetry,
+		peerTrackMeta:  peerTrackMeta,
 		log:            log,
 		ice:            iceServers,
 		api:            api,
@@ -606,6 +611,25 @@ func (m *Manager) emitPeerOffer(roomID string, peer *peerSession, offer *webrtc.
 	}
 }
 
+func (m *Manager) emitPeerTrackMeta(roomID string, sub *peerSession, pt *publishedTrack) {
+	if m.peerTrackMeta == nil && m.signal == nil {
+		return
+	}
+	payload := map[string]any{
+		"room_id":   roomID,
+		"track_id":  pt.track.ID(),
+		"stream_id": pt.track.StreamID(),
+		"user_id":   pt.ownerUserID,
+		"device_id": pt.ownerDeviceID,
+		"kind":      pt.kind,
+	}
+	if m.peerTrackMeta != nil {
+		m.peerTrackMeta(roomID, sub.deviceID, PeerRef{peer: sub}, payload)
+	} else {
+		m.signal(sub.deviceID, "sfu.track_meta", payload)
+	}
+}
+
 func (m *Manager) sendPeerTelemetry(roomID string, peer *peerSession) {
 	if (m.signal == nil && m.peerTelemetry == nil) || peer == nil {
 		return
@@ -732,17 +756,8 @@ func (m *Manager) onJoinAnswerSent(roomID, deviceID string, expected *peerSessio
 	for _, cand := range buffered {
 		m.emitPeerICE(roomID, peer, cand)
 	}
-	if m.signal != nil {
-		for _, pt := range addedTracks {
-			m.signal(deviceID, "sfu.track_meta", map[string]any{
-				"room_id":   roomID,
-				"track_id":  pt.track.ID(),
-				"stream_id": pt.track.StreamID(),
-				"user_id":   pt.ownerUserID,
-				"device_id": pt.ownerDeviceID,
-				"kind":      pt.kind,
-			})
-		}
+	for _, pt := range addedTracks {
+		m.emitPeerTrackMeta(roomID, peer, pt)
 	}
 	m.emitPeerOffer(roomID, peer, offer)
 }
@@ -1003,20 +1018,10 @@ func (m *Manager) attachPublishedTrackAndRenegotiate(roomID string, sub *peerSes
 	go m.forwardSubscriberRTCP(sender, pt)
 	sub.needsRenegotiation = true
 	offer := m.prepareOfferLocked(sub)
-	devID := sub.deviceID
 	sub.mu.Unlock()
 
-	if m.signal != nil {
-		if pt.ownerDeviceID != "" {
-			m.signal(devID, "sfu.track_meta", map[string]any{
-				"room_id":   roomID,
-				"track_id":  pt.track.ID(),
-				"stream_id": pt.track.StreamID(),
-				"user_id":   pt.ownerUserID,
-				"device_id": pt.ownerDeviceID,
-				"kind":      pt.kind,
-			})
-		}
+	if pt.ownerDeviceID != "" {
+		m.emitPeerTrackMeta(roomID, sub, pt)
 	}
 	m.emitPeerOffer(roomID, sub, offer)
 }

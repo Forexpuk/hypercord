@@ -381,7 +381,7 @@ func TestSFUPeerOfferCarriesProducerIncarnation(t *testing.T) {
 		}
 	}, nil, func(roomID, deviceID string, ref PeerRef, offer webrtc.SessionDescription) {
 		events <- event{roomID, deviceID, ref, offer}
-	}, nil, nil, []webrtc.ICEServer{})
+	}, nil, nil, nil, []webrtc.ICEServer{})
 	defer mgr.CloseAll()
 	const roomID, userID, deviceID = "room-offer-ref", "u-offer", "d-offer"
 	join := func() (*webrtc.PeerConnection, PeerRef) {
@@ -495,7 +495,7 @@ func TestSFUPeerTelemetryCarriesProducerIncarnation(t *testing.T) {
 		}
 	}, nil, nil, func(roomID, deviceID string, ref PeerRef, payload map[string]any) {
 		events <- event{roomID, deviceID, ref, payload}
-	}, nil, []webrtc.ICEServer{})
+	}, nil, nil, []webrtc.ICEServer{})
 	defer mgr.CloseAll()
 	const roomID, userID, deviceID = "room-telemetry-ref", "u-telemetry", "d-telemetry"
 	join := func() PeerRef {
@@ -554,5 +554,81 @@ func TestSFUPeerTelemetryCarriesProducerIncarnation(t *testing.T) {
 	receive(fresh)
 	if len(legacy) != 0 {
 		t.Fatal("scoped telemetry escaped through legacy callback")
+	}
+}
+
+func TestSFUPeerTrackMetaCarriesSubscriberIncarnation(t *testing.T) {
+	type event struct {
+		roomID, deviceID string
+		ref              PeerRef
+		payload          map[string]any
+	}
+	events := make(chan event, 16)
+	legacy := make(chan struct{}, 16)
+	mgr := NewManagerWithPeerSignaling(func(deviceID, eventType string, payload map[string]any) {
+		if eventType == "sfu.track_meta" {
+			legacy <- struct{}{}
+		}
+	}, nil, nil, nil, func(roomID, deviceID string, ref PeerRef, payload map[string]any) {
+		events <- event{roomID, deviceID, ref, payload}
+	}, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const roomID, userID, deviceID = "room-trackmeta-ref", "u-sub", "d-sub"
+	join := func() PeerRef {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, count, ref, err := mgr.JoinWithLimitRef(roomID, userID, deviceID, makeOfferSDP(t, pc), 2)
+		if err != nil || count != 1 || ref == (PeerRef{}) {
+			t.Fatalf("join count=%d err=%v", count, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnJoinAnswerSentForPeer(roomID, deviceID, ref)
+		return ref
+	}
+	track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, "d-source-audio", "u-source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pt := &publishedTrack{ownerDeviceID: "d-source", ownerUserID: "u-source", kind: "audio", track: track}
+	receive := func(ref PeerRef) event {
+		t.Helper()
+		select {
+		case got := <-events:
+			if got.ref != ref || got.roomID != roomID || got.deviceID != deviceID || len(got.payload) != 6 || got.payload["room_id"] != roomID || got.payload["track_id"] != track.ID() || got.payload["stream_id"] != track.StreamID() || got.payload["device_id"] != pt.ownerDeviceID || got.payload["user_id"] != pt.ownerUserID || got.payload["kind"] != pt.kind {
+				t.Fatalf("invalid track metadata or subscriber: %v", got.payload)
+			}
+			return got
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing track metadata")
+			return event{}
+		}
+	}
+	old := join()
+	mgr.attachPublishedTrackAndRenegotiate(roomID, old.peer, pt)
+	got := receive(old)
+	if !mgr.IsCurrentPeer(got.ref, roomID, userID, deviceID) {
+		t.Fatal("current subscriber not authorized")
+	}
+	mgr.attachPublishedTrackAndRenegotiate(roomID, old.peer, pt)
+	if len(events) != 0 {
+		t.Fatal("duplicate track attach emitted metadata")
+	}
+	mgr.Leave(roomID, deviceID)
+	fresh := join()
+	if old == fresh || mgr.IsCurrentPeer(old, roomID, userID, deviceID) {
+		t.Fatal("departed subscriber retained authority")
+	}
+	mgr.emitPeerTrackMeta(roomID, old.peer, pt)
+	late := receive(old)
+	if mgr.IsCurrentPeer(late.ref, roomID, userID, deviceID) {
+		t.Fatal("late metadata inherited replacement authority")
+	}
+	mgr.attachPublishedTrackAndRenegotiate(roomID, fresh.peer, pt)
+	got = receive(fresh)
+	if !mgr.IsCurrentPeer(got.ref, roomID, userID, deviceID) || len(events) != 0 || len(legacy) != 0 {
+		t.Fatal("fresh subscriber metadata missing or duplicate")
 	}
 }
