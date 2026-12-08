@@ -62,7 +62,13 @@ func (s *Store) UpdateUserRole(userID, role string) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if err := updateUserRoleTx(tx, userID, role); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 
+func updateUserRoleTx(tx *sql.Tx, userID, role string) error {
 	var curRole string
 	var disabled, isBot int
 	if err := tx.QueryRow(`SELECT role, disabled, is_bot FROM users WHERE user_id = ?`, userID).Scan(&curRole, &disabled, &isBot); err != nil {
@@ -86,7 +92,7 @@ func (s *Store) UpdateUserRole(userID, role string) error {
 	if _, err := tx.Exec(`UPDATE users SET role = ? WHERE user_id = ?`, role, userID); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return nil
 }
 
 // ValidateActiveAssignee returns true if assigneeID is empty or references an active user.
