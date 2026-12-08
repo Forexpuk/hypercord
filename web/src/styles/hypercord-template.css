@@ -1790,3 +1790,7 @@ dialog.studio-window .signed-widget-installer input[type=file]{min-width:0;max-w
 dialog.studio-window .signed-widget-installer .actions{flex-wrap:wrap;justify-content:flex-end;margin-top:8px}
 dialog.studio-window .signed-widget-installer .choice{align-items:flex-start}
 dialog.studio-window .signed-widget-installer .choice input{flex:none}
+
+/* Host-rendered data widgets use the existing rail button geometry. */
+.rail-footer .managed-widget-button svg{width:26px;height:28px;stroke:initial}
+.mobile-account [data-managed-widget] svg{width:26px;height:28px;stroke:initial}

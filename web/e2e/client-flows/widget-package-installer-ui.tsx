@@ -18,22 +18,27 @@ export async function runSignedWidgetInstallerUIFlow(): Promise<string[]> {
   let runtime:ReturnType<typeof useModules>|undefined;
   let setAllowed:(next:boolean)=>void=()=>{};
   let setSelfKnown:(next:boolean)=>void=()=>{};
+  let setConnected:(next:boolean)=>void=()=>{};
   function Fixture(){
     const [allowed,changeAllowed]=useState(true);
     setAllowed=changeAllowed;
     const [selfKnown,changeSelfKnown]=useState(true);
     setSelfKnown=changeSelfKnown;
+    const [connected,changeConnected]=useState(true);
+    setConnected=changeConnected;
     const m=useModules({token:"synthetic-installer-session",userId:account,apiFetch,adapters});
     runtime=m;
     const self={...props.members.find(member=>member.user_id===MEMBER_SESSION.userId)!,
       user_id:account, username:"Synthetic installer",role:"member" as const,
       permissions:{...DEFAULT_MEMBER_PERMS,
         can_install_client_plugins:allowed}};
-    return <TemplateWorkspace {...props} session={{...MEMBER_SESSION,userId:account}}
+    return <TemplateWorkspace {...props} wsConnected={connected} session={{...MEMBER_SESSION,userId:account}}
       members={selfKnown ? [...props.members,self] : props.members} modules={m.modules}
       registryState={m.registryState} registryError={m.registryError} localRegistryIssue={m.localRegistryIssue}
       isModuleEnabled={m.isModuleEnabled} resolveModuleContributions={m.resolveContributions}
       onInstallLocalModule={m.installLocalClientModule} onInstallSignedWidget={m.installSignedWidgetPackage}
+      onActivateSignedWidget={m.activateInstalledWidget} onRevokeSignedWidget={m.revokeInstalledWidget}
+      localDisabledIds={m.localDisabledIds} onSetModuleLocallyDisabled={m.setModuleLocallyDisabled}
       onUpdateModule={m.updateModule} onUninstallModule={m.uninstallModule} onSetModuleEnabled={m.setModuleEnabled}/>;
   }
   const waitFor=async(condition:()=>boolean,label:string)=>{
@@ -159,6 +164,104 @@ export async function runSignedWidgetInstallerUIFlow(): Promise<string[]> {
     click("Обновить отключённым",form()!);
     await waitFor(()=>row()?.version==="1.0.1"&&!form(),"updated");
     if(row()!.enabled||row()!.widget_package!.generation===generation) throw new Error("Update inherited generation");
+    // Actual signed installation -> explicit activation -> real Shell projection.
+    const activation=()=>host.querySelector<HTMLElement>('[data-testid="signed-widget-activation"]');
+    const approval=()=>activation()?.querySelector<HTMLElement>('[data-testid="signed-widget-activation-review"]');
+    const rail=()=>host.querySelector<HTMLButtonElement>('.rail-footer [data-managed-widget="'+id+'"]');
+    const mobile=()=>host.querySelector<HTMLButtonElement>('.mobile-account [data-managed-widget="'+id+'"]');
+    const details=()=>host.querySelector<HTMLDialogElement>('#signed-widget-details');
+    const catalog=()=>host.querySelector<HTMLDialogElement>('#plugins-dialog');
+    const enterPin=async(key:string)=>{
+      const input=activation()!.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(input,key);
+      input.dispatchEvent(new Event("input",{bubbles:true}));
+      await waitFor(()=>button("Проверить ключ и права",activation()!)?.disabled===false,"activation pin entered");
+      click("Проверить ключ и права",activation()!);
+    };
+    const activate=async(open:boolean)=>{
+      click("Запустить Signed synthetic widget",card()!);
+      await waitFor(()=>!!activation(),"activation opened");
+      await enterPin(pin);
+      await waitFor(()=>!!approval(),"activation verified");
+      if(!approval()!.textContent?.includes("idleSeconds") || !button("Запустить на 5 минут",activation()!)?.disabled)
+        throw new Error("Activation review lacks explicit consent");
+      const checks=approval()!.querySelectorAll<HTMLInputElement>('input[type=checkbox]');
+      checks[0].click();if(open)checks[1].click();
+      await waitFor(()=>button("Запустить на 5 минут",activation()!)?.disabled===false,"activation consent");
+      click("Запустить на 5 минут",activation()!);
+      await waitFor(()=>!!rail()?.querySelector("svg")&&!!mobile()&&!activation(),"managed Shell projection");
+    };
+    if(rail()||mobile()) throw new Error("Installed signed package projected without approval");
+    click("Запустить Signed synthetic widget",card()!);
+    await waitFor(()=>!!activation(),"invalid activation opened");
+    await enterPin("00".repeat(32));
+    await waitFor(()=>!!activation()?.querySelector('[role=alert]'),"wrong activation key rejected");
+    if(approval()||rail()||row()!.enabled)throw new Error("Wrong pin activated package");
+    click("Отмена",activation()!);
+    await waitFor(()=>!activation(),"activation cancelled");
+    await activate(false);
+    if(!rail()!.disabled||!mobile()!.disabled)throw new Error("Drawing grant enabled opening");
+    setConnected(false);
+    await waitFor(()=>rail()?.querySelector("svg rect")?.getAttribute("fill")==="#18181b","live disconnected frame");
+    setConnected(true);
+    await waitFor(()=>rail()?.querySelector("svg rect")?.getAttribute("fill")==="#818cf8","live reconnected frame");
+    click("Отозвать разрешения Signed synthetic widget",card()!);
+    await waitFor(()=>!rail()&&!mobile(),"manual revoke removed both surfaces");
+    await activate(true);
+    if(rail()!.disabled||mobile()!.disabled)throw new Error("Explicit opening grant missing");
+    click("Закрыть плагины");
+    await waitFor(()=>!catalog()?.open,"catalog closed before widget open");
+    if(innerWidth>760){
+      const widgetRect=rail()!.getBoundingClientRect();
+      const svgRect=rail()!.querySelector("svg")!.getBoundingClientRect();
+      if(widgetRect.width<=0||svgRect.width<=0||svgRect.width>widgetRect.width+1||svgRect.height>widgetRect.height+1)
+        throw new Error("Managed widget does not fit desktop rail");
+      rail()!.click();
+    }else{
+      // The mobile sidebar is hidden until opened by its existing navigation control.
+      const nav=host.querySelector<HTMLButtonElement>(".open-nav");
+      if(!nav)throw new Error("Missing mobile navigation control");
+      nav.click();
+      await waitFor(()=>mobile()!.getBoundingClientRect().width>0,"visible mobile widget");
+      mobile()!.click();
+    }
+    await waitFor(()=>!!details()?.open&&!!details()?.textContent?.includes(id),"own metadata opened");
+    const retainedWidget=rail()!;
+    setAllowed(false);
+    await waitFor(()=>!rail()&&!mobile()&&!details()?.open,"owner permission revoke closed details");
+    retainedWidget.click();
+    if(details()?.open)throw new Error("Retained widget reopened revoked detail");
+    setAllowed(true);
+    await waitFor(()=>!!runtime,"owner permission restored");
+    if(rail()||mobile())throw new Error("Permission restore resurrected grant");
+    click("Плагины и модули");
+    await waitFor(()=>!!catalog()?.open,"catalog reopened after revocation");
+    await activate(true);
+    const stale=rail()!;
+    // An actual completed write from a separate same-origin document emits
+    // the browser storage event. Preserve all registry rows, alter only bytes.
+    const frame=document.createElement("iframe");
+    frame.hidden=true;host.appendChild(frame);
+    try{
+      const original=localStorage.getItem(storageKey)!;
+      frame.contentWindow!.localStorage.setItem(storageKey,original+" ");
+      await waitFor(()=>!rail()&&!mobile(),"external registry write revoked projection");
+      stale.click();
+      if(details()?.open)throw new Error("Stale external-write action opened");
+      if(localStorage.getItem(storageKey)!==original+" ")throw new Error("External storage write overwritten");
+      await runtime!.reloadLocalPlugins();
+    }finally{frame.remove();}
+    await activate(true);
+    runtime!.setModuleLocallyDisabled(id,true);
+    await waitFor(()=>!rail()&&!mobile(),"local disable removed projection");
+    runtime!.setModuleLocallyDisabled(id,false);
+    await waitFor(()=>!rail()&&!mobile(),"local re-enable no grant");
+    await activate(false);
+    await runtime!.uninstallModule(id);
+    await waitFor(()=>!rail()&&!mobile()&&!card(),"uninstall removed projection and row");
+    // Restore a disabled fixture to exercise the previous UI permission test.
+    await runtime!.installSignedWidgetPackage(nextRaw,pin,()=>true);
+    await waitFor(()=>!!card(),"restored staged test fixture");
     click("Установить подписанный пакет");
     await waitFor(()=>!!form(),"open before permission change");
     // Open a verified preview of a new signed package in the initial-install
@@ -174,6 +277,8 @@ export async function runSignedWidgetInstallerUIFlow(): Promise<string[]> {
     await waitFor(()=>!button("Установить подписанный пакет"),"missing member denied");
     return ["signed-installer-invalid-and-changed-input","signed-installer-explicit-review-and-cancel",
       "signed-installer-real-workspace-install-update","signed-installer-member-policy",
-      "signed-installer-graphite-geometry-"+innerWidth];
+      "signed-installer-graphite-geometry-"+innerWidth,
+      "signed-activation-exact-consent-and-live-frame","signed-activation-own-details-and-owner-revoke",
+      "signed-activation-external-write-disable-uninstall"];
   }finally{root.unmount();host.remove();style.remove();localStorage.removeItem(storageKey);}
 }

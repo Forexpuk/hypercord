@@ -689,6 +689,8 @@ export default function HyperCordPage() {
         onInstallModule={modulesMgr.installModule}
         onInstallLocalModule={modulesMgr.installLocalClientModule}
         onInstallSignedWidget={modulesMgr.installSignedWidgetPackage}
+        onActivateSignedWidget={modulesMgr.activateInstalledWidget}
+        onRevokeSignedWidget={modulesMgr.revokeInstalledWidget}
         onUpdateModule={modulesMgr.updateModule}
         onUninstallModule={modulesMgr.uninstallModule}
         onUpdateModuleSettings={modulesMgr.updateModuleSettings}
