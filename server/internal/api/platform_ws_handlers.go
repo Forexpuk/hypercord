@@ -95,7 +95,7 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sfuStats := s.hub.SFUMetrics()
-	tamagotchiEnabled := s.modules == nil || s.modules.IsEnabled("builtin.tamagotchi")
+	tamagotchiEnabled := s.monitorEnabled()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":                s.serverVersion(),
 		"uptime_sec":             int64(time.Since(serverStartedAt).Seconds()),
@@ -142,7 +142,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	loadHigh := goroutines > 500 || allocMB > 512 || (ram.Available && ram.Percent >= 90)
 	sshStats := s.getSSHFailureMetrics()
 	sfuStats := s.hub.SFUMetrics()
-	tamagotchiEnabled := s.modules == nil || s.modules.IsEnabled("builtin.tamagotchi")
+	tamagotchiEnabled := s.monitorEnabled()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":               s.serverVersion(),
 		"uptime_sec":            int64(time.Since(serverStartedAt).Seconds()),

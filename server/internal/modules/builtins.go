@@ -9,9 +9,9 @@ const (
 	BuiltinMCPID        = "builtin.mcp"
 	BuiltinTamagotchiID = "builtin.tamagotchi"
 
-	// Reserved migration target only. Do not register or grant authority
-	// until the coordinated monitor identity/old-client transition is ready.
-	PendingServerMonitorID = "builtin.server-monitor"
+	// Canonical monitoring owner after an explicit offline identity move.
+	// Fresh and legacy stores retain the legacy owner until migration.
+	BuiltinServerMonitorID = "builtin.server-monitor"
 
 	// PluginSoundpadID is the official removable Soundpad plugin ID (migrated from legacy builtin.soundpad).
 	PluginSoundpadID = "plugin.soundpad"

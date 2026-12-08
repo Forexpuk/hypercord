@@ -27,6 +27,18 @@ func (s *Server) initModules() {
 	reg := modules.NewRegistry(s.store, s.log)
 	reg.SetBroadcaster(func(eventType string, payload map[string]any) {
 		if s.hub != nil {
+			// Existing clients refresh the legacy discovery view on this event.
+			// Project the state without changing the Runtime's own event identity.
+			if eventType == "module.updated" {
+				if state, ok := payload["module"].(modules.ModuleState); ok && state.ModuleID == modules.BuiltinServerMonitorID {
+					copy := make(map[string]any, len(payload))
+					for k, v := range payload {
+						copy[k] = v
+					}
+					copy["module"] = modules.LegacyMonitorView(state)
+					payload = copy
+				}
+			}
 			s.hub.BroadcastEvent(eventType, payload, "")
 		}
 	})
@@ -173,29 +185,32 @@ func (s *Server) initModules() {
 			}
 		},
 	})
-	reg.RegisterBuiltinHandler(modules.BuiltinTamagotchiID, builtinServerHandler{
-		onAction: func(ctx context.Context, action string, payload map[string]any, actor modules.Actor) (map[string]any, error) {
-			switch action {
-			case "status":
-				return map[string]any{"module_id": modules.BuiltinTamagotchiID, "enabled": true}, nil
-			case "metrics.snapshot":
-				online := 0
-				if s.hub != nil {
-					online = len(s.hub.OnlineDeviceIDs())
+	// Both names have the same handler implementation; only one is loaded.
+	for _, monitorID := range []string{modules.BuiltinTamagotchiID, modules.BuiltinServerMonitorID} {
+		reg.RegisterBuiltinHandler(monitorID, builtinServerHandler{
+			onAction: func(ctx context.Context, action string, payload map[string]any, actor modules.Actor) (map[string]any, error) {
+				switch action {
+				case "status":
+					return map[string]any{"module_id": monitorID, "enabled": true}, nil
+				case "metrics.snapshot":
+					online := 0
+					if s.hub != nil {
+						online = len(s.hub.OnlineDeviceIDs())
+					}
+					msgs, _ := s.store.MessageCount()
+					users, _ := s.store.UserCount()
+					return map[string]any{
+						"online_devices": online,
+						"users":          users,
+						"messages":       msgs,
+						"ts":             time.Now().Unix(),
+					}, nil
+				default:
+					return nil, fmt.Errorf("%w: unsupported monitor action %q", modules.ErrPermissionDenied, action)
 				}
-				msgs, _ := s.store.MessageCount()
-				users, _ := s.store.UserCount()
-				return map[string]any{
-					"online_devices": online,
-					"users":          users,
-					"messages":       msgs,
-					"ts":             time.Now().Unix(),
-				}, nil
-			default:
-				return nil, fmt.Errorf("%w: unsupported tamagotchi action %q", modules.ErrPermissionDenied, action)
-			}
-		},
-	})
+			},
+		})
+	}
 
 	if err := reg.Bootstrap(context.Background()); err != nil {
 		s.log.Error("module registry bootstrap failed", "err", err)
@@ -369,20 +384,28 @@ func (s *Server) handleListModules(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"api_version": modules.CoreAPIVersion, "modules": []any{}})
 		return
 	}
+	states := s.modules.List()
+	// Default discovery remains the single old wire identity. New clients
+	// can opt into canonical discovery without creating a duplicate entry.
+	if r.URL.Query().Get("monitor_identity") != "canonical" {
+		for i := range states {
+			states[i] = modules.LegacyMonitorView(states[i])
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"api_version": modules.CoreAPIVersion,
-		"modules":     s.modules.List(),
+		"modules":     states,
 	})
 }
 
 func (s *Server) handleGetModule(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.PathValue("id"))
-	st, err := s.modules.Get(id)
+	id, owner := s.resolveModulePath(r)
+	st, err := s.modules.Get(owner)
 	if err != nil {
 		writeModuleError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"module": st})
+	writeJSON(w, http.StatusOK, map[string]any{"module": monitorWireState(id, st)})
 }
 
 func (s *Server) handleGetModuleAdmin(w http.ResponseWriter, r *http.Request) {
@@ -391,13 +414,13 @@ func (s *Server) handleGetModuleAdmin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "admin only")
 		return
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	st, err := s.modules.GetAdmin(id)
+	id, owner := s.resolveModulePath(r)
+	st, err := s.modules.GetAdmin(owner)
 	if err != nil {
 		writeModuleError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"module": st})
+	writeJSON(w, http.StatusOK, map[string]any{"module": monitorWireState(id, st)})
 }
 
 func (s *Server) handleGetModuleSecrets(w http.ResponseWriter, r *http.Request) {
@@ -406,8 +429,8 @@ func (s *Server) handleGetModuleSecrets(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusForbidden, "admin only")
 		return
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	secrets, err := s.modules.GetSecrets(id)
+	id, owner := s.resolveModulePath(r)
+	secrets, err := s.modules.GetSecrets(owner)
 	if err != nil {
 		writeModuleError(w, err)
 		return
@@ -421,7 +444,7 @@ func (s *Server) handleSetModuleSecret(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "admin only")
 		return
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
+	id, owner := s.resolveModulePath(r)
 	key := strings.TrimSpace(r.PathValue("key"))
 	var req struct {
 		Value string `json:"value"`
@@ -430,7 +453,7 @@ func (s *Server) handleSetModuleSecret(w http.ResponseWriter, r *http.Request) {
 		writeJSONDecodeError(w, err)
 		return
 	}
-	keys, err := s.modules.SetSecret(id, key, req.Value, s.actorFromRequest(r))
+	keys, err := s.modules.SetSecret(owner, key, req.Value, s.actorFromRequest(r))
 	if err != nil {
 		writeModuleError(w, err)
 		return
@@ -444,9 +467,9 @@ func (s *Server) handleDeleteModuleSecret(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusForbidden, "admin only")
 		return
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
+	id, owner := s.resolveModulePath(r)
 	key := strings.TrimSpace(r.PathValue("key"))
-	keys, err := s.modules.DeleteSecret(id, key)
+	keys, err := s.modules.DeleteSecret(owner, key)
 	if err != nil {
 		writeModuleError(w, err)
 		return
@@ -489,7 +512,7 @@ func (s *Server) handleUpdateModule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "admin only")
 		return
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
+	id, owner := s.resolveModulePath(r)
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 256*1024))
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "failed to read body")
@@ -508,12 +531,18 @@ func (s *Server) handleUpdateModule(w http.ResponseWriter, r *http.Request) {
 	if manifest.ID == "" {
 		manifest.ID = id
 	}
-	st, err := s.modules.Update(r.Context(), id, manifest, s.actorFromRequest(r))
+	if id != owner && manifest.ID == id {
+		manifest.ID = owner
+	} else if id != owner && manifest.ID != id {
+		writeModuleError(w, modules.ErrInvalidManifest)
+		return
+	}
+	st, err := s.modules.Update(r.Context(), owner, manifest, s.actorFromRequest(r))
 	if err != nil {
 		writeModuleError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"module": st})
+	writeJSON(w, http.StatusOK, map[string]any{"module": monitorWireState(id, st)})
 }
 
 func (s *Server) handleSetModuleState(w http.ResponseWriter, r *http.Request) {
@@ -522,7 +551,7 @@ func (s *Server) handleSetModuleState(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "admin only")
 		return
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
+	id, owner := s.resolveModulePath(r)
 	var req struct {
 		Enabled bool `json:"enabled"`
 	}
@@ -530,12 +559,12 @@ func (s *Server) handleSetModuleState(w http.ResponseWriter, r *http.Request) {
 		writeJSONDecodeError(w, err)
 		return
 	}
-	st, err := s.modules.SetEnabled(r.Context(), id, req.Enabled, s.actorFromRequest(r))
+	st, err := s.modules.SetEnabled(r.Context(), owner, req.Enabled, s.actorFromRequest(r))
 	if err != nil {
 		writeModuleError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"module": st})
+	writeJSON(w, http.StatusOK, map[string]any{"module": monitorWireState(id, st)})
 }
 
 func (s *Server) handleUpdateModuleSettings(w http.ResponseWriter, r *http.Request) {
@@ -544,7 +573,7 @@ func (s *Server) handleUpdateModuleSettings(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusForbidden, "admin only")
 		return
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
+	id, owner := s.resolveModulePath(r)
 	var req struct {
 		Settings map[string]any `json:"settings"`
 	}
@@ -556,12 +585,12 @@ func (s *Server) handleUpdateModuleSettings(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, "settings object required")
 		return
 	}
-	st, err := s.modules.UpdateSettings(id, req.Settings, s.actorFromRequest(r))
+	st, err := s.modules.UpdateSettings(owner, req.Settings, s.actorFromRequest(r))
 	if err != nil {
 		writeModuleError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"module": st})
+	writeJSON(w, http.StatusOK, map[string]any{"module": monitorWireState(id, st)})
 }
 
 func (s *Server) handleUninstallModule(w http.ResponseWriter, r *http.Request) {
@@ -570,8 +599,8 @@ func (s *Server) handleUninstallModule(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "admin only")
 		return
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	if err := s.modules.Uninstall(r.Context(), id, s.actorFromRequest(r)); err != nil {
+	id, owner := s.resolveModulePath(r)
+	if err := s.modules.Uninstall(r.Context(), owner, s.actorFromRequest(r)); err != nil {
 		writeModuleError(w, err)
 		return
 	}
@@ -579,28 +608,31 @@ func (s *Server) handleUninstallModule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListModuleKV(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.PathValue("id"))
-	entries, scope, err := s.modules.ListKV(id, r.URL.Query().Get("scope"), s.actorFromRequest(r))
+	id, owner := s.resolveModulePath(r)
+	entries, scope, err := s.modules.ListKV(owner, r.URL.Query().Get("scope"), s.actorFromRequest(r))
 	if err != nil {
 		writeModuleError(w, err)
 		return
+	}
+	for i := range entries {
+		entries[i] = monitorWireKV(id, entries[i])
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"module_id": id, "scope": scope, "entries": entries})
 }
 
 func (s *Server) handleGetModuleKV(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.PathValue("id"))
+	id, owner := s.resolveModulePath(r)
 	key := strings.TrimSpace(r.PathValue("key"))
-	entry, err := s.modules.GetKV(id, r.URL.Query().Get("scope"), key, s.actorFromRequest(r))
+	entry, err := s.modules.GetKV(owner, r.URL.Query().Get("scope"), key, s.actorFromRequest(r))
 	if err != nil {
 		writeModuleError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"entry": entry})
+	writeJSON(w, http.StatusOK, map[string]any{"entry": monitorWireKV(id, entry)})
 }
 
 func (s *Server) handleSetModuleKV(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.PathValue("id"))
+	id, owner := s.resolveModulePath(r)
 	key := strings.TrimSpace(r.PathValue("key"))
 	var req struct {
 		Value json.RawMessage `json:"value"`
@@ -609,18 +641,18 @@ func (s *Server) handleSetModuleKV(w http.ResponseWriter, r *http.Request) {
 		writeJSONDecodeError(w, err)
 		return
 	}
-	entry, err := s.modules.SetKV(id, r.URL.Query().Get("scope"), key, req.Value, s.actorFromRequest(r))
+	entry, err := s.modules.SetKV(owner, r.URL.Query().Get("scope"), key, req.Value, s.actorFromRequest(r))
 	if err != nil {
 		writeModuleError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"entry": entry})
+	writeJSON(w, http.StatusOK, map[string]any{"entry": monitorWireKV(id, entry)})
 }
 
 func (s *Server) handleDeleteModuleKV(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.PathValue("id"))
+	_, owner := s.resolveModulePath(r)
 	key := strings.TrimSpace(r.PathValue("key"))
-	if err := s.modules.DeleteKV(id, r.URL.Query().Get("scope"), key, s.actorFromRequest(r)); err != nil {
+	if err := s.modules.DeleteKV(owner, r.URL.Query().Get("scope"), key, s.actorFromRequest(r)); err != nil {
 		writeModuleError(w, err)
 		return
 	}
@@ -628,7 +660,7 @@ func (s *Server) handleDeleteModuleKV(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInvokeModuleAction(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.PathValue("id"))
+	id, owner := s.resolveModulePath(r)
 	action := strings.TrimSpace(r.PathValue("action"))
 	var req struct {
 		Payload map[string]any `json:"payload"`
@@ -642,10 +674,13 @@ func (s *Server) handleInvokeModuleAction(w http.ResponseWriter, r *http.Request
 	if req.Payload == nil {
 		req.Payload = map[string]any{}
 	}
-	result, err := s.modules.InvokeAction(r.Context(), id, action, req.Payload, s.actorFromRequest(r))
+	result, err := s.modules.InvokeAction(r.Context(), owner, action, req.Payload, s.actorFromRequest(r))
 	if err != nil {
 		writeModuleError(w, err)
 		return
+	}
+	if id == modules.BuiltinTamagotchiID && owner == modules.BuiltinServerMonitorID && action == "status" {
+		result["module_id"] = id
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "module_id": id, "action": action, "result": result})
 }
@@ -665,12 +700,23 @@ func (s *Server) handleListModuleEvents(w http.ResponseWriter, r *http.Request) 
 			limit = parsed
 		}
 	}
-	events := s.modules.ListRecentEvents(moduleFilter, limit, s.actorFromRequest(r))
+	owner := moduleFilter
+	if moduleFilter == modules.BuiltinTamagotchiID && s.modules.MonitorOwner() == modules.BuiltinServerMonitorID {
+		owner = modules.BuiltinServerMonitorID
+	}
+	events := s.modules.ListRecentEvents(owner, limit, s.actorFromRequest(r))
+	if moduleFilter == modules.BuiltinTamagotchiID && owner != moduleFilter {
+		for i := range events {
+			if events[i].SourceModule == owner {
+				events[i].SourceModule = moduleFilter
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
 }
 
 func (s *Server) handleEmitModuleEvent(w http.ResponseWriter, r *http.Request) {
-	id := strings.TrimSpace(r.PathValue("id"))
+	_, owner := s.resolveModulePath(r)
 	var req struct {
 		EventID   string                 `json:"event_id,omitempty"`
 		Topic     string                 `json:"topic"`
@@ -691,7 +737,7 @@ func (s *Server) handleEmitModuleEvent(w http.ResponseWriter, r *http.Request) {
 	} else if strings.TrimSpace(req.ChannelID) != "" {
 		audience = modules.EventAudience{Scope: "channel", ChannelID: strings.TrimSpace(req.ChannelID)}
 	}
-	ev, err := s.modules.EmitModuleEventWithOptions(id, strings.TrimSpace(req.Topic), req.Payload, audience, req.EventID, s.actorFromRequest(r))
+	ev, err := s.modules.EmitModuleEventWithOptions(owner, strings.TrimSpace(req.Topic), req.Payload, audience, req.EventID, s.actorFromRequest(r))
 	if err != nil {
 		writeModuleError(w, err)
 		return
