@@ -606,7 +606,17 @@ func (s *Server) registerChatTools() {
 			if ok, err := actor.CanAccessChannel(s.store, channelID); err != nil || !ok {
 				return nil, fmt.Errorf("%w: channel not found or not accessible", errForbidden)
 			}
-			committedSeq, err := s.store.UpsertChannelReadForUser(channelID, actor.UserID, actor.Role, upToSeq)
+			var committedSeq int64
+			if actor.IsBootstrap {
+				committedSeq, err = s.store.UpsertChannelReadForUser(channelID, actor.UserID, actor.Role, upToSeq)
+			} else {
+				committedSeq, err = s.store.UpsertChannelReadForMCPKey(channelID, actor.UserID, actor.Role, store.MCPMessageAuthority{
+					KeyID: actor.KeyID, KeyHash: actor.keyHash, BotID: actor.BotID,
+				}, upToSeq)
+			}
+			if errors.Is(err, store.ErrMCPAuthorityDenied) {
+				return nil, errForbidden
+			}
 			if errors.Is(err, store.ErrReadCursorOutOfRange) {
 				return nil, fmt.Errorf("%w: %v", errInvalidParams, err)
 			}
