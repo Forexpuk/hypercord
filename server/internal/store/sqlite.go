@@ -1785,10 +1785,14 @@ func (s *Store) GetMessageChannelID(messageID string) (string, error) {
 }
 
 func (s *Store) GetMessageByID(messageID string) (Message, error) {
+	return getMessageByIDWith(s.DB, messageID)
+}
+
+func getMessageByIDWith(queryer messageQueryExecutor, messageID string) (Message, error) {
 	var m Message
 	var edited, exp sql.NullInt64
 	var deleted, pinned, isSystem int
-	err := s.DB.QueryRow(
+	err := queryer.QueryRow(
 		`SELECT seq, message_id, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, created_at, edited_at, deleted, pinned, is_system, system_type, expires_at
 		 FROM messages WHERE message_id = ?`, messageID,
 	).Scan(&m.Seq, &m.MessageID, &m.ChannelID, &m.SenderUserID, &m.SenderDeviceID, &m.KeyEpoch, &m.Ciphertext, &m.Nonce, &m.CreatedAt, &edited, &deleted, &pinned, &isSystem, &m.SystemType, &exp)
@@ -1810,6 +1814,53 @@ func (s *Store) GetMessageByID(messageID string) (Message, error) {
 	m.Pinned = pinned != 0
 	m.IsSystem = isSystem != 0
 	return m, nil
+}
+
+// GetMessageForMCPKey binds the envelope to its canonical channel and
+// current read grant within one SQLite snapshot. No envelope is returned
+// on denial or a transaction failure.
+func (s *Store) GetMessageForMCPKey(messageID, userID, role string, authority MCPMessageAuthority, admittedChannels map[string]struct{}) (Message, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return Message{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var channelID string
+	err = tx.QueryRow("SELECT channel_id FROM messages WHERE message_id = ?", messageID).Scan(&channelID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Message{}, ErrChannelAccessDenied
+	}
+	if err != nil {
+		return Message{}, err
+	}
+	// The admitted grant may narrow current authority, never widen it.
+	if len(admittedChannels) > 0 {
+		if _, ok := admittedChannels[channelID]; !ok {
+			return Message{}, ErrChannelAccessDenied
+		}
+	}
+	expiry, err := mcpMessageAuthorityForScope(tx, userID, role, channelID, authority, "chat:read")
+	if err != nil {
+		return Message{}, err
+	}
+	allowed, err := channelAccessAllowed(tx, channelID, userID, role)
+	if errors.Is(err, ErrNotFound) || (err == nil && !allowed) {
+		return Message{}, ErrChannelAccessDenied
+	}
+	if err != nil {
+		return Message{}, err
+	}
+	msg, err := getMessageByIDWith(tx, messageID)
+	if err != nil {
+		return Message{}, err
+	}
+	if expiry != nil && *expiry <= time.Now().Unix() {
+		return Message{}, ErrMCPAuthorityDenied
+	}
+	if err := tx.Commit(); err != nil {
+		return Message{}, err
+	}
+	return msg, nil
 }
 
 // withMessageChannelAccess serializes the ACL check and a message mutation in
