@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -1717,6 +1718,265 @@ func (s *Store) GetChannelAllowedUsers(channelID string) ([]string, error) {
 	return decodeChannelAllowedUsers(raw)
 }
 
+// CanChannelRecipientReceive resolves the active recipient and channel ACL in
+// one snapshot immediately before a queued channel event is sent. Session
+// recipients also require the current device-bound session.
+func (s *Store) CanChannelRecipientReceive(channelID, userID, deviceID, sessionHash string) (bool, error) {
+	return s.canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash, queuedChannelRecipient)
+}
+
+// CanAdminRecipientReceive requires a current active admin and, when bound,
+// its current device session. It does not interpret any channel identifier.
+func (s *Store) CanAdminRecipientReceive(userID, deviceID, sessionHash string) (bool, error) {
+	return s.canQueuedRecipientReceive("", userID, deviceID, sessionHash, queuedAdminRecipient)
+}
+
+// CanDirectRecipientReceive requires the current active recipient and, when
+// session-bound, the exact current device session. It does not grant resource
+// access or call membership; those remain separate authorization decisions.
+func (s *Store) CanDirectRecipientReceive(userID, deviceID, sessionHash string) (bool, error) {
+	return s.canQueuedRecipientReceive("", userID, deviceID, sessionHash, queuedDirectRecipient)
+}
+
+// CanVoiceRecipientReceive checks the current voice permission, voice channel
+// and ACL together with the active recipient/session in one Store snapshot.
+// Live room membership is owned separately by the Hub.
+func (s *Store) CanVoiceRecipientReceive(channelID, userID, deviceID, sessionHash string) (bool, error) {
+	return s.canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash, queuedVoiceRecipient)
+}
+
+// VoicePrincipal contains server-captured identity and session binding.
+type VoicePrincipal struct {
+	UserID, DeviceID, SessionHash string
+}
+
+// CanVoiceKeyReceive checks both endpoints of a queued voice key packet in
+// one persisted snapshot. Live membership is checked separately by the Hub.
+func (s *Store) CanVoiceKeyReceive(channelID string, recipient, source VoicePrincipal) (bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, principal := range []VoicePrincipal{recipient, source} {
+		allowed, err := canQueuedRecipientReceiveTx(tx, channelID, principal.UserID, principal.DeviceID, principal.SessionHash, queuedVoiceRecipient)
+		if err != nil || !allowed {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// FilterVoiceSnapshotChannels intersects the captured room IDs with current
+// roster visibility in one Store snapshot. Visibility does not require the
+// permission to join a voice call.
+func (s *Store) FilterVoiceSnapshotChannels(channelIDs []string, userID, deviceID, sessionHash string) (map[string]bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var role string
+	var expiresAt int64
+	if sessionHash != "" {
+		role, expiresAt, err = sessionMessageAuthority(tx, sessionHash, userID, deviceID)
+	} else {
+		err = tx.QueryRow("SELECT role FROM users WHERE user_id = ? AND disabled = 0", userID).Scan(&role)
+	}
+	if err != nil {
+		return nil, err
+	}
+	visible := make(map[string]bool, len(channelIDs))
+	for _, channelID := range channelIDs {
+		var kind string
+		err := tx.QueryRow("SELECT kind FROM channels WHERE channel_id = ?", channelID).Scan(&kind)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if kind != "voice" {
+			continue
+		}
+		allowed, err := channelAccessAllowed(tx, channelID, userID, role)
+		if errors.Is(err, ErrInvalidChannelAccessList) || errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			visible[channelID] = true
+		}
+	}
+	if sessionHash != "" && expiresAt <= time.Now().Unix() {
+		return nil, ErrSessionAuthorityDenied
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return visible, nil
+}
+
+// CanSFURecipientReceive preserves non-DM SFU room eligibility while checking
+// the current active recipient/session, voice permission and channel ACL.
+func (s *Store) CanSFURecipientReceive(channelID, userID, deviceID, sessionHash string) (bool, error) {
+	return s.canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash, queuedSFURecipient)
+}
+
+// AuthorizeSFURoom returns admission parameters only from the same
+// persisted snapshot that authorized the session, permission and ACL.
+// It does not hold a database transaction across WebRTC operations.
+func (s *Store) AuthorizeSFURoom(channelID, userID, deviceID, sessionHash string) (Channel, bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return Channel{}, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return authorizeSFURoomTx(tx, channelID, userID, deviceID, sessionHash)
+}
+
+func authorizeSFURoomTx(tx *sql.Tx, channelID, userID, deviceID, sessionHash string) (Channel, bool, error) {
+	allowed, err := canQueuedRecipientReceiveTx(tx, channelID, userID, deviceID, sessionHash, queuedSFURecipient)
+	if err != nil || !allowed {
+		return Channel{}, false, err
+	}
+	ch, err := getChannelWith(tx, channelID)
+	if err != nil {
+		return Channel{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Channel{}, false, err
+	}
+	return ch, true, nil
+}
+
+// WithSFURoomAuthority reserves this Store's sole database connection across
+// authorization and a short in-memory registry operation. Commit the read
+// transaction before invoking fn so a failed commit cannot publish a peer.
+// Other operations through this Store cannot interleave; this is not a lock
+// against external database writers. fn must not access the Store, perform
+// network I/O or invoke external callbacks, and must complete synchronously.
+func (s *Store) WithSFURoomAuthority(channelID, userID, deviceID, sessionHash string, fn func(Channel) bool) (bool, error) {
+	if fn == nil || s.DB.Stats().MaxOpenConnections != 1 {
+		return false, ErrSessionAuthorityDenied
+	}
+	ctx := context.Background()
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	ch, allowed, err := authorizeSFURoomTx(tx, channelID, userID, deviceID, sessionHash)
+	if err != nil || !allowed {
+		return false, err
+	}
+	return fn(ch), nil
+}
+
+// SFUPrincipal contains server-captured identity and session binding.
+type SFUPrincipal struct {
+	UserID, DeviceID, SessionHash string
+}
+
+// CanSFUTrackMetadataReceive authorizes both the subscriber and the original
+// publisher in the same persisted snapshot. No token is taken from the wire.
+func (s *Store) CanSFUTrackMetadataReceive(channelID string, recipient, source SFUPrincipal) (bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, principal := range []SFUPrincipal{recipient, source} {
+		allowed, err := canQueuedRecipientReceiveTx(tx, channelID, principal.UserID, principal.DeviceID, principal.SessionHash, queuedSFURecipient)
+		if err != nil || !allowed {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+type queuedRecipientAudience uint8
+
+const (
+	queuedChannelRecipient queuedRecipientAudience = iota + 1
+	queuedAdminRecipient
+	queuedDirectRecipient
+	queuedVoiceRecipient
+	queuedSFURecipient
+)
+
+func (s *Store) canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash string, audience queuedRecipientAudience) (bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	allowed, err := canQueuedRecipientReceiveTx(tx, channelID, userID, deviceID, sessionHash, audience)
+	if err != nil || !allowed {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func canQueuedRecipientReceiveTx(tx *sql.Tx, channelID, userID, deviceID, sessionHash string, audience queuedRecipientAudience) (bool, error) {
+	var err error
+	var role string
+	var expiresAt int64
+	if sessionHash != "" {
+		role, expiresAt, err = sessionMessageAuthority(tx, sessionHash, userID, deviceID)
+	} else {
+		err = tx.QueryRow("SELECT role FROM users WHERE user_id = ? AND disabled = 0", userID).Scan(&role)
+	}
+	if err != nil {
+		return false, err
+	}
+	var allowed bool
+	switch audience {
+	case queuedChannelRecipient:
+		allowed, err = channelAccessAllowed(tx, channelID, userID, role)
+	case queuedAdminRecipient:
+		allowed = role == "admin"
+	case queuedDirectRecipient:
+		allowed = true // The addressed recipient passed the identity check above.
+	case queuedVoiceRecipient, queuedSFURecipient:
+		var kind, permissions string
+		err = tx.QueryRow("SELECT kind FROM channels WHERE channel_id = ?", channelID).Scan(&kind)
+		if err != nil ||
+			(audience == queuedVoiceRecipient && kind != "voice") ||
+			(audience == queuedSFURecipient && normalizeChannelKind(kind) == "dm") {
+			return false, err
+		}
+		err = tx.QueryRow("SELECT permissions_json FROM users WHERE user_id = ?", userID).Scan(&permissions)
+		if err != nil || !ResolveUserPermissions(role, permissions).CanUseVoice {
+			return false, err
+		}
+		allowed, err = channelAccessAllowed(tx, channelID, userID, role)
+	}
+	if err != nil || !allowed {
+		return false, err
+	}
+	if sessionHash != "" && expiresAt <= time.Now().Unix() {
+		return false, ErrSessionAuthorityDenied
+	}
+	return true, nil
+}
+
 func (s *Store) CanUserAccessChannel(channelID, userID, role string) (bool, error) {
 	return channelAccessAllowed(s.DB, channelID, userID, role)
 }
@@ -2057,7 +2317,13 @@ func (s *Store) DeleteMessageForSession(messageID, requesterUserID, role, device
 // DeleteMessageForMCPKey requires current credential authority as well as
 // the distinct persisted own-message and other-message deletion grants.
 func (s *Store) DeleteMessageForMCPKey(messageID, requesterUserID, role string, authority MCPMessageAuthority) error {
-	return s.deleteMessageWithPerm(messageID, requesterUserID, role, "", "", &authority, true, true)
+	return s.DeleteMessageForMCPKeyWithPerm(messageID, requesterUserID, role, authority, true, true)
+}
+
+// DeleteMessageForMCPKeyWithPerm additionally intersects captured deletion
+// permissions with the current persisted grants; it never expands a snapshot.
+func (s *Store) DeleteMessageForMCPKeyWithPerm(messageID, requesterUserID, role string, authority MCPMessageAuthority, canDeleteOwn, canDeleteAny bool) error {
+	return s.deleteMessageWithPerm(messageID, requesterUserID, role, "", "", &authority, canDeleteOwn, canDeleteAny)
 }
 
 func (s *Store) deleteMessageWithPerm(messageID, requesterUserID, role, deviceID, sessionHash string, mcpAuthority *MCPMessageAuthority, canDeleteOwn, canDeleteAny bool) error {

@@ -131,7 +131,9 @@ try {
       capabilities: {
         alwaysMatch: {
           browserName: "firefox",
-          "moz:firefoxOptions": { args: ["-headless"] },
+          "moz:firefoxOptions": { args: ["-headless"], prefs: {
+            "ui.prefersReducedMotion": process.env.HC_TEST_REDUCED_MOTION === "1" ? 1 : 0,
+          } },
         },
       },
     }),

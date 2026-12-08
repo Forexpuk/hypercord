@@ -46,6 +46,21 @@ type ClientOptions struct {
 	ValidateMCPLive func() (scopes, allowedChannels []string, err error)
 }
 
+// outboundFrame keeps trusted routing metadata separate from the wire envelope.
+// All frames share one bounded FIFO, including unscoped control responses.
+type outboundFrame struct {
+	payload               []byte
+	channelID             string
+	adminOnly             bool
+	directRecipient       bool
+	voiceKey              *queuedVoiceKey
+	voiceSnapshot         *queuedVoiceSnapshot
+	voiceTransferEviction bool
+	voiceAdminEviction    *queuedVoiceAdminEviction
+	sfuRemovedPeer        *queuedSFUPeer
+	sfuPeer               *queuedSFUPeer
+}
+
 type Client struct {
 	UserID           string
 	DeviceID         string
@@ -56,10 +71,11 @@ type Client struct {
 	AllowedChannels  map[string]struct{}
 	Scopes           map[string]struct{}
 	sessionTokenHash string
+	mediaJoinEpoch   uint64 // protected by Hub.mu; changes on successful voice or SFU admission
 	validateMCPLive  func() (scopes, allowedChannels []string, err error)
 	mcpAuthority     store.MCPMessageAuthority
 	Conn             *websocket.Conn
-	Send             chan []byte
+	Send             chan outboundFrame
 
 	sendMu               sync.RWMutex
 	sendClosed           bool
@@ -159,14 +175,14 @@ func (c *Client) allowsInboundType(msgType string) bool {
 	}
 }
 
-func (c *Client) trySend(payload []byte) (sent, open bool) {
+func (c *Client) trySend(frame outboundFrame) (sent, open bool) {
 	c.sendMu.RLock()
 	defer c.sendMu.RUnlock()
 	if c.sendClosed {
 		return false, false
 	}
 	select {
-	case c.Send <- payload:
+	case c.Send <- frame:
 		return true, true
 	default:
 		return false, true
@@ -344,15 +360,11 @@ func NewHub(st *store.Store, log *slog.Logger) *Hub {
 		voiceRooms:           make(map[string]map[string]*VoiceParticipant),
 		voiceDeviceRoom:      make(map[string]string),
 	}
-	h.sfu = sfu.NewManager(func(deviceID, eventType string, payload map[string]any) {
+	h.sfu = sfu.NewManagerWithPeerSignaling(func(deviceID, eventType string, payload map[string]any) {
 		h.SendToDevice(deviceID, eventType, payload)
-	}, log, nil)
-	h.sfu.SetOnPeerRemoved(func(roomID, deviceID, reason string) {
-		// Keep voice room state synchronized if SFU evicts a peer after transport failure.
-		if reason == "ice_failed" || reason == "connection_closed" {
-			h.removeDeviceFromVoice(deviceID)
-		}
-	})
+	}, h.queueSFUICE, h.queueSFUOffer, h.queueSFUTelemetry, h.queueSFUTrackMeta, h.queueSFUPeerLeft, log, nil)
+	h.sfu.SetPeerTransferSignaling(h.queueSFUTransferEviction)
+	h.sfu.SetPeerFailureSignaling(h.handleSFUTransportFailure)
 	return h
 }
 
@@ -660,11 +672,11 @@ func (h *Hub) deliverPendingSignals(c *Client) {
 			continue
 		}
 		raw, _ := json.Marshal(ps.Payload)
-		h.sendRaw(c, Envelope{
+		h.sendRawWithRecipient(c, Envelope{
 			Type:    "signal",
 			TS:      now.Unix(),
 			Payload: raw,
-		})
+		}, true)
 	}
 }
 
@@ -891,7 +903,7 @@ func (h *Hub) HandleWSWithOptions(w http.ResponseWriter, r *http.Request, userID
 		validateMCPLive:  opts.ValidateMCPLive,
 		mcpAuthority:     opts.MCPAuthority,
 		Conn:             conn,
-		Send:             make(chan []byte, 64),
+		Send:             make(chan outboundFrame, 64),
 	}
 	c.lastPong.Store(time.Now().Unix())
 
@@ -990,8 +1002,14 @@ func (h *Hub) register(c *Client, validateMCP func() ([]string, []string, error)
 
 func (h *Hub) unregister(c *Client) {
 	wasCurrent := false
+	var disconnectedPeer sfu.PeerRef
+	var disconnectedVoiceRoom string
 	h.mu.Lock()
 	if cur, ok := h.clients[c.DeviceID]; ok && cur == c {
+		if h.sfu != nil {
+			disconnectedPeer = h.sfu.CaptureDevicePeer(c.DeviceID)
+		}
+		disconnectedVoiceRoom = h.removeDeviceFromVoiceLocked(c.DeviceID)
 		delete(h.clients, c.DeviceID)
 		c.closeSend()
 		wasCurrent = true
@@ -1005,9 +1023,11 @@ func (h *Hub) unregister(c *Client) {
 		return
 	}
 	if h.sfu != nil {
-		h.sfu.RemoveDevice(c.DeviceID)
+		h.sfu.RemoveCapturedPeer(disconnectedPeer)
 	}
-	h.removeDeviceFromVoice(c.DeviceID)
+	if disconnectedVoiceRoom != "" {
+		h.broadcastVoiceRoomUpdate(disconnectedVoiceRoom)
+	}
 	if !c.isMCPClient() {
 		h.broadcastPresence(c.UserID, c.DeviceID, false)
 	}
@@ -1136,7 +1156,7 @@ func (h *Hub) BroadcastEvent(eventType string, payload any, excludeDeviceID stri
 		if !c.allowsOutboundEvent(eventType) {
 			continue
 		}
-		sent, open := c.trySend(b)
+		sent, open := c.trySend(outboundFrame{payload: b})
 		if !sent && open {
 			h.log.Warn("ws send buffer full", "device_id", c.DeviceID)
 		}
@@ -1165,7 +1185,7 @@ func (h *Hub) BroadcastAdminEvent(eventType string, payload any, excludeDeviceID
 		if !active || liveRole != "admin" {
 			continue
 		}
-		sent, open := client.trySend(b)
+		sent, open := client.trySend(outboundFrame{payload: b, adminOnly: true})
 		if !sent && open {
 			h.log.Warn("ws admin send buffer full", "device_id", client.DeviceID, "event", eventType)
 		}
@@ -1219,7 +1239,7 @@ func (h *Hub) BroadcastChannelEvent(channelID, eventType string, payload any, ex
 				continue
 			}
 		}
-		sent, open := client.trySend(b)
+		sent, open := client.trySend(outboundFrame{payload: b, channelID: channelID})
 		if !sent && open {
 			h.log.Warn("ws channel send buffer full", "device_id", client.DeviceID, "channel_id", channelID, "event", eventType)
 		}
@@ -1384,12 +1404,19 @@ func (h *Hub) SendToUser(userID string, eventType string, payload any, excludeDe
 			if desktopOnly && c.IsMobile {
 				continue
 			}
-			c.trySend(b)
+			c.trySend(outboundFrame{payload: b, directRecipient: true})
 		}
 	}
 }
 
+// SendToDevice retains the legacy unscoped device-delivery behavior.
+// Call signaling uses the explicitly marked recipient-check path; other
+// callers retain their existing resource and control-notification policies.
 func (h *Hub) SendToDevice(deviceID string, eventType string, payload any) {
+	h.sendToDevice(deviceID, eventType, payload, false)
+}
+
+func (h *Hub) sendToDevice(deviceID string, eventType string, payload any, directRecipient bool) {
 	rawPayload, _ := json.Marshal(payload)
 	env := Envelope{
 		Type:    eventType,
@@ -1406,12 +1433,16 @@ func (h *Hub) SendToDevice(deviceID string, eventType string, payload any) {
 		return
 	}
 	select {
-	case c.Send <- b:
+	case c.Send <- outboundFrame{payload: b, directRecipient: directRecipient}:
 	default:
 	}
 }
 
 func (h *Hub) sendRaw(c *Client, env Envelope) {
+	h.sendRawWithRecipient(c, env, false)
+}
+
+func (h *Hub) sendRawWithRecipient(c *Client, env Envelope, directRecipient bool) {
 	b, _ := json.Marshal(env)
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -1419,7 +1450,7 @@ func (h *Hub) sendRaw(c *Client, env Envelope) {
 		return
 	}
 	select {
-	case c.Send <- b:
+	case c.Send <- outboundFrame{payload: b, directRecipient: directRecipient}:
 	default:
 	}
 }
@@ -1464,7 +1495,7 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 		select {
 		case <-ctx.Done():
 			return
-		case msg, ok := <-c.Send:
+		case frame, ok := <-c.Send:
 			if !ok {
 				return
 			}
@@ -1472,8 +1503,62 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 				_ = c.Conn.Close(websocket.StatusPolicyViolation, "mcp no longer authorized")
 				return
 			}
+			if frame.directRecipient {
+				if h.store == nil {
+					continue
+				}
+				allowed, err := h.store.CanDirectRecipientReceive(c.UserID, c.DeviceID, c.sessionTokenHash)
+				if err != nil || !allowed {
+					continue
+				}
+			}
+			if frame.adminOnly {
+				if h.store == nil {
+					continue
+				}
+				allowed, err := h.store.CanAdminRecipientReceive(c.UserID, c.DeviceID, c.sessionTokenHash)
+				if err != nil || !allowed {
+					continue
+				}
+			}
+			if frame.sfuPeer != nil {
+				if h.store == nil || h.sfu == nil || c.isMCPClient() {
+					continue
+				}
+				if !h.canDeliverSFUPeerFrame(c, frame) {
+					continue
+				}
+			} else if frame.voiceKey != nil {
+				if !h.canDeliverVoiceKey(c, frame) {
+					continue
+				}
+			} else if frame.channelID != "" {
+				if h.store == nil || !c.allowsChannel(frame.channelID) {
+					continue
+				}
+				allowed, err := h.store.CanChannelRecipientReceive(frame.channelID, c.UserID, c.DeviceID, c.sessionTokenHash)
+				if err != nil || !allowed {
+					continue
+				}
+			}
+			if frame.sfuRemovedPeer != nil && !h.canDeliverSFURemovedPeer(c, frame.sfuRemovedPeer) {
+				continue
+			}
+			if frame.voiceTransferEviction && !h.canDeliverVoiceTransferEviction(c) {
+				continue
+			}
+			if frame.voiceAdminEviction != nil && !h.canDeliverVoiceAdminEviction(c, frame.voiceAdminEviction) {
+				continue
+			}
+			if frame.voiceSnapshot != nil {
+				var err error
+				frame.payload, err = h.renderVoiceSnapshot(c, frame.voiceSnapshot)
+				if err != nil {
+					continue
+				}
+			}
 			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			err := c.Conn.Write(wctx, websocket.MessageText, msg)
+			err := c.Conn.Write(wctx, websocket.MessageText, frame.payload)
 			cancel()
 			if err != nil {
 				return
@@ -1775,6 +1860,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		var activeReact bool
 		if c.sessionTokenHash != "" {
 			activeReact, err = h.store.ToggleReactionForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.Emoji)
+		} else if c.usesStoredMCPAuthority() {
+			if !c.validStoredMCPBinding() {
+				return
+			}
+			activeReact, err = h.store.ToggleReactionForMCPKey(p.MessageID, c.UserID, c.Role, c.mcpAuthority, p.Emoji)
 		} else {
 			activeReact, err = h.store.ToggleReactionForUser(p.MessageID, c.UserID, liveRole, p.Emoji)
 		}
@@ -1807,6 +1897,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		}
 		if c.sessionTokenHash != "" {
 			err = h.store.SetTodoCheckForSession(p.MessageID, p.ItemIdx, p.Done, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash)
+		} else if c.usesStoredMCPAuthority() {
+			if !c.validStoredMCPBinding() {
+				return
+			}
+			err = h.store.SetTodoCheckForMCPKey(p.MessageID, p.ItemIdx, p.Done, c.UserID, c.Role, c.mcpAuthority)
 		} else {
 			err = h.store.SetTodoCheckForUser(p.MessageID, p.ItemIdx, p.Done, c.UserID, liveRole)
 		}
@@ -1875,6 +1970,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		}
 		if c.sessionTokenHash != "" {
 			err = h.store.DeleteMessageForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, perms.CanDeleteOwnMessages, perms.CanDeleteAnyMessages)
+		} else if c.usesStoredMCPAuthority() {
+			if !c.validStoredMCPBinding() {
+				return
+			}
+			err = h.store.DeleteMessageForMCPKeyWithPerm(p.MessageID, c.UserID, c.Role, c.mcpAuthority, perms.CanDeleteOwnMessages, perms.CanDeleteAnyMessages)
 		} else {
 			err = h.store.DeleteMessageWithPerm(p.MessageID, c.UserID, liveRole, perms.CanDeleteOwnMessages, perms.CanDeleteAnyMessages)
 		}
@@ -2009,7 +2109,7 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			"nonce":          p.Nonce,
 		}
 		if p.ToDeviceID != "" {
-			h.SendToDevice(p.ToDeviceID, "signal", out)
+			h.sendToDevice(p.ToDeviceID, "signal", out, true)
 		} else if p.ToUserID != "" {
 			if p.Cancel {
 				h.cancelPendingSignal(p.ToUserID, p.CallID, c.DeviceID)
@@ -2191,6 +2291,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		var err error
 		if c.sessionTokenHash != "" {
 			committedSeq, err = h.store.UpsertChannelReadForSession(p.ChannelID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.UpToSeq)
+		} else if c.usesStoredMCPAuthority() {
+			if !c.validStoredMCPBinding() {
+				return
+			}
+			committedSeq, err = h.store.UpsertChannelReadForMCPKey(p.ChannelID, c.UserID, c.Role, c.mcpAuthority, p.UpToSeq)
 		} else {
 			committedSeq, err = h.store.UpsertChannelReadForUser(p.ChannelID, c.UserID, liveRole, p.UpToSeq)
 		}
@@ -2267,8 +2372,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if c.isMCPClient() || h.sfu == nil {
 			return
 		}
+		reply := func(payload map[string]any) {
+			raw, _ := json.Marshal(payload)
+			h.sendRaw(c, Envelope{Type: "sfu.error", ID: uuid.NewString(), TS: time.Now().Unix(), Payload: raw})
+		}
 		if _, perms, active := h.liveClientAccess(c); !active || !perms.CanUseVoice {
-			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
+			reply(map[string]any{
 				"error": "voice permission revoked",
 			})
 			return
@@ -2282,29 +2391,45 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		}
 		ch, ok := h.resolveSFUChannel(c, p.RoomID)
 		if !ok {
-			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
+			reply(map[string]any{
 				"room_id": p.RoomID,
 				"error":   "channel access denied",
 			})
 			return
 		}
-		answerSDP, peerCount, err := h.sfu.JoinWithLimit(p.RoomID, c.UserID, c.DeviceID, p.SDP, ch.MaxParticipants)
+		guard := func(fn func()) bool {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.clients[c.DeviceID] != c {
+				return false
+			}
+			// Hold the Store's sole connection across the registry mutation.
+			// The guarded closure performs no SDP work or external callbacks.
+			allowed, err := h.store.WithSFURoomAuthority(ch.ChannelID, c.UserID, c.DeviceID, c.sessionTokenHash, func(current store.Channel) bool {
+				// Retry admission if its negotiated participant cap changed.
+				if current.MaxParticipants != ch.MaxParticipants {
+					return false
+				}
+				fn()
+				return true
+			})
+			return err == nil && allowed
+		}
+		answerSDP, peerCount, ref, err := h.sfu.JoinWithLimitRefForSessionGuarded(p.RoomID, c.UserID, c.DeviceID, p.SDP, ch.MaxParticipants, c.sessionTokenHash, guard, func() {
+			c.mediaJoinEpoch++
+		})
 		if err != nil {
 			h.log.Warn("sfu join failed", "room_id", p.RoomID, "device_id", c.DeviceID, "err", err)
-			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
+			reply(map[string]any{
 				"room_id": p.RoomID,
 				"error":   err.Error(),
 			})
 			return
 		}
-		h.SendToDevice(c.DeviceID, "sfu.answer", map[string]any{
-			"room_id":    p.RoomID,
-			"sdp":        answerSDP,
-			"type":       "answer",
-			"peer_count": peerCount,
-		})
-		// Flush buffered ICE candidates and send follow-up renegotiation offer strictly AFTER sfu.answer.
-		h.sfu.OnJoinAnswerSent(p.RoomID, c.DeviceID)
+		if h.queueSFUInitialAnswer(c, ch.ChannelID, p.RoomID, ref, answerSDP, peerCount) {
+			// Flush only the admitted peer after its answer was queued.
+			h.sfu.OnJoinAnswerSentForPeer(p.RoomID, c.DeviceID, ref)
+		}
 
 	case "sfu.offer":
 		if c.isMCPClient() || h.sfu == nil {
@@ -2317,34 +2442,45 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if err := json.Unmarshal(env.Payload, &p); err != nil || p.RoomID == "" || p.SDP == "" {
 			return
 		}
-		if !h.canAccessSFURoom(c, p.RoomID) {
-			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
+		// Replies belong to the initiating socket, not its device successor.
+		reply := func(eventType string, payload map[string]any) {
+			raw, _ := json.Marshal(payload)
+			h.sendRaw(c, Envelope{Type: eventType, ID: uuid.NewString(), TS: time.Now().Unix(), Payload: raw})
+		}
+		ch, ok := h.resolveSFUChannel(c, p.RoomID)
+		if !ok {
+			reply("sfu.error", map[string]any{
 				"room_id": p.RoomID,
 				"error":   "channel access denied",
 			})
 			return
 		}
-		answerSDP, err := h.sfu.HandleOffer(p.RoomID, c.DeviceID, p.SDP)
+		h.mu.RLock()
+		if h.clients[c.DeviceID] != c {
+			h.mu.RUnlock()
+			return
+		}
+		captured := h.sfu.CapturePeerForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash)
+		h.mu.RUnlock()
+		// SDP operations may trigger callbacks; do not hold the Hub lock.
+		answerSDP, ref, err := h.sfu.HandleCapturedOffer(captured, p.SDP)
 		if err != nil {
 			if errors.Is(err, sfu.ErrPeerMissing) {
-				h.SendToDevice(c.DeviceID, "sfu.rejoin_required", map[string]any{
+				reply("sfu.rejoin_required", map[string]any{
 					"room_id": p.RoomID,
 					"reason":  "peer_missing",
 				})
 				return
 			}
-			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
+			reply("sfu.error", map[string]any{
 				"room_id": p.RoomID,
 				"error":   err.Error(),
 			})
 			return
 		}
-		h.SendToDevice(c.DeviceID, "sfu.answer", map[string]any{
-			"room_id": p.RoomID,
-			"sdp":     answerSDP,
-			"type":    "answer",
-		})
-		h.sfu.FlushPendingRenegotiation(p.RoomID, c.DeviceID)
+		if h.queueSFUAnswer(c, ch.ChannelID, p.RoomID, ref, answerSDP, nil) {
+			h.sfu.FlushPendingRenegotiationForPeer(p.RoomID, c.DeviceID, ref)
+		}
 
 	case "sfu.answer":
 		if c.isMCPClient() || h.sfu == nil {
@@ -2360,7 +2496,14 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !h.canAccessSFURoom(c, p.RoomID) {
 			return
 		}
-		_ = h.sfu.HandleAnswer(p.RoomID, c.DeviceID, p.SDP)
+		h.mu.RLock()
+		if h.clients[c.DeviceID] != c {
+			h.mu.RUnlock()
+			return
+		}
+		ref := h.sfu.CapturePeerForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash)
+		h.mu.RUnlock()
+		_ = h.sfu.HandleCapturedAnswer(ref, p.SDP)
 
 	case "sfu.ice":
 		if c.isMCPClient() || h.sfu == nil {
@@ -2376,7 +2519,14 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !h.canAccessSFURoom(c, p.RoomID) {
 			return
 		}
-		_ = h.sfu.AddICECandidate(p.RoomID, c.DeviceID, p.Candidate)
+		h.mu.RLock()
+		if h.clients[c.DeviceID] != c {
+			h.mu.RUnlock()
+			return
+		}
+		ref := h.sfu.CapturePeerForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash)
+		h.mu.RUnlock()
+		_ = h.sfu.AddCapturedICECandidate(ref, p.Candidate)
 
 	case "sfu.leave":
 		if c.isMCPClient() || h.sfu == nil {
@@ -2385,11 +2535,19 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		var p struct {
 			RoomID string `json:"room_id"`
 		}
-		if err := json.Unmarshal(env.Payload, &p); err == nil && p.RoomID != "" {
-			h.sfu.Leave(p.RoomID, c.DeviceID)
-		} else {
-			h.sfu.RemoveDevice(c.DeviceID)
+		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			p.RoomID = ""
 		}
+		// Select the peer while this exact socket is still current.
+		// Teardown can invoke callbacks, so perform it outside the Hub lock.
+		h.mu.RLock()
+		if h.clients[c.DeviceID] != c {
+			h.mu.RUnlock()
+			return
+		}
+		ref := h.sfu.CapturePeerForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash)
+		h.mu.RUnlock()
+		h.sfu.RemoveCapturedPeer(ref)
 
 	default:
 		h.dispatchModuleWSEvent(c, env.Type, env.Payload)
@@ -2407,15 +2565,7 @@ func (h *Hub) resolveSFUChannel(c *Client, roomID string) (store.Channel, bool) 
 	if channelID == "" {
 		return store.Channel{}, false
 	}
-	ch, err := h.store.GetChannel(channelID)
-	if err != nil || ch.Kind == "dm" {
-		return store.Channel{}, false
-	}
-	liveRole, active := h.liveClientRole(c)
-	if !active {
-		return store.Channel{}, false
-	}
-	allowed, err := h.store.CanUserAccessChannel(channelID, c.UserID, liveRole)
+	ch, allowed, err := h.store.AuthorizeSFURoom(channelID, c.UserID, c.DeviceID, c.sessionTokenHash)
 	if err != nil || !allowed {
 		return store.Channel{}, false
 	}
