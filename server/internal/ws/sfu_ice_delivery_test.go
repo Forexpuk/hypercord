@@ -208,8 +208,14 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 			// payload. The writer is blocked; restore the entire observed prefix
 			// to the same FIFO before releasing it. Hold the Hub publication
 			// lock while restoring so concurrent producers cannot reorder it.
+			var retiredRecipient sfu.PeerRef
+			oldEvents := make(map[string]bool)
 			observeEvent := func(answerID string) (string, string) {
 				t.Helper()
+				var answerRef sfu.PeerRef
+				if answerID != "" {
+					answerRef = h.sfu.CaptureDevicePeer(device)
+				}
 				var held []outboundFrame
 				for {
 					select {
@@ -220,7 +226,11 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 							t.Fatal(err)
 						}
 						if env.Type == "sfu.answer" {
+							if env.ID == "" || frame.sfuPeer == nil || frame.sfuPeer.ref == (sfu.PeerRef{}) || frame.sfuPeer.ref == retiredRecipient {
+								t.Fatal("invalid observed answer identity")
+							}
 							answerID = env.ID
+							answerRef = frame.sfuPeer.ref
 							if eventType == "sfu.peer_left" {
 								// Real Manager departure after the recipient was
 								// admitted and its initial answer was enqueued.
@@ -236,8 +246,19 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 						if env.Type != eventType {
 							continue
 						}
-						if answerID == "" || env.ID == "" {
-							t.Fatal("signaling event before answer or missing ID")
+						if env.ID == "" || frame.sfuPeer == nil || frame.sfuPeer.ref == (sfu.PeerRef{}) {
+							t.Fatal("missing signaling event identity")
+						}
+						// A callback from the removed peer may already have
+						// passed its producer check before teardown. Its frame
+						// remains in held and must be rejected by the writer.
+						if retiredRecipient != (sfu.PeerRef{}) && frame.sfuPeer.ref == retiredRecipient {
+							oldEvents[env.ID] = true
+							t.Log("observed delayed retired-peer signaling frame")
+							continue
+						}
+						if answerID == "" || frame.sfuPeer.ref != answerRef {
+							t.Fatal("fresh signaling event before matching answer")
 						}
 						h.mu.Lock()
 						for len(c.Send) > 0 {
@@ -260,7 +281,7 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 			pc := join()
 			answerID, eventID := observeEvent("")
 			want := change == "voice" || change == "text" || change == "source_session_valid"
-			oldEvents := map[string]bool{eventID: true}
+			oldEvents[eventID] = true
 			var err error
 			switch change {
 			case "acl":
@@ -341,14 +362,18 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 					want = true
 				}
 			case "leave", "rejoin":
+				retiredRecipient = h.sfu.CaptureDevicePeer(device)
+				if retiredRecipient == (sfu.PeerRef{}) {
+					t.Fatal("missing peer before retirement")
+				}
 				h.sfu.Leave(room, device)
 				if h.SFUMetrics().ActivePeers != publishers {
 					t.Fatal("peer not removed")
 				}
 				if change == "rejoin" {
-					// Drain the old prefix temporarily so the observed event is
-					// unambiguously from the fresh real peer; then restore both
-					// prefixes in their original order with writer still paused.
+					// Temporarily drain the old prefix; classify any late
+					// callbacks by exact ref while observing the fresh peer.
+					// Restore both prefixes in order with writer still paused.
 					h.mu.Lock()
 					var old []outboundFrame
 					for len(c.Send) > 0 {
@@ -391,7 +416,42 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 					t.Fatalf("source no longer admitted before delivery: %+v", stats)
 				}
 			}
-			h.SendToDevice(device, "fixture.after", nil)
+			if change == "rejoin" {
+				// Capture all old-ref event IDs before the ordered end
+				// marker under the same queue publication lock. No frame
+				// is discarded, including callbacks arriving after rejoin.
+				h.mu.Lock()
+				var held []outboundFrame
+				for len(c.Send) > 0 {
+					frame := <-c.Send
+					held = append(held, frame)
+					if frame.sfuPeer != nil && frame.sfuPeer.ref == retiredRecipient {
+						var ev Envelope
+						if err := json.Unmarshal(frame.payload, &ev); err != nil {
+							h.mu.Unlock()
+							t.Fatal(err)
+						}
+						if ev.Type == eventType {
+							oldEvents[ev.ID] = true
+						}
+					}
+				}
+				for _, frame := range held {
+					c.Send <- frame
+				}
+				wire, err := json.Marshal(Envelope{Type: "fixture.after"})
+				if err != nil {
+					h.mu.Unlock()
+					t.Fatal(err)
+				}
+				sent, _ := c.trySend(outboundFrame{payload: wire})
+				h.mu.Unlock()
+				if !sent {
+					t.Fatal("fixture end marker not queued")
+				}
+			} else {
+				h.SendToDevice(device, "fixture.after", nil)
+			}
 			release()
 			answerSeen, eventSeen, staleSeen := false, false, false
 			eventCount := 0
