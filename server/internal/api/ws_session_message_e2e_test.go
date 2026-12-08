@@ -164,6 +164,80 @@ func TestSessionMessageWriteAndRetryOverWebSocket(t *testing.T) {
 				t.Fatalf("attachment flag changed: %t %v", file, err)
 			}
 		}
+		if !tc.system {
+			payload["has_file"] = tc.hasFile
+			payload["silent"] = true
+			send(conn, request)
+			for {
+				e := read(conn)
+				if e.Type == "msg.new" && e.Payload.MessageID == tc.id {
+					t.Fatal("silent conflict emitted sender broadcast")
+				}
+				if e.ID == tc.id && (e.Type == "msg.accepted" || e.Type == "msg.rejected" || e.Type == "msg.uncertain") {
+					if e.Type != "msg.rejected" || e.Payload.Reason != "message_id_conflict" {
+						t.Fatalf("silent identity: %+v", e)
+					}
+					break
+				}
+			}
+			send(receiver, map[string]any{"t": "ping", "id": "silent-retry-barrier"})
+			for {
+				e := read(receiver)
+				if e.Type == "msg.new" && e.Payload.MessageID == tc.id {
+					t.Fatal("silent conflict emitted recipient broadcast")
+				}
+				if e.Type == "pong" && e.ID == "silent-retry-barrier" {
+					break
+				}
+			}
+			delete(payload, "silent")
+			send(conn, map[string]any{"t": "msg.edit", "payload": map[string]any{"message_id": tc.id, "ciphertext": "edited", "nonce": "edited-nonce"}})
+			for _, c := range []*websocket.Conn{conn, receiver} {
+				for {
+					e := read(c)
+					if e.Type == "msg.edit" && e.Payload.MessageID == tc.id {
+						break
+					}
+				}
+			}
+			for _, changed := range []bool{false, true} {
+				if changed {
+					payload["ciphertext"] = "edited"
+					payload["nonce"] = "edited-nonce"
+				}
+				send(conn, request)
+				for {
+					e := read(conn)
+					if e.Type == "msg.new" && e.Payload.MessageID == tc.id {
+						t.Fatal("retry broadcast")
+					}
+					if e.ID != tc.id || (e.Type != "msg.accepted" && e.Type != "msg.rejected" && e.Type != "msg.uncertain") {
+						continue
+					}
+					if !changed && (e.Type != "msg.accepted" || e.Payload.Seq != first.Payload.Seq) {
+						t.Errorf("original retry after edit: %+v", e)
+					}
+					if changed && (e.Type != "msg.rejected" || e.Payload.Reason != "message_id_conflict") {
+						t.Errorf("edited representation accepted as original: %+v", e)
+					}
+					break
+				}
+				send(receiver, map[string]any{"t": "ping", "id": "edit-retry-barrier"})
+				for {
+					e := read(receiver)
+					if e.Type == "msg.new" && e.Payload.MessageID == tc.id {
+						t.Fatal("retry recipient broadcast")
+					}
+					if e.Type == "pong" && e.ID == "edit-retry-barrier" {
+						break
+					}
+				}
+			}
+			stored, err := srv.store.GetMessageByID(tc.id)
+			if err != nil || stored.Ciphertext != "edited" || stored.Nonce != "edited-nonce" || stored.EditedAt == nil {
+				t.Fatalf("edit not preserved: %+v %v", stored, err)
+			}
+		}
 		var copies int
 		if err := srv.store.DB.QueryRow("SELECT COUNT(*) FROM messages WHERE message_id = ?", tc.id).Scan(&copies); err != nil || copies != 1 {
 			t.Fatalf("stored copies: %d %v", copies, err)

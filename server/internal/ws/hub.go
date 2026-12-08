@@ -1537,6 +1537,7 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 				Ciphertext:     p.Ciphertext,
 				Nonce:          p.Nonce,
 				CreatedAt:      now,
+				Silent:         p.Silent,
 				IsSystem:       true,
 				SystemType:     p.SystemType,
 			}
@@ -1555,6 +1556,7 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 				Ciphertext:     p.Ciphertext,
 				Nonce:          p.Nonce,
 				CreatedAt:      now,
+				Silent:         p.Silent,
 				HasFile:        p.HasFile,
 				ExpiresAt:      p.ExpiresAt,
 			}

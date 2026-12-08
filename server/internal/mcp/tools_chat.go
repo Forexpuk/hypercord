@@ -717,6 +717,7 @@ func (s *Server) sendMessageAs(actor *Actor, senderUserID, defaultDeviceID, send
 		Nonce:          nonce,
 		CreatedAt:      now,
 		ExpiresAt:      expiresAt,
+		Silent:         silent,
 	}
 	seq, inserted, err := s.store.InsertMessageForUser(msg, senderRole)
 	if err != nil {
