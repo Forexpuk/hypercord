@@ -786,9 +786,15 @@ func (s *Store) GetUserByUsername(username string) (User, error) {
 }
 
 func (s *Store) GetUserByID(userID string) (User, error) {
+	return getUserByID(s.DB, userID)
+}
+
+func getUserByID(q interface {
+	QueryRow(query string, args ...any) *sql.Row
+}, userID string) (User, error) {
 	var u User
 	var disabled, verified, isBot int
-	err := s.DB.QueryRow(
+	err := q.QueryRow(
 		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users WHERE user_id = ?`, userID,
 	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.EncKeyBundle, &u.BundleVersion, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
