@@ -1782,3 +1782,11 @@ dialog.studio-window[data-layout-resizing] .settings-content{
  color:#b4b4bc;font-size:15px;line-height:1;flex:none;
 }
 .composer-attachment-remove:hover{background:#35353c;color:#fff}
+
+/* Signed package review stays within the existing graphite dialog. */
+dialog.studio-window .signed-widget-installer{min-width:0;overflow-wrap:anywhere;font-size:12px}
+dialog.studio-window .signed-widget-installer p{margin:5px 0 8px}
+dialog.studio-window .signed-widget-installer input[type=file]{min-width:0;max-width:100%}
+dialog.studio-window .signed-widget-installer .actions{flex-wrap:wrap;justify-content:flex-end;margin-top:8px}
+dialog.studio-window .signed-widget-installer .choice{align-items:flex-start}
+dialog.studio-window .signed-widget-installer .choice input{flex:none}

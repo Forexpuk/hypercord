@@ -11,6 +11,11 @@ import { signWidgetPackage } from "../../../plugins/sdk/sign-widget-package.mjs"
 const here = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const webRoot = resolve(here, "../..");
 const distRoot = resolve(webRoot, ".e2e-client-flows");
+// The signed installer flow loads the actual graphite template CSS for its
+// geometry checks, without changing unrelated client-flow fixtures.
+await writeFile(resolve(distRoot, "signed-widget-test-theme.css"),
+  await readFile(resolve(webRoot, "src/styles/hypercord-template.css")));
+
 // Generate the data independently after the browser bundle is built. Only
 // this isolated test server exposes the fixture; no product loader is added.
 const presentation = spawnSync(process.execPath, [

@@ -258,6 +258,7 @@ export interface TemplateWorkspaceProps {
   onSetModuleEnabled: (moduleId: string, enabled: boolean) => Promise<unknown>;
   onInstallModule: (manifest: ModuleManifest) => Promise<unknown>;
   onInstallLocalModule?: (manifest: ModuleManifest) => Promise<unknown>;
+  onInstallSignedWidget?: import("./SignedWidgetInstaller").SignedWidgetInstall;
   onUpdateModule?: (moduleId: string, manifest: ModuleManifest) => Promise<unknown>;
   onUninstallModule: (moduleId: string) => Promise<unknown>;
   onUpdateModuleSettings: (moduleId: string, settings: Record<string, unknown>) => Promise<unknown>;
@@ -426,6 +427,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     onSetModuleEnabled,
     onInstallModule,
     onInstallLocalModule,
+    onInstallSignedWidget,
     onUpdateModule,
     onUninstallModule,
     onUpdateModuleSettings,
@@ -3851,6 +3853,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         onSetModuleEnabled={onSetModuleEnabled}
         onInstallModule={onInstallModule}
         onInstallLocalModule={onInstallLocalModule}
+        onInstallSignedWidget={onInstallSignedWidget}
+        signedWidgetAccountId={session.role === "admin" || selfMember?.permissions?.can_install_client_plugins === true
+          ? session.userId : undefined}
         onUpdateModule={onUpdateModule}
         onUninstallModule={onUninstallModule}
         onUpdateModuleSettings={onUpdateModuleSettings}

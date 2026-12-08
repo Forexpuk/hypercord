@@ -1045,6 +1045,7 @@ export class ModuleRuntimeController {
       accountId, operation: previous ? "update" as const : "install" as const,
       identity: verified.identity, generation: installation.generation,
       previousVersion: previous?.version ?? null,
+      previousGeneration: previous?.widget_package?.generation ?? null,
     });
     if (authorize(request) !== true || this.disposed || this.userId !== accountId || this.token !== token ||
         this.localPluginSnapshot !== snapshot || this.contributionRevision !== revision ||
@@ -1293,6 +1294,9 @@ export function useModules({ token, userId = null, apiFetch, adapters = [] }: Us
     (manifest: ModuleManifest) => ctrl.installLocalClientModule(manifest),
     [ctrl],
   );
+  const installSignedWidgetPackage = useCallback(
+    (raw: string, pin: string, authorize: WidgetPackageInstallPolicy) => ctrl.installSignedWidgetPackage(raw, pin, authorize), [ctrl],
+  );
   const updateModule = useCallback(
     (moduleId: string, manifest: ModuleManifest) => ctrl.updateModule(moduleId, manifest),
     [ctrl],
@@ -1331,6 +1335,7 @@ export function useModules({ token, userId = null, apiFetch, adapters = [] }: Us
     resolveContributions,
     installModule,
     installLocalClientModule,
+    installSignedWidgetPackage,
     updateModule,
     setModuleEnabled,
     updateModuleSettings,
