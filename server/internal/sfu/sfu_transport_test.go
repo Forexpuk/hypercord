@@ -561,6 +561,7 @@ func TestSFUPeerTrackMetaCarriesSubscriberIncarnation(t *testing.T) {
 	type event struct {
 		roomID, deviceID string
 		ref              PeerRef
+		source           TrackRef
 		payload          map[string]any
 	}
 	events := make(chan event, 16)
@@ -569,8 +570,8 @@ func TestSFUPeerTrackMetaCarriesSubscriberIncarnation(t *testing.T) {
 		if eventType == "sfu.track_meta" {
 			legacy <- struct{}{}
 		}
-	}, nil, nil, nil, func(roomID, deviceID string, ref PeerRef, payload map[string]any) {
-		events <- event{roomID, deviceID, ref, payload}
+	}, nil, nil, nil, func(roomID, deviceID string, ref PeerRef, source TrackRef, payload map[string]any) {
+		events <- event{roomID, deviceID, ref, source, payload}
 	}, nil, nil, []webrtc.ICEServer{})
 	defer mgr.CloseAll()
 	const roomID, userID, deviceID = "room-trackmeta-ref", "u-sub", "d-sub"
@@ -597,7 +598,7 @@ func TestSFUPeerTrackMetaCarriesSubscriberIncarnation(t *testing.T) {
 		t.Helper()
 		select {
 		case got := <-events:
-			if got.ref != ref || got.roomID != roomID || got.deviceID != deviceID || len(got.payload) != 6 || got.payload["room_id"] != roomID || got.payload["track_id"] != track.ID() || got.payload["stream_id"] != track.StreamID() || got.payload["device_id"] != pt.ownerDeviceID || got.payload["user_id"] != pt.ownerUserID || got.payload["kind"] != pt.kind {
+			if got.ref != ref || got.source != (TrackRef{track: pt}) || mgr.IsCurrentTrack(got.source, roomID) || got.roomID != roomID || got.deviceID != deviceID || len(got.payload) != 6 || got.payload["room_id"] != roomID || got.payload["track_id"] != track.ID() || got.payload["stream_id"] != track.StreamID() || got.payload["device_id"] != pt.ownerDeviceID || got.payload["user_id"] != pt.ownerUserID || got.payload["kind"] != pt.kind {
 				t.Fatalf("invalid track metadata or subscriber: %v", got.payload)
 			}
 			return got
@@ -729,5 +730,62 @@ func TestSFUPeerLeftCapturesRemainingIncarnations(t *testing.T) {
 	}
 	if len(legacy) != 0 {
 		t.Fatal("duplicate legacy control or departure")
+	}
+}
+
+func TestSFUTrackRefRequiresCurrentPublicationAndPublisher(t *testing.T) {
+	mgr := NewManager(nil, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const roomID, userID, deviceID = "room-source-ref", "u-source", "d-source"
+	join := func() PeerRef {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, _, ref, err := mgr.JoinWithLimitRef(roomID, userID, deviceID, makeOfferSDP(t, pc), 2)
+		if err != nil || ref == (PeerRef{}) {
+			t.Fatalf("join: %v", err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnJoinAnswerSentForPeer(roomID, deviceID, ref)
+		return ref
+	}
+	const trackID = "d-source-audio"
+	publish := func(publisher PeerRef) TrackRef {
+		t.Helper()
+		track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, trackID, userID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pt := &publishedTrack{ownerDeviceID: deviceID, ownerUserID: userID, kind: "audio", track: track, publisher: publisher.peer}
+		mgr.mu.Lock()
+		mgr.rooms[roomID].tracks[trackID] = pt
+		mgr.mu.Unlock()
+		return TrackRef{track: pt}
+	}
+	peer := join()
+	old := publish(peer)
+	if !mgr.IsCurrentTrack(old, roomID) || mgr.IsCurrentTrack(old, "wrong-room") || mgr.IsCurrentTrack(TrackRef{}, roomID) {
+		t.Fatal("invalid current, wrong-room or zero-ref result")
+	}
+	fresh := publish(peer)
+	if old == fresh || mgr.IsCurrentTrack(old, roomID) || !mgr.IsCurrentTrack(fresh, roomID) {
+		t.Fatal("same-peer track replacement inherited old authority")
+	}
+	mgr.Leave(roomID, deviceID)
+	if mgr.IsCurrentTrack(fresh, roomID) {
+		t.Fatal("removed publisher retained authority")
+	}
+	replacement := join()
+	current := publish(replacement)
+	if mgr.IsCurrentTrack(fresh, roomID) || !mgr.IsCurrentTrack(current, roomID) {
+		t.Fatal("replacement peer inherited old track authority")
+	}
+	// Deliberately model a stale track registry entry from a departed
+	// publisher. A matching track ID and map pointer alone are insufficient.
+	stale := publish(peer)
+	if mgr.IsCurrentTrack(stale, roomID) || mgr.IsCurrentTrack(current, roomID) {
+		t.Fatal("stale publisher or displaced track authorized")
 	}
 }

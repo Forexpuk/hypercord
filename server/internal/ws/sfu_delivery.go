@@ -16,6 +16,7 @@ import (
 type queuedSFUPeer struct {
 	roomID string
 	ref    sfu.PeerRef
+	track  *sfu.TrackRef
 }
 
 func (h *Hub) queueSFUInitialAnswer(c *Client, channelID, roomID string, ref sfu.PeerRef, answerSDP string, peerCount int) bool {
@@ -31,18 +32,18 @@ func (h *Hub) queueSFUAnswer(c *Client, channelID, roomID string, ref sfu.PeerRe
 	if peerCount != nil {
 		payload["peer_count"] = *peerCount
 	}
-	return h.queueSFUPeerEvent(c, channelID, roomID, ref, "sfu.answer", payload)
+	return h.queueSFUPeerEvent(c, channelID, roomID, ref, nil, "sfu.answer", payload)
 }
 
 func (h *Hub) queueSFUICE(roomID, deviceID string, ref sfu.PeerRef, candidate webrtc.ICECandidateInit) {
-	h.queueSFUCallback(roomID, deviceID, ref, "sfu.ice", map[string]any{
+	h.queueSFUCallback(roomID, deviceID, ref, nil, "sfu.ice", map[string]any{
 		"room_id":   roomID,
 		"candidate": candidate,
 	})
 }
 
 func (h *Hub) queueSFUOffer(roomID, deviceID string, ref sfu.PeerRef, offer webrtc.SessionDescription) {
-	h.queueSFUCallback(roomID, deviceID, ref, "sfu.offer", map[string]any{
+	h.queueSFUCallback(roomID, deviceID, ref, nil, "sfu.offer", map[string]any{
 		"room_id": roomID,
 		"sdp":     offer.SDP,
 		"type":    offer.Type.String(),
@@ -50,18 +51,18 @@ func (h *Hub) queueSFUOffer(roomID, deviceID string, ref sfu.PeerRef, offer webr
 }
 
 func (h *Hub) queueSFUTelemetry(roomID, deviceID string, ref sfu.PeerRef, payload map[string]any) {
-	h.queueSFUCallback(roomID, deviceID, ref, "sfu.telemetry", payload)
+	h.queueSFUCallback(roomID, deviceID, ref, nil, "sfu.telemetry", payload)
 }
 
-func (h *Hub) queueSFUTrackMeta(roomID, deviceID string, ref sfu.PeerRef, payload map[string]any) {
-	h.queueSFUCallback(roomID, deviceID, ref, "sfu.track_meta", payload)
+func (h *Hub) queueSFUTrackMeta(roomID, deviceID string, ref sfu.PeerRef, source sfu.TrackRef, payload map[string]any) {
+	h.queueSFUCallback(roomID, deviceID, ref, &source, "sfu.track_meta", payload)
 }
 
 func (h *Hub) queueSFUPeerLeft(roomID, deviceID string, ref sfu.PeerRef, payload map[string]any) {
-	h.queueSFUCallback(roomID, deviceID, ref, "sfu.peer_left", payload)
+	h.queueSFUCallback(roomID, deviceID, ref, nil, "sfu.peer_left", payload)
 }
 
-func (h *Hub) queueSFUCallback(roomID, deviceID string, ref sfu.PeerRef, eventType string, payload map[string]any) {
+func (h *Hub) queueSFUCallback(roomID, deviceID string, ref sfu.PeerRef, track *sfu.TrackRef, eventType string, payload map[string]any) {
 	channelID, ok := strings.CutPrefix(roomID, "room_")
 	if !ok || channelID == "" {
 		return
@@ -72,10 +73,10 @@ func (h *Hub) queueSFUCallback(roomID, deviceID string, ref sfu.PeerRef, eventTy
 	if c == nil {
 		return
 	}
-	h.queueSFUPeerEvent(c, channelID, roomID, ref, eventType, payload)
+	h.queueSFUPeerEvent(c, channelID, roomID, ref, track, eventType, payload)
 }
 
-func (h *Hub) queueSFUPeerEvent(c *Client, channelID, roomID string, ref sfu.PeerRef, eventType string, payload map[string]any) bool {
+func (h *Hub) queueSFUPeerEvent(c *Client, channelID, roomID string, ref sfu.PeerRef, track *sfu.TrackRef, eventType string, payload map[string]any) bool {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return false
@@ -92,13 +93,16 @@ func (h *Hub) queueSFUPeerEvent(c *Client, channelID, roomID string, ref sfu.Pee
 	sent, _ := c.trySend(outboundFrame{
 		payload:   b,
 		channelID: channelID,
-		sfuPeer:   &queuedSFUPeer{roomID: roomID, ref: ref},
+		sfuPeer:   &queuedSFUPeer{roomID: roomID, ref: ref, track: track},
 	})
 	return sent
 }
 
 func (h *Hub) currentSFUPeerRecipient(c *Client, audience *queuedSFUPeer) bool {
 	if !h.sfu.IsCurrentPeer(audience.ref, audience.roomID, c.UserID, c.DeviceID) {
+		return false
+	}
+	if audience.track != nil && !h.sfu.IsCurrentTrack(*audience.track, audience.roomID) {
 		return false
 	}
 	h.mu.RLock()

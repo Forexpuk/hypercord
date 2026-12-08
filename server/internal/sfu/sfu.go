@@ -46,8 +46,8 @@ type PeerOfferFunc func(roomID, deviceID string, ref PeerRef, offer webrtc.Sessi
 // PeerTelemetryFunc binds a captured telemetry snapshot to its producing peer.
 type PeerTelemetryFunc func(roomID, deviceID string, ref PeerRef, payload map[string]any)
 
-// PeerTrackMetaFunc binds track metadata to the original subscribing peer.
-type PeerTrackMetaFunc func(roomID, deviceID string, ref PeerRef, payload map[string]any)
+// PeerTrackMetaFunc binds metadata to the original subscriber and published track.
+type PeerTrackMetaFunc func(roomID, deviceID string, ref PeerRef, source TrackRef, payload map[string]any)
 
 // PeerLeftFunc carries the remaining recipient's incarnation at peer removal.
 type PeerLeftFunc func(roomID, deviceID string, ref PeerRef, payload map[string]any)
@@ -76,6 +76,26 @@ func (m *Manager) IsCurrentPeer(ref PeerRef, roomID, userID, deviceID string) bo
 	rm := m.rooms[roomID]
 	return ref.peer != nil && rm != nil && m.byDevice[deviceID] == roomID &&
 		rm.peers[deviceID] == ref.peer && ref.peer.userID == userID
+}
+
+// TrackRef identifies one published track incarnation, not a reused wire ID.
+// The zero value is invalid. Track and publisher state remain internal.
+type TrackRef struct {
+	track *publishedTrack
+}
+
+// IsCurrentTrack checks publication and publisher membership in one Manager
+// snapshot. It does not hold a lock across the caller's network write.
+func (m *Manager) IsCurrentTrack(ref TrackRef, roomID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rm := m.rooms[roomID]
+	pt := ref.track
+	return rm != nil && pt != nil && pt.track != nil && pt.publisher != nil &&
+		rm.tracks[pt.track.ID()] == pt &&
+		m.byDevice[pt.ownerDeviceID] == roomID &&
+		rm.peers[pt.ownerDeviceID] == pt.publisher &&
+		pt.publisher.userID == pt.ownerUserID
 }
 
 type peerSession struct {
@@ -629,7 +649,7 @@ func (m *Manager) emitPeerTrackMeta(roomID string, sub *peerSession, pt *publish
 		"kind":      pt.kind,
 	}
 	if m.peerTrackMeta != nil {
-		m.peerTrackMeta(roomID, sub.deviceID, PeerRef{peer: sub}, payload)
+		m.peerTrackMeta(roomID, sub.deviceID, PeerRef{peer: sub}, TrackRef{track: pt}, payload)
 	} else {
 		m.signal(sub.deviceID, "sfu.track_meta", payload)
 	}

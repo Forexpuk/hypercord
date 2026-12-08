@@ -36,9 +36,16 @@ func TestQueuedSFUPeerLeftRecipientAuthority(t *testing.T) {
 	testQueuedSFUPeerEventAuthority(t, "sfu.peer_left")
 }
 
-func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
+func TestQueuedSFUTrackMetaSourceGeneration(t *testing.T) {
+	testQueuedSFUPeerEventAuthority(t, "sfu.track_meta", "voice", "source_leave", "source_evicted", "source_rejoin")
+}
+
+func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...string) {
 	t.Helper()
-	for _, change := range []string{"voice", "text", "acl", "permission", "expiry", "logout", "device", "disabled", "deleted", "dm", "malformed_acl", "storage_error", "leave", "rejoin"} {
+	if len(changes) == 0 {
+		changes = []string{"voice", "text", "acl", "permission", "expiry", "logout", "device", "disabled", "deleted", "dm", "malformed_acl", "storage_error", "leave", "rejoin"}
+	}
+	for _, change := range changes {
 		t.Run(change, func(t *testing.T) {
 			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
 			t.Cleanup(h.CloseSFU)
@@ -171,10 +178,9 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 			// payload. The writer is blocked; restore the entire observed prefix
 			// to the same FIFO before releasing it. Hold the Hub publication
 			// lock while restoring so concurrent producers cannot reorder it.
-			observeEvent := func() (string, string) {
+			observeEvent := func(answerID string) (string, string) {
 				t.Helper()
 				var held []outboundFrame
-				answerID := ""
 				for {
 					select {
 					case frame := <-c.Send:
@@ -222,7 +228,7 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 				}
 			}
 			pc := join()
-			answerID, eventID := observeEvent()
+			answerID, eventID := observeEvent("")
 			want := change == "voice" || change == "text"
 			oldEvents := map[string]bool{eventID: true}
 			var err error
@@ -247,6 +253,46 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 				_, err = st.DB.Exec("UPDATE channels SET allowed_users='not-json' WHERE channel_id=?", channel)
 			case "storage_error":
 				_, err = st.DB.Exec("ALTER TABLE channels RENAME TO unavailable_channels")
+			case "source_leave", "source_evicted", "source_rejoin":
+				if change == "source_evicted" {
+					h.sfu.EvictUserFromRoom(room, admin)
+				} else {
+					h.sfu.Leave(room, "dev-admin")
+				}
+				if stats := h.SFUMetrics(); stats.ActivePeers != 1 || stats.ActiveTracks != 0 {
+					t.Fatalf("source removal incomplete: %+v", stats)
+				}
+				if change == "source_rejoin" {
+					// Keep the recipient incarnation unchanged, but publish
+					// a fresh real track with the same wire track identity.
+					h.mu.Lock()
+					var old []outboundFrame
+					for len(c.Send) > 0 {
+						old = append(old, <-c.Send)
+					}
+					h.mu.Unlock()
+					// A second independent ICE publication has its own
+					// operation budget; the original peer already left.
+					// No pending recipient read or write uses the old context.
+					var cancelRejoin context.CancelFunc
+					ctx, cancelRejoin = context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancelRejoin()
+					startSFUOfferPublisher(t, ctx, h, admin, room)
+					_, eventID = observeEvent(answerID)
+					h.mu.Lock()
+					for len(c.Send) > 0 {
+						old = append(old, <-c.Send)
+					}
+					if len(old) > cap(c.Send) {
+						h.mu.Unlock()
+						t.Fatal("fixture queue overflow")
+					}
+					for _, queued := range old {
+						c.Send <- queued
+					}
+					h.mu.Unlock()
+					want = true
+				}
 			case "leave", "rejoin":
 				h.sfu.Leave(room, device)
 				if h.SFUMetrics().ActivePeers != publishers {
@@ -272,7 +318,7 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 						}
 					}
 					pc = join()
-					answerID, eventID = observeEvent()
+					answerID, eventID = observeEvent("")
 					h.mu.Lock()
 					for len(c.Send) > 0 {
 						old = append(old, <-c.Send)
@@ -302,7 +348,7 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 				}
 				if ev.Type == eventType {
 					eventCount++
-					if change == "rejoin" && oldEvents[ev.ID] {
+					if (change == "rejoin" || change == "source_rejoin") && oldEvents[ev.ID] {
 						staleSeen = true
 					}
 				}
@@ -393,8 +439,9 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 					}
 				}
 			}
-			if answerSeen != want {
-				t.Errorf("answer delivered=%v want=%v", answerSeen, want)
+			wantAnswer := want || change == "source_leave" || change == "source_evicted"
+			if answerSeen != wantAnswer {
+				t.Errorf("answer delivered=%v want=%v", answerSeen, wantAnswer)
 			}
 			if eventSeen != want || staleSeen || (!want && eventCount != 0) {
 				t.Errorf("%s delivery captured=%v stale=%v total=%d want=%v", eventType, eventSeen, staleSeen, eventCount, want)
