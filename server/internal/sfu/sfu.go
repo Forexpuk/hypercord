@@ -818,14 +818,33 @@ func (m *Manager) HandleOffer(roomID, deviceID, offerSDP string) (string, error)
 
 // HandleOfferRef returns the exact peer that processed the renegotiation offer.
 func (m *Manager) HandleOfferRef(roomID, deviceID, offerSDP string) (string, PeerRef, error) {
+	return m.handleOfferRef(roomID, deviceID, offerSDP, nil)
+}
+
+type peerSignalAuthority struct {
+	userID, sessionHash string
+}
+
+// HandleOfferRefForSession resolves the peer and its immutable admitting
+// credential together. A different session must establish its own peer.
+// The trusted Manager-only wrapper retains its original behavior.
+func (m *Manager) HandleOfferRefForSession(roomID, userID, deviceID, sessionHash, offerSDP string) (string, PeerRef, error) {
+	return m.handleOfferRef(roomID, deviceID, offerSDP, &peerSignalAuthority{userID: userID, sessionHash: sessionHash})
+}
+
+func (m *Manager) handleOfferRef(roomID, deviceID, offerSDP string, authority *peerSignalAuthority) (string, PeerRef, error) {
 	if offerSDP == "" {
 		return "", PeerRef{}, ErrInvalidRoom
 	}
 	m.mu.Lock()
 	rm, ok := m.rooms[roomID]
 	var peer *peerSession
-	if ok {
+	if ok && m.byDevice[deviceID] == roomID {
 		peer = rm.peers[deviceID]
+	}
+	if peer != nil && authority != nil &&
+		(peer.userID != authority.userID || peer.sessionHash != authority.sessionHash) {
+		peer = nil
 	}
 	m.mu.Unlock()
 	if peer == nil {

@@ -899,3 +899,79 @@ func (m *Manager) attachSyntheticTrack(roomID string, sub *peerSession, pt *publ
 	}
 	m.emitPeerOffer(roomID, sub, offer)
 }
+
+func TestSFUOfferRefForSessionPreservesPeerAuthority(t *testing.T) {
+	mgr := NewManager(nil, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const room, user, device, original, replacement = "room-offer-session", "user-ref", "device-ref", "session-old", "session-new"
+	join := func(hash string) (*webrtc.PeerConnection, PeerRef) {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, count, ref, err := mgr.JoinWithLimitRefForSession(room, user, device, makeOfferSDP(t, pc), 2, hash)
+		if err != nil || count != 1 || ref == (PeerRef{}) {
+			t.Fatalf("join count=%d err=%v", count, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnJoinAnswerSentForPeer(room, device, ref)
+		return pc, ref
+	}
+	restart := func(pc *webrtc.PeerConnection) string {
+		t.Helper()
+		offer, err := pc.CreateOffer(&webrtc.OfferOptions{ICERestart: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pc.SetLocalDescription(offer); err != nil {
+			t.Fatal(err)
+		}
+		return offer.SDP
+	}
+	remoteSDP := func(ref PeerRef) string {
+		t.Helper()
+		ref.peer.mu.Lock()
+		defer ref.peer.mu.Unlock()
+		if ref.peer.pc == nil || ref.peer.pc.RemoteDescription() == nil {
+			t.Fatal("missing server SDP")
+		}
+		return ref.peer.pc.RemoteDescription().SDP
+	}
+	checkDenied := func(ref PeerRef, r, u, d, hash, sdp string) {
+		t.Helper()
+		before := remoteSDP(ref)
+		answer, got, err := mgr.HandleOfferRefForSession(r, u, d, hash, sdp)
+		if answer != "" || got != (PeerRef{}) || !errors.Is(err, ErrPeerMissing) {
+			t.Fatalf("unexpected authority: ref present=%v err=%v", got != (PeerRef{}), err)
+		}
+		if remoteSDP(ref) != before {
+			t.Fatal("denied offer mutated the current peer")
+		}
+	}
+	checkAllowed := func(pc *webrtc.PeerConnection, ref PeerRef, hash, sdp string) {
+		t.Helper()
+		answer, got, err := mgr.HandleOfferRefForSession(room, user, device, hash, sdp)
+		if err != nil || got != ref || !mgr.IsCurrentPeer(got, room, user, device) {
+			t.Fatalf("correct session did not retain peer: %v", err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pc, old := join(original)
+	sdp := restart(pc)
+	checkDenied(old, room, user, device, replacement, sdp)
+	checkDenied(old, room, user, device, "", sdp)
+	checkDenied(old, room, "other-user", device, original, sdp)
+	checkDenied(old, "other-room", user, device, original, sdp)
+	checkDenied(old, room, user, "other-device", original, sdp)
+	checkAllowed(pc, old, original, sdp)
+	freshPC, fresh := join(replacement)
+	if fresh == old {
+		t.Fatal("expected a new incarnation")
+	}
+	sdp = restart(freshPC)
+	checkDenied(fresh, room, user, device, original, sdp)
+	checkAllowed(freshPC, fresh, replacement, sdp)
+}

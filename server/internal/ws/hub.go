@@ -2413,7 +2413,7 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			})
 			return
 		}
-		answerSDP, ref, err := h.sfu.HandleOfferRef(p.RoomID, c.DeviceID, p.SDP)
+		answerSDP, ref, err := h.sfu.HandleOfferRefForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash, p.SDP)
 		if err != nil {
 			if errors.Is(err, sfu.ErrPeerMissing) {
 				h.SendToDevice(c.DeviceID, "sfu.rejoin_required", map[string]any{

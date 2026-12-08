@@ -989,3 +989,183 @@ func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
 		})
 	}
 }
+
+// A replacement WebSocket for the same device may retain the peer only
+// when it uses the original admitting session. A different valid session
+// must establish its own peer, not mutate the existing peer via an offer.
+func TestSFUInboundOfferSessionReconnect(t *testing.T) {
+	for _, change := range []string{"same-session", "different-session", "revoked-original"} {
+		t.Run(change, func(t *testing.T) {
+			h, st, _, user, _ := setupHubWithUsersAndChannels(t)
+			t.Cleanup(h.CloseSFU)
+			h.SetSFUICEServers([]webrtc.ICEServer{})
+			const room, device, original, replacement = "room_general", "dev-bob", "offer-original", "offer-replacement"
+			if err := st.CreateSession(original, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.CreateSession(replacement, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			connect := func(hash string) (*websocket.Conn, func()) {
+				t.Helper()
+				return dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+					h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: hash})
+				})
+			}
+			send := func(conn *websocket.Conn, typ, id string, payload any) {
+				t.Helper()
+				p, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := json.Marshal(Envelope{Type: typ, ID: id, Payload: p})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := func(conn *websocket.Conn) Envelope {
+				t.Helper()
+				_, raw, err := conn.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ev Envelope
+				if err := json.Unmarshal(raw, &ev); err != nil {
+					t.Fatal(err)
+				}
+				return ev
+			}
+			newPC := func() *webrtc.PeerConnection {
+				t.Helper()
+				pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = pc.Close() })
+				if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+					t.Fatal(err)
+				}
+				return pc
+			}
+			makeOffer := func(pc *webrtc.PeerConnection, restart bool) string {
+				t.Helper()
+				o, err := pc.CreateOffer(&webrtc.OfferOptions{ICERestart: restart})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := pc.SetLocalDescription(o); err != nil {
+					t.Fatal(err)
+				}
+				return o.SDP
+			}
+			accept := func(pc *webrtc.PeerConnection, ev Envelope) {
+				t.Helper()
+				var p struct {
+					RoomID string `json:"room_id"`
+					SDP    string `json:"sdp"`
+				}
+				if err := json.Unmarshal(ev.Payload, &p); err != nil || p.RoomID != room || p.SDP == "" {
+					t.Fatal("invalid answer")
+				}
+				if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: p.SDP}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			join := func(conn *websocket.Conn, pc *webrtc.PeerConnection) {
+				t.Helper()
+				send(conn, "sfu.join", "join", map[string]any{"room_id": room, "sdp": makeOffer(pc, false)})
+				for {
+					ev := read(conn)
+					if ev.Type == "sfu.error" {
+						t.Fatalf("join denied: %s", ev.Payload)
+					}
+					if ev.Type == "sfu.answer" {
+						accept(pc, ev)
+						break
+					}
+				}
+				send(conn, "ping", "join-complete", nil)
+				for ev := read(conn); ev.Type != "pong" || ev.ID != "join-complete"; ev = read(conn) {
+				}
+				if h.SFUMetrics().ActivePeers != 1 {
+					t.Fatal("expected one peer")
+				}
+			}
+			old, closeOld := connect(original)
+			defer closeOld()
+			pc := newPC()
+			join(old, pc)
+			// Keep reading until the actual server replacement close completes.
+			drained := make(chan struct{})
+			go func() {
+				defer close(drained)
+				for {
+					if _, _, err := old.Read(ctx); err != nil {
+						return
+					}
+				}
+			}()
+			hash := original
+			if change != "same-session" {
+				hash = replacement
+			}
+			if change == "revoked-original" {
+				if _, err := st.DB.Exec("DELETE FROM sessions WHERE token_hash=?", original); err != nil {
+					t.Fatal(err)
+				}
+			}
+			conn, closeConn := connect(hash)
+			defer closeConn()
+			send(conn, "ping", "replacement-ready", nil)
+			for ev := read(conn); ev.Type != "pong" || ev.ID != "replacement-ready"; ev = read(conn) {
+			}
+			select {
+			case <-drained:
+			case <-ctx.Done():
+				t.Fatal("old socket did not close")
+			}
+			if h.SFUMetrics().ActivePeers != 1 {
+				t.Fatal("replacement socket unexpectedly evicted peer")
+			}
+			restart := func(pc *webrtc.PeerConnection, want bool) {
+				t.Helper()
+				send(conn, "sfu.offer", "restart", map[string]any{"room_id": room, "sdp": makeOffer(pc, true)})
+				send(conn, "ping", "restart-complete", nil)
+				answers, rejoins := 0, 0
+				for {
+					ev := read(conn)
+					switch ev.Type {
+					case "sfu.answer":
+						answers++
+						accept(pc, ev)
+					case "sfu.rejoin_required":
+						var p map[string]any
+						if err := json.Unmarshal(ev.Payload, &p); err != nil || p["room_id"] != room || p["reason"] != "peer_missing" {
+							t.Fatal("unexpected recovery control")
+						}
+						rejoins++
+					case "sfu.error":
+						t.Fatalf("unexpected error: %s", ev.Payload)
+					}
+					if ev.Type == "pong" && ev.ID == "restart-complete" {
+						break
+					}
+				}
+				if (answers == 1 && rejoins == 0) != want || (!want && (answers != 0 || rejoins != 1)) {
+					t.Errorf("offer crossed session binding: answers=%d rejoins=%d want=%v", answers, rejoins, want)
+				}
+			}
+			restart(pc, change == "same-session")
+			if change != "same-session" {
+				fresh := newPC()
+				join(conn, fresh)
+				restart(fresh, true)
+			}
+		})
+	}
+}
