@@ -215,8 +215,6 @@ describe("PR 2 Voice Audio, E2EE Consistency & Chat UX Regressions", () => {
         onLogout={() => {}}
         onOpenFullSettings={() => {}}
         onOpenFilesDrawer={() => {}}
-        onOpenWhiteboard={() => {}}
-        onOpenKanban={() => {}}
         onOpenTamagotchi={() => {}}
         onOpenMediaPlayer={() => {}}
         onOpenSoundpad={() => {}}
@@ -462,8 +460,6 @@ describe("PR 2 Voice Audio, E2EE Consistency & Chat UX Regressions", () => {
         onLogout={() => {}}
         onOpenFullSettings={() => {}}
         onOpenFilesDrawer={() => {}}
-        onOpenWhiteboard={() => {}}
-        onOpenKanban={() => {}}
         onOpenTamagotchi={() => {}}
         onOpenMediaPlayer={() => {}}
         onOpenSoundpad={() => {}}

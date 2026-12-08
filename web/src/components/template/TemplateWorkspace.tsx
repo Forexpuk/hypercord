@@ -281,10 +281,7 @@ export interface TemplateWorkspaceProps {
   onLogout: () => void;
   onOpenFullSettings: () => void;
   onOpenFilesDrawer: () => void;
-  onOpenWhiteboard: () => void;
-  onOpenKanban: () => void;
   onOpenKanbanTask?: (taskId: string) => void;
-  onCreateKanbanFromMessage?: (draft: { title: string; description: string }) => void;
   onSendThreadReply?: (rootMessageId: string, text: string) => Promise<void>;
   onOpenTamagotchi?: () => void;
   lastMessageAt?: number;
@@ -439,10 +436,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     onLogout,
     onOpenFullSettings,
     onOpenFilesDrawer,
-    onOpenWhiteboard,
-    onOpenKanban,
     onOpenKanbanTask,
-    onCreateKanbanFromMessage,
     onSendThreadReply,
     onOpenTamagotchi,
     lastMessageAt = 0,
@@ -999,11 +993,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const moduleContributions = useMemo<ModuleContributions[]>(() => {
     const ctx: ModuleContributionContext = {
       isAdmin: session.role === "admin",
-      openWhiteboard: onOpenWhiteboard,
-      openKanban: onOpenKanban,
       openSoundpad: onOpenSoundpad,
       openSettingsMcp: () => openUnifiedSettings("mcp"),
-      createKanbanFromMessage: onCreateKanbanFromMessage,
       openCustomModule: (mod) => setActiveCustomModule(mod),
       notify: showNotice,
     };
@@ -1012,11 +1003,12 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     }
     // Generic manifest-only fallback for standalone unit tests that mount TemplateWorkspace without useModules
     return modules
-      .filter((m) => m.enabled && m.status === "active" && m.kind !== "server" && m.manifest.entrypoints.client?.slot !== "widget")
+      .filter((m) => m.enabled && m.status === "active" && m.manifest.entrypoints.client?.slot !== "widget")
       .map((mod) => {
         const open = () => setActiveCustomModule(mod);
         const icon = mod.manifest.icon || "puzzle";
         const contrib: ModuleContributions = { moduleId: mod.module_id, open };
+        if (mod.kind === "server") return contrib;
         if (mod.manifest.permissions?.includes("ui:rail")) {
           contrib.rail = {
             moduleId: mod.module_id,
@@ -1043,10 +1035,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       });
   }, [
     modules,
-    onCreateKanbanFromMessage,
-    onOpenKanban,
     onOpenSoundpad,
-    onOpenWhiteboard,
     openUnifiedSettings,
     resolveModuleContributions,
     session.role,
@@ -1085,13 +1074,13 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         showNotice(`Модуль «${mod.manifest.name}» отключён`);
         return;
       }
-      setPluginsOpen(false);
       const contrib = contribByModuleId.get(mod.module_id);
-      if (contrib?.open) {
-        contrib.open();
-      } else {
-        setActiveCustomModule(mod);
+      if (!contrib?.open) {
+        showNotice(`Интерфейс модуля «${mod.manifest.name}» недоступен`);
+        return;
       }
+      setPluginsOpen(false);
+      contrib.open();
     },
     [contribByModuleId, isModuleEnabled, showNotice],
   );
