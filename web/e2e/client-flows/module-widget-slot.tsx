@@ -23,6 +23,11 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
   let fail = true;
   const open = () => { opens++; };
   const petAdapter = createLegacyMonitorAdapter(open);
+  const canonicalId = "builtin.server-monitor";
+  const canonical: ModuleState = {...pet, module_id:canonicalId, manifest:{
+    ...pet.manifest,id:canonicalId,entrypoints:{client:{slot:"widget",view_type:"builtin",builtin_view:"server-monitor"}},
+  }};
+  const canonicalAdapter = createLegacyMonitorAdapter(open, canonicalId);
   petAdapter.onActivate = () => { if (fail) throw new Error("Synthetic widget activation failure"); };
   const generic: ModuleState = {
     ...pet, module_id: "community.widget-example", builtin: false, kind: "client",
@@ -33,7 +38,7 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     },
   };
   let genericOpens = 0;
-  const adapters = [petAdapter, {
+  const adapters = [petAdapter, canonicalAdapter, {
     id: generic.module_id,
     getContributions: () => ({moduleId: generic.module_id, widgets: [{
       id: "example", moduleId: generic.module_id, slot: "rail-footer" as const,
@@ -43,7 +48,8 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
   }];
   let runtime: ReturnType<typeof useModules> | undefined;
   let updateConnection: (connected: boolean) => void = () => {};
-  const apiFetch = async (path: string) => path === "/api/modules" ? {modules: [generic, pet]} : {};
+  let serverRows = [generic,pet];
+  const apiFetch = async (path: string) => path.split("?")[0] === "/api/modules" ? {modules:serverRows} : {};
   const props = makeWorkspaceProps();
   function Fixture() {
     const [connected, setConnected] = useState(true);
@@ -65,8 +71,17 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
   };
   const widget = () => host.querySelector<HTMLButtonElement>('.rail-footer [data-testid="legacy-monitor-button"]');
   const mobile = () => host.querySelector<HTMLButtonElement>('.mobile-account [data-module-widget="builtin.tamagotchi:monitor"]');
+  const prefKey = "hc_client_disabled_modules_v1";
+  const originalPreference = localStorage.getItem(prefKey);
+  const priorPreference = JSON.stringify([pet.module_id,"community.unrelated-disabled"]);
+  localStorage.setItem(prefKey,priorPreference);
   try {
     root.render(<Fixture />);
+    await waitFor(() => runtime?.registryState === "ready", "loaded old preference");
+    if(widget() || localStorage.getItem(prefKey)!==priorPreference)
+      throw new Error("Old monitor disable preference not preserved read-only");
+    runtime!.setModuleLocallyDisabled(pet.module_id,false);
+
     await waitFor(() => runtime?.adapterStates[pet.module_id] === "failed", "failed adapter");
     if (widget()) throw new Error("Failed monitor adapter still renders widget");
     await waitFor(() => Boolean(host.querySelector('.rail-footer [data-testid="generic-widget"]')), "generic widget");
@@ -94,6 +109,41 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     await waitFor(() => Boolean(widget() && mobile()), "restored widget");
     widget()!.click();
     if (Number(opens) !== 3) throw new Error("Restored widget did not dispatch");
+    const oldWidget=widget()!;
+    runtime!.setModuleLocallyDisabled(pet.module_id,true);
+    await waitFor(()=>!widget(),"disabled legacy before canonical transition");
+    serverRows=[generic,canonical];
+    await runtime!.refreshModules();
+    if(widget() || !runtime!.localDisabledIds.includes(canonicalId))
+      throw new Error("Canonical discovery lost legacy disable preference");
+    runtime!.setModuleLocallyDisabled(canonicalId,false);
+    await waitFor(()=>widget()?.dataset.monitorOwner===canonicalId &&
+      Boolean(host.querySelector('.mobile-account [data-module-widget="builtin.server-monitor:monitor"]')),"canonical desktop/mobile");
+    if(mobile())throw new Error("Legacy mobile duplicate");
+    oldWidget.click();
+    if(Number(opens)!==3)throw new Error("Stale legacy action dispatched after transition");
+    widget()!.click();
+    if(Number(opens)!==4)throw new Error("Canonical action not dispatched");
+    runtime!.setModuleLocallyDisabled(canonicalId,true);
+    await waitFor(()=>!widget(),"canonical local disable");
+    const saved=JSON.parse(localStorage.getItem(prefKey)||"[]");
+    if(!saved.includes(pet.module_id)||saved.includes(canonicalId)||!saved.includes("community.unrelated-disabled"))
+      throw new Error("Local preference incompatible with old client or unrelated preference changed");
+    serverRows=[generic,pet];
+    await runtime!.refreshModules();
+    if(widget())throw new Error("Rollback lost monitor disable preference");
+    runtime!.setModuleLocallyDisabled(pet.module_id,false);
+    await waitFor(()=>Boolean(widget()),"legacy after explicit reenable");
+    serverRows=[generic,pet,canonical];
+    await runtime!.refreshModules();
+    await waitFor(()=>!widget()&&!mobile(),"ambiguous monitor hidden");
+    if(!host.querySelector('[data-testid="generic-widget"]'))throw new Error("Monitor conflict removed unrelated widget");
+    serverRows=[generic,{...canonical,builtin:false}];
+    await runtime!.refreshModules();
+    if(widget()||runtime!.isModuleEnabled(canonicalId))throw new Error("Inconsistent reserved monitor admitted");
+    serverRows=[generic,pet];
+    await runtime!.refreshModules();
+    await waitFor(()=>Boolean(widget()),"restore valid legacy");
     // Install via the normal registry API in the isolated synthetic test profile.
     const id = "community.widget-declarative";
     await runtime!.installLocalClientModule({
@@ -135,7 +185,11 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     await waitFor(() => Boolean(dataWidget() && dataMobile()), "declarative enabled");
     await runtime!.uninstallModule(id);
     await waitFor(() => !dataWidget() && !dataMobile(), "declarative removed");
-    return ["module-widget-failed-hidden", "module-widget-desktop-mobile", "module-widget-live-state", "module-widget-disable-reenable", "module-generic-widget",
+    return ["module-widget-failed-hidden", "module-widget-desktop-mobile", "module-widget-live-state", "module-widget-disable-reenable", "module-generic-widget","monitor-canonical-preference-transition","monitor-conflicting-identities-denied",
       "declarative-widget-install", "declarative-widget-own-view", "declarative-widget-mobile-view", "declarative-widget-pin", "declarative-widget-disable-reenable", "declarative-widget-remove"];
-  } finally { root.unmount(); host.remove(); }
+  } finally {
+    root.unmount(); host.remove();
+    if(originalPreference===null)localStorage.removeItem(prefKey);
+    else localStorage.setItem(prefKey,originalPreference);
+  }
 }

@@ -146,7 +146,8 @@ export default function HyperCordPage() {
       setKanbanInitialDraft(draft);
       setShowKanban(true);
     },
-  }), createLegacyMonitorAdapter(() => setShowServerMonitor(true))], []);
+  }), createLegacyMonitorAdapter(() => setShowServerMonitor(true)),
+    createLegacyMonitorAdapter(() => setShowServerMonitor(true), BUILTIN_MODULE_IDS.SERVER_MONITOR)], []);
   const modulesMgr = useModules({
     token: auth.session?.token ?? null,
     userId: auth.session?.userId ?? null,
