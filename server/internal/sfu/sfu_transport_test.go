@@ -1010,11 +1010,16 @@ func TestSFUCapturePeerForSessionDefersExactTeardown(t *testing.T) {
 	if captured != old || mgr.CapturePeerForSession("", user, device, hash) != old {
 		t.Fatal("valid capture failed")
 	}
+	voiceCaptured := mgr.CaptureRoomPeer(room, device)
+	if voiceCaptured != old || mgr.CaptureRoomPeer("other-room", device) != (PeerRef{}) || mgr.CaptureRoomPeer("", device) != (PeerRef{}) || mgr.CaptureRoomPeer(room, "other-device") != (PeerRef{}) {
+		t.Fatal("voice cleanup room capture mismatch")
+	}
 	fresh := join()
 	if fresh == old {
 		t.Fatal("replacement did not create new peer")
 	}
 	mgr.RemoveCapturedPeer(captured)
+	mgr.RemoveCapturedPeer(voiceCaptured)
 	if !mgr.IsCurrentPeer(fresh, room, user, device) {
 		t.Fatal("delayed removal removed replacement")
 	}

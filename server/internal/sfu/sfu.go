@@ -1414,6 +1414,12 @@ func (m *Manager) CaptureDevicePeer(deviceID string) PeerRef {
 	return PeerRef{peer: m.peerForSignalLocked(m.byDevice[deviceID], deviceID, nil)}
 }
 
+// CaptureRoomPeer snapshots the exact peer in a specified room for
+// server-authorized deferred voice cleanup. It performs no teardown.
+func (m *Manager) CaptureRoomPeer(roomID, deviceID string) PeerRef {
+	return PeerRef{peer: m.peerForSignal(roomID, deviceID, nil)}
+}
+
 // RemoveCapturedPeer removes only the captured incarnation, even if the
 // device has since joined again. A zero reference never removes anything.
 func (m *Manager) RemoveCapturedPeer(ref PeerRef) {

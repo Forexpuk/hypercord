@@ -2656,3 +2656,258 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 		}
 	}
 }
+
+// A same-user eviction is a control for the removed voice incarnation.
+// A paused real writer must not deliver it after an authorized rejoin.
+func TestQueuedVoiceEvictionKeepsReplacement(t *testing.T) {
+	for _, change := range []string{"evicted", "rejoin", "switch", "sfu-only"} {
+		t.Run(change, func(t *testing.T) {
+			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
+			t.Cleanup(h.CloseSFU)
+			h.SetSFUICEServers([]webrtc.ICEServer{})
+			const room, second, device, sibling, hash, siblingHash = "voice-evict", "voice-other", "dev-bob", "dev-bob-other", "evict-original", "evict-sibling"
+			now := time.Now().Unix()
+			if err := st.UpsertDevice(store.Device{DeviceID: sibling, UserID: user, DeviceName: "fixture", CreatedAt: now, LastSeenAt: now}); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{room, second} {
+				if err := st.CreateChannelWithACL(store.Channel{ChannelID: id, Name: id, Kind: "voice", CreatedBy: admin, CreatedAt: now, AllowedUsers: []string{user, admin}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for d, s := range map[string]string{device: hash, sibling: siblingHash} {
+				if err := st.CreateSession(s, user, d, time.Now().Add(time.Hour).Unix()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			var armed atomic.Bool
+			var once sync.Once
+			entered, released := make(chan struct{}), make(chan struct{})
+			release := func() { once.Do(func() { close(released) }) }
+			a, closeA := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+				h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: hash, ValidateMCPLive: func() ([]string, []string, error) {
+					if armed.CompareAndSwap(true, false) {
+						close(entered)
+						select {
+						case <-released:
+						case <-ctx.Done():
+							return nil, nil, ctx.Err()
+						}
+					}
+					return nil, nil, nil
+				}})
+			})
+			defer closeA()
+			defer release()
+			b, closeB := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+				h.HandleWSWithOptions(w, r, user, sibling, "member", ClientOptions{SessionTokenHash: siblingHash})
+			})
+			defer closeB()
+			send := func(conn *websocket.Conn, typ, id string, payload any) {
+				t.Helper()
+				p, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wire, err := json.Marshal(Envelope{Type: typ, ID: id, Payload: p})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := conn.Write(ctx, websocket.MessageText, wire); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := func(conn *websocket.Conn) Envelope {
+				t.Helper()
+				_, wire, err := conn.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ev Envelope
+				if err := json.Unmarshal(wire, &ev); err != nil {
+					t.Fatal(err)
+				}
+				return ev
+			}
+			ping := func(conn *websocket.Conn, id string) {
+				t.Helper()
+				send(conn, "ping", id, nil)
+				for ev := read(conn); ev.Type != "pong" || ev.ID != id; ev = read(conn) {
+				}
+			}
+			offer := func(conn *websocket.Conn, channel string) *webrtc.PeerConnection {
+				t.Helper()
+				pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = pc.Close() })
+				if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+					t.Fatal(err)
+				}
+				o, err := pc.CreateOffer(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := pc.SetLocalDescription(o); err != nil {
+					t.Fatal(err)
+				}
+				send(conn, "sfu.join", "join-sfu", map[string]any{"room_id": "room_" + channel, "sdp": o.SDP})
+				return pc
+			}
+			accept := func(pc *webrtc.PeerConnection, ev Envelope) {
+				t.Helper()
+				var p struct {
+					SDP string `json:"sdp"`
+				}
+				if err := json.Unmarshal(ev.Payload, &p); err != nil {
+					t.Fatal(err)
+				}
+				if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: p.SDP}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ping(a, "a-ready")
+			ping(b, "b-ready")
+			send(a, "voice.join", "first-voice", map[string]any{"channel_id": room, "media_e2ee": true})
+			pc := offer(a, room)
+			for {
+				ev := read(a)
+				if ev.Type == "sfu.error" {
+					t.Fatalf("first join denied: %s", ev.Payload)
+				}
+				if ev.Type == "sfu.answer" {
+					accept(pc, ev)
+					break
+				}
+			}
+			old := h.sfu.CaptureDevicePeer(device)
+			if !h.sfu.IsCurrentPeerForSession(old, "room_"+room, user, device, hash) {
+				t.Fatal("missing initial peer")
+			}
+			armed.Store(true)
+			h.SendToDevice(device, "fixture.before", nil)
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("writer barrier not reached")
+			}
+			send(b, "voice.join", "evict-first", map[string]any{"channel_id": room, "media_e2ee": true})
+			ping(b, "eviction-complete")
+			h.mu.RLock()
+			removed, joined := h.voiceDeviceRoom[device], h.voiceDeviceRoom[sibling]
+			h.mu.RUnlock()
+			if removed != "" || joined != room || h.SFUMetrics().ActivePeers != 0 {
+				t.Fatal("initial eviction did not complete")
+			}
+			var fresh *webrtc.PeerConnection
+			target := room
+			if change != "evicted" {
+				if change == "switch" {
+					target = second
+				}
+				if change != "sfu-only" {
+					send(a, "voice.join", "rejoin-voice", map[string]any{"channel_id": target, "media_e2ee": true})
+				}
+				fresh = offer(a, target)
+				// Independently observe publication while the writer remains
+				// blocked. An ordered pong on a would require releasing it.
+				tick := time.NewTicker(5 * time.Millisecond)
+				defer tick.Stop()
+				for {
+					ref := h.sfu.CaptureDevicePeer(device)
+					if ref != old && h.sfu.IsCurrentPeerForSession(ref, "room_"+target, user, device, hash) {
+						break
+					}
+					select {
+					case <-tick.C:
+					case <-ctx.Done():
+						t.Fatal("fresh peer not published")
+					}
+				}
+			}
+			release()
+			send(a, "ping", "after-release", nil)
+			evictions, answers := 0, 0
+			for {
+				ev := read(a)
+				switch ev.Type {
+				case "voice.evicted":
+					evictions++
+					var p map[string]any
+					if err := json.Unmarshal(ev.Payload, &p); err != nil || p["channel_id"] != room || p["reason"] != "connected_elsewhere" {
+						t.Fatalf("wrong eviction: %s", ev.Payload)
+					}
+				case "sfu.error":
+					t.Fatalf("fresh join denied: %s", ev.Payload)
+				case "sfu.answer":
+					if fresh == nil {
+						t.Fatal("unexpected answer")
+					}
+					answers++
+					accept(fresh, ev)
+				}
+				if ev.Type == "pong" && ev.ID == "after-release" {
+					break
+				}
+			}
+			wantEvictions, wantAnswers := 0, 1
+			if fresh == nil {
+				wantEvictions, wantAnswers = 1, 0
+			}
+			if evictions != wantEvictions || answers != wantAnswers {
+				t.Errorf("stale voice eviction delivered: evictions=%d want=%d answers=%d want=%d", evictions, wantEvictions, answers, wantAnswers)
+			}
+			if fresh != nil {
+				ref := h.sfu.CaptureDevicePeer(device)
+				if ref == old || !h.sfu.IsCurrentPeerForSession(ref, "room_"+target, user, device, hash) {
+					t.Fatal("replacement peer lost")
+				}
+				if change == "rejoin" {
+					// A current room switch must actually close the previous peer.
+					send(a, "voice.join", "current-switch", map[string]any{"channel_id": second})
+					ping(a, "switch-complete")
+					h.mu.RLock()
+					currentRoom := h.voiceDeviceRoom[device]
+					h.mu.RUnlock()
+					if currentRoom != second || h.SFUMetrics().ActivePeers != 0 {
+						t.Fatal("current switch retained old peer")
+					}
+					fresh = offer(a, second)
+					for {
+						ev := read(a)
+						if ev.Type == "sfu.error" {
+							t.Fatalf("switch join denied: %s", ev.Payload)
+						}
+						if ev.Type == "sfu.answer" {
+							accept(fresh, ev)
+							break
+						}
+					}
+					send(a, "voice.leave", "fallback-leave", map[string]any{})
+				} else {
+					if change == "switch" {
+						send(a, "voice.leave", "wrong-room", map[string]any{"channel_id": room})
+						ping(a, "wrong-room-complete")
+						if !h.sfu.IsCurrentPeerForSession(ref, "room_"+target, user, device, hash) {
+							t.Fatal("wrong-room leave removed fresh peer")
+						}
+					}
+					send(a, "voice.leave", "explicit-leave", map[string]any{"channel_id": target})
+				}
+				ping(a, "leave-complete")
+				if h.SFUMetrics().ActivePeers != 0 {
+					t.Error("current leave retained peer")
+				}
+				h.mu.RLock()
+				currentRoom := h.voiceDeviceRoom[device]
+				h.mu.RUnlock()
+				if currentRoom != "" {
+					t.Error("current leave retained roster")
+				}
+			}
+		})
+	}
+}

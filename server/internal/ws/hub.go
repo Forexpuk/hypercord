@@ -49,13 +49,14 @@ type ClientOptions struct {
 // outboundFrame keeps trusted routing metadata separate from the wire envelope.
 // All frames share one bounded FIFO, including unscoped control responses.
 type outboundFrame struct {
-	payload         []byte
-	channelID       string
-	adminOnly       bool
-	directRecipient bool
-	voiceKey        *queuedVoiceKey
-	voiceSnapshot   *queuedVoiceSnapshot
-	sfuPeer         *queuedSFUPeer
+	payload               []byte
+	channelID             string
+	adminOnly             bool
+	directRecipient       bool
+	voiceKey              *queuedVoiceKey
+	voiceSnapshot         *queuedVoiceSnapshot
+	voiceTransferEviction bool
+	sfuPeer               *queuedSFUPeer
 }
 
 type Client struct {
@@ -1540,6 +1541,9 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 				if err != nil || !allowed {
 					continue
 				}
+			}
+			if frame.voiceTransferEviction && !h.canDeliverVoiceTransferEviction(c) {
+				continue
 			}
 			if frame.voiceSnapshot != nil {
 				var err error
