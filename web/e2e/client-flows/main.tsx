@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar";
 import { CallDurationTimer } from "../../src/components/call/CallDurationTimer";
 import { ChatComposer, type ChatComposerHandle } from "../../src/components/chat/ChatComposer";
+import { runLocalManifestRetentionFlow } from "./local-manifest-retention";
 import {
   clearDecryptedImageCache,
   getCachedImageUrl,
@@ -11,7 +12,6 @@ import {
   setCachedImageUrl,
 } from "../../src/lib/decrypted-image-cache";
 import { clearSessionClientStorage } from "../../src/lib/session-cleanup";
-import { runLocalManifestRetentionFlow } from "./local-manifest-retention";
 
 declare global {
   interface Window {
