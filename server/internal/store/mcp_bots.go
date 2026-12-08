@@ -894,3 +894,93 @@ func mcpUserSendAuthority(tx *sql.Tx, m Message, role, keyID, keyHash string) (*
 	}
 	return k.ExpiresAt, nil
 }
+
+// MCPBotSendAuthority carries the admitted initiator separately from the bot
+// whose identity is recorded on the message. It is not a wire DTO.
+type MCPBotSendAuthority struct {
+	KeyID, KeyHash                                 string
+	InitiatorUserID, InitiatorRole, InitiatorBotID string
+	TargetBotID                                    string
+}
+
+func mcpBotSendAuthority(tx *sql.Tx, m Message, a MCPBotSendAuthority) (*int64, error) {
+	k, err := scanMCPAPIKey(tx.QueryRow(
+		`SELECT key_id, name, key_prefix, key_hash, owner_user_id, bot_id, scopes_json, allowed_channels_json, e2ee_pubkey, created_by, created_at, expires_at, last_used_at, revoked_at
+		 FROM mcp_api_keys WHERE key_id = ? AND key_hash = ?`, a.KeyID, a.KeyHash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrMCPAuthorityDenied
+	}
+	if err != nil {
+		return nil, err
+	}
+	if k.OwnerUserID != a.InitiatorUserID || k.BotID != a.InitiatorBotID ||
+		k.RevokedAt != nil || (k.ExpiresAt != nil && *k.ExpiresAt <= time.Now().Unix()) {
+		return nil, ErrMCPAuthorityDenied
+	}
+	var role string
+	err = tx.QueryRow(`SELECT role FROM users WHERE user_id = ? AND disabled = 0`, a.InitiatorUserID).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrMCPAuthorityDenied
+	}
+	if err != nil {
+		return nil, err
+	}
+	if role != a.InitiatorRole ||
+		!mcpSendGrantAllows(k.Scopes, k.AllowedChannels, m.ChannelID) {
+		return nil, ErrMCPAuthorityDenied
+	}
+	if k.BotID != "" {
+		if k.BotID != a.TargetBotID || role != "bot" || k.OwnerUserID != m.SenderUserID {
+			return nil, ErrMCPAuthorityDenied
+		}
+	} else if role != "admin" {
+		return nil, ErrMCPAuthorityDenied
+	}
+	bot, err := getBotWith(tx, a.TargetBotID)
+	if errors.Is(err, ErrNotFound) {
+		return nil, ErrMCPAuthorityDenied
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !bot.Enabled || bot.UserID != m.SenderUserID ||
+		m.SenderDeviceID != "bot-"+bot.BotID ||
+		!mcpSendGrantAllows(bot.Scopes, bot.AllowedChannels, m.ChannelID) {
+		return nil, ErrMCPAuthorityDenied
+	}
+	var active int
+	err = tx.QueryRow(`SELECT 1 FROM users u JOIN devices d ON d.user_id = u.user_id
+		WHERE u.user_id = ? AND u.role = 'bot' AND u.is_bot = 1 AND u.disabled = 0
+		AND d.device_id = ? AND d.revoked = 0`, m.SenderUserID, m.SenderDeviceID).Scan(&active)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrMCPAuthorityDenied
+	}
+	if err != nil {
+		return nil, err
+	}
+	return k.ExpiresAt, nil
+}
+
+// An empty scope set grants no operation. An empty channel list retains the
+// existing unrestricted-channel convention, subject to the resource ACL.
+func mcpSendGrantAllows(scopes, channels []string, channelID string) bool {
+	hasWrite := false
+	for _, scope := range scopes {
+		if scope == "chat:write" {
+			hasWrite = true
+			break
+		}
+	}
+	if !hasWrite {
+		return false
+	}
+	if len(channels) == 0 {
+		return true
+	}
+	for _, channel := range channels {
+		if strings.TrimSpace(channel) == channelID {
+			return true
+		}
+	}
+	return false
+}

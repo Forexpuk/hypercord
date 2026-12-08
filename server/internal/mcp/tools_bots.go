@@ -532,7 +532,7 @@ func (s *Server) registerBotTools() {
 				Scopes:          newScopeMap(bot.Scopes),
 				AllowedChannels: newChannelMap(intersectStrings(sliceFromSet(actor.AllowedChannels), bot.AllowedChannels)),
 			}
-			return s.sendMessageAs(botActor, bot.UserID, "bot-"+bot.BotID, "bot", args)
+			return s.sendMessageAs(actor, botActor, bot.UserID, "bot-"+bot.BotID, "bot", args)
 		},
 	})
 

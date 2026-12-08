@@ -1334,11 +1334,11 @@ func (s *Store) InsertMessageForSession(m Message, sessionHash string) (int64, b
 	if sessionHash == "" {
 		return 0, false, ErrSessionAuthorityDenied
 	}
-	return s.insertMessageForUser(m, "", sessionHash, "", "")
+	return s.insertMessageForUser(m, "", sessionHash, "", "", nil)
 }
 
 func (s *Store) InsertMessageForUser(m Message, role string) (int64, bool, error) {
-	return s.insertMessageForUser(m, role, "", "", "")
+	return s.insertMessageForUser(m, role, "", "", "", nil)
 }
 
 // InsertMessageForMCPUserKey binds a personal MCP credential to the same
@@ -1347,10 +1347,19 @@ func (s *Store) InsertMessageForMCPUserKey(m Message, role, keyID, keyHash strin
 	if keyID == "" || keyHash == "" {
 		return 0, false, ErrMCPAuthorityDenied
 	}
-	return s.insertMessageForUser(m, role, "", keyID, keyHash)
+	return s.insertMessageForUser(m, role, "", keyID, keyHash, nil)
 }
 
-func (s *Store) insertMessageForUser(m Message, role, sessionHash, keyID, keyHash string) (seq int64, inserted bool, err error) {
+// InsertMessageForMCPBotKey validates both the initiating credential and
+// the delegated bot in the message transaction.
+func (s *Store) InsertMessageForMCPBotKey(m Message, authority MCPBotSendAuthority) (int64, bool, error) {
+	if authority.KeyID == "" || authority.KeyHash == "" || authority.TargetBotID == "" {
+		return 0, false, ErrMCPAuthorityDenied
+	}
+	return s.insertMessageForUser(m, "bot", "", "", "", &authority)
+}
+
+func (s *Store) insertMessageForUser(m Message, role, sessionHash, keyID, keyHash string, botAuthority *MCPBotSendAuthority) (seq int64, inserted bool, err error) {
 	if m.ChannelID == "" {
 		m.ChannelID = "general"
 	}
@@ -1370,6 +1379,12 @@ func (s *Store) insertMessageForUser(m Message, role, sessionHash, keyID, keyHas
 	var keyExpiry *int64
 	if keyID != "" {
 		keyExpiry, err = mcpUserSendAuthority(tx, m, role, keyID, keyHash)
+		if err != nil {
+			return 0, false, err
+		}
+	}
+	if botAuthority != nil {
+		keyExpiry, err = mcpBotSendAuthority(tx, m, *botAuthority)
 		if err != nil {
 			return 0, false, err
 		}
@@ -1394,7 +1409,7 @@ func (s *Store) insertMessageForUser(m Message, role, sessionHash, keyID, keyHas
 	if err := tx.Commit(); err != nil {
 		// A credential-bound caller must reauthorize in a fresh transaction
 		// before resolving an ambiguous commit through an exact retry.
-		if sessionHash != "" || keyID != "" {
+		if sessionHash != "" || keyID != "" || botAuthority != nil {
 			return 0, false, err
 		}
 		existingSeq, found, lookupErr := s.findExactMessageRetry(m)
