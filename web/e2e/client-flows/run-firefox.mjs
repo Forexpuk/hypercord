@@ -5,6 +5,8 @@ import { once } from "node:events";
 import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
+import { generateKeyPairSync } from "node:crypto";
+import { signWidgetPackage } from "../../../plugins/sdk/sign-widget-package.mjs";
 
 const here = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const webRoot = resolve(here, "../..");
@@ -18,6 +20,20 @@ if (presentation.error || presentation.status !== 0 || !presentation.stdout.leng
   throw new Error("Independent widget fixture build failed");
 }
 await writeFile(resolve(distRoot, "widget-presentation-fixture.json"), presentation.stdout);
+// Independent signing after the test bundle build. The fixture key is ephemeral
+// and is not a production trust root or a user signing credential.
+const {publicKey, privateKey} = generateKeyPairSync("ed25519");
+const normalizedSignedManifest = JSON.stringify({
+  id: "community.signed-widget-browser", name: "Signed synthetic widget", version: "1.0.0",
+  description: "", kind: "client", builtin: false, api_version: "2.0",
+  icon: "puzzle", category: "custom", permissions: ["ui:rail", "telemetry:read"],
+  entrypoints: {client: {slot: "widget", view_type: "declarative", title: "Signed synthetic widget"}},
+});
+await writeFile(resolve(distRoot, "signed-widget-fixture.json"),
+  signWidgetPackage(normalizedSignedManifest, presentation.stdout.toString("utf8"), privateKey));
+await writeFile(resolve(distRoot, "signed-widget-test-trust.json"),
+  JSON.stringify({pinnedPublicKey: Buffer.from(publicKey.export({format:"jwk"}).x,"base64url").toString("hex")}));
+
 const gecko =
   process.env.GECKODRIVER ||
   spawnSync("which", ["geckodriver"], { encoding: "utf8" }).stdout.trim() ||

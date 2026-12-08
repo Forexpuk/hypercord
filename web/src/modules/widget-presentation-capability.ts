@@ -23,6 +23,8 @@ export interface WidgetPresentationSelection {
 }
 export interface WidgetPresentationBinding {
   readonly identity: WidgetPresentationIdentity;
+  readonly requests: readonly WidgetPresentationRequest[];
+  isCurrent(): boolean;
   select(facts: PresentationFacts): WidgetPresentationSelection | null;
   open(): boolean;
   revoke(): void;
@@ -77,7 +79,7 @@ export async function bindPresentationForHost(raw: string, host: HostBinding): P
     } catch { return false; }
   };
   return Object.freeze({
-    identity,
+    identity, requests: Object.freeze([readRequest, openRequest]), isCurrent: current,
     select(facts: PresentationFacts): WidgetPresentationSelection | null {
       if (!allowed(readRequest)) return null;
       try {
