@@ -44,20 +44,34 @@ function localPluginsKey(userId: string): string {
   return `${LOCAL_CLIENT_PLUGINS_PREFIX}${userId || "anon"}`;
 }
 
-function readLocalClientPlugins(userId: string | null): ModuleState[] {
-  if (typeof window === "undefined" || !userId) return [];
+interface LocalPluginSnapshot {
+  modules: ModuleState[];
+  raw: string | null;
+  complete: boolean;
+}
+
+function readLocalClientPlugins(userId: string | null): LocalPluginSnapshot {
+  const unavailable: LocalPluginSnapshot = { modules: [], raw: null, complete: false };
+  if (typeof window === "undefined" || !userId) return unavailable;
   try {
     const raw = window.localStorage.getItem(localPluginsKey(userId));
-    if (!raw) return [];
+    if (raw === null) return { modules: [], raw, complete: true };
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
+    if (!Array.isArray(parsed)) return unavailable;
     const out: ModuleState[] = [];
+    let complete = parsed.length <= MAX_LOCAL_CLIENT_PLUGINS;
     const seen = new Set<string>();
     for (const item of parsed) {
-      if (!item || typeof item !== "object") continue;
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        complete = false;
+        continue;
+      }
       try {
         const cleanManifest = validateClientPluginManifest((item as ModuleState).manifest);
-        if (seen.has(cleanManifest.id)) continue;
+        if (seen.has(cleanManifest.id)) {
+          complete = false;
+          continue;
+        }
         seen.add(cleanManifest.id);
         const rec = item as ModuleState;
         out.push({
@@ -75,21 +89,15 @@ function readLocalClientPlugins(userId: string | null): ModuleState[] {
           updated_at: Number(rec.updated_at || Math.floor(Date.now() / 1000)),
         });
       } catch {
-        // Ignore malformed local plugin entries rather than breaking Core
+        // Keep usable modules visible, but never overwrite an incomplete snapshot.
+        complete = false;
       }
       if (out.length >= MAX_LOCAL_CLIENT_PLUGINS) break;
     }
-    return out;
+    return { modules: out, raw, complete };
   } catch {
-    return [];
+    return unavailable;
   }
-}
-
-function writeLocalClientPlugins(userId: string | null, list: ModuleState[]): void {
-  if (typeof window === "undefined" || !userId) return;
-  try {
-    window.localStorage.setItem(localPluginsKey(userId), JSON.stringify(list));
-  } catch {}
 }
 
 function readClientDisabledModules(): Set<string> {
@@ -323,6 +331,7 @@ export interface ModuleRuntimeSnapshot {
   localDisabledIds: string[];
   registryState: ModuleRegistryState;
   registryError: string | null;
+  localRegistryIssue: string | null;
   loading: boolean;
   moduleErrors: Record<string, string>;
   adapterStates: Record<string, AdapterLifecycleState>;
@@ -349,6 +358,7 @@ export class ModuleRuntimeController {
 
   private serverModules: ModuleState[] = [];
   private localModules: ModuleState[] = [];
+  private localPluginSnapshot: LocalPluginSnapshot | null = null;
   private modules: ModuleState[] = [];
   private localDisabledIds: Set<string> = readClientDisabledModules();
   private registryState: ModuleRegistryState = "idle";
@@ -445,10 +455,41 @@ export class ModuleRuntimeController {
   setUserId(nextUserId: string | null): void {
     if (this.userId === nextUserId) return;
     this.userId = nextUserId;
-    this.localModules = readLocalClientPlugins(nextUserId);
+    this.restoreLocalPlugins();
     this.recomputeModules();
     this.notify();
     void this.syncAdapters();
+  }
+
+  private restoreLocalPlugins(): void {
+    this.localPluginSnapshot = this.userId ? readLocalClientPlugins(this.userId) : null;
+    this.localModules = this.localPluginSnapshot?.modules ?? [];
+  }
+
+  async reloadLocalPlugins(): Promise<void> {
+    if (this.disposed || !this.token || !this.userId || this.registryState !== "ready") return;
+    this.restoreLocalPlugins();
+    this.recomputeModules();
+    this.notify();
+    await this.syncAdapters();
+  }
+
+  private commitLocalPlugins(next: ModuleState[]): void {
+    const snapshot = this.localPluginSnapshot;
+    if (this.disposed || !this.token || !this.userId || !snapshot?.complete || typeof window === "undefined") {
+      throw new Error("Локальный реестр плагинов недоступен или содержит несовместимые записи. Исходные данные сохранены.");
+    }
+    const key = localPluginsKey(this.userId);
+    const raw = JSON.stringify(next);
+    // Detect a completed write by another controller before replacing this snapshot.
+    // localStorage does not provide an atomic compare-and-swap across browser tabs.
+    const storage = window.localStorage;
+    if (storage.getItem(key) !== snapshot.raw) {
+      throw new Error("Локальный реестр плагинов изменился. Перезагрузите приложение.");
+    }
+    storage.setItem(key, raw);
+    this.localPluginSnapshot = { modules: next, raw, complete: true };
+    this.localModules = next;
   }
 
   setAdapters(adapters: ClientModuleAdapter[]): void {
@@ -485,6 +526,9 @@ export class ModuleRuntimeController {
       localDisabledIds: Array.from(this.localDisabledIds),
       registryState: this.registryState,
       registryError: this.registryError,
+      localRegistryIssue: this.token && this.localPluginSnapshot && !this.localPluginSnapshot.complete
+        ? "Локальный реестр содержит несовместимые записи или недоступен. Изменения заблокированы; исходные данные сохранены."
+        : null,
       loading: this.loading,
       moduleErrors: { ...this.moduleErrors },
       adapterStates,
@@ -640,6 +684,7 @@ export class ModuleRuntimeController {
     if (!nextToken) {
       this.serverModules = [];
       this.localModules = [];
+      this.localPluginSnapshot = null;
       this.modules = [];
       this.registryState = "idle";
       this.registryError = null;
@@ -656,6 +701,7 @@ export class ModuleRuntimeController {
   async refreshModules(tok?: string): Promise<void> {
     const authTok = tok ?? this.token;
     if (!authTok || this.disposed) return;
+    if (!this.localPluginSnapshot && this.userId) this.restoreLocalPlugins();
     this.loading = true;
     if (this.registryState !== "ready") {
       this.registryState = "loading";
@@ -845,8 +891,7 @@ export class ModuleRuntimeController {
       installed_at: now,
       updated_at: now,
     };
-    this.localModules = [...this.localModules, created];
-    writeLocalClientPlugins(this.userId, this.localModules);
+    this.commitLocalPlugins([...this.localModules, created]);
     this.recomputeModules();
     this.notify();
     await this.syncAdapters();
@@ -876,8 +921,7 @@ export class ModuleRuntimeController {
         settings: buildLocalDefaultSettings(clean.settings_schema, existingLocal.settings),
         updated_at: Math.floor(Date.now() / 1000),
       };
-      this.localModules = this.localModules.map((m) => (m.module_id === moduleId ? updated : m));
-      writeLocalClientPlugins(this.userId, this.localModules);
+      this.commitLocalPlugins(this.localModules.map((m) => (m.module_id === moduleId ? updated : m)));
       this.recomputeModules();
       this.notify();
       await this.syncAdapters();
@@ -900,8 +944,7 @@ export class ModuleRuntimeController {
         status: enabled ? "active" : "disabled",
         updated_at: Math.floor(Date.now() / 1000),
       };
-      this.localModules = this.localModules.map((m) => (m.module_id === moduleId ? updated : m));
-      writeLocalClientPlugins(this.userId, this.localModules);
+      this.commitLocalPlugins(this.localModules.map((m) => (m.module_id === moduleId ? updated : m)));
       this.recomputeModules();
       this.notify();
       await this.syncAdapters();
@@ -927,8 +970,7 @@ export class ModuleRuntimeController {
         settings: merged,
         updated_at: Math.floor(Date.now() / 1000),
       };
-      this.localModules = this.localModules.map((m) => (m.module_id === moduleId ? updated : m));
-      writeLocalClientPlugins(this.userId, this.localModules);
+      this.commitLocalPlugins(this.localModules.map((m) => (m.module_id === moduleId ? updated : m)));
       this.recomputeModules();
       this.notify();
       await this.syncAdapters();
@@ -945,8 +987,7 @@ export class ModuleRuntimeController {
   async uninstallModule(moduleId: string): Promise<void> {
     const existingLocal = this.localModules.find((m) => m.module_id === moduleId);
     if (existingLocal) {
-      this.localModules = this.localModules.filter((m) => m.module_id !== moduleId);
-      writeLocalClientPlugins(this.userId, this.localModules);
+      this.commitLocalPlugins(this.localModules.filter((m) => m.module_id !== moduleId));
       this.bus.unsubscribeModule(moduleId);
       this.clearScopedModuleStorage(moduleId);
       this.recomputeModules();
@@ -1022,6 +1063,7 @@ export function useModules({ token, userId = null, apiFetch, adapters = [] }: Us
   }, [ctrl]);
 
   const refreshModules = useCallback((tok?: string) => ctrl.refreshModules(tok), [ctrl]);
+  const reloadLocalPlugins = useCallback(() => ctrl.reloadLocalPlugins(), [ctrl]);
   const getModuleAvailability = useCallback(
     (moduleId: string) => ctrl.getModuleAvailability(moduleId),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1075,6 +1117,8 @@ export function useModules({ token, userId = null, apiFetch, adapters = [] }: Us
     localDisabledIds: snapshot.localDisabledIds,
     registryState: snapshot.registryState,
     registryError: snapshot.registryError,
+    localRegistryIssue: snapshot.localRegistryIssue,
+    reloadLocalPlugins,
     loading: snapshot.loading,
     moduleErrors: snapshot.moduleErrors,
     adapterStates: snapshot.adapterStates,
