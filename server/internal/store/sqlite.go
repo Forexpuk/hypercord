@@ -1784,6 +1784,21 @@ func (s *Store) withMessageMutationAuthority(messageID, userID, role, deviceID, 
 
 func (s *Store) PinMessageForUser(messageID, userID, role string, pinned bool) error {
 	return s.withMessageChannelAccess(messageID, userID, role, func(tx *sql.Tx) error {
+		// The channel ACL above used the caller's role snapshot. Require that
+		// snapshot to still match the active principal before mutating, and
+		// resolve the pin permission within this same transaction.
+		var currentRole, permissionsJSON string
+		var disabled int
+		err := tx.QueryRow(`SELECT role, permissions_json, disabled FROM users WHERE user_id = ?`, userID).Scan(&currentRole, &permissionsJSON, &disabled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrChannelAccessDenied
+		}
+		if err != nil {
+			return err
+		}
+		if disabled != 0 || currentRole != role || !ResolveUserPermissions(currentRole, permissionsJSON).CanPinMessages {
+			return ErrChannelAccessDenied
+		}
 		value := 0
 		if pinned {
 			value = 1
