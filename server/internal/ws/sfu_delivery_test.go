@@ -43,10 +43,10 @@ func TestQueuedSFUInitialAnswerKeepsPeerAudience(t *testing.T) {
 		t.Fatal("bounded queue accepted overflow")
 	}
 	first, frame := <-c.Send, <-c.Send
-	if first.sfuInitialAnswer != nil || frame.sfuInitialAnswer == nil || frame.channelID != "fixture" || frame.adminOnly || frame.directRecipient || frame.voiceMember != nil || frame.voiceSnapshot != nil {
+	if first.sfuAnswer != nil || frame.sfuAnswer == nil || frame.channelID != "fixture" || frame.adminOnly || frame.directRecipient || frame.voiceMember != nil || frame.voiceSnapshot != nil {
 		t.Fatal("incorrect explicit audience metadata")
 	}
-	if !hub.currentSFUInitialAnswerRecipient(c, frame.sfuInitialAnswer) {
+	if !hub.currentSFUAnswerRecipient(c, frame.sfuAnswer) {
 		t.Fatal("current peer not authorized")
 	}
 	var env Envelope
@@ -57,14 +57,26 @@ func TestQueuedSFUInitialAnswerKeepsPeerAudience(t *testing.T) {
 	if err := json.Unmarshal(env.Payload, &payload); err != nil || len(payload) != 4 || payload["room_id"] != roomID || payload["sdp"] != answer || payload["type"] != "answer" || payload["peer_count"] != float64(count) {
 		t.Fatalf("invalid payload: %v", err)
 	}
+	if !hub.queueSFUAnswer(c, "fixture", roomID, ref, answer, nil) {
+		t.Fatal("renegotiation answer not queued")
+	}
+	repeated := <-c.Send
+	var repeatedEnv Envelope
+	if err := json.Unmarshal(repeated.payload, &repeatedEnv); err != nil || repeatedEnv.Type != "sfu.answer" || repeated.sfuAnswer == nil || repeated.channelID != "fixture" || !hub.currentSFUAnswerRecipient(c, repeated.sfuAnswer) {
+		t.Fatal("renegotiation envelope or audience invalid")
+	}
+	var repeatedPayload map[string]any
+	if err := json.Unmarshal(repeatedEnv.Payload, &repeatedPayload); err != nil || len(repeatedPayload) != 3 || repeatedPayload["room_id"] != roomID || repeatedPayload["sdp"] != answer || repeatedPayload["type"] != "answer" {
+		t.Fatalf("renegotiation wire compatibility: %v", err)
+	}
 	hub.mu.Lock()
 	replacement := &Client{UserID: c.UserID, DeviceID: c.DeviceID, Send: make(chan outboundFrame, 2)}
 	hub.clients[c.DeviceID] = replacement
 	hub.mu.Unlock()
-	if hub.currentSFUInitialAnswerRecipient(c, frame.sfuInitialAnswer) || hub.queueSFUInitialAnswer(c, "fixture", roomID, ref, answer, count) {
+	if hub.currentSFUAnswerRecipient(c, frame.sfuAnswer) || hub.queueSFUInitialAnswer(c, "fixture", roomID, ref, answer, count) || hub.queueSFUAnswer(c, "fixture", roomID, ref, answer, nil) {
 		t.Fatal("replaced socket retained delivery authority")
 	}
-	if hub.currentSFUInitialAnswerRecipient(replacement, &queuedSFUInitialAnswer{roomID: roomID, ref: sfu.PeerRef{}}) {
+	if hub.currentSFUAnswerRecipient(replacement, &queuedSFUAnswer{roomID: roomID, ref: sfu.PeerRef{}}) {
 		t.Fatal("invalid peer reference was accepted")
 	}
 }

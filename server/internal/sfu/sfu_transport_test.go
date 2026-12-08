@@ -229,3 +229,62 @@ func TestSFUInitialAnswerPeerRef(t *testing.T) {
 	mgr.OnJoinAnswerSentForPeer(roomID, deviceID, fresh)
 	checkBuffered(false)
 }
+
+func TestSFURenegotiationAnswerPeerRef(t *testing.T) {
+	mgr := NewManager(nil, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const roomID, userID, deviceID = "room-reneg-ref", "user-ref", "device-ref"
+	join := func() (*webrtc.PeerConnection, PeerRef) {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, count, ref, err := mgr.JoinWithLimitRef(roomID, userID, deviceID, makeOfferSDP(t, pc), 2)
+		if err != nil || count != 1 || ref.peer == nil {
+			t.Fatalf("join count=%d err=%v", count, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnJoinAnswerSentForPeer(roomID, deviceID, ref)
+		return pc, ref
+	}
+	pc, old := join()
+	next, err := pc.CreateOffer(&webrtc.OfferOptions{ICERestart: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pc.SetLocalDescription(next); err != nil {
+		t.Fatal(err)
+	}
+	answer, ref, err := mgr.HandleOfferRef(roomID, deviceID, next.SDP)
+	if err != nil || ref != old || !mgr.IsCurrentPeer(ref, roomID, userID, deviceID) {
+		t.Fatalf("renegotiation did not retain exact admitted peer: %v", err)
+	}
+	if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+		t.Fatal(err)
+	}
+	if _, bad, err := mgr.HandleOfferRef(roomID, deviceID, ""); !errors.Is(err, ErrInvalidRoom) || bad != (PeerRef{}) {
+		t.Fatalf("invalid offer returned a peer reference: %v", err)
+	}
+	mgr.Leave(roomID, deviceID)
+	if _, missing, err := mgr.HandleOfferRef(roomID, deviceID, next.SDP); !errors.Is(err, ErrPeerMissing) || missing != (PeerRef{}) {
+		t.Fatalf("missing peer returned authority: %v", err)
+	}
+	_, fresh := join()
+	fresh.peer.mu.Lock()
+	fresh.peer.needsRenegotiation = true
+	fresh.peer.mu.Unlock()
+	checkPending := func(want bool, signaling webrtc.SignalingState) {
+		t.Helper()
+		fresh.peer.mu.Lock()
+		defer fresh.peer.mu.Unlock()
+		if fresh.peer.needsRenegotiation != want || fresh.peer.pc.SignalingState() != signaling {
+			t.Fatalf("replacement pending=%v state=%v want=%v/%v", fresh.peer.needsRenegotiation, fresh.peer.pc.SignalingState(), want, signaling)
+		}
+	}
+	mgr.FlushPendingRenegotiationForPeer(roomID, deviceID, ref)
+	mgr.FlushPendingRenegotiationForPeer(roomID, deviceID, PeerRef{})
+	checkPending(true, webrtc.SignalingStateStable)
+	mgr.FlushPendingRenegotiationForPeer(roomID, deviceID, fresh)
+	checkPending(false, webrtc.SignalingStateHaveLocalOffer)
+}

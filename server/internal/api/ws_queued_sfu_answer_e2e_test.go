@@ -1,14 +1,25 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
+	"github.com/coder/websocket"
 	"github.com/pion/webrtc/v4"
 	"hypercord/server/internal/store"
 )
 
 func TestQueuedSFUInitialAnswerAuthority(t *testing.T) {
+	testQueuedSFUAnswerAuthority(t, false)
+}
+
+func TestQueuedSFURenegotiationAnswerAuthority(t *testing.T) {
+	testQueuedSFUAnswerAuthority(t, true)
+}
+
+func testQueuedSFUAnswerAuthority(t *testing.T, renegotiate bool) {
+	t.Helper()
 	for _, change := range []string{"unchanged_voice", "unchanged_text", "acl", "role", "permission", "disabled", "expiry", "device", "logout", "binding", "deleted", "dm", "malformed_acl", "storage_error", "leave", "rejoin", "switch"} {
 		t.Run(change, func(t *testing.T) {
 			srv, router := newTestServer(t, 5)
@@ -45,7 +56,6 @@ func TestQueuedSFUInitialAnswerAuthority(t *testing.T) {
 			}
 			peerDevice, peerCtx, peerConn, releasePeer := openPausedRecipientSocket(t, srv, router, "/api/ws-ticket", peerToken)
 			releasePeer()
-			device, ctx, conn, release := openPausedRecipientSocket(t, srv, router, "/api/ws-ticket", token)
 			newOffer := func() (*webrtc.PeerConnection, string) {
 				t.Helper()
 				pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
@@ -65,6 +75,49 @@ func TestQueuedSFUInitialAnswerAuthority(t *testing.T) {
 				}
 				return pc, offer.SDP
 			}
+			pc, offer := newOffer()
+			room := "room_" + channel
+			eventType := "sfu.join"
+			var beforePause func(context.Context, *websocket.Conn)
+			if renegotiate {
+				eventType = "sfu.offer"
+				beforePause = func(ctx context.Context, conn *websocket.Conn) {
+					sendWSEvent(t, conn, "sfu.join", map[string]any{"room_id": room, "sdp": offer})
+					for {
+						_, raw, err := conn.Read(ctx)
+						if err != nil {
+							t.Fatal(err)
+						}
+						var ev struct {
+							Type    string         `json:"t"`
+							Payload map[string]any `json:"payload"`
+						}
+						if err := json.Unmarshal(raw, &ev); err != nil {
+							t.Fatal(err)
+						}
+						if ev.Type != "sfu.answer" {
+							continue
+						}
+						sdp, ok := ev.Payload["sdp"].(string)
+						if !ok || ev.Payload["room_id"] != room || ev.Payload["type"] != "answer" || ev.Payload["peer_count"] != float64(1) {
+							t.Fatal("invalid initial handshake")
+						}
+						if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: sdp}); err != nil {
+							t.Fatal(err)
+						}
+						break
+					}
+					next, err := pc.CreateOffer(&webrtc.OfferOptions{ICERestart: true})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := pc.SetLocalDescription(next); err != nil {
+						t.Fatal(err)
+					}
+					offer = next.SDP
+				}
+			}
+			device, ctx, conn, release := openPausedRecipientSocketAfter(t, srv, router, "/api/ws-ticket", token, false, beforePause)
 			probe := func(id string) {
 				t.Helper()
 				sendWSEvent(t, conn, "signal", map[string]any{"to_device_id": peerDevice, "call_id": id, "seq": 1, "blob": "fixture", "nonce": "fixture"})
@@ -88,10 +141,8 @@ func TestQueuedSFUInitialAnswerAuthority(t *testing.T) {
 					}
 				}
 			}
-			pc, offer := newOffer()
-			room := "room_" + channel
-			sendWSEvent(t, conn, "sfu.join", map[string]any{"room_id": room, "sdp": offer})
-			probe("initial-answer-enqueued")
+			sendWSEvent(t, conn, eventType, map[string]any{"room_id": room, "sdp": offer})
+			probe("answer-enqueued")
 			if srv.hub.SFUMetrics().ActivePeers != 1 {
 				t.Fatal("real initial SFU peer was not admitted")
 			}
@@ -154,6 +205,7 @@ func TestQueuedSFUInitialAnswerAuthority(t *testing.T) {
 			srv.hub.SendToDevice(device, "fixture.after", nil)
 			release()
 			var answers []string
+			var initialAnswers []bool
 			controls := 0
 			for {
 				_, raw, err := conn.Read(ctx)
@@ -179,18 +231,26 @@ func TestQueuedSFUInitialAnswerAuthority(t *testing.T) {
 					continue
 				}
 				sdp, ok := ev.Payload["sdp"].(string)
-				if !ok || sdp == "" || ev.Payload["type"] != "answer" || ev.Payload["peer_count"] != float64(1) || len(ev.Payload) != 4 || ev.ID == "" || ev.TS <= 0 {
-					t.Fatalf("invalid initial answer envelope")
+				initial := ev.Payload["peer_count"] == float64(1) && len(ev.Payload) == 4
+				_, hasCount := ev.Payload["peer_count"]
+				repeated := !hasCount && len(ev.Payload) == 3
+				if !ok || sdp == "" || ev.Payload["type"] != "answer" || (!initial && !(renegotiate && repeated)) || ev.ID == "" || ev.TS <= 0 {
+					t.Fatalf("invalid answer envelope")
 				}
+				initialAnswers = append(initialAnswers, initial)
 				if want == 1 && ev.Payload["room_id"] != wantRoom {
 					t.Errorf("initial answer room=%v want=%s", ev.Payload["room_id"], wantRoom)
 				}
 				answers = append(answers, sdp)
 			}
 			if len(answers) != want {
-				t.Errorf("initial answers=%d want=%d", len(answers), want)
+				t.Errorf("answers=%d want=%d", len(answers), want)
 			}
 			if want == 1 && len(answers) == 1 {
+				wantInitial := !renegotiate || change == "rejoin" || change == "switch"
+				if initialAnswers[0] != wantInitial {
+					t.Errorf("initial answer shape=%v want=%v", initialAnswers[0], wantInitial)
+				}
 				if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answers[0]}); err != nil {
 					t.Errorf("real Pion rejected delivered answer: %v", err)
 				}

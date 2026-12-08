@@ -706,8 +706,14 @@ func (m *Manager) onJoinAnswerSent(roomID, deviceID string, expected *peerSessio
 // screen share, or ICE restart) with rollback handling for SDP glare.
 // Callers should send sfu.answer to the client and then invoke FlushPendingRenegotiation.
 func (m *Manager) HandleOffer(roomID, deviceID, offerSDP string) (string, error) {
+	answer, _, err := m.HandleOfferRef(roomID, deviceID, offerSDP)
+	return answer, err
+}
+
+// HandleOfferRef returns the exact peer that processed the renegotiation offer.
+func (m *Manager) HandleOfferRef(roomID, deviceID, offerSDP string) (string, PeerRef, error) {
 	if offerSDP == "" {
-		return "", ErrInvalidRoom
+		return "", PeerRef{}, ErrInvalidRoom
 	}
 	m.mu.Lock()
 	rm, ok := m.rooms[roomID]
@@ -717,13 +723,13 @@ func (m *Manager) HandleOffer(roomID, deviceID, offerSDP string) (string, error)
 	}
 	m.mu.Unlock()
 	if peer == nil {
-		return "", ErrPeerMissing
+		return "", PeerRef{}, ErrPeerMissing
 	}
 
 	peer.mu.Lock()
 	defer peer.mu.Unlock()
 	if peer.closed || peer.pc == nil {
-		return "", ErrPeerMissing
+		return "", PeerRef{}, ErrPeerMissing
 	}
 	// Cancel any pending ICE failure eviction while the client is actively renegotiating / restarting ICE.
 	if peer.failTimer != nil {
@@ -734,7 +740,7 @@ func (m *Manager) HandleOffer(roomID, deviceID, offerSDP string) (string, error)
 		// Client offer takes precedence during glare; mark renegotiation needed so any
 		// server-side tracks added in the rolled-back offer are re-offered cleanly after answer.
 		if err := peer.pc.SetLocalDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeRollback}); err != nil {
-			return "", err
+			return "", PeerRef{}, err
 		}
 		peer.needsRenegotiation = true
 	}
@@ -742,25 +748,39 @@ func (m *Manager) HandleOffer(roomID, deviceID, offerSDP string) (string, error)
 		Type: webrtc.SDPTypeOffer,
 		SDP:  offerSDP,
 	}); err != nil {
-		return "", err
+		return "", PeerRef{}, err
 	}
 	answer, err := peer.pc.CreateAnswer(nil)
 	if err != nil {
-		return "", err
+		return "", PeerRef{}, err
 	}
 	if err := peer.pc.SetLocalDescription(answer); err != nil {
-		return "", err
+		return "", PeerRef{}, err
 	}
-	return answer.SDP, nil
+	return answer.SDP, PeerRef{peer: peer}, nil
 }
 
 // FlushPendingRenegotiation sends a queued server-initiated SDP offer if tracks changed during glare.
 func (m *Manager) FlushPendingRenegotiation(roomID, deviceID string) {
+	m.flushPendingRenegotiation(roomID, deviceID, nil)
+}
+
+// FlushPendingRenegotiationForPeer does not negotiate a replacement peer.
+func (m *Manager) FlushPendingRenegotiationForPeer(roomID, deviceID string, ref PeerRef) {
+	if ref.peer != nil {
+		m.flushPendingRenegotiation(roomID, deviceID, ref.peer)
+	}
+}
+
+func (m *Manager) flushPendingRenegotiation(roomID, deviceID string, expected *peerSession) {
 	m.mu.Lock()
 	rm, ok := m.rooms[roomID]
 	var peer *peerSession
 	if ok {
 		peer = rm.peers[deviceID]
+		if expected != nil && (peer != expected || m.byDevice[deviceID] != roomID) {
+			peer = nil
+		}
 	}
 	m.mu.Unlock()
 	if peer == nil {

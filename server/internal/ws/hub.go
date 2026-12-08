@@ -49,13 +49,13 @@ type ClientOptions struct {
 // outboundFrame keeps trusted routing metadata separate from the wire envelope.
 // All frames share one bounded FIFO, including unscoped control responses.
 type outboundFrame struct {
-	payload          []byte
-	channelID        string
-	adminOnly        bool
-	directRecipient  bool
-	voiceMember      *VoiceParticipant
-	voiceSnapshot    *queuedVoiceSnapshot
-	sfuInitialAnswer *queuedSFUInitialAnswer
+	payload         []byte
+	channelID       string
+	adminOnly       bool
+	directRecipient bool
+	voiceMember     *VoiceParticipant
+	voiceSnapshot   *queuedVoiceSnapshot
+	sfuAnswer       *queuedSFUAnswer
 }
 
 type Client struct {
@@ -1513,12 +1513,12 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 					continue
 				}
 			}
-			if frame.sfuInitialAnswer != nil {
+			if frame.sfuAnswer != nil {
 				if h.store == nil || h.sfu == nil || c.isMCPClient() {
 					continue
 				}
 				allowed, err := h.store.CanSFURecipientReceive(frame.channelID, c.UserID, c.DeviceID, c.sessionTokenHash)
-				if err != nil || !allowed || !h.currentSFUInitialAnswerRecipient(c, frame.sfuInitialAnswer) {
+				if err != nil || !allowed || !h.currentSFUAnswerRecipient(c, frame.sfuAnswer) {
 					continue
 				}
 			} else if frame.voiceMember != nil {
@@ -2406,14 +2406,15 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if err := json.Unmarshal(env.Payload, &p); err != nil || p.RoomID == "" || p.SDP == "" {
 			return
 		}
-		if !h.canAccessSFURoom(c, p.RoomID) {
+		ch, ok := h.resolveSFUChannel(c, p.RoomID)
+		if !ok {
 			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
 				"room_id": p.RoomID,
 				"error":   "channel access denied",
 			})
 			return
 		}
-		answerSDP, err := h.sfu.HandleOffer(p.RoomID, c.DeviceID, p.SDP)
+		answerSDP, ref, err := h.sfu.HandleOfferRef(p.RoomID, c.DeviceID, p.SDP)
 		if err != nil {
 			if errors.Is(err, sfu.ErrPeerMissing) {
 				h.SendToDevice(c.DeviceID, "sfu.rejoin_required", map[string]any{
@@ -2428,12 +2429,9 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			})
 			return
 		}
-		h.SendToDevice(c.DeviceID, "sfu.answer", map[string]any{
-			"room_id": p.RoomID,
-			"sdp":     answerSDP,
-			"type":    "answer",
-		})
-		h.sfu.FlushPendingRenegotiation(p.RoomID, c.DeviceID)
+		if h.queueSFUAnswer(c, ch.ChannelID, p.RoomID, ref, answerSDP, nil) {
+			h.sfu.FlushPendingRenegotiationForPeer(p.RoomID, c.DeviceID, ref)
+		}
 
 	case "sfu.answer":
 		if c.isMCPClient() || h.sfu == nil {

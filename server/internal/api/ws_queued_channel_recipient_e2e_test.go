@@ -195,6 +195,13 @@ func openPausedRecipientSocket(t *testing.T, srv *Server, router http.Handler, p
 // observe completion of an inbound operation before changing authority.
 func openPausedRecipientSocketAt(t *testing.T, srv *Server, router http.Handler, path, raw string, early bool) (string, context.Context, *websocket.Conn, func()) {
 	t.Helper()
+	return openPausedRecipientSocketAfter(t, srv, router, path, raw, early, nil)
+}
+
+// beforePause runs against the real connected socket after the ready pong
+// and before arming the writer barrier.
+func openPausedRecipientSocketAfter(t *testing.T, srv *Server, router http.Handler, path, raw string, early bool, beforePause func(context.Context, *websocket.Conn)) (string, context.Context, *websocket.Conn, func()) {
+	t.Helper()
 	var armed atomic.Bool
 	armed.Store(early)
 	arrived, released, registered := make(chan struct{}), make(chan struct{}), make(chan string, 1)
@@ -285,6 +292,9 @@ func openPausedRecipientSocketAt(t *testing.T, srv *Server, router http.Handler,
 		if ev.Type == "pong" && ev.ID == "ready" {
 			break
 		}
+	}
+	if beforePause != nil {
+		beforePause(ctx, conn)
 	}
 	armed.Store(true)
 	srv.hub.SendToDevice(deviceID, "fixture.before", nil)

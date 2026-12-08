@@ -8,21 +8,28 @@ import (
 	"hypercord/server/internal/sfu"
 )
 
-// queuedSFUInitialAnswer binds the original SDP response to the Manager's
+// queuedSFUAnswer binds the original SDP response to the Manager's
 // admitted peer incarnation. The channel ID is separately captured from the
 // resolved Store channel, not inferred from wire payload.
-type queuedSFUInitialAnswer struct {
+type queuedSFUAnswer struct {
 	roomID string
 	ref    sfu.PeerRef
 }
 
 func (h *Hub) queueSFUInitialAnswer(c *Client, channelID, roomID string, ref sfu.PeerRef, answerSDP string, peerCount int) bool {
-	raw, err := json.Marshal(map[string]any{
-		"room_id":    roomID,
-		"sdp":        answerSDP,
-		"type":       "answer",
-		"peer_count": peerCount,
-	})
+	return h.queueSFUAnswer(c, channelID, roomID, ref, answerSDP, &peerCount)
+}
+
+func (h *Hub) queueSFUAnswer(c *Client, channelID, roomID string, ref sfu.PeerRef, answerSDP string, peerCount *int) bool {
+	payload := map[string]any{
+		"room_id": roomID,
+		"sdp":     answerSDP,
+		"type":    "answer",
+	}
+	if peerCount != nil {
+		payload["peer_count"] = *peerCount
+	}
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return false
 	}
@@ -36,14 +43,14 @@ func (h *Hub) queueSFUInitialAnswer(c *Client, channelID, roomID string, ref sfu
 		return false
 	}
 	sent, _ := c.trySend(outboundFrame{
-		payload:          b,
-		channelID:        channelID,
-		sfuInitialAnswer: &queuedSFUInitialAnswer{roomID: roomID, ref: ref},
+		payload:   b,
+		channelID: channelID,
+		sfuAnswer: &queuedSFUAnswer{roomID: roomID, ref: ref},
 	})
 	return sent
 }
 
-func (h *Hub) currentSFUInitialAnswerRecipient(c *Client, audience *queuedSFUInitialAnswer) bool {
+func (h *Hub) currentSFUAnswerRecipient(c *Client, audience *queuedSFUAnswer) bool {
 	if !h.sfu.IsCurrentPeer(audience.ref, audience.roomID, c.UserID, c.DeviceID) {
 		return false
 	}
