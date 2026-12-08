@@ -14,7 +14,6 @@ const (
 	// CoreAPIVersion is the canonical module API contract version supported by HyperCord v2.0.
 	CoreAPIVersion      = "2.0"
 	CoreAPIMajor        = 2
-	CoreProductVersion  = "2.0.0"
 	MaxManifestBytes    = 128 * 1024
 	MaxModuleKVValue    = 64 * 1024
 	MaxModuleKVKeys     = 256
@@ -482,11 +481,15 @@ func ValidateManifest(m Manifest) error {
 		return err
 	}
 	if strings.TrimSpace(m.MinCoreVersion) != "" {
-		ok, err := SatisfiesVersionRange(CoreProductVersion, ">="+strings.TrimSpace(m.MinCoreVersion))
+		minimum, err := ParseSemVer(m.MinCoreVersion)
 		if err != nil {
 			return fmt.Errorf("%w: invalid min_core_version: %v", ErrInvalidManifest, err)
 		}
-		if !ok {
+		current, err := ParseSemVer(CoreProductVersion)
+		if err != nil {
+			return fmt.Errorf("%w: invalid compiled product version", ErrIncompatibleAPI)
+		}
+		if current.Compare(minimum) < 0 {
 			return fmt.Errorf("%w: requires HyperCord >= %s (current %s)", ErrIncompatibleAPI, m.MinCoreVersion, CoreProductVersion)
 		}
 	}
