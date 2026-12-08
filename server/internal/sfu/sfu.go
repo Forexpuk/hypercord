@@ -235,8 +235,8 @@ func (m *Manager) SetPeerFailureSignaling(fn func(roomID, deviceID string, ref P
 	m.peerFailure = fn
 }
 
-// SetPeerTransferSignaling scopes same-user transfer controls to the
-// removed peer. A nil callback preserves the legacy signaling contract.
+// SetPeerTransferSignaling scopes eviction controls to the removed peer.
+// A nil callback preserves the legacy signaling contract.
 func (m *Manager) SetPeerTransferSignaling(fn func(roomID, deviceID string, ref PeerRef, payload map[string]any)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -244,7 +244,11 @@ func (m *Manager) SetPeerTransferSignaling(fn func(roomID, deviceID string, ref 
 }
 
 func (m *Manager) emitPeerTransfer(p *peerSession) {
-	payload := map[string]any{"room_id": p.roomID, "reason": "connected_elsewhere"}
+	m.emitPeerEviction(p, "connected_elsewhere")
+}
+
+func (m *Manager) emitPeerEviction(p *peerSession, reason string) {
+	payload := map[string]any{"room_id": p.roomID, "reason": reason}
 	m.mu.Lock()
 	cb := m.peerTransfer
 	m.mu.Unlock()
@@ -1569,54 +1573,35 @@ func (m *Manager) RemoveDevice(deviceID string) {
 	}
 }
 
-// EvictRoom forcefully disconnects all participants in an SFU room (e.g., when a voice channel is deleted).
+// EvictRoom forcefully disconnects all participants captured in an SFU room
+// (e.g., when a voice channel is deleted).
 func (m *Manager) EvictRoom(roomID string) {
-	m.mu.Lock()
-	rm, ok := m.rooms[roomID]
-	if !ok {
-		m.mu.Unlock()
-		return
-	}
-	devIDs := make([]string, 0, len(rm.peers))
-	for devID := range rm.peers {
-		devIDs = append(devIDs, devID)
-	}
-	m.mu.Unlock()
-
-	for _, devID := range devIDs {
-		m.Leave(roomID, devID)
-		if m.signal != nil {
-			m.signal(devID, "sfu.evicted", map[string]any{
-				"room_id": roomID,
-				"reason":  "channel_closed",
-			})
-		}
-	}
+	m.evictRoomPeers(roomID, "", "channel_closed")
 }
 
-// EvictUserFromRoom disconnects all devices of a specific user from an SFU room (e.g., on ACL revocation).
+// EvictUserFromRoom disconnects captured devices of a specific user from an
+// SFU room (e.g., on ACL revocation).
 func (m *Manager) EvictUserFromRoom(roomID, userID string) {
-	m.mu.Lock()
-	rm, ok := m.rooms[roomID]
-	if !ok {
-		m.mu.Unlock()
+	if userID == "" {
 		return
 	}
-	var devIDs []string
-	for devID, p := range rm.peers {
-		if p.userID == userID {
-			devIDs = append(devIDs, devID)
+	m.evictRoomPeers(roomID, userID, "access_revoked")
+}
+
+func (m *Manager) evictRoomPeers(roomID, userID, reason string) {
+	m.mu.Lock()
+	var peers []*peerSession
+	if rm := m.rooms[roomID]; rm != nil {
+		for _, p := range rm.peers {
+			if userID == "" || p.userID == userID {
+				peers = append(peers, p)
+			}
 		}
 	}
 	m.mu.Unlock()
-
-	for _, devID := range devIDs {
-		m.Leave(roomID, devID)
-		if m.signal != nil {
-			m.signal(devID, "sfu.evicted", map[string]any{
-				"room_id": roomID,
-				"reason":  "access_revoked",
-			})
+	for _, p := range peers {
+		if m.leaveIfSame(roomID, p.deviceID, p) {
+			m.emitPeerEviction(p, reason)
 		}
 	}
 }

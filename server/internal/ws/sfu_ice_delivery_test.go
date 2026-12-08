@@ -2721,14 +2721,22 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 // A same-user eviction is a control for the removed voice incarnation.
 // A paused real writer must not deliver it after an authorized rejoin.
 func TestQueuedVoiceEvictionKeepsReplacement(t *testing.T) {
-	testQueuedTransferEvictionKeepsReplacement(t, false)
+	testQueuedTransferEvictionKeepsReplacement(t, false, "")
 }
 
 func TestQueuedSFUTransferEvictionKeepsReplacement(t *testing.T) {
-	testQueuedTransferEvictionKeepsReplacement(t, true)
+	testQueuedTransferEvictionKeepsReplacement(t, true, "")
 }
 
-func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool) {
+func TestQueuedSFUAdministrativeEvictionKeepsReplacement(t *testing.T) {
+	for _, reason := range []string{"channel_closed", "access_revoked"} {
+		t.Run(reason, func(t *testing.T) {
+			testQueuedTransferEvictionKeepsReplacement(t, true, reason)
+		})
+	}
+}
+
+func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool, adminReason string) {
 	t.Helper()
 	changes := []string{"evicted", "rejoin", "switch", "sfu-only"}
 	if sfuTransfer {
@@ -2894,7 +2902,16 @@ func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool) 
 			case <-ctx.Done():
 				t.Fatal("writer barrier not reached")
 			}
-			if sfuTransfer {
+			if adminReason != "" {
+				if adminReason == "channel_closed" {
+					h.sfu.EvictRoom("room_" + room)
+				} else {
+					h.sfu.EvictUserFromRoom("room_"+room, user)
+				}
+				if h.sfu.CaptureDevicePeer(device) != (sfu.PeerRef{}) || h.SFUMetrics().ActivePeers != 0 {
+					t.Fatal("administrative SFU eviction did not complete")
+				}
+			} else if sfuTransfer {
 				siblingPC := offer(b, room)
 				for {
 					ev := read(b)
@@ -2950,6 +2967,10 @@ func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool) 
 			send(a, "ping", "after-release", nil)
 			evictions, answers := 0, 0
 			event, roomKey, roomValue := "voice.evicted", "channel_id", room
+			reason := "connected_elsewhere"
+			if adminReason != "" {
+				reason = adminReason
+			}
 			if sfuTransfer {
 				event, roomKey, roomValue = "sfu.evicted", "room_id", "room_"+room
 			}
@@ -2959,7 +2980,7 @@ func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool) 
 				case event:
 					evictions++
 					var p map[string]any
-					if err := json.Unmarshal(ev.Payload, &p); err != nil || p[roomKey] != roomValue || p["reason"] != "connected_elsewhere" {
+					if err := json.Unmarshal(ev.Payload, &p); err != nil || p[roomKey] != roomValue || p["reason"] != reason {
 						t.Fatalf("wrong eviction: %s", ev.Payload)
 					}
 				case "sfu.error":
@@ -2994,7 +3015,7 @@ func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool) 
 					send(a, "sfu.leave", "current-sfu-leave", map[string]any{"room_id": "room_" + target})
 					ping(a, "leave-complete")
 					want := 0
-					if change == "switch" {
+					if change == "switch" && adminReason == "" {
 						want = 1
 					}
 					if h.sfu.CaptureDevicePeer(device) != (sfu.PeerRef{}) || h.SFUMetrics().ActivePeers != want {

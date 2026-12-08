@@ -1510,3 +1510,65 @@ func TestSFUTransportFailureCapturesRemovedPeer(t *testing.T) {
 		})
 	}
 }
+
+// A room-wide snapshot must not expand to a later peer incarnation during
+// synchronous departure delivery for the first removed participant.
+func TestSFUAdministrativeRoomEvictionKeepsReplacement(t *testing.T) {
+	const room = "room-admin-eviction"
+	type event struct {
+		device  string
+		ref     PeerRef
+		payload map[string]any
+	}
+	var events []event
+	var legacy []string
+	var replace func(string)
+	mgr := NewManagerWithPeerSignaling(func(device, typ string, _ map[string]any) {
+		if typ == "sfu.evicted" {
+			legacy = append(legacy, device)
+		}
+	}, nil, nil, nil, nil, func(_, recipient string, _ PeerRef, _ map[string]any) {
+		if replace != nil {
+			fn := replace
+			replace = nil
+			fn(recipient)
+		}
+	}, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	mgr.SetPeerTransferSignaling(func(_, device string, ref PeerRef, payload map[string]any) {
+		events = append(events, event{device, ref, payload})
+	})
+	join := func(device string) PeerRef {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, _, ref, err := mgr.JoinWithLimitRefForSession(room, "u-"+device, device, makeOfferSDP(t, pc), 4, "session-"+device)
+		if err != nil || ref == (PeerRef{}) {
+			t.Fatalf("join %s: %v", device, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnJoinAnswerSentForPeer(room, device, ref)
+		return ref
+	}
+	old := map[string]PeerRef{"a": join("a"), "b": join("b")}
+	var replaced string
+	var fresh PeerRef
+	replace = func(device string) {
+		replaced = device
+		mgr.Leave(room, device)
+		fresh = join(device)
+	}
+	mgr.EvictRoom(room)
+	if replaced == "" || fresh == old[replaced] || !mgr.IsCurrentPeerForSession(fresh, room, "u-"+replaced, replaced, "session-"+replaced) {
+		t.Fatal("room eviction removed a peer published after the captured snapshot")
+	}
+	if len(events) != 1 || len(legacy) != 0 {
+		t.Fatalf("expected one scoped eviction of the removed peer: scoped=%d legacy=%d", len(events), len(legacy))
+	}
+	ev := events[0]
+	if ev.device == replaced || ev.ref != old[ev.device] || ev.payload["room_id"] != room || ev.payload["reason"] != "channel_closed" {
+		t.Fatal("wrong removed-peer control")
+	}
+}
