@@ -1,3 +1,6 @@
+import type { ReactNode } from "react";
+import type { UnifiedSettingsTab } from "@/lib/app-types";
+
 export const CORE_API_VERSION = "2.0";
 
 export const BUILTIN_MODULE_IDS = {
@@ -279,21 +282,68 @@ export interface ModuleMessageActionContribution {
   onRun: (payload: ModuleMessageActionPayload) => void;
 }
 
+// Trusted compiled adapter contributions. Not a public manifest or IPC contract.
+export interface ModuleCallActionContribution {
+  id: string;
+  moduleId: string;
+  label: string;
+  title: string;
+  icon: string;
+  onRun: () => void;
+}
+
+// Transitional trusted composition only. No executable widget in a manifest.
+export interface ModuleWidgetSnapshot {
+  lastMessageAt: number;
+  connected: boolean;
+  latencyMs: number;
+  loadHigh: boolean;
+  clientVersion: string;
+  serverVersion: string;
+  ramPercent?: number;
+}
+
+export interface ModuleWidgetContribution {
+  id: string;
+  moduleId: string;
+  slot: "rail-footer";
+  render: (onOpen: () => void) => ReactNode;
+  onOpen: () => void;
+  mobile?: { label: string; icon: string };
+}
+
+// Host-derived data, not a new public manifest field or executable IPC contract.
+export interface DeclarativeWidgetDescriptor {
+  readonly version: 1;
+  readonly kind: "button";
+  readonly slot: "rail-footer";
+  readonly moduleId: string;
+  readonly label: string;
+  readonly icon: string;
+  readonly action: "open-own-module";
+}
+
+export interface ModuleDeclarativeWidgetContribution {
+  descriptor: DeclarativeWidgetDescriptor;
+  // Only the Core binds this handle; no callback is read from the package.
+  onOpen: () => void;
+}
+
 export interface ModuleContributions {
   moduleId?: string;
   rail?: ModuleRailContribution;
   spotlight?: ModuleSpotlightContribution[];
   messageActions?: ModuleMessageActionContribution[];
+  callActions?: ModuleCallActionContribution[];
+  widgets?: ModuleWidgetContribution[];
+  declarativeWidget?: ModuleDeclarativeWidgetContribution;
   open?: () => void;
 }
 
 export interface ModuleContributionContext {
   isAdmin: boolean;
-  openWhiteboard?: () => void;
-  openKanban?: () => void;
-  openSoundpad?: () => void;
-  openSettingsMcp?: () => void;
-  createKanbanFromMessage?: (draft: { title: string; description: string }) => void;
+  widgetSnapshot?: ModuleWidgetSnapshot;
+  openSettingsTab?: (tab: UnifiedSettingsTab) => void;
   openCustomModule?: (mod: ModuleState) => void;
   notify?: (msg: string) => void;
 }
