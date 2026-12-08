@@ -9,8 +9,20 @@ import (
 )
 
 func TestAdmittedMCPPinEditRechecksCommitAuthority(t *testing.T) {
-	for _, operation := range []string{"pin", "unpin", "edit"} {
+	testAdmittedMCPMutationRechecksCommitAuthority(t, []string{"pin", "unpin", "edit"})
+}
+
+func TestAdmittedMCPDeleteRechecksCommitAuthority(t *testing.T) {
+	testAdmittedMCPMutationRechecksCommitAuthority(t, []string{"delete-own", "delete-other"})
+}
+
+func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []string) {
+	for _, operation := range operations {
 		for _, mode := range []string{"personal", "bot"} {
+			if operation == "delete-other" && mode == "bot" {
+				continue // Bots cannot delete another user's message; covered by the network test.
+			}
+			deleting := operation == "delete-own" || operation == "delete-other"
 			for _, change := range []string{"unchanged", "missing_binding", "wrong_binding", "wrong_device", "wrong_hash", "wrong_bot"} {
 				t.Run(operation+"/"+mode+"/"+change, func(t *testing.T) {
 					st, err := store.Open(t.TempDir())
@@ -58,6 +70,9 @@ func TestAdmittedMCPPinEditRechecksCommitAuthority(t *testing.T) {
 					hub.clients[sender.DeviceID] = sender
 					hub.clients[peer.DeviceID] = peer
 					msg := store.Message{MessageID: "target", ChannelID: "general", SenderUserID: senderID, SenderDeviceID: deviceID, KeyEpoch: 1, Ciphertext: "original", Nonce: "original", CreatedAt: 1}
+					if operation == "delete-other" {
+						msg.SenderUserID, msg.SenderDeviceID = peer.UserID, peer.DeviceID
+					}
 					if _, _, err := st.InsertMessageForUser(msg, role); err != nil {
 						t.Fatal(err)
 					}
@@ -75,6 +90,10 @@ func TestAdmittedMCPPinEditRechecksCommitAuthority(t *testing.T) {
 					if operation == "edit" {
 						typ = "msg.edit"
 						payload = map[string]any{"message_id": msg.MessageID, "ciphertext": "edited", "nonce": "edited-nonce"}
+					}
+					if deleting {
+						typ = "msg.delete"
+						payload = map[string]any{"message_id": msg.MessageID}
 					}
 					b, err := json.Marshal(payload)
 					if err != nil {
@@ -117,7 +136,11 @@ func TestAdmittedMCPPinEditRechecksCommitAuthority(t *testing.T) {
 						t.Fatal(err)
 					}
 					if change == "unchanged" {
-						if operation == "edit" {
+						if deleting {
+							if !after.Deleted || after.Ciphertext != "" || after.Nonce != "" {
+								t.Error("allowed delete missing")
+							}
+						} else if operation == "edit" {
 							if after.Ciphertext != "edited" || after.Nonce != "edited-nonce" || after.EditedAt == nil {
 								t.Error("allowed edit missing")
 							}
@@ -130,7 +153,7 @@ func TestAdmittedMCPPinEditRechecksCommitAuthority(t *testing.T) {
 							}
 						}
 					} else {
-						if after.Ciphertext != before.Ciphertext || after.Nonce != before.Nonce || after.Pinned != before.Pinned || after.EditedAt != nil {
+						if after.Deleted != before.Deleted || after.Ciphertext != before.Ciphertext || after.Nonce != before.Nonce || after.Pinned != before.Pinned || after.EditedAt != nil {
 							t.Error("denied mutation persisted")
 						}
 					}

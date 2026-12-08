@@ -1875,6 +1875,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		}
 		if c.sessionTokenHash != "" {
 			err = h.store.DeleteMessageForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, perms.CanDeleteOwnMessages, perms.CanDeleteAnyMessages)
+		} else if c.usesStoredMCPAuthority() {
+			if !c.validStoredMCPBinding() {
+				return
+			}
+			err = h.store.DeleteMessageForMCPKeyWithPerm(p.MessageID, c.UserID, c.Role, c.mcpAuthority, perms.CanDeleteOwnMessages, perms.CanDeleteAnyMessages)
 		} else {
 			err = h.store.DeleteMessageWithPerm(p.MessageID, c.UserID, liveRole, perms.CanDeleteOwnMessages, perms.CanDeleteAnyMessages)
 		}

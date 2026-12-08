@@ -2057,7 +2057,13 @@ func (s *Store) DeleteMessageForSession(messageID, requesterUserID, role, device
 // DeleteMessageForMCPKey requires current credential authority as well as
 // the distinct persisted own-message and other-message deletion grants.
 func (s *Store) DeleteMessageForMCPKey(messageID, requesterUserID, role string, authority MCPMessageAuthority) error {
-	return s.deleteMessageWithPerm(messageID, requesterUserID, role, "", "", &authority, true, true)
+	return s.DeleteMessageForMCPKeyWithPerm(messageID, requesterUserID, role, authority, true, true)
+}
+
+// DeleteMessageForMCPKeyWithPerm additionally intersects captured deletion
+// permissions with the current persisted grants; it never expands a snapshot.
+func (s *Store) DeleteMessageForMCPKeyWithPerm(messageID, requesterUserID, role string, authority MCPMessageAuthority, canDeleteOwn, canDeleteAny bool) error {
+	return s.deleteMessageWithPerm(messageID, requesterUserID, role, "", "", &authority, canDeleteOwn, canDeleteAny)
 }
 
 func (s *Store) deleteMessageWithPerm(messageID, requesterUserID, role, deviceID, sessionHash string, mcpAuthority *MCPMessageAuthority, canDeleteOwn, canDeleteAny bool) error {

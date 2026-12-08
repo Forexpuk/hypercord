@@ -18,9 +18,24 @@ import (
 )
 
 func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
+	testMCPWebSocketMutationCommitAuthority(t, []string{"pin", "unpin", "edit"})
+}
+
+func TestMCPWebSocketDeleteCommitAuthority(t *testing.T) {
+	testMCPWebSocketMutationCommitAuthority(t, []string{"delete-own", "delete-other"})
+}
+
+func testMCPWebSocketMutationCommitAuthority(t *testing.T, operations []string) {
 	for _, mode := range []string{"personal", "bot"} {
-		for _, operation := range []string{"pin", "unpin", "edit"} {
-			for _, change := range []string{"unchanged", "revoked", "expired", "hash", "owner", "scope", "channel", "role", "bot_disabled", "bot_device", "bot_scope", "bot_channel", "storage_error", "foreign", "permission"} {
+		for _, operation := range operations {
+			for _, change := range []string{"unchanged", "revoked", "expired", "hash", "owner", "scope", "channel", "role", "bot_disabled", "bot_device", "bot_scope", "bot_channel", "storage_error", "foreign", "permission", "no_grant"} {
+				deleting := strings.HasPrefix(operation, "delete-")
+				if change == "no_grant" && (!deleting || mode != "personal") {
+					continue
+				}
+				if operation == "delete-other" && mode == "bot" && change != "unchanged" {
+					continue
+				}
 				if mode == "personal" && strings.HasPrefix(change, "bot_") {
 					continue
 				}
@@ -52,6 +67,18 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 					actor, err := srv.mcp.AuthenticateKey(raw)
 					if err != nil {
 						t.Fatal(err)
+					}
+					if deleting && mode == "personal" {
+						// Distinct own/other permission grants, including negative controls.
+						own := operation == "delete-own"
+						if change == "no_grant" {
+							own = !own
+						}
+						if _, err := srv.store.UpdateUserPermissions(actor.UserID, map[string]bool{
+							"can_delete_own_messages": own, "can_delete_any_messages": !own,
+						}); err != nil {
+							t.Fatal(err)
+						}
 					}
 					var armed atomic.Bool
 					arrived, released := make(chan struct{}), make(chan struct{})
@@ -164,7 +191,7 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 						t.Fatal(err)
 					}
 					msg := store.Message{MessageID: "commit-message", ChannelID: "general", SenderUserID: actor.UserID, SenderDeviceID: actor.DeviceID, KeyEpoch: 1, Ciphertext: "original", Nonce: "original", CreatedAt: 1}
-					if change == "foreign" {
+					if change == "foreign" || operation == "delete-other" {
 						msg.SenderUserID = peer.UserID
 					}
 					if _, _, err := srv.store.InsertMessageForUser(msg, actor.Role); err != nil {
@@ -185,6 +212,10 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 						eventType = "msg.edit"
 						payload = map[string]any{"message_id": msg.MessageID, "ciphertext": "edited", "nonce": "edited-nonce"}
 					}
+					if deleting {
+						eventType = "msg.delete"
+						payload = map[string]any{"message_id": msg.MessageID}
+					}
 					armed.Store(true)
 					write(sender, map[string]any{"t": eventType, "id": "mutation", "payload": payload})
 					select {
@@ -200,11 +231,16 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 						}
 					}
 					switch change {
-					case "unchanged", "foreign":
+					case "unchanged", "foreign", "no_grant":
 					case "permission":
 						perm := "can_pin_messages"
-						if operation == "edit" {
+						switch operation {
+						case "edit":
 							perm = "can_edit_own_messages"
+						case "delete-own":
+							perm = "can_delete_own_messages"
+						case "delete-other":
+							perm = "can_delete_any_messages"
 						}
 						_, err = srv.store.UpdateUserPermissions(actor.UserID, map[string]bool{perm: false})
 					case "revoked":
@@ -242,7 +278,7 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 					// invalid credentials the subsequent live check closes instead.
 					write(sender, map[string]string{"t": "ping", "id": "after-mutation"})
 					release()
-					valid := change == "unchanged" || change == "foreign" || change == "permission"
+					valid := change == "unchanged" || change == "foreign" || change == "permission" || change == "no_grant"
 					for {
 						ev, e := read(sender)
 						if e != nil {
@@ -263,9 +299,13 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 						t.Fatal(e)
 					}
 					want := 0
-					if change == "unchanged" {
+					if change == "unchanged" && !(operation == "delete-other" && mode == "bot") {
 						want = 1
-						if operation == "edit" {
+						if deleting {
+							if !after.Deleted || after.Ciphertext != "" || after.Nonce != "" {
+								t.Error("authorized delete missing")
+							}
+						} else if operation == "edit" {
 							if after.Ciphertext != "edited" || after.Nonce != "edited-nonce" || after.EditedAt == nil {
 								t.Error("authorized edit missing")
 							}
@@ -273,7 +313,7 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 							t.Error("authorized pin missing")
 						}
 					} else {
-						if after.Pinned != before.Pinned || after.Ciphertext != before.Ciphertext || after.Nonce != before.Nonce || after.EditedAt != nil {
+						if after.Deleted != before.Deleted || after.Pinned != before.Pinned || after.Ciphertext != before.Ciphertext || after.Nonce != before.Nonce || after.EditedAt != nil {
 							t.Error("denied mutation persisted")
 						}
 					}
