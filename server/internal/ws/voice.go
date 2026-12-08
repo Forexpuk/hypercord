@@ -406,6 +406,16 @@ func (h *Hub) handleVoiceLeave(c *Client, channelID string) {
 
 func (h *Hub) removeDeviceFromVoice(deviceID string) {
 	h.mu.Lock()
+	cur := h.removeDeviceFromVoiceLocked(deviceID)
+	h.mu.Unlock()
+	if cur != "" {
+		h.broadcastVoiceRoomUpdate(cur)
+	}
+}
+
+// removeDeviceFromVoiceLocked removes the current roster entry while h.mu
+// is held. The caller publishes an updated snapshot after releasing the lock.
+func (h *Hub) removeDeviceFromVoiceLocked(deviceID string) string {
 	cur := h.voiceDeviceRoom[deviceID]
 	if cur != "" {
 		delete(h.voiceDeviceRoom, deviceID)
@@ -416,10 +426,7 @@ func (h *Hub) removeDeviceFromVoice(deviceID string) {
 			}
 		}
 	}
-	h.mu.Unlock()
-	if cur != "" {
-		h.broadcastVoiceRoomUpdate(cur)
-	}
+	return cur
 }
 
 func (h *Hub) handleVoiceState(c *Client, muted, deafened, speaking, camOn, screenOn bool) {

@@ -1003,11 +1003,13 @@ func (h *Hub) register(c *Client, validateMCP func() ([]string, []string, error)
 func (h *Hub) unregister(c *Client) {
 	wasCurrent := false
 	var disconnectedPeer sfu.PeerRef
+	var disconnectedVoiceRoom string
 	h.mu.Lock()
 	if cur, ok := h.clients[c.DeviceID]; ok && cur == c {
 		if h.sfu != nil {
 			disconnectedPeer = h.sfu.CaptureDevicePeer(c.DeviceID)
 		}
+		disconnectedVoiceRoom = h.removeDeviceFromVoiceLocked(c.DeviceID)
 		delete(h.clients, c.DeviceID)
 		c.closeSend()
 		wasCurrent = true
@@ -1023,7 +1025,9 @@ func (h *Hub) unregister(c *Client) {
 	if h.sfu != nil {
 		h.sfu.RemoveCapturedPeer(disconnectedPeer)
 	}
-	h.removeDeviceFromVoice(c.DeviceID)
+	if disconnectedVoiceRoom != "" {
+		h.broadcastVoiceRoomUpdate(disconnectedVoiceRoom)
+	}
 	if !c.isMCPClient() {
 		h.broadcastPresence(c.UserID, c.DeviceID, false)
 	}

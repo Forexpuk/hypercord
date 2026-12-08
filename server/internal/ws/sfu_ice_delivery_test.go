@@ -1486,12 +1486,43 @@ func TestSFUInboundICESessionTransport(t *testing.T) {
 // a replacement socket establishes a new peer. The close frame is the
 // deterministic barrier, not a sleep or a production test hook.
 func TestSFUDisconnectKeepsReplacementPeer(t *testing.T) {
+	testDisconnectKeepsReplacement(t, false)
+}
+
+func TestVoiceDisconnectKeepsReplacementRoster(t *testing.T) {
+	testDisconnectKeepsReplacement(t, true)
+}
+
+func testDisconnectKeepsReplacement(t *testing.T, withVoice bool) {
+	t.Helper()
 	for _, change := range []string{"no-replacement", "same-session", "different-session"} {
 		t.Run(change, func(t *testing.T) {
-			h, st, _, user, _ := setupHubWithUsersAndChannels(t)
+			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
 			t.Cleanup(h.CloseSFU)
 			h.SetSFUICEServers([]webrtc.ICEServer{})
-			const room, device, original, replacement = "room_general", "dev-bob", "disconnect-original", "disconnect-new"
+			const channel, device, original, replacement = "voice-disconnect", "dev-bob", "disconnect-original", "disconnect-new"
+			room := "room_general"
+			if withVoice {
+				room = "room_" + channel
+				if err := st.CreateChannel(store.Channel{ChannelID: channel, Name: "Disconnect fixture", Kind: "voice", CreatedBy: admin, CreatedAt: time.Now().Unix()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			roster := func() []VoiceRoomSnapshot { return h.VoiceRoomsSnapshotForUser(user, "member") }
+			checkRoster := func(want int, muted bool) {
+				t.Helper()
+				if !withVoice {
+					return
+				}
+				rooms := roster()
+				if len(rooms) != want {
+					t.Errorf("disconnect removed wrong voice roster: rooms=%d want=%d", len(rooms), want)
+					return
+				}
+				if want == 1 && (rooms[0].ChannelID != channel || len(rooms[0].Participants) != 1 || rooms[0].Participants[0].DeviceID != device || rooms[0].Participants[0].UserID != user || rooms[0].Participants[0].Muted != muted || !rooms[0].Participants[0].MediaE2EE) {
+					t.Errorf("unexpected voice roster: %+v", rooms)
+				}
+			}
 			for _, hash := range []string{original, replacement} {
 				if err := st.CreateSession(hash, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
 					t.Fatal(err)
@@ -1510,11 +1541,15 @@ func TestSFUDisconnectKeepsReplacementPeer(t *testing.T) {
 				}
 				c := &Client{UserID: user, DeviceID: device, Role: "member", sessionTokenHash: original, Conn: conn, Send: make(chan outboundFrame, 64)}
 				ok := h.register(c, nil)
-				registered <- ok
 				if !ok {
+					registered <- false
 					_ = conn.CloseNow()
 					return
 				}
+				if withVoice {
+					h.handleVoiceJoin(c, channel, false, false, false, false, true)
+				}
+				registered <- true
 				<-begin
 				h.unregister(c)
 			}))
@@ -1563,6 +1598,7 @@ func TestSFUDisconnectKeepsReplacementPeer(t *testing.T) {
 				}
 				return pc, o.SDP
 			}
+			checkRoster(1, false)
 			pc, sdp := newOffer()
 			answer, count, ref, err := h.sfu.JoinWithLimitRefForSession(room, user, device, sdp, 2, original)
 			if err != nil || count != 1 {
@@ -1615,6 +1651,13 @@ func TestSFUDisconnectKeepsReplacementPeer(t *testing.T) {
 				fresh, freshSDP := newOffer()
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
+				if withVoice {
+					voicePayload, _ := json.Marshal(map[string]any{"channel_id": channel, "muted": true, "media_e2ee": true})
+					voiceData, _ := json.Marshal(Envelope{Type: "voice.join", ID: "voice-replacement", Payload: voicePayload})
+					if err := conn.Write(ctx, websocket.MessageText, voiceData); err != nil {
+						t.Fatal(err)
+					}
+				}
 				p, _ := json.Marshal(map[string]any{"room_id": room, "sdp": freshSDP})
 				data, _ := json.Marshal(Envelope{Type: "sfu.join", ID: "replacement", Payload: p})
 				if err := conn.Write(ctx, websocket.MessageText, data); err != nil {
@@ -1653,6 +1696,7 @@ func TestSFUDisconnectKeepsReplacementPeer(t *testing.T) {
 					t.Fatal("old cleanup completed before releasing close handshake")
 				default:
 				}
+				checkRoster(1, true)
 				want = 1
 			}
 			// Terminate the old transport to release its pending close.
@@ -1667,6 +1711,7 @@ func TestSFUDisconnectKeepsReplacementPeer(t *testing.T) {
 			if got := h.SFUMetrics().ActivePeers; got != want {
 				t.Errorf("disconnect removed wrong peer: peers=%d want=%d", got, want)
 			}
+			checkRoster(want, true)
 			if newConn != nil {
 				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
@@ -1675,6 +1720,7 @@ func TestSFUDisconnectKeepsReplacementPeer(t *testing.T) {
 				if err := newConn.Write(ctx, websocket.MessageText, data); err != nil {
 					t.Fatal(err)
 				}
+				var lastRoster *VoiceRoomSnapshot
 				for {
 					_, data, err := newConn.Read(ctx)
 					if err != nil {
@@ -1684,9 +1730,21 @@ func TestSFUDisconnectKeepsReplacementPeer(t *testing.T) {
 					if err := json.Unmarshal(data, &ev); err != nil {
 						t.Fatal(err)
 					}
+					if ev.Type == "voice.room_update" && withVoice {
+						var snapshot VoiceRoomSnapshot
+						if err := json.Unmarshal(ev.Payload, &snapshot); err != nil {
+							t.Fatal(err)
+						}
+						if snapshot.ChannelID == channel {
+							lastRoster = &snapshot
+						}
+					}
 					if ev.Type == "pong" && ev.ID == "after-cleanup" {
 						break
 					}
+				}
+				if withVoice && (lastRoster == nil || len(lastRoster.Participants) != 1 || lastRoster.Participants[0].DeviceID != device || !lastRoster.Participants[0].Muted || !lastRoster.Participants[0].MediaE2EE) {
+					t.Errorf("disconnect emitted wrong voice roster: %+v", lastRoster)
 				}
 			}
 		})
