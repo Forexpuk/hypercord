@@ -1981,7 +1981,7 @@ func (s *Store) DeleteMessageForUser(messageID, requesterUserID, role string) er
 }
 
 func (s *Store) DeleteMessageWithPerm(messageID, requesterUserID, role string, canDeleteOwn, canDeleteAny bool) error {
-	return s.deleteMessageWithPerm(messageID, requesterUserID, role, "", "", canDeleteOwn, canDeleteAny)
+	return s.deleteMessageWithPerm(messageID, requesterUserID, role, "", "", nil, canDeleteOwn, canDeleteAny)
 }
 
 // DeleteMessageForSession requires a current bound session in addition to
@@ -1990,14 +1990,20 @@ func (s *Store) DeleteMessageForSession(messageID, requesterUserID, role, device
 	if sessionHash == "" {
 		return ErrSessionAuthorityDenied
 	}
-	return s.deleteMessageWithPerm(messageID, requesterUserID, role, deviceID, sessionHash, canDeleteOwn, canDeleteAny)
+	return s.deleteMessageWithPerm(messageID, requesterUserID, role, deviceID, sessionHash, nil, canDeleteOwn, canDeleteAny)
 }
 
-func (s *Store) deleteMessageWithPerm(messageID, requesterUserID, role, deviceID, sessionHash string, canDeleteOwn, canDeleteAny bool) error {
+// DeleteMessageForMCPKey requires current credential authority as well as
+// the distinct persisted own-message and other-message deletion grants.
+func (s *Store) DeleteMessageForMCPKey(messageID, requesterUserID, role string, authority MCPMessageAuthority) error {
+	return s.deleteMessageWithPerm(messageID, requesterUserID, role, "", "", &authority, true, true)
+}
+
+func (s *Store) deleteMessageWithPerm(messageID, requesterUserID, role, deviceID, sessionHash string, mcpAuthority *MCPMessageAuthority, canDeleteOwn, canDeleteAny bool) error {
 	if !canDeleteOwn && !canDeleteAny {
 		return ErrChannelAccessDenied
 	}
-	return s.withMessageMutationAuthority(messageID, requesterUserID, role, deviceID, sessionHash, nil, func(tx *sql.Tx) error {
+	return s.withMessageMutationAuthority(messageID, requesterUserID, role, deviceID, sessionHash, mcpAuthority, func(tx *sql.Tx) error {
 		var currentRole, permissionsJSON string
 		var disabled int
 		err := tx.QueryRow(`SELECT role, permissions_json, disabled FROM users WHERE user_id = ?`, requesterUserID).Scan(&currentRole, &permissionsJSON, &disabled)
