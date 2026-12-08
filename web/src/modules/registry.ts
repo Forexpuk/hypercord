@@ -24,6 +24,7 @@ import {
 import { ModuleEventBus } from "./event-bus";
 import { describeDeclarativeWidget } from "./declarative-widget";
 import { bindPresentationForHost, type WidgetPresentationBinding, type WidgetPresentationPolicy } from "./widget-presentation-capability";
+import { createWidgetPresentationSession, type WidgetPresentationOwner, type WidgetPresentationSession } from "./widget-presentation-session";
 import {
   buildLocalDefaultSettings,
   MAX_LOCAL_CLIENT_PLUGINS,
@@ -372,6 +373,7 @@ export class ModuleRuntimeController {
   private queues = new Map<string, Promise<void>>();
   private listeners = new Set<() => void>();
   private contributionRevision = 0;
+  private widgetSessions = new Map<string, {dispose(): void}>();
   private activeAdapters = new Map<string, ClientModuleAdapter>();
   private pendingDeactivations = new Map<string, number>();
 
@@ -735,6 +737,8 @@ export class ModuleRuntimeController {
 
   async dispose(): Promise<void> {
     this.disposed = true;
+    for (const session of [...this.widgetSessions.values()]) session.dispose();
+    this.widgetSessions.clear();
     await Promise.all(this.adapters.map((a) => this.deactivateAdapter(a)));
     this.listeners.clear();
   }
@@ -865,6 +869,40 @@ export class ModuleRuntimeController {
       canReadTelemetry: () => Boolean(mod.manifest.permissions?.includes("telemetry:read")),
       authorize, openOwnModule: () => openOwnModule(mod),
     });
+  }
+
+  // Trusted host only. One volatile approval session per local module. Reserve
+  // its slot before hashing so concurrent requests cannot issue two sessions.
+  async createManagedWidgetPresentation(
+    moduleId: string, raw: string, owner: WidgetPresentationOwner,
+    openOwnModule: (mod: ModuleState) => void,
+  ): Promise<WidgetPresentationSession> {
+    if (this.disposed || !owner || this.widgetSessions.has(moduleId) ||
+        this.widgetSessions.size >= MAX_LOCAL_CLIENT_PLUGINS) {
+      throw new Error("Widget presentation session unavailable");
+    }
+    let cancelled = false;
+    const reservation = {dispose: () => { cancelled = true; }};
+    this.widgetSessions.set(moduleId, reservation);
+    try {
+      const session = await createWidgetPresentationSession({
+        bind: policy => this.bindWidgetPresentation(moduleId, raw, policy, openOwnModule),
+        subscribeRuntime: listener => this.subscribe(listener),
+        owner,
+        onClose: () => {
+          if (this.widgetSessions.get(moduleId) === reservation) this.widgetSessions.delete(moduleId);
+        },
+      });
+      if (cancelled || this.disposed || this.widgetSessions.get(moduleId) !== reservation) {
+        session.dispose();
+        throw new Error("Widget presentation session unavailable");
+      }
+      reservation.dispose = session.dispose;
+      return session;
+    } catch (error) {
+      if (this.widgetSessions.get(moduleId) === reservation) this.widgetSessions.delete(moduleId);
+      throw error;
+    }
   }
 
   getScopedAPI(moduleId: string): ScopedCoreAPI {
