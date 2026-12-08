@@ -150,3 +150,82 @@ func TestQueuedVoiceFrameMembershipIncarnation(t *testing.T) {
 		t.Fatal("stale sender enqueued a key packet")
 	}
 }
+
+func TestQueuedVoiceSnapshotKeepsCapturedAudience(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.CreateUserAndDevice(store.User{UserID: "actor", Username: "actor", Role: "member", KdfSalt: "fixture", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32), EncKeyBundle: "fixture", CreatedAt: 1}, store.Device{DeviceID: "device", UserID: "actor", CreatedAt: 1, LastSeenAt: 1}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateUserAndDevice(store.User{UserID: "other", Username: "other", Role: "member", KdfSalt: "fixture", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32), EncKeyBundle: "fixture", CreatedAt: 1}, store.Device{DeviceID: "other-device", UserID: "other", CreatedAt: 1, LastSeenAt: 1}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, room := range []string{"captured", "hidden"} {
+		var acl []string
+		if room == "hidden" {
+			acl = []string{"other"}
+		}
+		if err := st.CreateChannelWithACL(store.Channel{ChannelID: room, Name: room, Kind: "voice", CreatedBy: "actor", CreatedAt: 1, AllowedUsers: acl}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hub := NewHub(st, slog.Default())
+	c := &Client{UserID: "actor", DeviceID: "device", Role: "member", Send: make(chan outboundFrame, 2)}
+	hub.clients[c.DeviceID] = c
+	member := &VoiceParticipant{UserID: "other", DeviceID: "other-device", MediaE2EE: true, JoinedAt: 1}
+	hub.voiceRooms["captured"] = map[string]*VoiceParticipant{member.DeviceID: member}
+	hub.voiceRooms["hidden"] = map[string]*VoiceParticipant{member.DeviceID: member}
+	hub.sendRaw(c, Envelope{Type: "voice.snapshot", Payload: json.RawMessage(`{"rooms":[]}`)})
+	hub.sendVoiceSnapshot(c)
+	hub.SendToDevice(c.DeviceID, "fixture.overflow", nil)
+	if len(c.Send) != 2 {
+		t.Fatalf("snapshot did not share bounded FIFO: %d", len(c.Send))
+	}
+	unscoped, frame := <-c.Send, <-c.Send
+	if unscoped.voiceSnapshot != nil || frame.voiceSnapshot == nil || frame.payload != nil || frame.channelID != "" || frame.adminOnly || frame.directRecipient || frame.voiceMember != nil {
+		t.Fatal("snapshot metadata missing or inferred from event name")
+	}
+	member.Muted = true
+	delete(hub.voiceRooms, "captured")
+	if err := st.UpdateChannel("hidden", "hidden", []string{"actor"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := hub.renderVoiceSnapshot(c, frame.voiceSnapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var env Envelope
+	var payload struct {
+		Rooms []VoiceRoomSnapshot `json:"rooms"`
+	}
+	if err := json.Unmarshal(raw, &env); err != nil || env.Type != "voice.snapshot" || env.TS != frame.voiceSnapshot.ts || env.ID != "" {
+		t.Fatalf("snapshot envelope changed: %s (%v)", raw, err)
+	}
+	if err := json.Unmarshal(env.Payload, &payload); err != nil || len(payload.Rooms) != 1 || payload.Rooms[0].ChannelID != "captured" || len(payload.Rooms[0].Participants) != 1 {
+		t.Fatalf("snapshot was refreshed or expanded: %s (%v)", raw, err)
+	}
+	got := payload.Rooms[0].Participants[0]
+	if got.Muted || !got.MediaE2EE || got.DeviceID != member.DeviceID || got.UserID != member.UserID || got.JoinedAt != 1 {
+		t.Fatalf("captured participant changed: %+v", got)
+	}
+	hub.clients[c.DeviceID] = &Client{UserID: c.UserID, DeviceID: c.DeviceID}
+	if b, err := hub.renderVoiceSnapshot(c, frame.voiceSnapshot); err == nil || b != nil {
+		t.Fatal("replaced connection rendered a snapshot")
+	}
+	hub.sendVoiceSnapshot(c)
+	if len(c.Send) != 0 {
+		t.Fatal("replaced connection queued a snapshot")
+	}
+	hub.clients[c.DeviceID] = c
+	c.MCPKeyID = "fixture"
+	hub.sendVoiceSnapshot(c)
+	if len(c.Send) != 0 {
+		t.Fatal("MCP connection queued a snapshot")
+	}
+	if b, err := hub.renderVoiceSnapshot(c, frame.voiceSnapshot); err == nil || b != nil {
+		t.Fatal("MCP connection rendered a snapshot")
+	}
+}

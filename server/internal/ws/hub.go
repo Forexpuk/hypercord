@@ -54,6 +54,7 @@ type outboundFrame struct {
 	adminOnly       bool
 	directRecipient bool
 	voiceMember     *VoiceParticipant
+	voiceSnapshot   *queuedVoiceSnapshot
 }
 
 type Client struct {
@@ -1525,6 +1526,13 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 				}
 				allowed, err := h.store.CanChannelRecipientReceive(frame.channelID, c.UserID, c.DeviceID, c.sessionTokenHash)
 				if err != nil || !allowed {
+					continue
+				}
+			}
+			if frame.voiceSnapshot != nil {
+				var err error
+				frame.payload, err = h.renderVoiceSnapshot(c, frame.voiceSnapshot)
+				if err != nil {
 					continue
 				}
 			}

@@ -1744,6 +1744,58 @@ func (s *Store) CanVoiceRecipientReceive(channelID, userID, deviceID, sessionHas
 	return s.canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash, queuedVoiceRecipient)
 }
 
+// FilterVoiceSnapshotChannels intersects the captured room IDs with current
+// roster visibility in one Store snapshot. Visibility does not require the
+// permission to join a voice call.
+func (s *Store) FilterVoiceSnapshotChannels(channelIDs []string, userID, deviceID, sessionHash string) (map[string]bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var role string
+	var expiresAt int64
+	if sessionHash != "" {
+		role, expiresAt, err = sessionMessageAuthority(tx, sessionHash, userID, deviceID)
+	} else {
+		err = tx.QueryRow("SELECT role FROM users WHERE user_id = ? AND disabled = 0", userID).Scan(&role)
+	}
+	if err != nil {
+		return nil, err
+	}
+	visible := make(map[string]bool, len(channelIDs))
+	for _, channelID := range channelIDs {
+		var kind string
+		err := tx.QueryRow("SELECT kind FROM channels WHERE channel_id = ?", channelID).Scan(&kind)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if kind != "voice" {
+			continue
+		}
+		allowed, err := channelAccessAllowed(tx, channelID, userID, role)
+		if errors.Is(err, ErrInvalidChannelAccessList) || errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if allowed {
+			visible[channelID] = true
+		}
+	}
+	if sessionHash != "" && expiresAt <= time.Now().Unix() {
+		return nil, ErrSessionAuthorityDenied
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return visible, nil
+}
+
 type queuedRecipientAudience uint8
 
 const (

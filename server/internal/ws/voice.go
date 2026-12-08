@@ -2,6 +2,7 @@ package ws
 
 import (
 	"encoding/json"
+	"errors"
 	"sort"
 	"strings"
 	"time"
@@ -130,18 +131,56 @@ func (h *Hub) VoiceRoomsSnapshotForUser(userID, role string) []VoiceRoomSnapshot
 	return out
 }
 
+// queuedVoiceSnapshot holds the original, server-captured room set and
+// roster values. Delivery may narrow that set, but must never add rooms.
+type queuedVoiceSnapshot struct {
+	rooms []VoiceRoomSnapshot
+	ts    int64
+}
+
 func (h *Hub) sendVoiceSnapshot(c *Client) {
 	liveRole, active := h.liveClientRole(c)
-	if !active {
+	if !active || c.isMCPClient() {
 		return
 	}
-	rooms := h.VoiceRoomsSnapshotForUser(c.UserID, liveRole)
-	raw, _ := json.Marshal(map[string]any{"rooms": rooms})
-	h.sendRaw(c, Envelope{
-		Type:    "voice.snapshot",
-		TS:      time.Now().Unix(),
-		Payload: raw,
-	})
+	snapshot := &queuedVoiceSnapshot{rooms: h.VoiceRoomsSnapshotForUser(c.UserID, liveRole), ts: time.Now().Unix()}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.clients[c.DeviceID] != c {
+		return
+	}
+	c.trySend(outboundFrame{voiceSnapshot: snapshot})
+}
+
+func (h *Hub) renderVoiceSnapshot(c *Client, snapshot *queuedVoiceSnapshot) ([]byte, error) {
+	if h.store == nil || c.isMCPClient() {
+		return nil, errors.New("voice snapshot recipient unavailable")
+	}
+	ids := make([]string, 0, len(snapshot.rooms))
+	for _, room := range snapshot.rooms {
+		ids = append(ids, room.ChannelID)
+	}
+	visible, err := h.store.FilterVoiceSnapshotChannels(ids, c.UserID, c.DeviceID, c.sessionTokenHash)
+	if err != nil {
+		return nil, err
+	}
+	h.mu.RLock()
+	current := h.clients[c.DeviceID] == c
+	h.mu.RUnlock()
+	if !current {
+		return nil, errors.New("voice snapshot recipient replaced")
+	}
+	rooms := make([]VoiceRoomSnapshot, 0, len(snapshot.rooms))
+	for _, room := range snapshot.rooms {
+		if visible[room.ChannelID] {
+			rooms = append(rooms, room)
+		}
+	}
+	raw, err := json.Marshal(map[string]any{"rooms": rooms})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(Envelope{Type: "voice.snapshot", TS: snapshot.ts, Payload: raw})
 }
 
 func (h *Hub) EvictVoiceUser(userID string) {
