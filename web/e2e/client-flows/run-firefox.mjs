@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { extname, resolve, sep } from "node:path";
@@ -9,6 +9,15 @@ import net from "node:net";
 const here = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const webRoot = resolve(here, "../..");
 const distRoot = resolve(webRoot, ".e2e-client-flows");
+// Generate the data independently after the browser bundle is built. Only
+// this isolated test server exposes the fixture; no product loader is added.
+const presentation = spawnSync(process.execPath, [
+  resolve(webRoot, "../plugins/packages/tamagotchi/build.mjs"), "--renderable",
+], {timeout: 10_000, maxBuffer: 128 * 1024});
+if (presentation.error || presentation.status !== 0 || !presentation.stdout.length) {
+  throw new Error("Independent widget fixture build failed");
+}
+await writeFile(resolve(distRoot, "widget-presentation-fixture.json"), presentation.stdout);
 const gecko =
   process.env.GECKODRIVER ||
   spawnSync("which", ["geckodriver"], { encoding: "utf8" }).stdout.trim() ||
@@ -43,6 +52,7 @@ const mimeTypes = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
 };
 const staticServer = createServer(async (request, response) => {
   try {
