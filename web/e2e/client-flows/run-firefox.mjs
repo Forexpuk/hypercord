@@ -45,9 +45,56 @@ const mimeTypes = {
   ".js": "text/javascript; charset=utf-8",
 };
 const heldResponses = new Map();
+const keyLifecycle = { keys: 0, bundles: 0 };
+function json(response, status, value) {
+  response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+  response.end(JSON.stringify(value));
+}
+function holdResponse(id, response) {
+  if (heldResponses.has(id)) { response.writeHead(409).end(); return; }
+  heldResponses.set(id, response);
+  response.on("close", () => { if (heldResponses.get(id) === response) heldResponses.delete(id); });
+}
+
 const staticServer = createServer(async (request, response) => {
   try {
     const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
+    // Dedicated synthetic endpoints for exercising the real auth hook.
+    if (requestUrl.pathname === "/api/room/keys" && request.method === "GET") {
+      keyLifecycle.keys++;
+      holdResponse("key-lifecycle-keys", response);
+      return;
+    }
+    if (requestUrl.pathname === "/api/room/members" && request.method === "GET") {
+      json(response, 200, { members: [] });
+      return;
+    }
+    if (requestUrl.pathname === "/api/users/me/bundle" && request.method === "PUT") {
+      request.resume();
+      keyLifecycle.bundles++;
+      holdResponse("key-lifecycle-bundle", response);
+      return;
+    }
+    if (requestUrl.pathname === "/__fixture/key-lifecycle/state" && request.method === "GET") {
+      json(response, 200, { ...keyLifecycle, pendingKeys: heldResponses.has("key-lifecycle-keys"), pendingBundle: heldResponses.has("key-lifecycle-bundle") });
+      return;
+    }
+    const keyRelease = /^\/__fixture\/key-lifecycle\/(keys|bundle)$/.exec(requestUrl.pathname);
+    if (keyRelease && request.method === "POST") {
+      const id = "key-lifecycle-" + keyRelease[1];
+      const held = heldResponses.get(id);
+      if (!held) { response.writeHead(409).end(); return; }
+      let body = "";
+      for await (const chunk of request) {
+        body += chunk;
+        if (body.length > 16384) { response.writeHead(413).end(); return; }
+      }
+      const value = JSON.parse(body);
+      heldResponses.delete(id);
+      json(held, 200, value);
+      response.writeHead(204).end();
+      return;
+    }
     // Test-only loopback endpoints: hold the real HTTP response until the
     // browser has transitioned to the next session. No product API is mocked.
     const fixture = /^\/__fixture\/session\/([a-z]+)\/(hold|pending|release)$/.exec(requestUrl.pathname);

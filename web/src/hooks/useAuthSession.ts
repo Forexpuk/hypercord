@@ -201,10 +201,17 @@ export function useAuthSession({
 
   const syncRoomKeys = useCallback(
     async (sess: SessionData) => {
+      // The caller may hold a session from an earlier render or login.
+      if (sessionRef.current !== sess) return;
+      const generation = sessionGenerationRef.current;
+      const isCurrent = () => isCurrentSessionRequest(
+        sess.token, generation, sessionRef.current, sessionGenerationRef.current,
+      );
       const [res, membersRes] = await Promise.all([
         apiFetch("/api/room/keys", {}, sess.token),
         apiFetch("/api/room/members", {}, sess.token).catch(() => ({ members: [] })),
       ]);
+      if (!isCurrent()) return;
       const keys = (res.keys || []) as { epoch: number; encrypted_room_key: string; granted_by?: string }[];
       const adminUserIds = new Set<string>();
       if (sess.role === "admin") adminUserIds.add(sess.userId);
@@ -239,12 +246,13 @@ export function useAuthSession({
         }
         try {
           const rk = await unsealRoomKeyAny(k.encrypted_room_key, nextBundle);
+          if (!isCurrent()) return;
           if (rk.byteLength !== 32) continue;
           nextBundle.room_keys[ep] = b64uEncode(rk);
           changed = true;
         } catch {}
       }
-      if (changed) {
+      if (changed && isCurrent()) {
         const updated = { ...sess, bundle: nextBundle };
         persistSession(updated);
         const encB = encryptBundle(nextBundle, b64uDecode(sess.kekB64));
@@ -480,6 +488,7 @@ export function useAuthSession({
     async (seed64: Uint8Array) => {
       const sess = sessionRef.current;
       if (!sess) throw new Error("Нет активной сессии для сохранения PQC-ключа.");
+      const generation = sessionGenerationRef.current;
       const nextBundle: UserKeyBundle = {
         ...sess.bundle,
         mlkem_seed: b64uEncode(seed64),
@@ -495,6 +504,11 @@ export function useAuthSession({
           },
           sess.token,
         );
+      }
+      if (!isCurrentSessionRequest(
+        sess.token, generation, sessionRef.current, sessionGenerationRef.current,
+      )) {
+        throw new Error("Сессия изменилась во время сохранения PQC-ключа.");
       }
       persistSession(updated);
     },
