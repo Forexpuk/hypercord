@@ -2293,6 +2293,35 @@ func TestSFUOfferRequiresCurrentSocket(t *testing.T) {
 	testSFUMutationRequiresCurrentSocket(t, []string{"offer"})
 }
 
+// Pion may gather a candidate before CreateOffer returns on ICE restart.
+// Advertise only the private test probe, without altering ICE credentials
+// or any non-candidate SDP attributes. Do not filter received probe packets.
+func sfuProbeOfferSDP(offer string, port int) string {
+	lines := strings.Split(strings.TrimSuffix(offer, "\r\n"), "\r\n")
+	var kept []string
+	for _, line := range lines {
+		if strings.HasPrefix(line, "a=candidate:") || line == "a=end-of-candidates" {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	kept = append(kept, fmt.Sprintf("a=candidate:1 1 udp 2130706431 127.0.0.1 %d typ host", port), "")
+	return strings.Join(kept, "\r\n")
+}
+
+func TestSFUProbeOfferCandidateIsolation(t *testing.T) {
+	base := "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:fixture\r\na=ice-pwd:fixture-password\r\na=mid:0\r\n"
+	want := base + "a=candidate:1 1 udp 2130706431 127.0.0.1 54321 typ host\r\n"
+	for _, input := range []string{
+		base,
+		base + "a=candidate:2 1 udp 2130706431 127.0.0.1 12345 typ host\r\na=end-of-candidates\r\n",
+	} {
+		if got := sfuProbeOfferSDP(input, 54321); got != want {
+			t.Fatalf("probe fixture SDP changed non-candidate attributes or retained unrelated candidates: %q", got)
+		}
+	}
+}
+
 func TestSFUICERequiresCurrentSocket(t *testing.T) {
 	testSFUMutationRequiresCurrentSocket(t, []string{"ice"})
 }
@@ -2439,11 +2468,7 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 					if err := pc.SetLocalDescription(o); err != nil {
 						t.Fatal(err)
 					}
-					if strings.Contains(o.SDP, "a=candidate:") {
-						t.Fatal("unexpected candidate")
-					}
-					candidate := fmt.Sprintf("a=candidate:1 1 udp 2130706431 127.0.0.1 %d typ host\r\n", probe.LocalAddr().(*net.UDPAddr).Port)
-					return map[string]any{"room_id": room, "sdp": o.SDP + candidate}
+					return map[string]any{"room_id": room, "sdp": sfuProbeOfferSDP(o.SDP, probe.LocalAddr().(*net.UDPAddr).Port)}
 				}
 				observed := func(window time.Duration) bool {
 					t.Helper()
