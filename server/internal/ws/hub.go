@@ -71,7 +71,7 @@ type Client struct {
 	AllowedChannels  map[string]struct{}
 	Scopes           map[string]struct{}
 	sessionTokenHash string
-	voiceJoinEpoch   uint64 // protected by Hub.mu; changes on every admitted voice.join
+	mediaJoinEpoch   uint64 // protected by Hub.mu; changes on successful voice or SFU admission
 	validateMCPLive  func() (scopes, allowedChannels []string, err error)
 	mcpAuthority     store.MCPMessageAuthority
 	Conn             *websocket.Conn
@@ -2398,8 +2398,8 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			return
 		}
 		guard := func(fn func()) bool {
-			h.mu.RLock()
-			defer h.mu.RUnlock()
+			h.mu.Lock()
+			defer h.mu.Unlock()
 			if h.clients[c.DeviceID] != c {
 				return false
 			}
@@ -2415,7 +2415,9 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			})
 			return err == nil && allowed
 		}
-		answerSDP, peerCount, ref, err := h.sfu.JoinWithLimitRefForSessionGuarded(p.RoomID, c.UserID, c.DeviceID, p.SDP, ch.MaxParticipants, c.sessionTokenHash, guard)
+		answerSDP, peerCount, ref, err := h.sfu.JoinWithLimitRefForSessionGuarded(p.RoomID, c.UserID, c.DeviceID, p.SDP, ch.MaxParticipants, c.sessionTokenHash, guard, func() {
+			c.mediaJoinEpoch++
+		})
 		if err != nil {
 			h.log.Warn("sfu join failed", "room_id", p.RoomID, "device_id", c.DeviceID, "err", err)
 			reply(map[string]any{

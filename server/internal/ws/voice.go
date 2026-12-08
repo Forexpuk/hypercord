@@ -377,7 +377,7 @@ func (h *Hub) handleVoiceJoin(c *Client, channelID string, muted, deafened, camO
 			sessionHash: c.sessionTokenHash,
 		}
 	}
-	c.voiceJoinEpoch++
+	c.mediaJoinEpoch++
 	h.voiceDeviceRoom[c.DeviceID] = channelID
 	h.mu.Unlock()
 
@@ -641,7 +641,8 @@ func (h *Hub) handleVoiceKeyRequest(c *Client, channelID, toDeviceID, reason str
 }
 
 // A removed roster entry authorizes a control only for the captured socket
-// and its join epoch. A join followed by leave must not revive old controls.
+// and its media join epoch. A voice or SFU join followed by leave must not
+// revive old controls.
 type queuedVoiceAdminEviction struct {
 	client *Client
 	epoch  uint64
@@ -653,11 +654,11 @@ func (h *Hub) captureVoiceAdminRecipientLocked(p *VoiceParticipant) *queuedVoice
 	if c == nil || c.isMCPClient() || c.UserID != p.UserID || c.sessionTokenHash != p.sessionHash {
 		return nil
 	}
-	return &queuedVoiceAdminEviction{client: c, epoch: c.voiceJoinEpoch}
+	return &queuedVoiceAdminEviction{client: c, epoch: c.mediaJoinEpoch}
 }
 
 func (h *Hub) voiceAdminEvictionCurrentLocked(c *Client, ev *queuedVoiceAdminEviction) bool {
-	return ev != nil && ev.client == c && c != nil && c.voiceJoinEpoch == ev.epoch &&
+	return ev != nil && ev.client == c && c != nil && c.mediaJoinEpoch == ev.epoch &&
 		h.voiceTransferEvictionCurrentLocked(c)
 }
 

@@ -489,15 +489,18 @@ func (m *Manager) JoinWithLimitRef(roomID, userID, deviceID, offerSDP string, ma
 // JoinWithLimitRefForSession captures the admitting credential before any
 // publication is possible. Empty hash preserves trusted in-process callers.
 func (m *Manager) JoinWithLimitRefForSession(roomID, userID, deviceID, offerSDP string, maxPeers int, sessionHash string) (string, int, PeerRef, error) {
-	return m.JoinWithLimitRefForSessionGuarded(roomID, userID, deviceID, offerSDP, maxPeers, sessionHash, nil)
+	return m.JoinWithLimitRefForSessionGuarded(roomID, userID, deviceID, offerSDP, maxPeers, sessionHash, nil, nil)
 }
 
 // JoinWithLimitRefForSessionGuarded lets the caller authorize registry
 // snapshots and publication under its own current-connection lock.
 // A non-nil guard must run the supplied closure synchronously exactly once
 // while authorized and return true, or return false without running it.
-// No teardown, SDP work or external callbacks run inside the closure.
-func (m *Manager) JoinWithLimitRefForSessionGuarded(roomID, userID, deviceID, offerSDP string, maxPeers int, sessionHash string, guard func(func()) bool) (string, int, PeerRef, error) {
+// No teardown, SDP work or external signaling callbacks run inside the closure.
+// onPublished, if non-nil, performs only synchronous caller bookkeeping
+// after successful publication under the guard and Manager lock. It must not
+// block or reenter the Manager.
+func (m *Manager) JoinWithLimitRefForSessionGuarded(roomID, userID, deviceID, offerSDP string, maxPeers int, sessionHash string, guard func(func()) bool, onPublished func()) (string, int, PeerRef, error) {
 	if guard == nil {
 		guard = func(fn func()) bool { fn(); return true }
 	}
@@ -722,6 +725,9 @@ func (m *Manager) JoinWithLimitRefForSessionGuarded(roomID, userID, deviceID, of
 		rm.peers[deviceID] = peer
 		m.byDevice[deviceID] = roomID
 		peerCount = len(rm.peers)
+		if onPublished != nil {
+			onPublished()
+		}
 	}) {
 		publishErr = ErrJoinSuperseded
 	}

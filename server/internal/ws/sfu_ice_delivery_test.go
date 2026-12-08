@@ -2777,7 +2777,7 @@ func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool, 
 	}
 	adminVoice := !sfuTransfer && adminReason != ""
 	if adminVoice {
-		changes = append(changes, "voice-only", "voice-rejoin-leave")
+		changes = append(changes, "voice-only", "voice-rejoin-leave", "sfu-rejoin-leave", "invalid-sfu")
 	}
 	for _, change := range changes {
 		t.Run(change, func(t *testing.T) {
@@ -3009,7 +3009,9 @@ func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool, 
 			}
 			var fresh *webrtc.PeerConnection
 			target := room
-			if change == "voice-only" || change == "voice-rejoin-leave" {
+			if change == "invalid-sfu" {
+				send(a, "sfu.join", "invalid-sfu-join", map[string]any{"room_id": "room_" + room, "sdp": "invalid SDP"})
+			} else if change == "voice-only" || change == "voice-rejoin-leave" {
 				waitRoom := func(want string) {
 					t.Helper()
 					tick := time.NewTicker(5 * time.Millisecond)
@@ -3038,7 +3040,7 @@ func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool, 
 				if change == "switch" {
 					target = second
 				}
-				if change != "sfu-only" {
+				if change != "sfu-only" && change != "sfu-rejoin-leave" {
 					send(a, "voice.join", "rejoin-voice", map[string]any{"channel_id": target, "media_e2ee": true})
 				}
 				fresh = offer(a, target)
@@ -3057,10 +3059,23 @@ func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool, 
 						t.Fatal("fresh peer not published")
 					}
 				}
+				if change == "sfu-rejoin-leave" {
+					// Observe both publication and removal while the writer is
+					// blocked. The retired initial answer must also be dropped.
+					send(a, "sfu.leave", "sfu-only-leave", map[string]any{"room_id": "room_" + target})
+					for h.sfu.CaptureDevicePeer(device) != (sfu.PeerRef{}) {
+						select {
+						case <-tick.C:
+						case <-ctx.Done():
+							t.Fatal("fresh peer not removed")
+						}
+					}
+					fresh = nil
+				}
 			}
 			release()
 			send(a, "ping", "after-release", nil)
-			evictions, answers := 0, 0
+			evictions, answers, joinErrors := 0, 0, 0
 			event, roomKey, roomValue := "voice.evicted", "channel_id", room
 			reason := "connected_elsewhere"
 			if adminReason != "" {
@@ -3086,7 +3101,10 @@ func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool, 
 						t.Fatalf("wrong eviction room: %s", ev.Payload)
 					}
 				case "sfu.error":
-					t.Fatalf("fresh join denied: %s", ev.Payload)
+					if change != "invalid-sfu" {
+						t.Fatalf("fresh join denied: %s", ev.Payload)
+					}
+					joinErrors++
 				case "sfu.answer":
 					if fresh == nil {
 						t.Fatal("unexpected answer")
@@ -3102,11 +3120,18 @@ func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool, 
 			if fresh == nil {
 				wantEvictions, wantAnswers = 1, 0
 			}
-			if change == "different-session" || change == "voice-only" || change == "voice-rejoin-leave" {
+			if change == "different-session" || change == "voice-only" || change == "voice-rejoin-leave" || change == "sfu-rejoin-leave" {
 				wantEvictions = 0
 			}
 			if evictions != wantEvictions || answers != wantAnswers {
 				t.Errorf("stale %s delivered: evictions=%d want=%d answers=%d want=%d", event, evictions, wantEvictions, answers, wantAnswers)
+			}
+			if change == "invalid-sfu" {
+				if joinErrors != 1 || h.sfu.CaptureDevicePeer(device) != (sfu.PeerRef{}) {
+					t.Fatalf("failed join did not preserve eviction authority: errors=%d", joinErrors)
+				}
+			} else if joinErrors != 0 {
+				t.Fatalf("unexpected join errors: %d", joinErrors)
 			}
 			if fresh != nil {
 				ref := h.sfu.CaptureDevicePeer(device)
