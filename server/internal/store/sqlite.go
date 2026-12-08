@@ -1735,12 +1735,29 @@ func (s *Store) GetMessageByID(messageID string) (Message, error) {
 // one SQLite transaction. A concurrent ACL update cannot slip between the check
 // and the write and commit an operation using a stale membership snapshot.
 func (s *Store) withMessageChannelAccess(messageID, userID, role string, mutate func(*sql.Tx) error) error {
+	return s.withMessageMutationAuthority(messageID, userID, role, "", "", mutate)
+}
+
+// withMessageMutationAuthority checks a bound session before the existing ACL
+// and operation-specific authorization in the same mutation transaction.
+func (s *Store) withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash string, mutate func(*sql.Tx) error) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var expiresAt int64
+	if sessionHash != "" {
+		var currentRole string
+		currentRole, expiresAt, err = sessionMessageAuthority(tx, sessionHash, userID, deviceID)
+		if err != nil {
+			return err
+		}
+		if currentRole != role {
+			return ErrChannelAccessDenied
+		}
+	}
 	var channelID string
 	err = tx.QueryRow(`SELECT channel_id FROM messages WHERE message_id = ?`, messageID).Scan(&channelID)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -1758,6 +1775,9 @@ func (s *Store) withMessageChannelAccess(messageID, userID, role string, mutate 
 	}
 	if err := mutate(tx); err != nil {
 		return err
+	}
+	if sessionHash != "" && expiresAt <= time.Now().Unix() {
+		return ErrSessionAuthorityDenied
 	}
 	return tx.Commit()
 }
@@ -1784,7 +1804,20 @@ func (s *Store) PinMessageForUser(messageID, userID, role string, pinned bool) e
 }
 
 func (s *Store) EditMessageForUser(messageID, senderUserID, role, ciphertext, nonce string, editedAt int64) error {
-	return s.withMessageChannelAccess(messageID, senderUserID, role, func(tx *sql.Tx) error {
+	return s.editMessageForUser(messageID, senderUserID, role, "", "", ciphertext, nonce, editedAt)
+}
+
+// EditMessageForSession preserves owner-only edits and checks the requesting
+// session (which may belong to a different device of the same owner).
+func (s *Store) EditMessageForSession(messageID, senderUserID, role, deviceID, sessionHash, ciphertext, nonce string, editedAt int64) error {
+	if sessionHash == "" {
+		return ErrSessionAuthorityDenied
+	}
+	return s.editMessageForUser(messageID, senderUserID, role, deviceID, sessionHash, ciphertext, nonce, editedAt)
+}
+
+func (s *Store) editMessageForUser(messageID, senderUserID, role, deviceID, sessionHash, ciphertext, nonce string, editedAt int64) error {
+	return s.withMessageMutationAuthority(messageID, senderUserID, role, deviceID, sessionHash, func(tx *sql.Tx) error {
 		// Reject stale authority and resolve the edit grant in the same
 		// transaction as the channel ACL and owner-bound mutation.
 		var currentRole, permissionsJSON string

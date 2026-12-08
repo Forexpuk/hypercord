@@ -1715,7 +1715,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !active || !perms.CanEditOwnMessages {
 			return
 		}
-		if err := h.store.EditMessageForUser(p.MessageID, c.UserID, liveRole, p.Ciphertext, p.Nonce, now); err != nil {
+		if c.sessionTokenHash != "" {
+			err = h.store.EditMessageForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.Ciphertext, p.Nonce, now)
+		} else {
+			err = h.store.EditMessageForUser(p.MessageID, c.UserID, liveRole, p.Ciphertext, p.Nonce, now)
+		}
+		if err != nil {
 			return
 		}
 		h.BroadcastChannelEvent(channelID, "msg.edit", map[string]any{
