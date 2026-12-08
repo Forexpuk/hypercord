@@ -1103,7 +1103,11 @@ func (s *Store) MaxRoomKeyEpoch() (int, error) {
 }
 
 func (s *Store) GetRoomKeysForUser(userID string) ([]RoomKey, error) {
-	rows, err := s.DB.Query(
+	return getRoomKeysForUserWith(s.DB, userID)
+}
+
+func getRoomKeysForUserWith(q messageQueryExecutor, userID string) ([]RoomKey, error) {
+	rows, err := q.Query(
 		`SELECT epoch, user_id, encrypted_room_key, granted_by, created_at
 		 FROM room_keys WHERE user_id = ? ORDER BY epoch ASC`, userID,
 	)

@@ -296,7 +296,10 @@ func (s *Server) registerChatTools() {
 			"properties": map[string]any{},
 		},
 		Handler: func(ctx context.Context, actor *Actor, args map[string]any) (any, error) {
-			keys, keyScope, _ := s.loadActorRoomKeys(actor)
+			keys, keyScope, _, err := s.loadActorRoomKeys(actor, true)
+			if err != nil {
+				return nil, err
+			}
 			if keys == nil {
 				keys = []store.RoomKey{}
 			}

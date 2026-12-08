@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 )
@@ -465,7 +466,11 @@ func (s *Store) SaveMCPKeyRoomKeys(keyID string, keys []RoomKey) error {
 }
 
 func (s *Store) GetMCPKeyRoomKeys(keyID string) ([]RoomKey, error) {
-	rows, err := s.DB.Query(
+	return getMCPKeyRoomKeysWith(s.DB, keyID)
+}
+
+func getMCPKeyRoomKeysWith(q messageQueryExecutor, keyID string) ([]RoomKey, error) {
+	rows, err := q.Query(
 		`SELECT epoch, encrypted_room_key, granted_by, created_at
 		 FROM mcp_key_room_keys WHERE key_id = ? ORDER BY epoch ASC`, keyID,
 	)
@@ -483,6 +488,106 @@ func (s *Store) GetMCPKeyRoomKeys(keyID string) ([]RoomKey, error) {
 		out = append(out, rk)
 	}
 	return out, rows.Err()
+}
+
+// LoadMCPRoomKeys checks current credential and recipient authority in the
+// same snapshot as the sealed grants. Legacy room epochs are instance-wide,
+// not channel-indexed; this method does not establish per-channel crypto isolation.
+// Identity inspection is allowed without chat:read, but receives no key metadata.
+func (s *Store) LoadMCPRoomKeys(userID, role string, a MCPMessageAuthority, admittedRead, requireRead bool) ([]RoomKey, string, bool, error) {
+	if a.KeyID == "" || a.KeyHash == "" {
+		return nil, "none", false, ErrMCPAuthorityDenied
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, "none", false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	k, err := scanMCPAPIKey(tx.QueryRow(
+		`SELECT key_id, name, key_prefix, key_hash, owner_user_id, bot_id, scopes_json, allowed_channels_json, e2ee_pubkey, created_by, created_at, expires_at, last_used_at, revoked_at
+		 FROM mcp_api_keys WHERE key_id = ? AND key_hash = ?`, a.KeyID, a.KeyHash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "none", false, ErrMCPAuthorityDenied
+	}
+	if err != nil {
+		return nil, "none", false, err
+	}
+	if k.OwnerUserID != userID || k.BotID != a.BotID || k.RevokedAt != nil || (k.ExpiresAt != nil && *k.ExpiresAt <= time.Now().Unix()) {
+		return nil, "none", false, ErrMCPAuthorityDenied
+	}
+	var currentRole string
+	var isBot int
+	var identityPubkey []byte
+	err = tx.QueryRow(`SELECT role, is_bot, identity_pubkey FROM users WHERE user_id = ? AND disabled = 0`, userID).Scan(&currentRole, &isBot, &identityPubkey)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "none", false, ErrMCPAuthorityDenied
+	}
+	if err != nil {
+		return nil, "none", false, err
+	}
+	if currentRole != role {
+		return nil, "none", false, ErrMCPAuthorityDenied
+	}
+	canRead := admittedRead && slices.Contains(k.Scopes, "chat:read")
+	var bot Bot
+	if a.BotID != "" {
+		bot, err = getBotWith(tx, a.BotID)
+		if errors.Is(err, ErrNotFound) {
+			return nil, "none", false, ErrMCPAuthorityDenied
+		}
+		if err != nil {
+			return nil, "none", false, err
+		}
+		if !bot.Enabled || bot.UserID != userID || role != "bot" || isBot == 0 {
+			return nil, "none", false, ErrMCPAuthorityDenied
+		}
+		var active int
+		err = tx.QueryRow(`SELECT 1 FROM devices WHERE device_id = ? AND user_id = ? AND revoked = 0`, "bot-"+a.BotID, userID).Scan(&active)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, "none", false, ErrMCPAuthorityDenied
+		}
+		if err != nil {
+			return nil, "none", false, err
+		}
+		canRead = canRead && slices.Contains(bot.Scopes, "chat:read")
+	}
+	if requireRead && !canRead {
+		return nil, "none", false, ErrMCPAuthorityDenied
+	}
+	var keys []RoomKey
+	keyScope, provisioned := "none", false
+	if canRead {
+		switch {
+		case a.BotID != "":
+			if bot.HasClientE2EEKey && len(bot.IdentityPubkey) == 32 {
+				keys, err = getRoomKeysForUserWith(tx, userID)
+				if len(keys) > 0 {
+					keyScope, provisioned = "user", true
+				}
+			}
+		case len(k.E2EEPubkey) == 32:
+			// A dedicated key never falls back to the owner's envelopes.
+			keys, err = getMCPKeyRoomKeysWith(tx, k.KeyID)
+			keyScope, provisioned = "mcp_key", true
+		case len(k.E2EEPubkey) == 0 && isBot == 0 && len(identityPubkey) == 32:
+			keys, err = getRoomKeysForUserWith(tx, userID)
+			if len(keys) > 0 {
+				keyScope = "user"
+			}
+		case len(k.E2EEPubkey) != 0:
+			return nil, "none", false, ErrMCPAuthorityDenied
+		}
+		if err != nil {
+			return nil, "none", false, err
+		}
+	}
+	if k.ExpiresAt != nil && *k.ExpiresAt <= time.Now().Unix() {
+		return nil, "none", false, ErrMCPAuthorityDenied
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, "none", false, err
+	}
+	return keys, keyScope, provisioned, nil
 }
 
 func (s *Store) RevokeMCPAPIKey(keyID string, now int64) error {
