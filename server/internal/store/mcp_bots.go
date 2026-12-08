@@ -831,9 +831,9 @@ func (s *Store) DeleteBot(botID string, now int64) (string, error) {
 	return botUserID, nil
 }
 
-// mcpUserSendAuthority validates a personal key, its owner, scope, channel
+// mcpUserChatAuthority validates a personal key, its owner, scope, channel
 // restriction and selected device under the caller's message transaction.
-func mcpUserSendAuthority(tx *sql.Tx, m Message, role, keyID, keyHash string) (*int64, error) {
+func mcpUserChatAuthority(tx *sql.Tx, userID, deviceID, channelID, role, keyID, keyHash string) (*int64, error) {
 	k, err := scanMCPAPIKey(tx.QueryRow(
 		`SELECT key_id, name, key_prefix, key_hash, owner_user_id, bot_id, scopes_json, allowed_channels_json, e2ee_pubkey, created_by, created_at, expires_at, last_used_at, revoked_at
 		 FROM mcp_api_keys WHERE key_id = ? AND key_hash = ?`, keyID, keyHash))
@@ -843,11 +843,11 @@ func mcpUserSendAuthority(tx *sql.Tx, m Message, role, keyID, keyHash string) (*
 	if err != nil {
 		return nil, err
 	}
-	if k.OwnerUserID != m.SenderUserID || k.BotID != "" || k.RevokedAt != nil || (k.ExpiresAt != nil && *k.ExpiresAt <= time.Now().Unix()) {
+	if k.OwnerUserID != userID || k.BotID != "" || k.RevokedAt != nil || (k.ExpiresAt != nil && *k.ExpiresAt <= time.Now().Unix()) {
 		return nil, ErrMCPAuthorityDenied
 	}
 	var currentRole string
-	err = tx.QueryRow(`SELECT role FROM users WHERE user_id = ? AND disabled = 0`, m.SenderUserID).Scan(&currentRole)
+	err = tx.QueryRow(`SELECT role FROM users WHERE user_id = ? AND disabled = 0`, userID).Scan(&currentRole)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrMCPAuthorityDenied
 	}
@@ -870,7 +870,7 @@ func mcpUserSendAuthority(tx *sql.Tx, m Message, role, keyID, keyHash string) (*
 	if len(k.AllowedChannels) > 0 {
 		allowed := false
 		for _, channel := range k.AllowedChannels {
-			if strings.TrimSpace(channel) == m.ChannelID {
+			if strings.TrimSpace(channel) == channelID {
 				allowed = true
 				break
 			}
@@ -879,12 +879,12 @@ func mcpUserSendAuthority(tx *sql.Tx, m Message, role, keyID, keyHash string) (*
 			return nil, ErrMCPAuthorityDenied
 		}
 	}
-	if m.SenderDeviceID != "mcp-"+keyID {
+	if deviceID != "mcp-"+keyID {
 		if role == "bot" {
 			return nil, ErrMCPAuthorityDenied
 		}
 		var active int
-		err := tx.QueryRow(`SELECT 1 FROM devices WHERE device_id = ? AND user_id = ? AND revoked = 0`, m.SenderDeviceID, m.SenderUserID).Scan(&active)
+		err := tx.QueryRow(`SELECT 1 FROM devices WHERE device_id = ? AND user_id = ? AND revoked = 0`, deviceID, userID).Scan(&active)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrMCPAuthorityDenied
 		}
@@ -903,7 +903,7 @@ type MCPBotSendAuthority struct {
 	TargetBotID                                    string
 }
 
-func mcpBotSendAuthority(tx *sql.Tx, m Message, a MCPBotSendAuthority) (*int64, error) {
+func mcpBotChatAuthority(tx *sql.Tx, userID, deviceID, channelID string, a MCPBotSendAuthority) (*int64, error) {
 	k, err := scanMCPAPIKey(tx.QueryRow(
 		`SELECT key_id, name, key_prefix, key_hash, owner_user_id, bot_id, scopes_json, allowed_channels_json, e2ee_pubkey, created_by, created_at, expires_at, last_used_at, revoked_at
 		 FROM mcp_api_keys WHERE key_id = ? AND key_hash = ?`, a.KeyID, a.KeyHash))
@@ -926,11 +926,11 @@ func mcpBotSendAuthority(tx *sql.Tx, m Message, a MCPBotSendAuthority) (*int64, 
 		return nil, err
 	}
 	if role != a.InitiatorRole ||
-		!mcpSendGrantAllows(k.Scopes, k.AllowedChannels, m.ChannelID) {
+		!mcpSendGrantAllows(k.Scopes, k.AllowedChannels, channelID) {
 		return nil, ErrMCPAuthorityDenied
 	}
 	if k.BotID != "" {
-		if k.BotID != a.TargetBotID || role != "bot" || k.OwnerUserID != m.SenderUserID {
+		if k.BotID != a.TargetBotID || role != "bot" || k.OwnerUserID != userID {
 			return nil, ErrMCPAuthorityDenied
 		}
 	} else if role != "admin" {
@@ -943,15 +943,15 @@ func mcpBotSendAuthority(tx *sql.Tx, m Message, a MCPBotSendAuthority) (*int64, 
 	if err != nil {
 		return nil, err
 	}
-	if !bot.Enabled || bot.UserID != m.SenderUserID ||
-		m.SenderDeviceID != "bot-"+bot.BotID ||
-		!mcpSendGrantAllows(bot.Scopes, bot.AllowedChannels, m.ChannelID) {
+	if !bot.Enabled || bot.UserID != userID ||
+		deviceID != "bot-"+bot.BotID ||
+		!mcpSendGrantAllows(bot.Scopes, bot.AllowedChannels, channelID) {
 		return nil, ErrMCPAuthorityDenied
 	}
 	var active int
 	err = tx.QueryRow(`SELECT 1 FROM users u JOIN devices d ON d.user_id = u.user_id
 		WHERE u.user_id = ? AND u.role = 'bot' AND u.is_bot = 1 AND u.disabled = 0
-		AND d.device_id = ? AND d.revoked = 0`, m.SenderUserID, m.SenderDeviceID).Scan(&active)
+		AND d.device_id = ? AND d.revoked = 0`, userID, deviceID).Scan(&active)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrMCPAuthorityDenied
 	}
@@ -983,4 +983,24 @@ func mcpSendGrantAllows(scopes, channels []string, channelID string) bool {
 		}
 	}
 	return false
+}
+
+// MCPMessageAuthority identifies a stored key admitted for a non-delegated
+// message operation. Its actor identity comes from the authenticated caller.
+type MCPMessageAuthority struct {
+	KeyID, KeyHash, BotID string
+}
+
+func mcpMessageMutationAuthority(tx *sql.Tx, userID, role, channelID string, a MCPMessageAuthority) (*int64, error) {
+	if a.KeyID == "" || a.KeyHash == "" {
+		return nil, ErrMCPAuthorityDenied
+	}
+	if a.BotID == "" {
+		return mcpUserChatAuthority(tx, userID, "mcp-"+a.KeyID, channelID, role, a.KeyID, a.KeyHash)
+	}
+	return mcpBotChatAuthority(tx, userID, "bot-"+a.BotID, channelID, MCPBotSendAuthority{
+		KeyID: a.KeyID, KeyHash: a.KeyHash,
+		InitiatorUserID: userID, InitiatorRole: role,
+		InitiatorBotID: a.BotID, TargetBotID: a.BotID,
+	})
 }
