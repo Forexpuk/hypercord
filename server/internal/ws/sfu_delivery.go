@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/pion/webrtc/v4"
 	"hypercord/server/internal/sfu"
+	"hypercord/server/internal/store"
 )
 
 // queuedSFUPeer binds a signaling frame to the Manager's
@@ -96,6 +97,24 @@ func (h *Hub) queueSFUPeerEvent(c *Client, channelID, roomID string, ref sfu.Pee
 		sfuPeer:   &queuedSFUPeer{roomID: roomID, ref: ref, track: track},
 	})
 	return sent
+}
+
+func (h *Hub) canDeliverSFUPeerFrame(c *Client, frame outboundFrame) bool {
+	audience := frame.sfuPeer
+	var allowed bool
+	var err error
+	if audience.track == nil {
+		allowed, err = h.store.CanSFURecipientReceive(frame.channelID, c.UserID, c.DeviceID, c.sessionTokenHash)
+	} else {
+		userID, deviceID, hash, ok := h.sfu.CurrentTrackSource(*audience.track, audience.roomID)
+		if !ok {
+			return false
+		}
+		allowed, err = h.store.CanSFUTrackMetadataReceive(frame.channelID,
+			store.SFUPrincipal{UserID: c.UserID, DeviceID: c.DeviceID, SessionHash: c.sessionTokenHash},
+			store.SFUPrincipal{UserID: userID, DeviceID: deviceID, SessionHash: hash})
+	}
+	return err == nil && allowed && h.currentSFUPeerRecipient(c, audience)
 }
 
 func (h *Hub) currentSFUPeerRecipient(c *Client, audience *queuedSFUPeer) bool {

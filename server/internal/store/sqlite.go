@@ -1802,6 +1802,31 @@ func (s *Store) CanSFURecipientReceive(channelID, userID, deviceID, sessionHash 
 	return s.canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash, queuedSFURecipient)
 }
 
+// SFUPrincipal contains server-captured identity and session binding.
+type SFUPrincipal struct {
+	UserID, DeviceID, SessionHash string
+}
+
+// CanSFUTrackMetadataReceive authorizes both the subscriber and the original
+// publisher in the same persisted snapshot. No token is taken from the wire.
+func (s *Store) CanSFUTrackMetadataReceive(channelID string, recipient, source SFUPrincipal) (bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, principal := range []SFUPrincipal{recipient, source} {
+		allowed, err := canQueuedRecipientReceiveTx(tx, channelID, principal.UserID, principal.DeviceID, principal.SessionHash, queuedSFURecipient)
+		if err != nil || !allowed {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 type queuedRecipientAudience uint8
 
 const (
@@ -1818,6 +1843,18 @@ func (s *Store) canQueuedRecipientReceive(channelID, userID, deviceID, sessionHa
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	allowed, err := canQueuedRecipientReceiveTx(tx, channelID, userID, deviceID, sessionHash, audience)
+	if err != nil || !allowed {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func canQueuedRecipientReceiveTx(tx *sql.Tx, channelID, userID, deviceID, sessionHash string, audience queuedRecipientAudience) (bool, error) {
+	var err error
 	var role string
 	var expiresAt int64
 	if sessionHash != "" {
@@ -1855,9 +1892,6 @@ func (s *Store) canQueuedRecipientReceive(channelID, userID, deviceID, sessionHa
 	}
 	if sessionHash != "" && expiresAt <= time.Now().Unix() {
 		return false, ErrSessionAuthorityDenied
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
 	}
 	return true, nil
 }

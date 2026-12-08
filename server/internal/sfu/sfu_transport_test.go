@@ -737,11 +737,11 @@ func TestSFUTrackRefRequiresCurrentPublicationAndPublisher(t *testing.T) {
 	mgr := NewManager(nil, nil, []webrtc.ICEServer{})
 	defer mgr.CloseAll()
 	const roomID, userID, deviceID = "room-source-ref", "u-source", "d-source"
-	join := func() PeerRef {
+	join := func(hash string) PeerRef {
 		t.Helper()
 		pc, _, _ := createOffererPC(t, false, false)
 		t.Cleanup(func() { _ = pc.Close() })
-		answer, _, ref, err := mgr.JoinWithLimitRef(roomID, userID, deviceID, makeOfferSDP(t, pc), 2)
+		answer, _, ref, err := mgr.JoinWithLimitRefForSession(roomID, userID, deviceID, makeOfferSDP(t, pc), 2, hash)
 		if err != nil || ref == (PeerRef{}) {
 			t.Fatalf("join: %v", err)
 		}
@@ -764,27 +764,42 @@ func TestSFUTrackRefRequiresCurrentPublicationAndPublisher(t *testing.T) {
 		mgr.mu.Unlock()
 		return TrackRef{track: pt}
 	}
-	peer := join()
+	peer := join("old-fixture-hash")
 	old := publish(peer)
 	if !mgr.IsCurrentTrack(old, roomID) || mgr.IsCurrentTrack(old, "wrong-room") || mgr.IsCurrentTrack(TrackRef{}, roomID) {
 		t.Fatal("invalid current, wrong-room or zero-ref result")
 	}
+	checkSource := func(ref TrackRef, room, hash string, want bool) {
+		t.Helper()
+		u, d, h, ok := mgr.CurrentTrackSource(ref, room)
+		if ok != want || (ok && (u != userID || d != deviceID || h != hash)) || (!ok && (u != "" || d != "" || h != "")) {
+			t.Fatal("source credential binding mismatch")
+		}
+	}
+	checkSource(old, roomID, "old-fixture-hash", true)
+	checkSource(old, "wrong-room", "", false)
+	checkSource(TrackRef{}, roomID, "", false)
 	fresh := publish(peer)
 	if old == fresh || mgr.IsCurrentTrack(old, roomID) || !mgr.IsCurrentTrack(fresh, roomID) {
 		t.Fatal("same-peer track replacement inherited old authority")
 	}
+	checkSource(old, roomID, "", false)
+	checkSource(fresh, roomID, "old-fixture-hash", true)
 	mgr.Leave(roomID, deviceID)
 	if mgr.IsCurrentTrack(fresh, roomID) {
 		t.Fatal("removed publisher retained authority")
 	}
-	replacement := join()
+	replacement := join("fresh-fixture-hash")
 	current := publish(replacement)
+	checkSource(fresh, roomID, "", false)
+	checkSource(current, roomID, "fresh-fixture-hash", true)
 	if mgr.IsCurrentTrack(fresh, roomID) || !mgr.IsCurrentTrack(current, roomID) {
 		t.Fatal("replacement peer inherited old track authority")
 	}
 	// Deliberately model a stale track registry entry from a departed
 	// publisher. A matching track ID and map pointer alone are insufficient.
 	stale := publish(peer)
+	checkSource(stale, roomID, "", false)
 	if mgr.IsCurrentTrack(stale, roomID) || mgr.IsCurrentTrack(current, roomID) {
 		t.Fatal("stale publisher or displaced track authorized")
 	}

@@ -102,7 +102,20 @@ func (m *Manager) isCurrentTrackLocked(pt *publishedTrack, roomID string) bool {
 		pt.publisher.userID == pt.ownerUserID
 }
 
+// CurrentTrackSource returns the immutable authority of the exact publisher.
+// The session hash is internal server state, never part of signaling payloads.
+func (m *Manager) CurrentTrackSource(ref TrackRef, roomID string) (userID, deviceID, sessionHash string, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.isCurrentTrackLocked(ref.track, roomID) {
+		return "", "", "", false
+	}
+	p := ref.track.publisher
+	return p.userID, p.deviceID, p.sessionHash, true
+}
+
 type peerSession struct {
+	sessionHash        string
 	userID             string
 	deviceID           string
 	roomID             string
@@ -414,6 +427,12 @@ func (m *Manager) JoinWithLimit(roomID, userID, deviceID, offerSDP string, maxPe
 
 // JoinWithLimitRef returns the peer incarnation associated with the answer.
 func (m *Manager) JoinWithLimitRef(roomID, userID, deviceID, offerSDP string, maxPeers int) (string, int, PeerRef, error) {
+	return m.JoinWithLimitRefForSession(roomID, userID, deviceID, offerSDP, maxPeers, "")
+}
+
+// JoinWithLimitRefForSession captures the admitting credential before any
+// publication is possible. Empty hash preserves trusted in-process callers.
+func (m *Manager) JoinWithLimitRefForSession(roomID, userID, deviceID, offerSDP string, maxPeers int, sessionHash string) (string, int, PeerRef, error) {
 	if !validRoomID(roomID) || deviceID == "" || offerSDP == "" {
 		return "", 0, PeerRef{}, ErrInvalidRoom
 	}
@@ -451,6 +470,7 @@ func (m *Manager) JoinWithLimitRef(roomID, userID, deviceID, offerSDP string, ma
 	}
 
 	peer := &peerSession{
+		sessionHash: sessionHash,
 		userID:      userID,
 		deviceID:    deviceID,
 		roomID:      roomID,

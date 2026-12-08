@@ -255,3 +255,81 @@ func TestVoiceRecipientAuthority(t *testing.T) {
 	}
 	check("revoked-device", "voice", "actor", "actor-device", "active", false)
 }
+
+func TestSFUTrackMetadataSourceAuthority(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, id := range []string{"actor", "peer"} {
+		if err := st.CreateUserAndDevice(User{UserID: id, Username: id, Role: "member", KdfSalt: "fixture", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32), EncKeyBundle: "fixture", CreatedAt: 1}, Device{DeviceID: id + "-device", UserID: id, CreatedAt: 1, LastSeenAt: 1}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.CreateSession(id+"-hash", id, id+"-device", time.Now().Add(time.Hour).Unix()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, kind := range []string{"voice", "text", "dm"} {
+		if err := st.CreateChannelWithACL(Channel{ChannelID: kind, Name: kind, Kind: kind, CreatedBy: "peer", CreatedAt: 1, AllowedUsers: []string{"actor", "peer"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recipient := SFUPrincipal{UserID: "actor", DeviceID: "actor-device", SessionHash: "actor-hash"}
+	source := SFUPrincipal{UserID: "peer", DeviceID: "peer-device", SessionHash: "peer-hash"}
+	check := func(name, channel string, r, p SFUPrincipal, want bool) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			got, err := st.CanSFUTrackMetadataReceive(channel, r, p)
+			if got != want || (want && err != nil) {
+				t.Fatalf("allowed=%v err=%v want=%v", got, err, want)
+			}
+		})
+	}
+	check("voice", "voice", recipient, source, true)
+	check("text", "text", recipient, source, true)
+	check("dm", "dm", recipient, source, false)
+	check("missing-channel", "missing", recipient, source, false)
+	check("wrong-source-device", "voice", recipient, SFUPrincipal{"peer", "actor-device", "peer-hash"}, false)
+	check("wrong-source-owner", "voice", recipient, SFUPrincipal{"actor", "peer-device", "peer-hash"}, false)
+	check("wrong-recipient-hash", "voice", SFUPrincipal{"actor", "actor-device", "peer-hash"}, source, false)
+	check("trusted-source", "voice", recipient, SFUPrincipal{"peer", "peer-device", ""}, true)
+	check("missing-trusted-source", "voice", recipient, SFUPrincipal{"missing", "missing", ""}, false)
+	if err := st.UpdateChannel("voice", "voice", []string{"actor"}); err != nil {
+		t.Fatal(err)
+	}
+	check("source-acl-denied", "voice", recipient, source, false)
+	if err := st.UpdateChannel("voice", "voice", []string{"peer"}); err != nil {
+		t.Fatal(err)
+	}
+	check("recipient-acl-denied", "voice", recipient, source, false)
+	if err := st.UpdateChannel("voice", "voice", []string{"actor", "peer"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateUserPermissions("peer", map[string]bool{"can_use_voice": false}); err != nil {
+		t.Fatal(err)
+	}
+	check("source-permission-denied", "voice", recipient, source, false)
+	if _, err := st.UpdateUserPermissions("peer", map[string]bool{"can_use_voice": true}); err != nil {
+		t.Fatal(err)
+	}
+	check("restored", "voice", recipient, source, true)
+	if _, err := st.DB.Exec("UPDATE sessions SET expires_at=1 WHERE token_hash='peer-hash'"); err != nil {
+		t.Fatal(err)
+	}
+	check("source-expired", "voice", recipient, source, false)
+	if err := st.CreateSession("replacement", "peer", "peer-device", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	check("old-source-not-promoted", "voice", recipient, source, false)
+	source.SessionHash = "replacement"
+	check("fresh-source", "voice", recipient, source, true)
+	if err := st.RevokeDevice("peer", "peer-device"); err != nil {
+		t.Fatal(err)
+	}
+	check("revoked-source", "voice", recipient, source, false)
+	if _, err := st.DB.Exec("ALTER TABLE users RENAME TO unavailable_users"); err != nil {
+		t.Fatal(err)
+	}
+	check("storage-error", "voice", recipient, source, false)
+}

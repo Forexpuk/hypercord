@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -40,6 +41,10 @@ func TestQueuedSFUTrackMetaSourceGeneration(t *testing.T) {
 	testQueuedSFUPeerEventAuthority(t, "sfu.track_meta", "voice", "source_leave", "source_evicted", "source_rejoin")
 }
 
+func TestQueuedSFUTrackMetaSourceSessionAuthority(t *testing.T) {
+	testQueuedSFUPeerEventAuthority(t, "sfu.track_meta", "source_session_valid", "source_session_acl", "source_session_permission", "source_session_expired", "source_session_deleted", "source_session_replaced", "source_session_device", "source_session_disabled", "source_session_wrong_binding")
+}
+
 func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...string) {
 	t.Helper()
 	if len(changes) == 0 {
@@ -64,8 +69,24 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			publishers := 0
+			sourceSessionCase := strings.HasPrefix(change, "source_session_")
+			const sourceSession = "source-fixture-session"
+			if sourceSessionCase {
+				// Exercise a member's actual persisted permission and ACL,
+				// rather than the administrator's implicit authority.
+				if _, err := st.DB.Exec("UPDATE users SET role='member' WHERE user_id=?", admin); err != nil {
+					t.Fatal(err)
+				}
+				if err := st.CreateSession(sourceSession, admin, "dev-admin", time.Now().Add(time.Hour).Unix()); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if eventType == "sfu.offer" || eventType == "sfu.track_meta" {
-				startSFUOfferPublisher(t, ctx, h, admin, room)
+				if sourceSessionCase {
+					startSFUOfferPublisher(t, ctx, h, admin, room, sourceSession)
+				} else {
+					startSFUOfferPublisher(t, ctx, h, admin, room)
+				}
 				publishers = 1
 			}
 			var armed atomic.Bool
@@ -229,7 +250,7 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 			}
 			pc := join()
 			answerID, eventID := observeEvent("")
-			want := change == "voice" || change == "text"
+			want := change == "voice" || change == "text" || change == "source_session_valid"
 			oldEvents := map[string]bool{eventID: true}
 			var err error
 			switch change {
@@ -253,6 +274,23 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 				_, err = st.DB.Exec("UPDATE channels SET allowed_users='not-json' WHERE channel_id=?", channel)
 			case "storage_error":
 				_, err = st.DB.Exec("ALTER TABLE channels RENAME TO unavailable_channels")
+			case "source_session_acl":
+				err = st.UpdateChannel(channel, channel, []string{user})
+			case "source_session_permission":
+				_, err = st.UpdateUserPermissions(admin, map[string]bool{"can_use_voice": false})
+			case "source_session_expired":
+				_, err = st.DB.Exec("UPDATE sessions SET expires_at=1 WHERE token_hash=?", sourceSession)
+			case "source_session_deleted", "source_session_replaced":
+				_, err = st.DB.Exec("DELETE FROM sessions WHERE token_hash=?", sourceSession)
+				if err == nil && change == "source_session_replaced" {
+					err = st.CreateSession("source-fresh-session", admin, "dev-admin", time.Now().Add(time.Hour).Unix())
+				}
+			case "source_session_device":
+				err = st.RevokeDevice(admin, "dev-admin")
+			case "source_session_disabled":
+				err = st.DisableUser(admin)
+			case "source_session_wrong_binding":
+				_, err = st.DB.Exec("UPDATE sessions SET user_id=?, device_id=? WHERE token_hash=?", user, device, sourceSession)
 			case "source_leave", "source_evicted", "source_rejoin":
 				if change == "source_evicted" {
 					h.sfu.EvictUserFromRoom(room, admin)
@@ -336,6 +374,13 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if sourceSessionCase {
+				// The Manager still has the original publisher and track.
+				// This isolates persisted entitlement from eviction.
+				if stats := h.SFUMetrics(); stats.ActivePeers != 2 || stats.ActiveTracks != 1 {
+					t.Fatalf("source no longer admitted before delivery: %+v", stats)
+				}
 			}
 			h.SendToDevice(device, "fixture.after", nil)
 			release()
@@ -439,7 +484,7 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 					}
 				}
 			}
-			wantAnswer := want || change == "source_leave" || change == "source_evicted"
+			wantAnswer := want || sourceSessionCase || change == "source_leave" || change == "source_evicted"
 			if answerSeen != wantAnswer {
 				t.Errorf("answer delivered=%v want=%v", answerSeen, wantAnswer)
 			}
@@ -452,7 +497,7 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 
 // Publish a real RTP track before subscriber admission, so the real Manager
 // must generate a server-initiated offer when it attaches that track.
-func startSFUOfferPublisher(t *testing.T, ctx context.Context, h *Hub, admin, room string) {
+func startSFUOfferPublisher(t *testing.T, ctx context.Context, h *Hub, admin, room string, session ...string) {
 	t.Helper()
 	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
 	if err != nil {
@@ -480,7 +525,11 @@ func startSFUOfferPublisher(t *testing.T, ctx context.Context, h *Hub, admin, ro
 		t.Fatal("publisher gathering did not complete")
 	}
 	conn, closeConn := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
-		h.HandleWS(w, r, admin, "dev-admin", "admin")
+		if len(session) > 0 {
+			h.HandleWSWithOptions(w, r, admin, "dev-admin", "member", ClientOptions{SessionTokenHash: session[0]})
+		} else {
+			h.HandleWS(w, r, admin, "dev-admin", "admin")
+		}
 	})
 	t.Cleanup(func() { _ = conn.CloseNow(); closeConn() })
 	publisherCtx, cancel := context.WithCancel(ctx)

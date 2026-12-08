@@ -1517,8 +1517,7 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 				if h.store == nil || h.sfu == nil || c.isMCPClient() {
 					continue
 				}
-				allowed, err := h.store.CanSFURecipientReceive(frame.channelID, c.UserID, c.DeviceID, c.sessionTokenHash)
-				if err != nil || !allowed || !h.currentSFUPeerRecipient(c, frame.sfuPeer) {
+				if !h.canDeliverSFUPeerFrame(c, frame) {
 					continue
 				}
 			} else if frame.voiceMember != nil {
@@ -2381,7 +2380,7 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			})
 			return
 		}
-		answerSDP, peerCount, ref, err := h.sfu.JoinWithLimitRef(p.RoomID, c.UserID, c.DeviceID, p.SDP, ch.MaxParticipants)
+		answerSDP, peerCount, ref, err := h.sfu.JoinWithLimitRefForSession(p.RoomID, c.UserID, c.DeviceID, p.SDP, ch.MaxParticipants, c.sessionTokenHash)
 		if err != nil {
 			h.log.Warn("sfu join failed", "room_id", p.RoomID, "device_id", c.DeviceID, "err", err)
 			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
