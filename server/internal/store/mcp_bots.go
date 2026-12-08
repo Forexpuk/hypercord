@@ -833,7 +833,7 @@ func (s *Store) DeleteBot(botID string, now int64) (string, error) {
 
 // mcpUserChatAuthority validates a personal key, its owner, scope, channel
 // restriction and selected device under the caller's message transaction.
-func mcpUserChatAuthority(tx *sql.Tx, userID, deviceID, channelID, role, keyID, keyHash string) (*int64, error) {
+func mcpUserChatAuthority(tx *sql.Tx, userID, deviceID, channelID, role, keyID, keyHash, requiredScope string) (*int64, error) {
 	k, err := scanMCPAPIKey(tx.QueryRow(
 		`SELECT key_id, name, key_prefix, key_hash, owner_user_id, bot_id, scopes_json, allowed_channels_json, e2ee_pubkey, created_by, created_at, expires_at, last_used_at, revoked_at
 		 FROM mcp_api_keys WHERE key_id = ? AND key_hash = ?`, keyID, keyHash))
@@ -857,27 +857,8 @@ func mcpUserChatAuthority(tx *sql.Tx, userID, deviceID, channelID, role, keyID, 
 	if currentRole != role {
 		return nil, ErrMCPAuthorityDenied
 	}
-	hasWrite := false
-	for _, scope := range k.Scopes {
-		if scope == "chat:write" {
-			hasWrite = true
-			break
-		}
-	}
-	if !hasWrite {
+	if !mcpChatGrantAllows(k.Scopes, k.AllowedChannels, channelID, requiredScope) {
 		return nil, ErrMCPAuthorityDenied
-	}
-	if len(k.AllowedChannels) > 0 {
-		allowed := false
-		for _, channel := range k.AllowedChannels {
-			if strings.TrimSpace(channel) == channelID {
-				allowed = true
-				break
-			}
-		}
-		if !allowed {
-			return nil, ErrMCPAuthorityDenied
-		}
 	}
 	if deviceID != "mcp-"+keyID {
 		if role == "bot" {
@@ -903,7 +884,7 @@ type MCPBotSendAuthority struct {
 	TargetBotID                                    string
 }
 
-func mcpBotChatAuthority(tx *sql.Tx, userID, deviceID, channelID string, a MCPBotSendAuthority) (*int64, error) {
+func mcpBotChatAuthority(tx *sql.Tx, userID, deviceID, channelID string, a MCPBotSendAuthority, requiredScope string) (*int64, error) {
 	k, err := scanMCPAPIKey(tx.QueryRow(
 		`SELECT key_id, name, key_prefix, key_hash, owner_user_id, bot_id, scopes_json, allowed_channels_json, e2ee_pubkey, created_by, created_at, expires_at, last_used_at, revoked_at
 		 FROM mcp_api_keys WHERE key_id = ? AND key_hash = ?`, a.KeyID, a.KeyHash))
@@ -926,7 +907,7 @@ func mcpBotChatAuthority(tx *sql.Tx, userID, deviceID, channelID string, a MCPBo
 		return nil, err
 	}
 	if role != a.InitiatorRole ||
-		!mcpSendGrantAllows(k.Scopes, k.AllowedChannels, channelID) {
+		!mcpChatGrantAllows(k.Scopes, k.AllowedChannels, channelID, requiredScope) {
 		return nil, ErrMCPAuthorityDenied
 	}
 	if k.BotID != "" {
@@ -945,7 +926,7 @@ func mcpBotChatAuthority(tx *sql.Tx, userID, deviceID, channelID string, a MCPBo
 	}
 	if !bot.Enabled || bot.UserID != userID ||
 		deviceID != "bot-"+bot.BotID ||
-		!mcpSendGrantAllows(bot.Scopes, bot.AllowedChannels, channelID) {
+		!mcpChatGrantAllows(bot.Scopes, bot.AllowedChannels, channelID, requiredScope) {
 		return nil, ErrMCPAuthorityDenied
 	}
 	var active int
@@ -963,15 +944,15 @@ func mcpBotChatAuthority(tx *sql.Tx, userID, deviceID, channelID string, a MCPBo
 
 // An empty scope set grants no operation. An empty channel list retains the
 // existing unrestricted-channel convention, subject to the resource ACL.
-func mcpSendGrantAllows(scopes, channels []string, channelID string) bool {
-	hasWrite := false
+func mcpChatGrantAllows(scopes, channels []string, channelID, requiredScope string) bool {
+	hasScope := false
 	for _, scope := range scopes {
-		if scope == "chat:write" {
-			hasWrite = true
+		if scope == requiredScope {
+			hasScope = true
 			break
 		}
 	}
-	if !hasWrite {
+	if !hasScope {
 		return false
 	}
 	if len(channels) == 0 {
@@ -992,15 +973,19 @@ type MCPMessageAuthority struct {
 }
 
 func mcpMessageMutationAuthority(tx *sql.Tx, userID, role, channelID string, a MCPMessageAuthority) (*int64, error) {
+	return mcpMessageAuthorityForScope(tx, userID, role, channelID, a, "chat:write")
+}
+
+func mcpMessageAuthorityForScope(tx *sql.Tx, userID, role, channelID string, a MCPMessageAuthority, requiredScope string) (*int64, error) {
 	if a.KeyID == "" || a.KeyHash == "" {
 		return nil, ErrMCPAuthorityDenied
 	}
 	if a.BotID == "" {
-		return mcpUserChatAuthority(tx, userID, "mcp-"+a.KeyID, channelID, role, a.KeyID, a.KeyHash)
+		return mcpUserChatAuthority(tx, userID, "mcp-"+a.KeyID, channelID, role, a.KeyID, a.KeyHash, requiredScope)
 	}
 	return mcpBotChatAuthority(tx, userID, "bot-"+a.BotID, channelID, MCPBotSendAuthority{
 		KeyID: a.KeyID, KeyHash: a.KeyHash,
 		InitiatorUserID: userID, InitiatorRole: role,
 		InitiatorBotID: a.BotID, TargetBotID: a.BotID,
-	})
+	}, requiredScope)
 }

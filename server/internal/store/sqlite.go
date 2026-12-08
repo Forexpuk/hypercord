@@ -1378,13 +1378,13 @@ func (s *Store) insertMessageForUser(m Message, role, sessionHash, keyID, keyHas
 	}
 	var keyExpiry *int64
 	if keyID != "" {
-		keyExpiry, err = mcpUserChatAuthority(tx, m.SenderUserID, m.SenderDeviceID, m.ChannelID, role, keyID, keyHash)
+		keyExpiry, err = mcpUserChatAuthority(tx, m.SenderUserID, m.SenderDeviceID, m.ChannelID, role, keyID, keyHash, "chat:write")
 		if err != nil {
 			return 0, false, err
 		}
 	}
 	if botAuthority != nil {
-		keyExpiry, err = mcpBotChatAuthority(tx, m.SenderUserID, m.SenderDeviceID, m.ChannelID, *botAuthority)
+		keyExpiry, err = mcpBotChatAuthority(tx, m.SenderUserID, m.SenderDeviceID, m.ChannelID, *botAuthority, "chat:write")
 		if err != nil {
 			return 0, false, err
 		}
@@ -2543,6 +2543,51 @@ func (s *Store) ListMessagesBeforeForUser(channelID, userID, role string, before
 	return messages, hasMore, nil
 }
 
+// ListMessageHistoryForMCPKey reads the authorized page, reactions and
+// channel read states from the same SQLite snapshot as credential validation.
+func (s *Store) ListMessageHistoryForMCPKey(channelID, userID, role string, authority MCPMessageAuthority, seq int64, limit int, forward bool) ([]Message, bool, map[string]int64, error) {
+	if channelID == "" {
+		return nil, false, nil, ErrChannelAccessDenied
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return nil, false, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	expiry, err := mcpMessageAuthorityForScope(tx, userID, role, channelID, authority, "chat:read")
+	if err != nil {
+		return nil, false, nil, err
+	}
+	allowed, err := channelAccessAllowed(tx, channelID, userID, role)
+	if err != nil {
+		return nil, false, nil, err
+	}
+	if !allowed {
+		return nil, false, nil, ErrChannelAccessDenied
+	}
+	var messages []Message
+	var hasMore bool
+	if forward {
+		messages, hasMore, err = listMessagesAfterChannelWith(tx, channelID, seq, limit)
+	} else {
+		messages, hasMore, err = listMessagesBeforeWith(tx, channelID, seq, limit)
+	}
+	if err != nil {
+		return nil, false, nil, err
+	}
+	readStates, err := listChannelReadsWith(tx, channelID)
+	if err != nil {
+		return nil, false, nil, err
+	}
+	if expiry != nil && *expiry <= time.Now().Unix() {
+		return nil, false, nil, ErrMCPAuthorityDenied
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, nil, err
+	}
+	return messages, hasMore, readStates, nil
+}
+
 func (s *Store) attachReactions(msgs []Message) error {
 	return attachReactionsWith(s.DB, msgs)
 }
@@ -3327,7 +3372,11 @@ func (s *Store) upsertChannelRead(channelID, userID, role, deviceID, sessionHash
 }
 
 func (s *Store) ListChannelReads(channelID string) (map[string]int64, error) {
-	rows, err := s.DB.Query(`SELECT user_id, up_to_seq FROM channel_reads WHERE channel_id = ?`, channelID)
+	return listChannelReadsWith(s.DB, channelID)
+}
+
+func listChannelReadsWith(queryer messageQueryExecutor, channelID string) (map[string]int64, error) {
+	rows, err := queryer.Query(`SELECT user_id, up_to_seq FROM channel_reads WHERE channel_id = ?`, channelID)
 	if err != nil {
 		return nil, err
 	}
@@ -3336,9 +3385,10 @@ func (s *Store) ListChannelReads(channelID string) (map[string]int64, error) {
 	for rows.Next() {
 		var uid string
 		var seq int64
-		if err := rows.Scan(&uid, &seq); err == nil {
-			out[uid] = seq
+		if err := rows.Scan(&uid, &seq); err != nil {
+			return nil, err
 		}
+		out[uid] = seq
 	}
 	return out, rows.Err()
 }
