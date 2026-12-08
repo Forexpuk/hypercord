@@ -29,8 +29,8 @@ func TestAdmittedEditRechecksSessionAuthority(t *testing.T) {
 				t.Fatal(err)
 			}
 			hub := NewHub(st, slog.Default())
-			sender := &Client{UserID: "sender", DeviceID: "sender-device", Role: "member", sessionTokenHash: "active", Send: make(chan []byte, 8)}
-			peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "member", Send: make(chan []byte, 8)}
+			sender := &Client{UserID: "sender", DeviceID: "sender-device", Role: "member", sessionTokenHash: "active", Send: make(chan outboundFrame, 8)}
+			peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "member", Send: make(chan outboundFrame, 8)}
 			hub.clients[sender.DeviceID] = sender
 			hub.clients[peer.DeviceID] = peer
 			edit := func(value string) {
@@ -84,7 +84,7 @@ func TestAdmittedEditRechecksSessionAuthority(t *testing.T) {
 			for _, c := range []*Client{sender, peer} {
 				select {
 				case ev := <-c.Send:
-					t.Errorf("unexpected edit event: %s", ev)
+					t.Errorf("unexpected edit event: %s", ev.payload)
 				default:
 				}
 			}

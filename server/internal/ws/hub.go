@@ -46,6 +46,13 @@ type ClientOptions struct {
 	ValidateMCPLive func() (scopes, allowedChannels []string, err error)
 }
 
+// outboundFrame keeps trusted routing metadata separate from the wire envelope.
+// All frames share one bounded FIFO, including unscoped control responses.
+type outboundFrame struct {
+	payload   []byte
+	channelID string
+}
+
 type Client struct {
 	UserID           string
 	DeviceID         string
@@ -59,7 +66,7 @@ type Client struct {
 	validateMCPLive  func() (scopes, allowedChannels []string, err error)
 	mcpAuthority     store.MCPMessageAuthority
 	Conn             *websocket.Conn
-	Send             chan []byte
+	Send             chan outboundFrame
 
 	sendMu               sync.RWMutex
 	sendClosed           bool
@@ -159,14 +166,14 @@ func (c *Client) allowsInboundType(msgType string) bool {
 	}
 }
 
-func (c *Client) trySend(payload []byte) (sent, open bool) {
+func (c *Client) trySend(frame outboundFrame) (sent, open bool) {
 	c.sendMu.RLock()
 	defer c.sendMu.RUnlock()
 	if c.sendClosed {
 		return false, false
 	}
 	select {
-	case c.Send <- payload:
+	case c.Send <- frame:
 		return true, true
 	default:
 		return false, true
@@ -891,7 +898,7 @@ func (h *Hub) HandleWSWithOptions(w http.ResponseWriter, r *http.Request, userID
 		validateMCPLive:  opts.ValidateMCPLive,
 		mcpAuthority:     opts.MCPAuthority,
 		Conn:             conn,
-		Send:             make(chan []byte, 64),
+		Send:             make(chan outboundFrame, 64),
 	}
 	c.lastPong.Store(time.Now().Unix())
 
@@ -1136,7 +1143,7 @@ func (h *Hub) BroadcastEvent(eventType string, payload any, excludeDeviceID stri
 		if !c.allowsOutboundEvent(eventType) {
 			continue
 		}
-		sent, open := c.trySend(b)
+		sent, open := c.trySend(outboundFrame{payload: b})
 		if !sent && open {
 			h.log.Warn("ws send buffer full", "device_id", c.DeviceID)
 		}
@@ -1165,7 +1172,7 @@ func (h *Hub) BroadcastAdminEvent(eventType string, payload any, excludeDeviceID
 		if !active || liveRole != "admin" {
 			continue
 		}
-		sent, open := client.trySend(b)
+		sent, open := client.trySend(outboundFrame{payload: b})
 		if !sent && open {
 			h.log.Warn("ws admin send buffer full", "device_id", client.DeviceID, "event", eventType)
 		}
@@ -1219,7 +1226,7 @@ func (h *Hub) BroadcastChannelEvent(channelID, eventType string, payload any, ex
 				continue
 			}
 		}
-		sent, open := client.trySend(b)
+		sent, open := client.trySend(outboundFrame{payload: b, channelID: channelID})
 		if !sent && open {
 			h.log.Warn("ws channel send buffer full", "device_id", client.DeviceID, "channel_id", channelID, "event", eventType)
 		}
@@ -1384,7 +1391,7 @@ func (h *Hub) SendToUser(userID string, eventType string, payload any, excludeDe
 			if desktopOnly && c.IsMobile {
 				continue
 			}
-			c.trySend(b)
+			c.trySend(outboundFrame{payload: b})
 		}
 	}
 }
@@ -1406,7 +1413,7 @@ func (h *Hub) SendToDevice(deviceID string, eventType string, payload any) {
 		return
 	}
 	select {
-	case c.Send <- b:
+	case c.Send <- outboundFrame{payload: b}:
 	default:
 	}
 }
@@ -1419,7 +1426,7 @@ func (h *Hub) sendRaw(c *Client, env Envelope) {
 		return
 	}
 	select {
-	case c.Send <- b:
+	case c.Send <- outboundFrame{payload: b}:
 	default:
 	}
 }
@@ -1464,7 +1471,7 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 		select {
 		case <-ctx.Done():
 			return
-		case msg, ok := <-c.Send:
+		case frame, ok := <-c.Send:
 			if !ok {
 				return
 			}
@@ -1472,8 +1479,17 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 				_ = c.Conn.Close(websocket.StatusPolicyViolation, "mcp no longer authorized")
 				return
 			}
+			if frame.channelID != "" {
+				if h.store == nil || !c.allowsChannel(frame.channelID) {
+					continue
+				}
+				allowed, err := h.store.CanChannelRecipientReceive(frame.channelID, c.UserID, c.DeviceID, c.sessionTokenHash)
+				if err != nil || !allowed {
+					continue
+				}
+			}
 			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			err := c.Conn.Write(wctx, websocket.MessageText, msg)
+			err := c.Conn.Write(wctx, websocket.MessageText, frame.payload)
 			cancel()
 			if err != nil {
 				return

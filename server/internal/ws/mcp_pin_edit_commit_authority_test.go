@@ -79,9 +79,9 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 						t.Fatal(err)
 					}
 					hub := NewHub(st, slog.Default())
-					sender := &Client{UserID: senderID, DeviceID: deviceID, Role: role, MCPKeyID: key.KeyID, Scopes: normalizedGrantMap(scopes), Send: make(chan []byte, 16), mcpAuthority: store.MCPMessageAuthority{KeyID: key.KeyID, KeyHash: key.KeyHash, BotID: botID}}
+					sender := &Client{UserID: senderID, DeviceID: deviceID, Role: role, MCPKeyID: key.KeyID, Scopes: normalizedGrantMap(scopes), Send: make(chan outboundFrame, 16), mcpAuthority: store.MCPMessageAuthority{KeyID: key.KeyID, KeyHash: key.KeyHash, BotID: botID}}
 					sender.validateMCPLive = func() ([]string, []string, error) { return scopes, nil, nil }
-					peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "admin", Send: make(chan []byte, 16)}
+					peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "admin", Send: make(chan outboundFrame, 16)}
 					hub.clients[sender.DeviceID] = sender
 					hub.clients[peer.DeviceID] = peer
 					msg := store.Message{MessageID: "target", ChannelID: "general", SenderUserID: senderID, SenderDeviceID: deviceID, KeyEpoch: 1, Ciphertext: "original", Nonce: "original", CreatedAt: 1}
@@ -343,7 +343,7 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 					}
 					for _, c := range []*Client{sender, peer} {
 						for len(c.Send) > 0 {
-							t.Errorf("unexpected event: %s", <-c.Send)
+							t.Errorf("unexpected event: %s", (<-c.Send).payload)
 						}
 					}
 				})

@@ -1717,6 +1717,38 @@ func (s *Store) GetChannelAllowedUsers(channelID string) ([]string, error) {
 	return decodeChannelAllowedUsers(raw)
 }
 
+// CanChannelRecipientReceive resolves the active recipient and channel ACL in
+// one snapshot immediately before a queued channel event is sent. Session
+// recipients also require the current device-bound session.
+func (s *Store) CanChannelRecipientReceive(channelID, userID, deviceID, sessionHash string) (bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var role string
+	var expiresAt int64
+	if sessionHash != "" {
+		role, expiresAt, err = sessionMessageAuthority(tx, sessionHash, userID, deviceID)
+	} else {
+		err = tx.QueryRow("SELECT role FROM users WHERE user_id = ? AND disabled = 0", userID).Scan(&role)
+	}
+	if err != nil {
+		return false, err
+	}
+	allowed, err := channelAccessAllowed(tx, channelID, userID, role)
+	if err != nil || !allowed {
+		return false, err
+	}
+	if sessionHash != "" && expiresAt <= time.Now().Unix() {
+		return false, ErrSessionAuthorityDenied
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (s *Store) CanUserAccessChannel(channelID, userID, role string) (bool, error) {
 	return channelAccessAllowed(s.DB, channelID, userID, role)
 }

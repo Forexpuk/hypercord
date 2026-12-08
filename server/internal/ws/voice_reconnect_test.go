@@ -19,7 +19,7 @@ func drainClientEvents(c *Client) []Envelope {
 				return out
 			}
 			var env Envelope
-			if err := json.Unmarshal(raw, &env); err == nil {
+			if err := json.Unmarshal(raw.payload, &env); err == nil {
 				out = append(out, env)
 			}
 		default:
@@ -49,8 +49,8 @@ func openVoiceTestHub(t *testing.T) (*Hub, *store.Store) {
 
 func TestUnregisterReplacedClientDoesNotEvictSFUOrVoiceRoom(t *testing.T) {
 	hub, _ := openVoiceTestHub(t)
-	oldClient := &Client{UserID: "u1", DeviceID: "dev-1", Role: "member", Send: make(chan []byte, 32)}
-	newClient := &Client{UserID: "u1", DeviceID: "dev-1", Role: "member", Send: make(chan []byte, 32)}
+	oldClient := &Client{UserID: "u1", DeviceID: "dev-1", Role: "member", Send: make(chan outboundFrame, 32)}
+	newClient := &Client{UserID: "u1", DeviceID: "dev-1", Role: "member", Send: make(chan outboundFrame, 32)}
 
 	hub.mu.Lock()
 	hub.clients["dev-1"] = oldClient
@@ -112,7 +112,7 @@ func TestUnregisterReplacedClientDoesNotEvictSFUOrVoiceRoom(t *testing.T) {
 
 func TestSFUOfferMissingPeerEmitsRejoinRequired(t *testing.T) {
 	hub, _ := openVoiceTestHub(t)
-	client := &Client{UserID: "u1", DeviceID: "dev-missing", Role: "member", Send: make(chan []byte, 16)}
+	client := &Client{UserID: "u1", DeviceID: "dev-missing", Role: "member", Send: make(chan outboundFrame, 16)}
 	hub.mu.Lock()
 	hub.clients[client.DeviceID] = client
 	hub.mu.Unlock()
@@ -148,8 +148,8 @@ func TestSFUOfferMissingPeerEmitsRejoinRequired(t *testing.T) {
 
 func TestVoiceJoinEvictsPriorDeviceOfSameUser(t *testing.T) {
 	hub, _ := openVoiceTestHub(t)
-	dev1 := &Client{UserID: "u1", DeviceID: "dev-1", Role: "member", Send: make(chan []byte, 32)}
-	dev2 := &Client{UserID: "u1", DeviceID: "dev-2", Role: "member", Send: make(chan []byte, 32)}
+	dev1 := &Client{UserID: "u1", DeviceID: "dev-1", Role: "member", Send: make(chan outboundFrame, 32)}
+	dev2 := &Client{UserID: "u1", DeviceID: "dev-2", Role: "member", Send: make(chan outboundFrame, 32)}
 
 	hub.mu.Lock()
 	hub.clients["dev-1"] = dev1
@@ -187,9 +187,9 @@ func TestVoiceJoinEvictsPriorDeviceOfSameUser(t *testing.T) {
 
 func TestCallClaimedRelaysOnlyToOtherDevicesOfSameUser(t *testing.T) {
 	hub, _ := openVoiceTestHub(t)
-	u1Dev1 := &Client{UserID: "u1", DeviceID: "dev-1", Role: "member", Send: make(chan []byte, 16)}
-	u1Dev2 := &Client{UserID: "u1", DeviceID: "dev-2", Role: "member", Send: make(chan []byte, 16)}
-	u2Dev3 := &Client{UserID: "u2", DeviceID: "dev-3", Role: "member", Send: make(chan []byte, 16)}
+	u1Dev1 := &Client{UserID: "u1", DeviceID: "dev-1", Role: "member", Send: make(chan outboundFrame, 16)}
+	u1Dev2 := &Client{UserID: "u1", DeviceID: "dev-2", Role: "member", Send: make(chan outboundFrame, 16)}
+	u2Dev3 := &Client{UserID: "u2", DeviceID: "dev-3", Role: "member", Send: make(chan outboundFrame, 16)}
 
 	hub.mu.Lock()
 	hub.clients["dev-1"] = u1Dev1
@@ -227,9 +227,9 @@ func TestCallClaimedRelaysOnlyToOtherDevicesOfSameUser(t *testing.T) {
 
 func TestVoiceKeyRequestRelaysStrictlyWithinVoiceChannel(t *testing.T) {
 	hub, _ := openVoiceTestHub(t)
-	leader := &Client{UserID: "u1", DeviceID: "dev-a", Role: "member", Send: make(chan []byte, 32)}
-	joiner := &Client{UserID: "u2", DeviceID: "dev-b", Role: "member", Send: make(chan []byte, 32)}
-	outsider := &Client{UserID: "u3", DeviceID: "dev-c", Role: "member", Send: make(chan []byte, 32)}
+	leader := &Client{UserID: "u1", DeviceID: "dev-a", Role: "member", Send: make(chan outboundFrame, 32)}
+	joiner := &Client{UserID: "u2", DeviceID: "dev-b", Role: "member", Send: make(chan outboundFrame, 32)}
+	outsider := &Client{UserID: "u3", DeviceID: "dev-c", Role: "member", Send: make(chan outboundFrame, 32)}
 
 	hub.mu.Lock()
 	hub.clients["dev-a"] = leader

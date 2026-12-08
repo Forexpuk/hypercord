@@ -45,8 +45,8 @@ func TestAdmittedMessageRechecksSessionAuthority(t *testing.T) {
 				ch = dm.ChannelID
 			}
 			hub := NewHub(st, slog.Default())
-			sender := &Client{UserID: "sender", DeviceID: "sender-device", Role: "member", sessionTokenHash: "active", Send: make(chan []byte, 16)}
-			peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "member", Send: make(chan []byte, 16)}
+			sender := &Client{UserID: "sender", DeviceID: "sender-device", Role: "member", sessionTokenHash: "active", Send: make(chan outboundFrame, 16)}
+			peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "member", Send: make(chan outboundFrame, 16)}
 			hub.clients[sender.DeviceID] = sender
 			hub.clients[peer.DeviceID] = peer
 			envelope := func(id string) Envelope {
@@ -77,7 +77,7 @@ func TestAdmittedMessageRechecksSessionAuthority(t *testing.T) {
 			}
 			select {
 			case msg := <-peer.Send:
-				t.Fatalf("duplicate peer broadcast: %s", msg)
+				t.Fatalf("duplicate peer broadcast: %s", msg.payload)
 			default:
 			}
 			// Reproduce the ordering after the real persisted admission check.
@@ -122,7 +122,7 @@ func TestAdmittedMessageRechecksSessionAuthority(t *testing.T) {
 			}
 			select {
 			case msg := <-peer.Send:
-				t.Errorf("unexpected peer event: %s", msg)
+				t.Errorf("unexpected peer event: %s", msg.payload)
 			default:
 			}
 			// A retry must not reopen an existing message's result with revoked authority.

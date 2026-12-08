@@ -1,0 +1,62 @@
+package store
+
+import (
+	"testing"
+	"time"
+)
+
+func TestChannelRecipientAuthority(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, id := range []string{"actor", "peer"} {
+		// Keep a second active admin so the real last-admin policy permits
+		// the tested demotion.
+		role := "admin"
+		if err := st.CreateUserAndDevice(User{UserID: id, Username: id, Role: role, KdfSalt: "fixture", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32), EncKeyBundle: "fixture", CreatedAt: 1}, Device{DeviceID: id + "-device", UserID: id, CreatedAt: 1, LastSeenAt: 1}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, kind := range []string{"text", "dm"} {
+		if err := st.CreateChannelWithACL(Channel{ChannelID: kind, Name: kind, Kind: kind, CreatedBy: "peer", CreatedAt: 1, AllowedUsers: []string{"peer"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.CreateSession("active", "actor", "actor-device", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name, channelID, userID, deviceID, hash string, want bool) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			got, err := st.CanChannelRecipientReceive(channelID, userID, deviceID, hash)
+			if got != want || (want && err != nil) {
+				t.Fatalf("allowed=%v err=%v want=%v", got, err, want)
+			}
+		})
+	}
+	check("session-admin-private", "text", "actor", "actor-device", "active", true)
+	check("stored-admin-private", "text", "actor", "", "", true)
+	check("admin-not-dm-participant", "dm", "actor", "actor-device", "active", false)
+	check("dm-participant", "dm", "peer", "", "", true)
+	check("missing-recipient", "general", "missing", "", "", false)
+	check("missing-channel", "missing", "actor", "actor-device", "active", false)
+	check("wrong-session", "general", "actor", "actor-device", "wrong", false)
+	check("wrong-session-owner", "general", "peer", "peer-device", "active", false)
+	check("wrong-session-device", "general", "actor", "peer-device", "active", false)
+	if err := st.UpdateUserRole("actor", "member"); err != nil {
+		t.Fatal(err)
+	}
+	check("demoted-session", "text", "actor", "actor-device", "active", false)
+	check("demoted-stored-actor", "text", "actor", "", "", false)
+	check("demoted-public", "general", "actor", "actor-device", "active", true)
+	if err := st.RevokeDevice("actor", "actor-device"); err != nil {
+		t.Fatal(err)
+	}
+	check("revoked-device", "general", "actor", "actor-device", "active", false)
+	if err := st.DisableUser("actor"); err != nil {
+		t.Fatal(err)
+	}
+	check("disabled-stored-actor", "general", "actor", "", "", false)
+}

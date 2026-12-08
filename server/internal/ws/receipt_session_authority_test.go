@@ -33,8 +33,8 @@ func TestAdmittedReceiptRechecksSessionAuthority(t *testing.T) {
 					}
 				}
 				hub := NewHub(st, slog.Default())
-				actor := &Client{UserID: "sender", DeviceID: "sender-device", Role: "member", sessionTokenHash: "active", Send: make(chan []byte, 8)}
-				peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "member", Send: make(chan []byte, 8)}
+				actor := &Client{UserID: "sender", DeviceID: "sender-device", Role: "member", sessionTokenHash: "active", Send: make(chan outboundFrame, 8)}
+				peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "member", Send: make(chan outboundFrame, 8)}
 				hub.clients[actor.DeviceID] = actor
 				hub.clients[peer.DeviceID] = peer
 				send := func(target string, seq int64) {
@@ -108,7 +108,7 @@ func TestAdmittedReceiptRechecksSessionAuthority(t *testing.T) {
 				for _, c := range []*Client{actor, peer} {
 					select {
 					case ev := <-c.Send:
-						t.Errorf("unexpected event: %s", ev)
+						t.Errorf("unexpected event: %s", ev.payload)
 					default:
 					}
 				}
@@ -139,8 +139,8 @@ func TestChannelReadPublishesCommittedCursor(t *testing.T) {
 		}
 	}
 	hub := NewHub(st, slog.Default())
-	actor := &Client{UserID: "sender", DeviceID: "sender-device", Role: "member", sessionTokenHash: "active", Send: make(chan []byte, 8)}
-	peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "member", Send: make(chan []byte, 8)}
+	actor := &Client{UserID: "sender", DeviceID: "sender-device", Role: "member", sessionTokenHash: "active", Send: make(chan outboundFrame, 8)}
+	peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "member", Send: make(chan outboundFrame, 8)}
 	hub.clients[actor.DeviceID] = actor
 	hub.clients[peer.DeviceID] = peer
 	send := func(seq int64) {
@@ -170,7 +170,7 @@ func TestChannelReadPublishesCommittedCursor(t *testing.T) {
 	send(3)
 	select {
 	case ev := <-peer.Send:
-		t.Errorf("uncommitted cursor broadcast: %s", ev)
+		t.Errorf("uncommitted cursor broadcast: %s", ev.payload)
 	default:
 	}
 }
