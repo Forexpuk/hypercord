@@ -402,6 +402,9 @@ func (s *Server) authenticateWebSocketRequest(r *http.Request) (string, string, 
 			ticket.Scopes, ticket.AllowedChannels = scopes, channels
 			return ticket.UserID, ticket.DeviceID, ticket.Role, ws.ClientOptions{
 				MCPKeyID: ticket.MCPKeyID, Scopes: scopes, AllowedChannels: channels,
+				MCPAuthority: store.MCPMessageAuthority{
+					KeyID: ticket.MCPKeyID, KeyHash: ticket.MCPKeyHash, BotID: ticket.MCPBotID,
+				},
 				ValidateMCPRegistration: func() ([]string, []string, error) {
 					return s.mcp.RedeemWebSocketGrant(ticket)
 				},
