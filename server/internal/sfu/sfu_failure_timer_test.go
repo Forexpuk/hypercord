@@ -133,7 +133,7 @@ func TestSFUFailureTimerGeneration(t *testing.T) {
 // a packet-filtered virtual network. Only ICE detection timeouts are shortened;
 // the Manager's eight-second eviction grace remains untouched.
 func TestSFUFailureTimerNetworkLifecycle(t *testing.T) {
-	for _, scenario := range []string{"recover_same_peer", "unrecovered_peer_expires", "second_failure_ignores_retired_timer", "recovered_before_callback_expires"} {
+	for _, scenario := range []string{"recover_same_peer", "unrecovered_peer_expires", "second_failure_ignores_retired_timer", "recovered_before_callback_expires", "invalid_offer_keeps_timer", "nonrestart_offer_keeps_timer"} {
 		t.Run(scenario, func(t *testing.T) {
 			router, err := vnet.NewRouter(&vnet.RouterConfig{
 				CIDR: "192.0.2.0/24", LoggerFactory: logging.NewDefaultLoggerFactory(),
@@ -290,6 +290,37 @@ func TestSFUFailureTimerNetworkLifecycle(t *testing.T) {
 				}
 			}
 			if scenario == "unrecovered_peer_expires" {
+				expectExpiry()
+				return
+			}
+			if scenario == "invalid_offer_keeps_timer" || scenario == "nonrestart_offer_keeps_timer" {
+				ref.peer.mu.Lock()
+				original := ref.peer.failTimer
+				ref.peer.mu.Unlock()
+				if scenario == "invalid_offer_keeps_timer" {
+					answer, got, err := mgr.HandleCapturedOffer(ref, "invalid SDP")
+					if err == nil || answer != "" || got != (PeerRef{}) {
+						t.Fatal("invalid offer did not return an error")
+					}
+				} else {
+					// A valid offer with unchanged ICE credentials cannot recover
+					// the failed transport while the actual network remains cut.
+					answer, got, err := mgr.HandleCapturedOffer(ref, gatherOffer(false))
+					if err != nil || answer == "" || got != ref {
+						t.Fatalf("non-restart offer rejected: %v", err)
+					}
+					applyAnswer()
+				}
+				ref.peer.mu.Lock()
+				kept := ref.peer.failTimer == original && original != nil &&
+					ref.peer.failGeneration == generation
+				ref.peer.mu.Unlock()
+				if serverPC.ConnectionState() != webrtc.PeerConnectionStateFailed {
+					t.Fatal("fixture no longer has a failed transport")
+				}
+				if !kept {
+					t.Fatal("offer without transport recovery cancelled the original failure timer")
+				}
 				expectExpiry()
 				return
 			}

@@ -959,11 +959,6 @@ func (m *Manager) HandleCapturedOffer(ref PeerRef, offerSDP string) (string, Pee
 	if peer.closed || peer.pc == nil {
 		return "", PeerRef{}, ErrPeerMissing
 	}
-	// Cancel any pending ICE failure eviction while the client is actively renegotiating / restarting ICE.
-	if peer.failTimer != nil {
-		peer.failTimer.Stop()
-		peer.failTimer = nil
-	}
 	if peer.pc.SignalingState() == webrtc.SignalingStateHaveLocalOffer {
 		// Client offer takes precedence during glare; mark renegotiation needed so any
 		// server-side tracks added in the rolled-back offer are re-offered cleanly after answer.
@@ -984,6 +979,15 @@ func (m *Manager) HandleCapturedOffer(ref PeerRef, offerSDP string) (string, Pee
 	}
 	if err := peer.pc.SetLocalDescription(answer); err != nil {
 		return "", PeerRef{}, err
+	}
+	// Completing SDP alone does not recover ICE. Preserve the existing
+	// failure deadline unless the live transport is recovering or connected.
+	if peer.failTimer != nil {
+		switch peer.pc.ConnectionState() {
+		case webrtc.PeerConnectionStateConnecting, webrtc.PeerConnectionStateConnected:
+			peer.failTimer.Stop()
+			peer.failTimer = nil
+		}
 	}
 	return answer.SDP, PeerRef{peer: peer}, nil
 }
