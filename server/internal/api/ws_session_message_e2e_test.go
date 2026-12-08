@@ -46,6 +46,7 @@ func TestSessionMessageWriteAndRetryOverWebSocket(t *testing.T) {
 			MessageID string `json:"message_id"`
 			Seq       int64  `json:"seq"`
 			IsSystem  bool   `json:"is_system"`
+			Reason    string `json:"reason"`
 		} `json:"payload"`
 	}
 	send := func(c *websocket.Conn, value any) {
@@ -71,10 +72,13 @@ func TestSessionMessageWriteAndRetryOverWebSocket(t *testing.T) {
 		return e
 	}
 	for _, tc := range []struct {
-		id, ch string
-		system bool
-	}{{"ordinary", "general", false}, {"system", dm.ChannelID, true}} {
+		id, ch          string
+		system, hasFile bool
+	}{{"ordinary", "general", false, false}, {"attachment", "general", false, true}, {"system", dm.ChannelID, true, false}} {
 		payload := map[string]any{"message_id": tc.id, "channel_id": tc.ch, "key_epoch": 1, "ciphertext": "fixture", "nonce": "fixture"}
+		if tc.hasFile {
+			payload["has_file"] = true
+		}
 		if tc.system {
 			payload["is_system"] = true
 			payload["system_type"] = "call_ended"
@@ -128,6 +132,36 @@ func TestSessionMessageWriteAndRetryOverWebSocket(t *testing.T) {
 			}
 			if e.Type == "pong" && e.ID == "peer-barrier" {
 				break
+			}
+		}
+		if !tc.system {
+			payload["has_file"] = !tc.hasFile
+			send(conn, request)
+			for {
+				e := read(conn)
+				if e.Type == "msg.new" && e.Payload.MessageID == tc.id {
+					t.Fatal("conflict emitted sender broadcast")
+				}
+				if e.ID == tc.id && (e.Type == "msg.accepted" || e.Type == "msg.rejected" || e.Type == "msg.uncertain") {
+					if e.Type != "msg.rejected" || e.Payload.Reason != "message_id_conflict" {
+						t.Errorf("attachment identity conflict: %+v", e)
+					}
+					break
+				}
+			}
+			send(receiver, map[string]any{"t": "ping", "id": "conflict-barrier"})
+			for {
+				e := read(receiver)
+				if e.Type == "msg.new" && e.Payload.MessageID == tc.id {
+					t.Fatal("conflict emitted recipient broadcast")
+				}
+				if e.Type == "pong" && e.ID == "conflict-barrier" {
+					break
+				}
+			}
+			var file bool
+			if err := srv.store.DB.QueryRow("SELECT has_file FROM messages WHERE message_id = ?", tc.id).Scan(&file); err != nil || file != tc.hasFile {
+				t.Fatalf("attachment flag changed: %t %v", file, err)
 			}
 		}
 		var copies int

@@ -1510,12 +1510,15 @@ func findExactMessageRetryWith(queryer messageQueryExecutor, m Message) (int64, 
 		ciphertext   string
 		nonce        string
 		deleted      int
+		hasFile      bool
+		isSystem     bool
+		systemType   string
 		expiresAt    sql.NullInt64
 	)
 	err := queryer.QueryRow(
-		`SELECT seq, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, deleted, expires_at
+		`SELECT seq, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, deleted, has_file, is_system, system_type, expires_at
 		 FROM messages WHERE message_id = ?`, m.MessageID,
-	).Scan(&seq, &channelID, &senderUserID, &senderDevice, &keyEpoch, &ciphertext, &nonce, &deleted, &expiresAt)
+	).Scan(&seq, &channelID, &senderUserID, &senderDevice, &keyEpoch, &ciphertext, &nonce, &deleted, &hasFile, &isSystem, &systemType, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -1529,7 +1532,8 @@ func findExactMessageRetryWith(queryer messageQueryExecutor, m Message) (int64, 
 	}
 	if deleted != 0 || channelID != m.ChannelID || senderUserID != m.SenderUserID ||
 		senderDevice != m.SenderDeviceID || keyEpoch != m.KeyEpoch ||
-		ciphertext != m.Ciphertext || nonce != m.Nonce || expiresAt != expectedExpiry {
+		ciphertext != m.Ciphertext || nonce != m.Nonce || expiresAt != expectedExpiry ||
+		hasFile != m.HasFile || isSystem != m.IsSystem || systemType != m.SystemType {
 		return 0, true, ErrConflict
 	}
 	return seq, true, nil
