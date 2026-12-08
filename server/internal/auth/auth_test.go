@@ -331,3 +331,32 @@ func TestMCPAuthFailureAndRequestRateLimits(t *testing.T) {
 		t.Fatal("different key prefix should have independent bucket")
 	}
 }
+
+func TestMCPWebSocketTicketPreservesChannelGrant(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		grant []string
+	}{
+		{"unrestricted", nil},
+		{"none", []string{}},
+		{"restricted", []string{"general"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager := NewManager()
+			ticket, _, err := manager.NewMCPWebSocketTicket("user", "device", "member", "key", []string{"chat:read"}, tc.grant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(tc.grant) != 0 {
+				tc.grant[0] = "changed"
+			}
+			value, ok := manager.ConsumeWebSocketTicket(ticket)
+			if !ok || (value.AllowedChannels == nil) != (tc.grant == nil) || len(value.AllowedChannels) != len(tc.grant) {
+				t.Fatalf("channel grant changed: %#v", value.AllowedChannels)
+			}
+			if len(value.AllowedChannels) != 0 && value.AllowedChannels[0] != "general" {
+				t.Fatal("ticket aliased caller slice")
+			}
+		})
+	}
+}

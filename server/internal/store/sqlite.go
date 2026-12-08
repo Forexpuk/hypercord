@@ -1838,7 +1838,7 @@ func (s *Store) GetMessageForMCPKey(messageID, userID, role string, authority MC
 		return Message{}, err
 	}
 	// The admitted grant may narrow current authority, never widen it.
-	if len(admittedChannels) > 0 {
+	if admittedChannels != nil {
 		if _, ok := admittedChannels[channelID]; !ok {
 			return Message{}, ErrChannelAccessDenied
 		}

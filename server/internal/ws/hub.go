@@ -34,7 +34,7 @@ type Envelope struct {
 type ClientOptions struct {
 	SessionTokenHash string
 	MCPKeyID         string
-	AllowedChannels  []string
+	AllowedChannels  []string // nil: unrestricted; non-nil empty: deny all.
 	Scopes           []string
 }
 
@@ -74,7 +74,7 @@ func (c *Client) hasScope(scope string) bool {
 }
 
 func (c *Client) allowsChannel(channelID string) bool {
-	if !c.isMCPClient() || len(c.AllowedChannels) == 0 {
+	if !c.isMCPClient() || c.AllowedChannels == nil {
 		return true
 	}
 	_, ok := c.AllowedChannels[channelID]
@@ -830,7 +830,7 @@ func (h *Hub) HandleWSWithOptions(w http.ResponseWriter, r *http.Request, userID
 	conn.SetReadLimit(512 * 1024)
 
 	var allowedChans map[string]struct{}
-	if len(opts.AllowedChannels) > 0 {
+	if opts.AllowedChannels != nil {
 		allowedChans = make(map[string]struct{}, len(opts.AllowedChannels))
 		for _, ch := range opts.AllowedChannels {
 			ch = strings.TrimSpace(ch)

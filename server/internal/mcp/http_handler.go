@@ -204,7 +204,7 @@ func (s *Server) authenticateKey(rawKey string) (*Actor, error) {
 	}
 
 	effectiveScopes := k.Scopes
-	allowedChannels := k.AllowedChannels
+	allowedChannels := newChannelMap(k.AllowedChannels)
 	deviceID := "mcp-" + k.KeyID
 
 	if k.BotID != "" {
@@ -215,9 +215,7 @@ func (s *Server) authenticateKey(rawKey string) (*Actor, error) {
 		if len(bot.Scopes) > 0 {
 			effectiveScopes = intersectScopes(effectiveScopes, bot.Scopes)
 		}
-		if len(bot.AllowedChannels) > 0 {
-			allowedChannels = intersectStrings(allowedChannels, bot.AllowedChannels)
-		}
+		allowedChannels = intersectChannelGrants(allowedChannels, newChannelMap(bot.AllowedChannels))
 		deviceID = "bot-" + bot.BotID
 	}
 
@@ -233,7 +231,7 @@ func (s *Server) authenticateKey(rawKey string) (*Actor, error) {
 		Role:            u.Role,
 		BotID:           k.BotID,
 		Scopes:          newScopeMap(effectiveScopes),
-		AllowedChannels: newChannelMap(allowedChannels),
+		AllowedChannels: allowedChannels,
 	}, nil
 }
 
@@ -267,27 +265,6 @@ func intersectScopes(keyScopes, botScopes []string) []string {
 		if _, ok := allowed[s]; ok {
 			out = append(out, s)
 		}
-	}
-	return out
-}
-
-func intersectStrings(a, b []string) []string {
-	if len(a) == 0 {
-		return b
-	}
-	if len(b) == 0 {
-		return a
-	}
-	setB := newChannelMap(b)
-	out := make([]string, 0, len(a))
-	for _, v := range a {
-		if _, ok := setB[v]; ok {
-			out = append(out, v)
-		}
-	}
-	if len(out) == 0 {
-		// Empty intersection when both lists were non-empty means no channel is permitted.
-		return []string{"__none__"}
 	}
 	return out
 }

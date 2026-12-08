@@ -26,7 +26,7 @@ func (s *Server) registerChatTools() {
 			if err != nil {
 				return nil, err
 			}
-			if len(actor.AllowedChannels) > 0 {
+			if actor.AllowedChannels != nil {
 				filtered := make([]store.Channel, 0, len(chs))
 				for _, c := range chs {
 					if _, ok := actor.AllowedChannels[c.ChannelID]; ok {

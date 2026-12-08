@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -73,7 +74,7 @@ type WebSocketTicket struct {
 	Role             string
 	SessionTokenHash string
 	MCPKeyID         string
-	AllowedChannels  []string
+	AllowedChannels  []string // nil: unrestricted; non-nil empty: deny all.
 	Scopes           []string
 	ExpiresAt        time.Time
 }
@@ -542,7 +543,7 @@ func (m *Manager) NewMCPWebSocketTicket(userID, deviceID, role, mcpKeyID string,
 		Role:            role,
 		MCPKeyID:        mcpKeyID,
 		Scopes:          append([]string(nil), scopes...),
-		AllowedChannels: append([]string(nil), allowedChannels...),
+		AllowedChannels: slices.Clone(allowedChannels),
 	}, nil)
 }
 
