@@ -321,7 +321,7 @@ func TestVoiceChannelsPresenceACLAndPrivateDMs(t *testing.T) {
 }
 
 func TestAdministrativeSFUEvictionHTTPAndWS(t *testing.T) {
-	for _, reason := range []string{"channel_closed", "access_revoked"} {
+	for _, reason := range []string{"channel_closed", "access_revoked", "permission_revoked"} {
 		t.Run(reason, func(t *testing.T) {
 			srv, handler := newTestServer(t, 5)
 			srv.hub.SetSFUICEServersProvider(nil)
@@ -388,6 +388,7 @@ func TestAdministrativeSFUEvictionHTTPAndWS(t *testing.T) {
 				t.Fatal("initial SFU admission missing")
 			}
 			method, voiceReason := http.MethodDelete, "channel_deleted"
+			path := "/api/channels/" + channel.ID
 			body := []byte(nil)
 			if reason == "access_revoked" {
 				method, voiceReason = http.MethodPatch, "access_revoked"
@@ -396,9 +397,17 @@ func TestAdministrativeSFUEvictionHTTPAndWS(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			if reason == "permission_revoked" {
+				method, voiceReason = http.MethodPatch, "permission_revoked"
+				path = "/api/admin/users/" + member.UserID + "/permissions"
+				body, err = json.Marshal(map[string]any{"permissions": map[string]bool{"can_use_voice": false}})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, method, ts.URL+"/api/channels/"+channel.ID, bytes.NewReader(body))
+			req, err := http.NewRequestWithContext(ctx, method, ts.URL+path, bytes.NewReader(body))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -422,6 +431,12 @@ func TestAdministrativeSFUEvictionHTTPAndWS(t *testing.T) {
 			if reason == "channel_closed" {
 				if _, err := srv.store.GetChannel(channel.ID); err == nil {
 					t.Fatal("channel still exists")
+				}
+			}
+			if reason == "permission_revoked" {
+				current, err := srv.store.GetUserByID(member.UserID)
+				if err != nil || current.Permissions.CanUseVoice {
+					t.Fatalf("voice permission still granted: %v", err)
 				}
 			}
 			sendWSEvent(t, conn, "ping", nil)
@@ -448,11 +463,22 @@ func TestAdministrativeSFUEvictionHTTPAndWS(t *testing.T) {
 					}
 				case "voice.evicted":
 					voiceCount++
-					if event.Payload["channel_id"] != channel.ID || event.Payload["reason"] != voiceReason {
+					if event.Payload["reason"] != voiceReason {
 						t.Fatalf("incorrect voice eviction: %v", event.Payload)
 					}
+					if reason == "permission_revoked" {
+						if _, exists := event.Payload["channel_id"]; exists {
+							t.Fatalf("permission eviction changed payload: %v", event.Payload)
+						}
+					} else if event.Payload["channel_id"] != channel.ID {
+						t.Fatalf("incorrect voice eviction room: %v", event.Payload)
+					}
 				case "pong":
-					if sfuCount != 1 || voiceCount != 1 {
+					wantSFU := 1
+					if reason == "permission_revoked" {
+						wantSFU = 0 // This path has always emitted only voice.evicted.
+					}
+					if sfuCount != wantSFU || voiceCount != 1 {
 						t.Fatalf("missing or duplicate administrative controls: SFU=%d voice=%d", sfuCount, voiceCount)
 					}
 					return

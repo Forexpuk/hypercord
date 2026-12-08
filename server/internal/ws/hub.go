@@ -56,6 +56,7 @@ type outboundFrame struct {
 	voiceKey              *queuedVoiceKey
 	voiceSnapshot         *queuedVoiceSnapshot
 	voiceTransferEviction bool
+	voiceAdminEviction    *queuedVoiceAdminEviction
 	sfuRemovedPeer        *queuedSFUPeer
 	sfuPeer               *queuedSFUPeer
 }
@@ -70,6 +71,7 @@ type Client struct {
 	AllowedChannels  map[string]struct{}
 	Scopes           map[string]struct{}
 	sessionTokenHash string
+	voiceJoinEpoch   uint64 // protected by Hub.mu; changes on every admitted voice.join
 	validateMCPLive  func() (scopes, allowedChannels []string, err error)
 	mcpAuthority     store.MCPMessageAuthority
 	Conn             *websocket.Conn
@@ -1543,6 +1545,9 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 				continue
 			}
 			if frame.voiceTransferEviction && !h.canDeliverVoiceTransferEviction(c) {
+				continue
+			}
+			if frame.voiceAdminEviction != nil && !h.canDeliverVoiceAdminEviction(c, frame.voiceAdminEviction) {
 				continue
 			}
 			if frame.voiceSnapshot != nil {

@@ -1589,20 +1589,31 @@ func (m *Manager) EvictUserFromRoom(roomID, userID string) {
 }
 
 func (m *Manager) evictRoomPeers(roomID, userID, reason string) {
+	for _, ref := range m.CaptureRoomPeers(roomID, userID) {
+		m.EvictCapturedPeer(ref, reason)
+	}
+}
+
+// CaptureRoomPeers snapshots exact peers for trusted administrative cleanup.
+// An empty user ID selects all peers in the room. No callbacks run here.
+func (m *Manager) CaptureRoomPeers(roomID, userID string) []PeerRef {
 	m.mu.Lock()
-	var peers []*peerSession
+	defer m.mu.Unlock()
+	var peers []PeerRef
 	if rm := m.rooms[roomID]; rm != nil {
 		for _, p := range rm.peers {
 			if userID == "" || p.userID == userID {
-				peers = append(peers, p)
+				peers = append(peers, PeerRef{peer: p})
 			}
 		}
 	}
-	m.mu.Unlock()
-	for _, p := range peers {
-		if m.leaveIfSame(roomID, p.deviceID, p) {
-			m.emitPeerEviction(p, reason)
-		}
+	return peers
+}
+
+// EvictCapturedPeer emits a control only after exact-reference removal.
+func (m *Manager) EvictCapturedPeer(ref PeerRef, reason string) {
+	if p := ref.peer; p != nil && m.leaveIfSame(p.roomID, p.deviceID, p) {
+		m.emitPeerEviction(p, reason)
 	}
 }
 

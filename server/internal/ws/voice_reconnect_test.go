@@ -279,3 +279,72 @@ func TestVoiceKeyRequestRelaysStrictlyWithinVoiceChannel(t *testing.T) {
 		t.Fatalf("outsider voice.key_request must be rejected: %+v", evLeader2)
 	}
 }
+
+// Isolate the selection/cleanup boundary of the administrative ACL path.
+// The production join and leave methods establish the roster incarnations.
+func TestVoiceAdministrativeCapturedRosterIncarnation(t *testing.T) {
+	for _, change := range []string{"leave-rejoin", "new-session", "unchanged"} {
+		t.Run(change, func(t *testing.T) {
+			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
+			t.Cleanup(h.CloseSFU)
+			const room, device = "voice-admin-incarnation", "dev-bob"
+			if err := st.CreateChannelWithACL(store.Channel{ChannelID: room, Name: room, Kind: "voice", CreatedBy: admin, CreatedAt: 1, AllowedUsers: []string{user}}); err != nil {
+				t.Fatal(err)
+			}
+			client := &Client{UserID: user, DeviceID: device, Role: "member", sessionTokenHash: "old-session", Send: make(chan outboundFrame, 32)}
+			h.mu.Lock()
+			h.clients[device] = client
+			h.mu.Unlock()
+			h.handleVoiceJoin(client, room, false, false, false, false, true)
+			h.mu.RLock()
+			old := h.voiceRooms[room][device]
+			h.mu.RUnlock()
+			if old == nil || old.sessionHash != "old-session" {
+				t.Fatal("initial admitting identity missing")
+			}
+			if change == "leave-rejoin" {
+				h.handleVoiceLeave(client, room)
+				h.handleVoiceJoin(client, room, true, false, false, false, true)
+			}
+			if change == "new-session" {
+				client = &Client{UserID: user, DeviceID: device, Role: "member", sessionTokenHash: "new-session", Send: make(chan outboundFrame, 32)}
+				h.mu.Lock()
+				h.clients[device] = client
+				h.mu.Unlock()
+				h.handleVoiceJoin(client, room, true, false, false, false, true)
+			}
+			h.mu.Lock()
+			current := h.voiceRooms[room][device]
+			ev, removed := h.removeCapturedVoiceAdminLocked(room, old)
+			remaining := h.voiceRooms[room][device]
+			reverse := h.voiceDeviceRoom[device]
+			h.mu.Unlock()
+			if change == "unchanged" {
+				if !removed || ev == nil || ev.client != client || remaining != nil || reverse != "" {
+					t.Fatal("current roster removal failed")
+				}
+				h.queueVoiceAdminEviction(ev, room, "access_revoked")
+				events := drainClientEvents(client)
+				count := 0
+				for _, event := range events {
+					if event.Type == "voice.evicted" {
+						count++
+					}
+				}
+				if count != 1 {
+					t.Fatalf("eviction count=%d", count)
+				}
+				return
+			}
+			if removed || ev != nil || current == nil || current == old || remaining != current || reverse != room || !current.Muted {
+				t.Fatal("stale roster cleanup changed the successor")
+			}
+			h.mu.RLock()
+			snapshot := h.snapshotVoiceParticipantsLocked(room)
+			h.mu.RUnlock()
+			if len(snapshot) != 1 || snapshot[0].sessionHash != "" {
+				t.Fatal("public roster snapshot retained admitting credential")
+			}
+		})
+	}
+}
