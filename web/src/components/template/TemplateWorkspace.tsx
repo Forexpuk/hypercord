@@ -17,7 +17,6 @@ import {
 import { attachSmoothWheelScroll } from "@/lib/smooth-wheel";
 import type { ClientSettings } from "@/components/SettingsModal";
 import type { TelemetryPoint } from "@/components/ServerMonitorModal";
-import { TamagotchiPet } from "@/components/TamagotchiPet";
 import type { ServerMetricsState } from "@/hooks/useWebSocketConnection";
 import type { FileTransferProgress } from "@/lib/file-transfer-v3";
 import { ChatMessageBody } from "@/components/ChatMessageBody";
@@ -283,9 +282,6 @@ export interface TemplateWorkspaceProps {
   onOpenFilesDrawer: () => void;
   onOpenKanbanTask?: (taskId: string) => void;
   onSendThreadReply?: (rootMessageId: string, text: string) => Promise<void>;
-  onOpenTamagotchi?: () => void;
-  lastMessageAt?: number;
-  tamagotchiEnabled?: boolean;
   onOpenMediaPlayer?: () => void;
   // Legacy slash-command suggestion visibility; call actions come from the runtime.
   soundpadEnabled?: boolean;
@@ -439,9 +435,6 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     onOpenFilesDrawer,
     onOpenKanbanTask,
     onSendThreadReply,
-    onOpenTamagotchi,
-    lastMessageAt = 0,
-    tamagotchiEnabled = true,
     soundpadEnabled = false,
     activeUploadProgress = null,
     onDismissUploadProgress,
@@ -990,10 +983,22 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       ? dmDrawerOpen
       : membersDrawerOpen;
 
+  // Only bounded, existing presentation data; trusted composition, not a public capability.
+  const widgetSnapshot = useMemo(() => ({
+    lastMessageAt: messages.length > 0 ? messages[messages.length - 1].created_at : 0,
+    connected: wsConnected,
+    latencyMs: pingMs ?? 0,
+    loadHigh: Boolean(serverMetrics?.load_high),
+    clientVersion: clientVersion || "",
+    serverVersion: serverMetrics?.version || "",
+    ramPercent: serverMetrics?.ram_available ? serverMetrics.ram_percent : undefined,
+  }), [messages, wsConnected, pingMs, serverMetrics, clientVersion]);
+
   // HC-15 / ARCH-01: Resolve all module UI contributions purely through registered ClientModuleAdapters
   const moduleContributions = useMemo<ModuleContributions[]>(() => {
     const ctx: ModuleContributionContext = {
       isAdmin: session.role === "admin",
+      widgetSnapshot,
       openSettingsTab: openUnifiedSettings,
       openCustomModule: (mod) => setActiveCustomModule(mod),
       notify: showNotice,
@@ -1039,6 +1044,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     resolveModuleContributions,
     session.role,
     showNotice,
+    widgetSnapshot,
   ]);
 
   const railContributions = useMemo(
@@ -1055,6 +1061,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   );
   const callActionContributions = useMemo(
     () => moduleContributions.flatMap((c) => c.callActions || []),
+    [moduleContributions],
+  );
+  const railFooterWidgets = useMemo(
+    () => moduleContributions.flatMap((c) => c.widgets || []).filter(w => w.slot === "rail-footer"),
     [moduleContributions],
   );
   const contribByModuleId = useMemo(() => {
@@ -1876,19 +1886,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           </div>
 
           <div className="rail-footer">
-            {tamagotchiEnabled && isModuleEnabled("builtin.tamagotchi") && onOpenTamagotchi && (
-              <TamagotchiPet
-                compact
-                lastMessageAt={lastMessageAt}
-                wsConnected={wsConnected}
-                pingMs={pingMs ?? 0}
-                serverLoadHigh={Boolean(serverMetrics?.load_high)}
-                clientVersion={clientVersion || ""}
-                serverVersion={serverMetrics?.version || ""}
-                ramPercent={serverMetrics?.ram_available ? serverMetrics.ram_percent : undefined}
-                onClick={onOpenTamagotchi}
-              />
-            )}
+            {railFooterWidgets.map((widget) => (
+              <React.Fragment key={`${widget.moduleId}:${widget.id}`}>
+                {widget.render(widget.onOpen)}
+              </React.Fragment>
+            ))}
             <button
               type="button"
               className="icon"
@@ -2285,19 +2287,20 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <TIcon id="search" />
               <span>Команды</span>
             </button>
-            {tamagotchiEnabled && isModuleEnabled("builtin.tamagotchi") && onOpenTamagotchi && (
+            {railFooterWidgets.map((widget) => widget.mobile && (
               <button
+                key={`${widget.moduleId}:${widget.id}`}
                 type="button"
-                data-open-tamagotchi=""
+                data-module-widget={`${widget.moduleId}:${widget.id}`}
                 onClick={() => {
                   setNavOpenMobile(false);
-                  onOpenTamagotchi();
+                  widget.onOpen();
                 }}
               >
-                <TIcon id="activity" />
-                <span>Монитор</span>
+                <TIcon id={widget.mobile.icon} />
+                <span>{widget.mobile.label}</span>
               </button>
-            )}
+            ))}
             <button
               type="button"
               data-open-settings=""

@@ -180,7 +180,6 @@ export function makeWorkspaceProps(overrides: Partial<TemplateWorkspaceProps> = 
     onLogout: () => {},
     onOpenFullSettings: () => {},
     onOpenFilesDrawer: () => {},
-    onOpenTamagotchi: () => {},
     onOpenMediaPlayer: () => {},
     soundpadEnabled: true,
     ...overrides,
