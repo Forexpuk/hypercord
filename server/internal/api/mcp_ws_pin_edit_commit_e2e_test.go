@@ -29,6 +29,10 @@ func TestMCPWebSocketReactionTodoCommitAuthority(t *testing.T) {
 	testMCPWebSocketMutationCommitAuthority(t, []string{"reaction-add", "reaction-remove", "todo-create", "todo-clear"})
 }
 
+func TestMCPWebSocketCursorCommitAuthority(t *testing.T) {
+	testMCPWebSocketMutationCommitAuthority(t, []string{"cursor-create", "cursor-advance", "cursor-stale", "cursor-future", "cursor-zero"})
+}
+
 func testMCPWebSocketMutationCommitAuthority(t *testing.T, operations []string) {
 	for _, mode := range []string{"personal", "bot"} {
 		for _, operation := range operations {
@@ -36,7 +40,11 @@ func testMCPWebSocketMutationCommitAuthority(t *testing.T, operations []string) 
 				deleting := strings.HasPrefix(operation, "delete-")
 				reaction := strings.HasPrefix(operation, "reaction-")
 				todo := strings.HasPrefix(operation, "todo-")
-				if (reaction || todo) && change == "permission" {
+				cursor := strings.HasPrefix(operation, "cursor-")
+				if (operation == "cursor-future" || operation == "cursor-zero") && change != "unchanged" {
+					continue
+				}
+				if (reaction || todo || cursor) && change == "permission" {
 					continue // No separate granular grant exists for these operations.
 				}
 				if change == "no_grant" && (!deleting || mode != "personal") {
@@ -232,6 +240,48 @@ func testMCPWebSocketMutationCommitAuthority(t *testing.T, operations []string) 
 							}
 						}
 					}
+					allowed := change == "unchanged" && operation != "cursor-future" && operation != "cursor-zero"
+					var requestSeq, expectedSeq, peerSeq, initialSeq int64
+					if cursor {
+						first, err := srv.store.GetMessageByID(msg.MessageID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						second := msg
+						second.MessageID += "-next"
+						last, _, err := srv.store.InsertMessageForUser(second, actor.Role)
+						if err != nil || last <= first.Seq {
+							t.Fatalf("seed cursor history: last=%d first=%d err=%v", last, first.Seq, err)
+						}
+						peerSeq = first.Seq
+						if _, err := srv.store.UpsertChannelReadForUser("general", peer.UserID, "admin", peerSeq); err != nil {
+							t.Fatal(err)
+						}
+						requestSeq = last
+						switch operation {
+						case "cursor-advance":
+							initialSeq = first.Seq
+						case "cursor-stale":
+							initialSeq, requestSeq = last, first.Seq
+						case "cursor-future":
+							requestSeq = last + 1
+						case "cursor-zero":
+							requestSeq = 0
+						}
+						if initialSeq != 0 {
+							if _, err := srv.store.UpsertChannelReadForUser("general", actor.UserID, actor.Role, initialSeq); err != nil {
+								t.Fatal(err)
+							}
+							// A stale denied write must not even refresh its timestamp.
+							if _, err := srv.store.DB.Exec("UPDATE channel_reads SET updated_at=1 WHERE channel_id=? AND user_id=?", "general", actor.UserID); err != nil {
+								t.Fatal(err)
+							}
+						}
+						expectedSeq = initialSeq
+						if allowed && requestSeq > expectedSeq {
+							expectedSeq = requestSeq
+						}
+					}
 					before, err := srv.store.GetMessageByID(msg.MessageID)
 					if err != nil {
 						t.Fatal(err)
@@ -253,6 +303,10 @@ func testMCPWebSocketMutationCommitAuthority(t *testing.T, operations []string) 
 					if todo {
 						eventType = "msg.todo.toggle"
 						payload = map[string]any{"message_id": msg.MessageID, "item_idx": 1, "done": operation == "todo-create"}
+					}
+					if cursor {
+						eventType = "msg.read"
+						payload = map[string]any{"channel_id": "general", "up_to_seq": requestSeq}
 					}
 					armed.Store(true)
 					write(sender, map[string]any{"t": eventType, "id": "mutation", "payload": payload})
@@ -325,6 +379,9 @@ func testMCPWebSocketMutationCommitAuthority(t *testing.T, operations []string) 
 							}
 							break
 						}
+						if cursor && ev.Type == "msg.read" {
+							t.Error("cursor echoed to sender")
+						}
 						if ev.Type == "pong" && ev.ID == "after-mutation" {
 							if !valid {
 								t.Error("invalid connection remained active")
@@ -379,8 +436,31 @@ func testMCPWebSocketMutationCommitAuthority(t *testing.T, operations []string) 
 							t.Errorf("checklist state rows=%d done=%d other=%d total=%d want rows=%d done=%d other=1 total=%d", rows, done, other, total, wantRows, wantDone, wantRows+1)
 						}
 					}
+					if cursor {
+						reads, err := srv.store.ListChannelReads("general")
+						if err != nil {
+							t.Fatal(err)
+						}
+						actual, exists := reads[actor.UserID]
+						wantRows := 1
+						if expectedSeq != 0 {
+							wantRows++
+						}
+						if actual != expectedSeq || exists != (expectedSeq != 0) || reads[peer.UserID] != peerSeq || len(reads) != wantRows {
+							t.Errorf("cursor state actor=%d exists=%v peer=%d rows=%d want actor=%d peer=%d rows=%d", actual, exists, reads[peer.UserID], len(reads), expectedSeq, peerSeq, wantRows)
+						}
+						if !allowed && initialSeq != 0 {
+							var updated int64
+							if err := srv.store.DB.QueryRow("SELECT updated_at FROM channel_reads WHERE channel_id=? AND user_id=?", "general", actor.UserID).Scan(&updated); err != nil {
+								t.Fatal(err)
+							}
+							if updated != 1 {
+								t.Errorf("denied cursor timestamp changed: %d", updated)
+							}
+						}
+					}
 					want := 0
-					if change == "unchanged" && !(operation == "delete-other" && mode == "bot") {
+					if allowed && !(operation == "delete-other" && mode == "bot") {
 						want = 1
 						if deleting {
 							if !after.Deleted || after.Ciphertext != "" || after.Nonce != "" {
@@ -390,7 +470,7 @@ func testMCPWebSocketMutationCommitAuthority(t *testing.T, operations []string) 
 							if after.Ciphertext != "edited" || after.Nonce != "edited-nonce" || after.EditedAt == nil {
 								t.Error("authorized edit missing")
 							}
-						} else if !reaction && !todo && after.Pinned != (operation == "pin") {
+						} else if !reaction && !todo && !cursor && after.Pinned != (operation == "pin") {
 							t.Error("authorized pin missing")
 						}
 					} else {
@@ -401,8 +481,11 @@ func testMCPWebSocketMutationCommitAuthority(t *testing.T, operations []string) 
 					events := barrier(observer, "after")
 					count := 0
 					for _, ev := range events {
-						if ev.Type == eventType && ev.Payload["message_id"] == msg.MessageID {
+						if ev.Type == eventType && (cursor || ev.Payload["message_id"] == msg.MessageID) {
 							count++
+							if cursor && (ev.Payload["channel_id"] != "general" || ev.Payload["user_id"] != actor.UserID || ev.Payload["up_to_seq"] != float64(expectedSeq)) {
+								t.Errorf("wrong committed cursor event: %+v", ev.Payload)
+							}
 							if reaction && (ev.Payload["user_id"] != actor.UserID || ev.Payload["emoji"] != "fixture" || ev.Payload["active"] != (operation == "reaction-add")) {
 								t.Errorf("wrong reaction event: %+v", ev.Payload)
 							}

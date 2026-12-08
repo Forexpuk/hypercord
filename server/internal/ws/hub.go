@@ -2206,6 +2206,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		var err error
 		if c.sessionTokenHash != "" {
 			committedSeq, err = h.store.UpsertChannelReadForSession(p.ChannelID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.UpToSeq)
+		} else if c.usesStoredMCPAuthority() {
+			if !c.validStoredMCPBinding() {
+				return
+			}
+			committedSeq, err = h.store.UpsertChannelReadForMCPKey(p.ChannelID, c.UserID, c.Role, c.mcpAuthority, p.UpToSeq)
 		} else {
 			committedSeq, err = h.store.UpsertChannelReadForUser(p.ChannelID, c.UserID, liveRole, p.UpToSeq)
 		}

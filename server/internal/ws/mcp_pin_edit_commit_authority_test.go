@@ -21,6 +21,10 @@ func TestAdmittedMCPReactionTodoRechecksCommitAuthority(t *testing.T) {
 	testAdmittedMCPMutationRechecksCommitAuthority(t, []string{"reaction-add", "reaction-remove", "todo-create", "todo-clear"})
 }
 
+func TestAdmittedMCPCursorRechecksCommitAuthority(t *testing.T) {
+	testAdmittedMCPMutationRechecksCommitAuthority(t, []string{"cursor-create", "cursor-advance", "cursor-stale", "cursor-future", "cursor-zero"})
+}
+
 func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []string) {
 	for _, operation := range operations {
 		for _, mode := range []string{"personal", "bot"} {
@@ -30,7 +34,11 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 			deleting := operation == "delete-own" || operation == "delete-other"
 			reaction := strings.HasPrefix(operation, "reaction-")
 			todo := strings.HasPrefix(operation, "todo-")
+			cursor := strings.HasPrefix(operation, "cursor-")
 			for _, change := range []string{"unchanged", "missing_binding", "wrong_binding", "wrong_device", "wrong_hash", "wrong_bot"} {
+				if (operation == "cursor-future" || operation == "cursor-zero") && change != "unchanged" {
+					continue
+				}
 				t.Run(operation+"/"+mode+"/"+change, func(t *testing.T) {
 					st, err := store.Open(t.TempDir())
 					if err != nil {
@@ -109,6 +117,48 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 							}
 						}
 					}
+					allowed := change == "unchanged" && operation != "cursor-future" && operation != "cursor-zero"
+					var requestSeq, expectedSeq, peerSeq, initialSeq int64
+					if cursor {
+						first, err := st.GetMessageByID(msg.MessageID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						second := msg
+						second.MessageID += "-next"
+						last, _, err := st.InsertMessageForUser(second, role)
+						if err != nil || last <= first.Seq {
+							t.Fatalf("seed cursor history: last=%d first=%d err=%v", last, first.Seq, err)
+						}
+						peerSeq = first.Seq
+						if _, err := st.UpsertChannelReadForUser("general", peer.UserID, "admin", peerSeq); err != nil {
+							t.Fatal(err)
+						}
+						requestSeq = last
+						switch operation {
+						case "cursor-advance":
+							initialSeq = first.Seq
+						case "cursor-stale":
+							initialSeq, requestSeq = last, first.Seq
+						case "cursor-future":
+							requestSeq = last + 1
+						case "cursor-zero":
+							requestSeq = 0
+						}
+						if initialSeq != 0 {
+							if _, err := st.UpsertChannelReadForUser("general", senderID, role, initialSeq); err != nil {
+								t.Fatal(err)
+							}
+							// A stale denied write must not even refresh its timestamp.
+							if _, err := st.DB.Exec("UPDATE channel_reads SET updated_at=1 WHERE channel_id=? AND user_id=?", "general", senderID); err != nil {
+								t.Fatal(err)
+							}
+						}
+						expectedSeq = initialSeq
+						if allowed && requestSeq > expectedSeq {
+							expectedSeq = requestSeq
+						}
+					}
 					before, err := st.GetMessageByID(msg.MessageID)
 					if err != nil {
 						t.Fatal(err)
@@ -130,6 +180,10 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 					if todo {
 						typ = "msg.todo.toggle"
 						payload = map[string]any{"message_id": msg.MessageID, "item_idx": 1, "done": operation == "todo-create"}
+					}
+					if cursor {
+						typ = "msg.read"
+						payload = map[string]any{"channel_id": "general", "up_to_seq": requestSeq}
 					}
 					b, err := json.Marshal(payload)
 					if err != nil {
@@ -214,7 +268,30 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 							t.Errorf("checklist state rows=%d done=%d other=%d total=%d want rows=%d done=%d other=1 total=%d", rows, done, other, total, wantRows, wantDone, wantRows+1)
 						}
 					}
-					if change == "unchanged" {
+					if cursor {
+						reads, err := st.ListChannelReads("general")
+						if err != nil {
+							t.Fatal(err)
+						}
+						actual, exists := reads[senderID]
+						wantRows := 1
+						if expectedSeq != 0 {
+							wantRows++
+						}
+						if actual != expectedSeq || exists != (expectedSeq != 0) || reads[peer.UserID] != peerSeq || len(reads) != wantRows {
+							t.Errorf("cursor state actor=%d exists=%v peer=%d rows=%d want actor=%d peer=%d rows=%d", actual, exists, reads[peer.UserID], len(reads), expectedSeq, peerSeq, wantRows)
+						}
+						if !allowed && initialSeq != 0 {
+							var updated int64
+							if err := st.DB.QueryRow("SELECT updated_at FROM channel_reads WHERE channel_id=? AND user_id=?", "general", senderID).Scan(&updated); err != nil {
+								t.Fatal(err)
+							}
+							if updated != 1 {
+								t.Errorf("denied cursor timestamp changed: %d", updated)
+							}
+						}
+					}
+					if allowed {
 						if deleting {
 							if !after.Deleted || after.Ciphertext != "" || after.Nonce != "" {
 								t.Error("allowed delete missing")
@@ -223,13 +300,25 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 							if after.Ciphertext != "edited" || after.Nonce != "edited-nonce" || after.EditedAt == nil {
 								t.Error("allowed edit missing")
 							}
-						} else if !reaction && !todo && after.Pinned != (operation == "pin") {
+						} else if !reaction && !todo && !cursor && after.Pinned != (operation == "pin") {
 							t.Error("allowed pin missing")
 						}
 						for _, c := range []*Client{sender, peer} {
+							if cursor && c == sender {
+								continue // Cursor events exclude the sending device.
+							}
 							ev := readHubTestEnvelope(t, c.Send)
 							if ev.Type != typ {
 								t.Errorf("event %s want %s", ev.Type, typ)
+							}
+							if cursor {
+								var payload map[string]any
+								if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+									t.Fatal(err)
+								}
+								if payload["channel_id"] != "general" || payload["user_id"] != senderID || payload["up_to_seq"] != float64(expectedSeq) {
+									t.Errorf("wrong committed cursor event: %+v", payload)
+								}
 							}
 							if reaction || todo {
 								var payload map[string]any
