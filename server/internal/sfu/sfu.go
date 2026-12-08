@@ -144,6 +144,7 @@ type peerSession struct {
 	pendingICE         []webrtc.ICECandidateInit
 	needsRenegotiation bool
 	failTimer          *time.Timer
+	failGeneration     uint64
 	iceState           string
 	connState          string
 	selectedPair       string
@@ -623,11 +624,7 @@ func (m *Manager) JoinWithLimitRefForSessionGuarded(roomID, userID, deviceID, of
 			}
 		case webrtc.PeerConnectionStateFailed:
 			// Give client ICE restart a bounded grace window before evicting so sfu.offer restart succeeds cleanly.
-			if !peer.closed && peer.failTimer == nil {
-				peer.failTimer = time.AfterFunc(iceFailEvictionGrace, func() {
-					m.evictTransportFailure(roomID, deviceID, peer, "ice_failed")
-				})
-			}
+			m.armTransportFailureLocked(peer, iceFailEvictionGrace)
 		case webrtc.PeerConnectionStateClosed:
 			peer.mu.Unlock()
 			go m.evictTransportFailure(roomID, deviceID, peer, "connection_closed")
@@ -1359,8 +1356,28 @@ func (m *Manager) CapturePeerForSession(roomID, userID, deviceID, sessionHash st
 	return PeerRef{peer: m.peerForSignalLocked(roomID, deviceID, &peerSignalAuthority{userID: userID, sessionHash: sessionHash})}
 }
 
+// Caller holds peer.mu.
+func (m *Manager) armTransportFailureLocked(peer *peerSession, grace time.Duration) {
+	if peer.closed || peer.failTimer != nil {
+		return
+	}
+	peer.failGeneration++
+	generation := peer.failGeneration
+	peer.failTimer = time.AfterFunc(grace, func() {
+		m.evictExpiredTransportFailure(peer, generation)
+	})
+}
+
+func (m *Manager) evictExpiredTransportFailure(peer *peerSession, generation uint64) {
+	m.evictTransportFailureWithGeneration(peer.roomID, peer.deviceID, peer, "ice_failed", &generation)
+}
+
 func (m *Manager) evictTransportFailure(roomID, deviceID string, expected *peerSession, reason string) {
-	if expected == nil || !m.leaveIfSame(roomID, deviceID, expected) {
+	m.evictTransportFailureWithGeneration(roomID, deviceID, expected, reason, nil)
+}
+
+func (m *Manager) evictTransportFailureWithGeneration(roomID, deviceID string, expected *peerSession, reason string, generation *uint64) {
+	if expected == nil || !m.leaveIfSameWithGeneration(roomID, deviceID, expected, generation) {
 		return
 	}
 	m.mu.Lock()
@@ -1383,6 +1400,12 @@ func (m *Manager) evictTransportFailure(roomID, deviceID string, expected *peerS
 }
 
 func (m *Manager) leaveIfSame(roomID, deviceID string, expected *peerSession) bool {
+	return m.leaveIfSameWithGeneration(roomID, deviceID, expected, nil)
+}
+
+// Timer expiry must claim the current generation and remove the peer under
+// the same registry/peer locks; a check before acquiring the registry is stale.
+func (m *Manager) leaveIfSameWithGeneration(roomID, deviceID string, expected *peerSession, generation *uint64) bool {
 	m.mu.Lock()
 	rm, ok := m.rooms[roomID]
 	if !ok {
@@ -1393,6 +1416,14 @@ func (m *Manager) leaveIfSame(roomID, deviceID string, expected *peerSession) bo
 	if !exists || (expected != nil && peer != expected) {
 		m.mu.Unlock()
 		return false
+	}
+	if generation != nil {
+		peer.mu.Lock()
+		if peer.closed || peer.failTimer == nil || peer.failGeneration != *generation {
+			peer.mu.Unlock()
+			m.mu.Unlock()
+			return false
+		}
 	}
 	delete(rm.peers, deviceID)
 	if m.byDevice[deviceID] == roomID {
@@ -1414,7 +1445,9 @@ func (m *Manager) leaveIfSame(roomID, deviceID string, expected *peerSession) bo
 	}
 	m.mu.Unlock()
 
-	peer.mu.Lock()
+	if generation == nil {
+		peer.mu.Lock()
+	}
 	peer.closed = true
 	peer.closeDoneLocked()
 	if peer.failTimer != nil {
