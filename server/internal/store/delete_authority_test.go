@@ -7,8 +7,8 @@ import (
 
 func TestDeleteMessageRechecksPersistedAuthority(t *testing.T) {
 	for _, tc := range []struct {
-		name, role, captured, channel                                                    string
-		own, any, snapshotOwn, snapshotAny, foreign, missing, disabled, useCurrent, want bool
+		name, role, captured, channel                                                              string
+		own, any, snapshotOwn, snapshotAny, foreign, missing, disabled, useCurrent, want, boundMCP bool
 	}{
 		{name: "owner permitted", role: "member", captured: "member", channel: "general", own: true, snapshotOwn: true, want: true},
 		{name: "owner revoked", role: "member", captured: "member", channel: "general", snapshotOwn: true},
@@ -27,6 +27,13 @@ func TestDeleteMessageRechecksPersistedAuthority(t *testing.T) {
 		{name: "MCP owner revoked", role: "member", captured: "member", channel: "general", useCurrent: true},
 		{name: "MCP moderator", role: "member", captured: "member", channel: "general", any: true, foreign: true, useCurrent: true, want: true},
 		{name: "MCP other only cannot delete own", role: "member", captured: "member", channel: "general", any: true, useCurrent: true},
+		{name: "MCP snapshot owner permitted", role: "member", captured: "member", channel: "general", own: true, snapshotOwn: true, boundMCP: true, want: true},
+		{name: "MCP snapshot other permitted", role: "member", captured: "member", channel: "general", any: true, snapshotAny: true, foreign: true, boundMCP: true, want: true},
+		{name: "MCP snapshot owner revoked", role: "member", captured: "member", channel: "general", snapshotOwn: true, boundMCP: true},
+		{name: "MCP snapshot other revoked", role: "member", captured: "member", channel: "general", snapshotAny: true, foreign: true, boundMCP: true},
+		{name: "MCP snapshot cannot gain other", role: "member", captured: "member", channel: "general", own: true, any: true, snapshotOwn: true, foreign: true, boundMCP: true},
+		{name: "MCP snapshot cannot gain own", role: "member", captured: "member", channel: "general", own: true, any: true, snapshotAny: true, boundMCP: true},
+		{name: "MCP snapshot cannot gain either", role: "member", captured: "member", channel: "general", own: true, any: true, boundMCP: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st, err := Open(t.TempDir())
@@ -67,7 +74,13 @@ func TestDeleteMessageRechecksPersistedAuthority(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if tc.useCurrent {
+			if tc.boundMCP {
+				key := MCPAPIKey{KeyID: "delete-key", KeyHash: "delete-fixture-hash", Name: "delete", OwnerUserID: "delete-actor", CreatedBy: "delete-actor", Scopes: []string{"chat:write"}, CreatedAt: 1}
+				if err := st.CreateMCPAPIKey(key); err != nil {
+					t.Fatal(err)
+				}
+				err = st.DeleteMessageForMCPKeyWithPerm("fixture-delete", "delete-actor", tc.captured, MCPMessageAuthority{KeyID: key.KeyID, KeyHash: key.KeyHash}, tc.snapshotOwn, tc.snapshotAny)
+			} else if tc.useCurrent {
 				err = st.DeleteMessageForUser("fixture-delete", "delete-actor", tc.captured)
 			} else {
 				err = st.DeleteMessageWithPerm("fixture-delete", "delete-actor", tc.captured, tc.snapshotOwn, tc.snapshotAny)

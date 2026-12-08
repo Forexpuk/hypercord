@@ -60,9 +60,9 @@ func TestAdmittedMCPMessageRechecksCommitAuthority(t *testing.T) {
 					t.Fatal(err)
 				}
 				hub := NewHub(st, slog.Default())
-				sender := &Client{UserID: senderID, DeviceID: deviceID, Role: role, MCPKeyID: key.KeyID, Scopes: normalizedGrantMap(scopes), Send: make(chan []byte, 16), mcpAuthority: store.MCPMessageAuthority{KeyID: key.KeyID, KeyHash: key.KeyHash, BotID: botID}}
+				sender := &Client{UserID: senderID, DeviceID: deviceID, Role: role, MCPKeyID: key.KeyID, Scopes: normalizedGrantMap(scopes), Send: make(chan outboundFrame, 16), mcpAuthority: store.MCPMessageAuthority{KeyID: key.KeyID, KeyHash: key.KeyHash, BotID: botID}}
 				sender.validateMCPLive = func() ([]string, []string, error) { return scopes, nil, nil }
-				peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "admin", Send: make(chan []byte, 16)}
+				peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "admin", Send: make(chan outboundFrame, 16)}
 				hub.clients[sender.DeviceID] = sender
 				hub.clients[peer.DeviceID] = peer
 				env := func(id string) Envelope {
@@ -82,7 +82,7 @@ func TestAdmittedMCPMessageRechecksCommitAuthority(t *testing.T) {
 				noEvents := func(c *Client) {
 					t.Helper()
 					for len(c.Send) > 0 {
-						t.Errorf("unexpected event: %s", <-c.Send)
+						t.Errorf("unexpected event: %s", (<-c.Send).payload)
 					}
 				}
 				hub.handleMessage(sender, env("before"))

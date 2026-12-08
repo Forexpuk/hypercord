@@ -28,21 +28,22 @@ type simulatedClient struct {
 	deviceID string
 	pc       *webrtc.PeerConnection
 
-	mu             sync.Mutex
-	audioTrack     *webrtc.TrackLocalStaticRTP
-	videoTrack     *webrtc.TrackLocalStaticRTP
-	receivedBytes  atomic.Uint64
-	receivedPkts   atomic.Uint64
-	opaqueMatches  atomic.Uint64
-	videoPkts      atomic.Uint64
-	remoteTrackCnt atomic.Int32
-	connectedCh    chan struct{}
-	connectedOnce  sync.Once
-	seenStreams    map[string]int
-	latenciesUs    []int64
-	interArrivalUs []int64
-	lastRxNs       int64
-	closed         bool
+	mu                 sync.Mutex
+	audioTrack         *webrtc.TrackLocalStaticRTP
+	videoTrack         *webrtc.TrackLocalStaticRTP
+	receivedBytes      atomic.Uint64
+	receivedPkts       atomic.Uint64
+	opaqueMatches      atomic.Uint64
+	replacementMatches atomic.Uint64
+	videoPkts          atomic.Uint64
+	remoteTrackCnt     atomic.Int32
+	connectedCh        chan struct{}
+	connectedOnce      sync.Once
+	seenStreams        map[string]int
+	latenciesUs        []int64
+	interArrivalUs     []int64
+	lastRxNs           int64
+	closed             bool
 }
 
 type signalBus struct {
@@ -140,6 +141,9 @@ func newSimulatedClient(t *testing.T, mgr *Manager, bus *signalBus, roomID, user
 				// Check our synthetic opaque E2EE v4 frame header: magic "HCE4" + 8-byte send UnixNano.
 				if bytes.Equal(pkt.Payload[:4], []byte("HCE4")) {
 					c.opaqueMatches.Add(1)
+					if bytes.Equal(pkt.Payload[12:], []byte("replacement-payload")) {
+						c.replacementMatches.Add(1)
+					}
 					sentNs := int64(binary.BigEndian.Uint64(pkt.Payload[4:12]))
 					latUs := (nowNs - sentNs) / 1000
 					if latUs >= 0 && latUs < 10_000_000 {
@@ -786,4 +790,146 @@ func TestSFUImpairedNetworkAndConcurrentDirectP2PCall(t *testing.T) {
 	default:
 	}
 	t.Logf("[SFU + CONCURRENT P2P] sfu_sent_non_dropped=%d p2p_audio_rx=%d p2p_dc=OK", sentNonDropped, p2pAudioRx.Load())
+}
+
+// Exercise a real publisher departure paused after registry removal but
+// before transport teardown. A replacement publisher may reuse the track ID
+// while an independent subscriber negotiates and receives its actual RTP.
+func TestSFUStaleTrackTeardownPreservesReplacementRTP(t *testing.T) {
+	bus := newSignalBus()
+	mgr := NewManager(bus.dispatch, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const roomID, sourceID, sourceUser = "room_track_teardown", "source", "publisher"
+	const trackID = "source-audio-source"
+	join := func(userID, deviceID string) *simulatedClient {
+		t.Helper()
+		c := newSimulatedClient(t, mgr, bus, roomID, userID, deviceID)
+		t.Cleanup(func() { _ = c.pc.Close() })
+		if err := c.join(); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.waitConnected(8 * time.Second); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	getTrack := func() *publishedTrack {
+		mgr.mu.Lock()
+		defer mgr.mu.Unlock()
+		if rm := mgr.rooms[roomID]; rm != nil {
+			return rm.tracks[trackID]
+		}
+		return nil
+	}
+	wait := func(label string, condition func() bool) {
+		t.Helper()
+		deadline := time.NewTimer(8 * time.Second)
+		defer deadline.Stop()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for !condition() {
+			select {
+			case <-deadline.C:
+				t.Fatalf("timed out: %s", label)
+			case <-ticker.C:
+			}
+		}
+	}
+	pump := func(c *simulatedClient, seq *uint16, body, label string, condition func() bool) {
+		t.Helper()
+		wait(label, func() bool {
+			*seq++
+			if err := c.sendOpaqueAudioPacket(*seq, uint32(*seq)*960, []byte(body)); err != nil {
+				t.Fatal(err)
+			}
+			return condition()
+		})
+	}
+	oldSource := join(sourceUser, sourceID)
+	witness := join("witness", "witness")
+	var oldSeq uint16
+	pump(oldSource, &oldSeq, "original-payload", "original track and RTP", func() bool {
+		return getTrack() != nil && witness.opaqueMatches.Load() > 0
+	})
+	oldTrack := getTrack()
+	oldPeer := oldTrack.publisher
+	oldPeer.mu.Lock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mgr.Leave(roomID, sourceID)
+	}()
+	released := false
+	defer func() {
+		if !released {
+			oldPeer.mu.Unlock()
+			<-done
+		}
+	}()
+	wait("original peer removed before transport teardown", func() bool {
+		return !mgr.IsCurrentPeer(PeerRef{peer: oldPeer}, roomID, sourceUser, sourceID) && getTrack() == nil
+	})
+	witnessBefore := witness.replacementMatches.Load()
+	freshSource := join(sourceUser, sourceID)
+	var freshSeq uint16
+	pump(freshSource, &freshSeq, "replacement-payload", "replacement track published", func() bool {
+		pt := getTrack()
+		return pt != nil && pt != oldTrack && pt.publisher != oldPeer
+	})
+	freshTrack := getTrack()
+	freshSub := join("fresh-subscriber", "fresh-sub")
+	pump(freshSource, &freshSeq, "replacement-payload", "replacement RTP before stale teardown", func() bool {
+		return freshSub.replacementMatches.Load() > 0
+	})
+	mgr.mu.Lock()
+	sub := mgr.rooms[roomID].peers[freshSub.deviceID]
+	witnessPeer := mgr.rooms[roomID].peers[witness.deviceID]
+	mgr.mu.Unlock()
+	getSenderTrack := func(peer *peerSession) webrtc.TrackLocal {
+		peer.mu.Lock()
+		defer peer.mu.Unlock()
+		if sender := peer.senders[trackID]; sender != nil {
+			return sender.Track()
+		}
+		return nil
+	}
+	if getSenderTrack(sub) != freshTrack.track {
+		t.Fatal("fresh subscriber did not attach replacement publication")
+	}
+	if getSenderTrack(witnessPeer) != freshTrack.track {
+		t.Fatal("existing subscriber failed to replace obsolete sender")
+	}
+	pump(freshSource, &freshSeq, "replacement-payload", "existing subscriber RTP before old teardown", func() bool {
+		return witness.replacementMatches.Load() >= witnessBefore+5
+	})
+	oldPeer.mu.Unlock()
+	released = true
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("old departure did not finish")
+	}
+	// The old publisher's transport has closed and its cleanup ran. Neither
+	// the new registry entry nor its actual RTP sender may be removed.
+	if getTrack() != freshTrack || getSenderTrack(sub) != freshTrack.track {
+		t.Fatal("stale track teardown removed replacement publication or sender")
+	}
+	if getSenderTrack(witnessPeer) != freshTrack.track {
+		t.Fatal("old teardown removed the existing subscriber's replacement sender")
+	}
+	witnessBefore = witness.replacementMatches.Load()
+	pump(freshSource, &freshSeq, "replacement-payload", "existing subscriber RTP after old teardown", func() bool {
+		return witness.replacementMatches.Load() >= witnessBefore+5
+	})
+	before := freshSub.replacementMatches.Load()
+	pump(freshSource, &freshSeq, "replacement-payload", "replacement RTP after stale teardown", func() bool {
+		return freshSub.replacementMatches.Load() >= before+5
+	})
+	lateSub := join("late-subscriber", "late-sub")
+	pump(freshSource, &freshSeq, "replacement-payload", "late subscriber RTP from surviving registry", func() bool {
+		return lateSub.replacementMatches.Load() >= 5
+	})
+	if getTrack() != freshTrack {
+		t.Fatal("replacement publication disappeared after late subscriber admission")
+	}
 }
