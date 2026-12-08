@@ -1324,6 +1324,22 @@ func (m *Manager) leaveIfSame(roomID, deviceID string, expected *peerSession) bo
 	return true
 }
 
+// CaptureDevicePeer snapshots the current peer without performing teardown.
+// Callers may hold their own registry lock; no callbacks run here.
+func (m *Manager) CaptureDevicePeer(deviceID string) PeerRef {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return PeerRef{peer: m.peerForSignalLocked(m.byDevice[deviceID], deviceID, nil)}
+}
+
+// RemoveCapturedPeer removes only the captured incarnation, even if the
+// device has since joined again. A zero reference never removes anything.
+func (m *Manager) RemoveCapturedPeer(ref PeerRef) {
+	if ref.peer != nil {
+		m.leaveIfSame(ref.peer.roomID, ref.peer.deviceID, ref.peer)
+	}
+}
+
 // RemoveDevice cleans up any SFU room membership when a client disconnects from WebSocket.
 func (m *Manager) RemoveDevice(deviceID string) {
 	m.mu.Lock()

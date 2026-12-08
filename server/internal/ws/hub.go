@@ -1002,8 +1002,12 @@ func (h *Hub) register(c *Client, validateMCP func() ([]string, []string, error)
 
 func (h *Hub) unregister(c *Client) {
 	wasCurrent := false
+	var disconnectedPeer sfu.PeerRef
 	h.mu.Lock()
 	if cur, ok := h.clients[c.DeviceID]; ok && cur == c {
+		if h.sfu != nil {
+			disconnectedPeer = h.sfu.CaptureDevicePeer(c.DeviceID)
+		}
 		delete(h.clients, c.DeviceID)
 		c.closeSend()
 		wasCurrent = true
@@ -1017,7 +1021,7 @@ func (h *Hub) unregister(c *Client) {
 		return
 	}
 	if h.sfu != nil {
-		h.sfu.RemoveDevice(c.DeviceID)
+		h.sfu.RemoveCapturedPeer(disconnectedPeer)
 	}
 	h.removeDeviceFromVoice(c.DeviceID)
 	if !c.isMCPClient() {
