@@ -3,7 +3,9 @@ package ws
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/pion/rtp"
+	"github.com/pion/stun/v4"
 	"github.com/pion/webrtc/v4"
 	"hypercord/server/internal/store"
 )
@@ -1203,6 +1206,209 @@ func TestSFUInboundOfferSessionReconnect(t *testing.T) {
 				fresh := newPC()
 				join(conn, fresh)
 				restart(fresh, true)
+			}
+		})
+	}
+}
+
+func TestSFUInboundICESessionTransport(t *testing.T) {
+	for _, change := range []string{"same-session", "different-session", "revoked-original", "permission"} {
+		t.Run(change, func(t *testing.T) {
+			h, st, _, user, _ := setupHubWithUsersAndChannels(t)
+			t.Cleanup(h.CloseSFU)
+			h.SetSFUICEServers([]webrtc.ICEServer{})
+			// Real UDP on loopback only; do not contact external ICE servers.
+			var se webrtc.SettingEngine
+			se.SetIncludeLoopbackCandidate(true)
+			se.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
+			se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+			h.sfu.SetWebRTCAPI(webrtc.NewAPI(webrtc.WithSettingEngine(se)))
+			const room, device, original, replacement = "room_general", "dev-bob", "offer-original", "offer-replacement"
+			if err := st.CreateSession(original, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.CreateSession(replacement, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			connect := func(hash string) (*websocket.Conn, func()) {
+				t.Helper()
+				return dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+					h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: hash})
+				})
+			}
+			send := func(conn *websocket.Conn, typ, id string, payload any) {
+				t.Helper()
+				p, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := json.Marshal(Envelope{Type: typ, ID: id, Payload: p})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := func(conn *websocket.Conn) Envelope {
+				t.Helper()
+				_, raw, err := conn.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ev Envelope
+				if err := json.Unmarshal(raw, &ev); err != nil {
+					t.Fatal(err)
+				}
+				return ev
+			}
+			newPC := func() *webrtc.PeerConnection {
+				t.Helper()
+				pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = pc.Close() })
+				if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+					t.Fatal(err)
+				}
+				return pc
+			}
+			makeOffer := func(pc *webrtc.PeerConnection, restart bool) string {
+				t.Helper()
+				o, err := pc.CreateOffer(&webrtc.OfferOptions{ICERestart: restart})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := pc.SetLocalDescription(o); err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(o.SDP, "a=candidate:") {
+					t.Fatal("offer unexpectedly embeds a candidate")
+				}
+				return o.SDP
+			}
+			accept := func(pc *webrtc.PeerConnection, ev Envelope) {
+				t.Helper()
+				var p struct {
+					RoomID string `json:"room_id"`
+					SDP    string `json:"sdp"`
+				}
+				if err := json.Unmarshal(ev.Payload, &p); err != nil || p.RoomID != room || p.SDP == "" {
+					t.Fatal("invalid answer")
+				}
+				// Do not install the answer on the client: no client-side
+				// connectivity checks can independently seed the server agent.
+			}
+			join := func(conn *websocket.Conn, pc *webrtc.PeerConnection) {
+				t.Helper()
+				send(conn, "sfu.join", "join", map[string]any{"room_id": room, "sdp": makeOffer(pc, false)})
+				for {
+					ev := read(conn)
+					if ev.Type == "sfu.error" {
+						t.Fatalf("join denied: %s", ev.Payload)
+					}
+					if ev.Type == "sfu.answer" {
+						accept(pc, ev)
+						break
+					}
+				}
+				send(conn, "ping", "join-complete", nil)
+				for ev := read(conn); ev.Type != "pong" || ev.ID != "join-complete"; ev = read(conn) {
+				}
+				if h.SFUMetrics().ActivePeers != 1 {
+					t.Fatal("expected one peer")
+				}
+			}
+			old, closeOld := connect(original)
+			defer closeOld()
+			pc := newPC()
+			join(old, pc)
+			// Keep reading until the actual server replacement close completes.
+			drained := make(chan struct{})
+			go func() {
+				defer close(drained)
+				for {
+					if _, _, err := old.Read(ctx); err != nil {
+						return
+					}
+				}
+			}()
+			hash := original
+			if change == "different-session" || change == "revoked-original" {
+				hash = replacement
+			}
+			if change == "revoked-original" {
+				if _, err := st.DB.Exec("DELETE FROM sessions WHERE token_hash=?", original); err != nil {
+					t.Fatal(err)
+				}
+			}
+			conn, closeConn := connect(hash)
+			defer closeConn()
+			send(conn, "ping", "replacement-ready", nil)
+			for ev := read(conn); ev.Type != "pong" || ev.ID != "replacement-ready"; ev = read(conn) {
+			}
+			select {
+			case <-drained:
+			case <-ctx.Done():
+				t.Fatal("old socket did not close")
+			}
+			if h.SFUMetrics().ActivePeers != 1 {
+				t.Fatal("replacement socket unexpectedly evicted peer")
+			}
+			if change == "permission" {
+				if _, err := st.UpdateUserPermissions(user, map[string]bool{"can_use_voice": false}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			probe, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer probe.Close()
+			candidate := webrtc.ICECandidateInit{Candidate: fmt.Sprintf("candidate:1 1 udp 2130706431 127.0.0.1 %d typ host", probe.LocalAddr().(*net.UDPAddr).Port)}
+			send(conn, "sfu.ice", "candidate", map[string]any{"room_id": room, "candidate": candidate})
+			send(conn, "ping", "ice-dispatched", nil)
+			for ev := read(conn); ev.Type != "pong" || ev.ID != "ice-dispatched"; ev = read(conn) {
+			}
+			// Observe actual ICE binding requests on a private UDP socket,
+			// rather than trusting absence of an outbound WS response.
+			observed := func(window time.Duration) bool {
+				t.Helper()
+				if err := probe.SetReadDeadline(time.Now().Add(window)); err != nil {
+					t.Fatal(err)
+				}
+				buf := make([]byte, 2048)
+				n, _, err := probe.ReadFromUDP(buf)
+				if err != nil {
+					var ne net.Error
+					if errors.As(err, &ne) && ne.Timeout() {
+						return false
+					}
+					t.Fatal(err)
+				}
+				msg := &stun.Message{Raw: append([]byte(nil), buf[:n]...)}
+				if err := msg.Decode(); err != nil || msg.Type != stun.BindingRequest {
+					t.Fatalf("unexpected probe packet: %v", err)
+				}
+				return true
+			}
+			want := change == "same-session"
+			got := observed(time.Second)
+			if got != want {
+				t.Errorf("inbound ICE emitted binding request=%v want=%v", got, want)
+			}
+			if !want && !got {
+				// Exact same candidate and peer, trusted positive control:
+				// failure here invalidates the negative observation.
+				if err := h.sfu.AddICECandidate(room, device, candidate); err != nil {
+					t.Fatal(err)
+				}
+				if !observed(3 * time.Second) {
+					t.Fatal("positive ICE probe did not receive a binding request")
+				}
 			}
 		})
 	}

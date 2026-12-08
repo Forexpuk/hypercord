@@ -1185,13 +1185,17 @@ func (m *Manager) handleAnswer(roomID, deviceID, answerSDP string, authority *pe
 
 // AddICECandidate delivers a trickle ICE candidate from a client to its SFU PeerConnection.
 func (m *Manager) AddICECandidate(roomID, deviceID string, cand webrtc.ICECandidateInit) error {
-	m.mu.Lock()
-	rm, ok := m.rooms[roomID]
-	var peer *peerSession
-	if ok {
-		peer = rm.peers[deviceID]
-	}
-	m.mu.Unlock()
+	return m.addICECandidate(roomID, deviceID, cand, nil)
+}
+
+// AddICECandidateForSession applies trickle ICE only to the peer admitted
+// by this user and session. The trusted Manager-only wrapper is unchanged.
+func (m *Manager) AddICECandidateForSession(roomID, userID, deviceID, sessionHash string, cand webrtc.ICECandidateInit) error {
+	return m.addICECandidate(roomID, deviceID, cand, &peerSignalAuthority{userID: userID, sessionHash: sessionHash})
+}
+
+func (m *Manager) addICECandidate(roomID, deviceID string, cand webrtc.ICECandidateInit, authority *peerSignalAuthority) error {
+	peer := m.peerForSignal(roomID, deviceID, authority)
 	if peer == nil {
 		return ErrPeerMissing
 	}

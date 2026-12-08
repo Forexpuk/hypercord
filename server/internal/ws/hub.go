@@ -2462,7 +2462,7 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !h.canAccessSFURoom(c, p.RoomID) {
 			return
 		}
-		_ = h.sfu.AddICECandidate(p.RoomID, c.DeviceID, p.Candidate)
+		_ = h.sfu.AddICECandidateForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash, p.Candidate)
 
 	case "sfu.leave":
 		if c.isMCPClient() || h.sfu == nil {
