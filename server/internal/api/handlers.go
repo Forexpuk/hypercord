@@ -398,8 +398,13 @@ func (s *Server) authenticateWebSocketRequest(r *http.Request) (string, string, 
 			if err != nil {
 				return "", "", "", ws.ClientOptions{}, false
 			}
+			// Registration must not regain grants already narrowed at redemption.
+			ticket.Scopes, ticket.AllowedChannels = scopes, channels
 			return ticket.UserID, ticket.DeviceID, ticket.Role, ws.ClientOptions{
 				MCPKeyID: ticket.MCPKeyID, Scopes: scopes, AllowedChannels: channels,
+				ValidateMCPRegistration: func() ([]string, []string, error) {
+					return s.mcp.RedeemWebSocketGrant(ticket)
+				},
 			}, true
 		}
 		user, err := s.store.GetUserByID(ticket.UserID)
