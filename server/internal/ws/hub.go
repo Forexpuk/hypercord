@@ -1664,7 +1664,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !active {
 			return
 		}
-		activeReact, err := h.store.ToggleReactionForUser(p.MessageID, c.UserID, liveRole, p.Emoji)
+		var activeReact bool
+		if c.sessionTokenHash != "" {
+			activeReact, err = h.store.ToggleReactionForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.Emoji)
+		} else {
+			activeReact, err = h.store.ToggleReactionForUser(p.MessageID, c.UserID, liveRole, p.Emoji)
+		}
 		if err != nil {
 			return
 		}
