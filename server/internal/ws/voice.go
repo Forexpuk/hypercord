@@ -263,6 +263,10 @@ func (h *Hub) handleVoiceJoin(c *Client, channelID string, muted, deafened, camO
 
 	var prevChannelID string
 	h.mu.Lock()
+	if h.clients[c.DeviceID] != c {
+		h.mu.Unlock()
+		return
+	}
 	if h.voiceRooms == nil {
 		h.voiceRooms = make(map[string]map[string]*VoiceParticipant)
 	}
@@ -381,6 +385,10 @@ func (h *Hub) handleVoiceLeave(c *Client, channelID string) {
 	}
 	channelID = strings.TrimSpace(channelID)
 	h.mu.Lock()
+	if h.clients[c.DeviceID] != c {
+		h.mu.Unlock()
+		return
+	}
 	cur := h.voiceDeviceRoom[c.DeviceID]
 	if cur == "" || (channelID != "" && cur != channelID) {
 		h.mu.Unlock()

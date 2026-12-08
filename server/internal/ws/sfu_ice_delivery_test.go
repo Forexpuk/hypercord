@@ -1754,6 +1754,20 @@ func testDisconnectKeepsReplacement(t *testing.T, withVoice bool) {
 // Pause a real inbound frame after Read, before dispatch. The original
 // test handler deliberately has no writer so only readLoop uses the barrier.
 func TestVoiceStateRequiresCurrentSocket(t *testing.T) {
+	testVoiceMutationRequiresCurrentSocket(t, "voice.state", false)
+}
+
+func TestVoiceJoinRequiresCurrentSocket(t *testing.T) {
+	testVoiceMutationRequiresCurrentSocket(t, "voice.join", false)
+}
+
+func TestVoiceLeaveRequiresCurrentSocket(t *testing.T) {
+	t.Run("explicit", func(t *testing.T) { testVoiceMutationRequiresCurrentSocket(t, "voice.leave", false) })
+	t.Run("fallback", func(t *testing.T) { testVoiceMutationRequiresCurrentSocket(t, "voice.leave", true) })
+}
+
+func testVoiceMutationRequiresCurrentSocket(t *testing.T, event string, fallback bool) {
+	t.Helper()
 	for _, change := range []string{"current", "same-session", "different-session"} {
 		t.Run(change, func(t *testing.T) {
 			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
@@ -1854,7 +1868,8 @@ func TestVoiceStateRequiresCurrentSocket(t *testing.T) {
 				t.Helper()
 				rooms := h.VoiceRoomsSnapshotForUser(user, "member")
 				if len(rooms) != 1 || rooms[0].ChannelID != channel || len(rooms[0].Participants) != 1 {
-					t.Fatalf("missing voice roster: %+v", rooms)
+					t.Errorf("missing voice roster: %+v", rooms)
+					return
 				}
 				p := rooms[0].Participants[0]
 				if p.UserID != user || p.DeviceID != device || !p.MediaE2EE || p.Muted != wantMuted || p.Deafened != wantDeafened || p.CamOn != wantCam {
@@ -1862,8 +1877,29 @@ func TestVoiceStateRequiresCurrentSocket(t *testing.T) {
 				}
 			}
 			check(true, false, false)
+			mutation := map[string]any{"muted": false, "deafened": true, "cam_on": true}
+			if event == "voice.join" {
+				mutation["channel_id"] = channel
+				mutation["media_e2ee"] = true
+			}
+			if event == "voice.leave" {
+				mutation = map[string]any{}
+				if !fallback {
+					mutation["channel_id"] = channel
+				}
+			}
+			checkMutation := func() {
+				t.Helper()
+				if event == "voice.leave" {
+					if rooms := h.VoiceRoomsSnapshotForUser(user, "member"); len(rooms) != 0 {
+						t.Errorf("current leave retained roster: %+v", rooms)
+					}
+				} else {
+					check(false, true, true)
+				}
+			}
 			armed.Store(true)
-			send(old, "voice.state", "in-flight", map[string]any{"muted": false, "deafened": true, "cam_on": true})
+			send(old, event, "in-flight", mutation)
 			select {
 			case <-entered:
 			case <-ctx.Done():
@@ -1878,7 +1914,10 @@ func TestVoiceStateRequiresCurrentSocket(t *testing.T) {
 						if err := json.Unmarshal(ev.Payload, &p); err != nil {
 							t.Fatal(err)
 						}
-						if p.ChannelID == channel && len(p.Participants) == 1 && p.Participants[0].Deafened {
+						if p.ChannelID == channel && event == "voice.leave" && len(p.Participants) == 0 {
+							break
+						}
+						if p.ChannelID == channel && event != "voice.leave" && len(p.Participants) == 1 && p.Participants[0].Deafened {
 							if p.Participants[0].Muted || !p.Participants[0].CamOn {
 								t.Fatal("incorrect current-state event")
 							}
@@ -1886,7 +1925,7 @@ func TestVoiceStateRequiresCurrentSocket(t *testing.T) {
 						}
 					}
 				}
-				check(false, true, true)
+				checkMutation()
 				return
 			}
 			drained := make(chan struct{})
@@ -1945,9 +1984,9 @@ func TestVoiceStateRequiresCurrentSocket(t *testing.T) {
 					break
 				}
 			}
-			send(fresh, "voice.state", "current-state", map[string]any{"muted": false, "deafened": true, "cam_on": true})
-			ping(fresh, "current-state-complete")
-			check(false, true, true)
+			send(fresh, event, "current-mutation", mutation)
+			ping(fresh, "current-mutation-complete")
+			checkMutation()
 		})
 	}
 }
