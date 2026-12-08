@@ -376,6 +376,77 @@ func (s *Store) GetMCPAPIKeyByID(keyID string) (MCPAPIKey, error) {
 	return k, err
 }
 
+// MCPWebSocketGrants returns current credential and bot grants from one
+// SQLite snapshot, bound to the identity and credential used at issuance.
+// The caller must intersect these with the issued grants.
+func (s *Store) MCPWebSocketGrants(keyID, keyHash, botID, userID, deviceID, role string) (MCPAPIKey, *Bot, error) {
+	if keyID == "" || keyHash == "" {
+		return MCPAPIKey{}, nil, ErrMCPAuthorityDenied
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return MCPAPIKey{}, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	k, err := scanMCPAPIKey(tx.QueryRow(
+		`SELECT key_id, name, key_prefix, key_hash, owner_user_id, bot_id, scopes_json, allowed_channels_json, e2ee_pubkey, created_by, created_at, expires_at, last_used_at, revoked_at
+		 FROM mcp_api_keys WHERE key_id = ? AND key_hash = ?`, keyID, keyHash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return MCPAPIKey{}, nil, ErrMCPAuthorityDenied
+	}
+	if err != nil {
+		return MCPAPIKey{}, nil, err
+	}
+	if k.OwnerUserID != userID || k.BotID != botID || k.RevokedAt != nil || (k.ExpiresAt != nil && *k.ExpiresAt <= time.Now().Unix()) {
+		return MCPAPIKey{}, nil, ErrMCPAuthorityDenied
+	}
+	var currentRole string
+	var isBot int
+	err = tx.QueryRow(`SELECT role, is_bot FROM users WHERE user_id = ? AND disabled = 0`, userID).Scan(&currentRole, &isBot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MCPAPIKey{}, nil, ErrMCPAuthorityDenied
+	}
+	if err != nil {
+		return MCPAPIKey{}, nil, err
+	}
+	if currentRole != role {
+		return MCPAPIKey{}, nil, ErrMCPAuthorityDenied
+	}
+	var bot *Bot
+	if botID == "" {
+		if deviceID != "mcp-"+keyID {
+			return MCPAPIKey{}, nil, ErrMCPAuthorityDenied
+		}
+	} else {
+		b, err := getBotWith(tx, botID)
+		if errors.Is(err, ErrNotFound) {
+			return MCPAPIKey{}, nil, ErrMCPAuthorityDenied
+		}
+		if err != nil {
+			return MCPAPIKey{}, nil, err
+		}
+		if !b.Enabled || b.UserID != userID || role != "bot" || isBot == 0 || deviceID != "bot-"+botID {
+			return MCPAPIKey{}, nil, ErrMCPAuthorityDenied
+		}
+		var active int
+		err = tx.QueryRow(`SELECT 1 FROM devices WHERE device_id = ? AND user_id = ? AND revoked = 0`, deviceID, userID).Scan(&active)
+		if errors.Is(err, sql.ErrNoRows) {
+			return MCPAPIKey{}, nil, ErrMCPAuthorityDenied
+		}
+		if err != nil {
+			return MCPAPIKey{}, nil, err
+		}
+		bot = &b
+	}
+	if k.ExpiresAt != nil && *k.ExpiresAt <= time.Now().Unix() {
+		return MCPAPIKey{}, nil, ErrMCPAuthorityDenied
+	}
+	if err := tx.Commit(); err != nil {
+		return MCPAPIKey{}, nil, err
+	}
+	return k, bot, nil
+}
+
 func (s *Store) ListMCPAPIKeys(ownerUserID string, includeAll bool) ([]MCPAPIKey, error) {
 	var rows *sql.Rows
 	var err error

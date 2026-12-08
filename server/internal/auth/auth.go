@@ -74,6 +74,8 @@ type WebSocketTicket struct {
 	Role             string
 	SessionTokenHash string
 	MCPKeyID         string
+	MCPKeyHash       string `json:"-"` // Internal binding; never serialized.
+	MCPBotID         string
 	AllowedChannels  []string // nil: unrestricted; non-nil empty: deny all.
 	Scopes           []string
 	ExpiresAt        time.Time
@@ -536,12 +538,14 @@ func (m *Manager) NewWebSocketTicket(userID, deviceID, role, sessionTokenHash st
 	}, validate)
 }
 
-func (m *Manager) NewMCPWebSocketTicket(userID, deviceID, role, mcpKeyID string, scopes, allowedChannels []string) (string, time.Time, error) {
+func (m *Manager) NewMCPWebSocketTicket(userID, deviceID, role, mcpKeyID, mcpKeyHash, mcpBotID string, scopes, allowedChannels []string) (string, time.Time, error) {
 	return m.newWebSocketTicket(WebSocketTicket{
 		UserID:          userID,
 		DeviceID:        deviceID,
 		Role:            role,
 		MCPKeyID:        mcpKeyID,
+		MCPKeyHash:      mcpKeyHash,
+		MCPBotID:        mcpBotID,
 		Scopes:          append([]string(nil), scopes...),
 		AllowedChannels: slices.Clone(allowedChannels),
 	}, nil)

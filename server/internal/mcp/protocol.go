@@ -231,15 +231,10 @@ func (s *Server) registerSelfTools() {
 			if s.auth == nil {
 				return nil, fmt.Errorf("websocket auth unavailable")
 			}
-			if !actor.HasScope(ScopeChatRead) && !actor.HasScope(ScopeKanbanRead) && !actor.HasScope(ScopePlatformRead) && !actor.HasScope(ScopeWhiteboardRead) && !actor.HasScope(ScopeUsersRead) && !actor.HasScope(ScopeChannelsRead) {
+			if !actor.CanSubscribeWebSocket() {
 				return nil, fmt.Errorf("%w: at least one read scope is required for WebSocket subscription", errForbidden)
 			}
-			scopes := make([]string, 0, len(actor.Scopes))
-			for sc := range actor.Scopes {
-				scopes = append(scopes, sc)
-			}
-			allowedChans := actor.ChannelGrant()
-			ticket, expiresAt, err := s.auth.NewMCPWebSocketTicket(actor.UserID, actor.DeviceID, actor.Role, actor.KeyID, scopes, allowedChans)
+			ticket, expiresAt, err := actor.NewWebSocketTicket(s.auth)
 			if err != nil {
 				return nil, err
 			}
@@ -619,4 +614,56 @@ func removeBlobFiles(dataDir, blobID string, log *slog.Logger) {
 	}
 	_ = os.RemoveAll(filepath.Join(dataDir, "uploads", blobID))
 	_ = os.Remove(filepath.Dir(blobPath))
+}
+
+// CanSubscribeWebSocket is the shared admission policy for both ticket routes
+// and redemption. A write-only grant cannot subscribe to events.
+func (a *Actor) CanSubscribeWebSocket() bool {
+	return a.HasScope(ScopeChatRead) || a.HasScope(ScopeKanbanRead) ||
+		a.HasScope(ScopePlatformRead) || a.HasScope(ScopeWhiteboardRead) ||
+		a.HasScope(ScopeUsersRead) || a.HasScope(ScopeChannelsRead)
+}
+
+// NewWebSocketTicket retains the private credential binding without exposing
+// it in an RPC or REST response.
+func (a *Actor) NewWebSocketTicket(am *auth.Manager) (string, time.Time, error) {
+	if a == nil || am == nil || !a.CanSubscribeWebSocket() {
+		return "", time.Time{}, auth.ErrWSTicketUnauthorized
+	}
+	if !a.IsBootstrap && a.keyHash == "" {
+		return "", time.Time{}, auth.ErrWSTicketUnauthorized
+	}
+	scopes := make([]string, 0, len(a.Scopes))
+	for sc := range a.Scopes {
+		scopes = append(scopes, sc)
+	}
+	return am.NewMCPWebSocketTicket(a.UserID, a.DeviceID, a.Role, a.KeyID, a.keyHash, a.BotID, scopes, a.ChannelGrant())
+}
+
+// RedeemWebSocketGrant validates stored credentials and narrows the issued
+// scopes and channel grant. It cannot broaden any issued grant.
+func (s *Server) RedeemWebSocketGrant(t auth.WebSocketTicket) ([]string, []string, error) {
+	k, bot, err := s.store.MCPWebSocketGrants(t.MCPKeyID, t.MCPKeyHash, t.MCPBotID, t.UserID, t.DeviceID, t.Role)
+	if err != nil {
+		return nil, nil, err
+	}
+	scopes := intersectScopes(t.Scopes, k.Scopes)
+	channels := newChannelMap(k.AllowedChannels)
+	if bot != nil {
+		scopes = intersectScopes(scopes, bot.Scopes)
+		channels = intersectChannelGrants(channels, newChannelMap(bot.AllowedChannels))
+	}
+	// Unlike persisted empty lists, an issued non-nil empty grant denies all.
+	var issued map[string]struct{}
+	if t.AllowedChannels != nil {
+		issued = make(map[string]struct{}, len(t.AllowedChannels))
+		for _, ch := range t.AllowedChannels {
+			issued[ch] = struct{}{}
+		}
+	}
+	actor := &Actor{Scopes: newScopeMap(scopes), AllowedChannels: intersectChannelGrants(issued, channels)}
+	if !actor.CanSubscribeWebSocket() || !t.ExpiresAt.After(time.Now()) {
+		return nil, nil, errForbidden
+	}
+	return scopes, actor.ChannelGrant(), nil
 }
