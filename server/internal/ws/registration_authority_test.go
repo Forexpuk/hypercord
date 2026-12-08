@@ -54,7 +54,7 @@ func TestRegisterRejectsInvalidSessionAuthority(t *testing.T) {
 			}
 			hub := NewHub(st, slog.Default())
 			client := &Client{UserID: tc.user, DeviceID: tc.device, Role: "member", sessionTokenHash: tc.token, Send: make(chan []byte, 1)}
-			if hub.register(client) {
+			if hub.register(client, nil) {
 				t.Fatal("invalid authority registered")
 			}
 			if len(hub.OnlineDeviceIDs()) != 0 {

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,9 +17,21 @@ import (
 )
 
 func TestMCPWebSocketTicketRedemptionAuthority(t *testing.T) {
+	testMCPWebSocketTicketAuthority(t, false)
+}
+
+func TestMCPWebSocketRegistrationAuthority(t *testing.T) {
+	testMCPWebSocketTicketAuthority(t, true)
+}
+
+func testMCPWebSocketTicketAuthority(t *testing.T, registration bool) {
+	t.Helper()
 	for _, route := range []string{"rest", "rpc"} {
 		for _, mode := range []string{"personal", "bot"} {
-			for _, change := range []string{"unchanged", "revoked", "expired", "hash", "owner", "disabled", "role", "scope_empty", "scope_narrow", "scope_expand", "bot_binding", "channel_narrow", "channel_expand", "channel_disjoint", "admitted_none", "bot_disabled", "bot_device", "bot_scope", "bot_channel", "storage_error"} {
+			for _, change := range []string{"unchanged", "revoked", "expired", "hash", "owner", "disabled", "role", "scope_empty", "scope_narrow", "scope_expand", "scope_reexpand", "channel_reexpand", "none_reexpand", "bot_binding", "channel_narrow", "channel_expand", "channel_disjoint", "admitted_none", "bot_disabled", "bot_device", "bot_scope", "bot_channel", "storage_error"} {
+				if !registration && strings.HasSuffix(change, "_reexpand") {
+					continue
+				}
 				if mode == "personal" && ((strings.HasPrefix(change, "bot_") && change != "bot_binding") || change == "admitted_none") {
 					continue
 				}
@@ -45,7 +58,7 @@ func TestMCPWebSocketTicketRedemptionAuthority(t *testing.T) {
 						scopes = []string{mcp.ScopeUsersRead}
 					}
 					var channels []string
-					if change == "channel_expand" || change == "channel_disjoint" || change == "admitted_none" {
+					if change == "channel_expand" || change == "channel_disjoint" || change == "admitted_none" || change == "none_reexpand" {
 						channels = []string{"general"}
 					}
 					var raw string
@@ -68,8 +81,32 @@ func TestMCPWebSocketTicketRedemptionAuthority(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					ts := httptest.NewServer(router)
+					arrived, released := make(chan struct{}), make(chan struct{})
+					var handler http.Handler = router
+					if registration {
+						handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+							if r.URL.Path != "/ws" || r.Header.Get("X-Test-Hold") != "1" {
+								router.ServeHTTP(w, r)
+								return
+							}
+							user, device, role, opts, ok := srv.authenticateWebSocketRequest(r)
+							if !ok {
+								w.WriteHeader(http.StatusUnauthorized)
+								return
+							}
+							close(arrived)
+							select {
+							case <-released:
+								srv.hub.HandleWSWithOptions(w, r, user, device, role, opts)
+							case <-r.Context().Done():
+							}
+						})
+					}
+					ts := httptest.NewServer(handler)
 					defer ts.Close()
+					var releaseOnce sync.Once
+					release := func() { releaseOnce.Do(func() { close(released) }) }
+					defer release()
 					client := &http.Client{Timeout: 5 * time.Second}
 					var req *http.Request
 					if route == "rpc" {
@@ -135,99 +172,169 @@ func TestMCPWebSocketTicketRedemptionAuthority(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
+					// Narrow at redemption, then restore storage authority while
+					// registration is held. Neither stage may regain a permission.
 					switch change {
-					case "unchanged":
-					case "revoked":
-						deny = true
-						err = srv.store.RevokeMCPAPIKey(actor.KeyID, time.Now().Unix())
-					case "expired":
-						deny = true
-						updateKey("UPDATE mcp_api_keys SET expires_at=1 WHERE key_id=?")
-					case "hash":
-						deny = true
-						updateKey("UPDATE mcp_api_keys SET key_hash='replacement-fixture' WHERE key_id=?")
-					case "owner":
-						deny = true
-						updateKey("UPDATE mcp_api_keys SET owner_user_id=? WHERE key_id=?", peer.UserID)
-					case "disabled":
-						deny = true
-						err = srv.store.DisableUser(actor.UserID)
-					case "role":
-						deny = true
-						err = srv.store.UpdateUserRole(actor.UserID, "member")
-					case "scope_empty":
-						deny = true
-						updateKey("UPDATE mcp_api_keys SET scopes_json='[]' WHERE key_id=?")
-					case "scope_narrow":
-						wantRead = false
-						wantWrite = false
-						updateKey("UPDATE mcp_api_keys SET scopes_json='[\"users:read\"]' WHERE key_id=?")
-					case "scope_expand":
-						wantRead, wantWrite = false, false
-						updateKey("UPDATE mcp_api_keys SET scopes_json=? WHERE key_id=?", "[\"users:read\", \"chat:read\", \"chat:write\"]")
-						if mode == "bot" {
-							v := []string{mcp.ScopeChatRead, mcp.ScopeChatWrite, mcp.ScopeUsersRead}
-							_, err = srv.store.UpdateBot(bot.BotID, store.BotPatch{Scopes: &v}, 1)
-						}
-					case "bot_binding":
-						deny = true
-						if mode == "bot" {
-							updateKey("UPDATE mcp_api_keys SET bot_id='' WHERE key_id=?")
-						} else {
-							// A stored personal key must not acquire a bot binding.
-							updateKey("UPDATE mcp_api_keys SET bot_id='nonexistent-fixture' WHERE key_id=?")
-						}
-					case "channel_narrow":
-						wantOther = false
-						updateKey("UPDATE mcp_api_keys SET allowed_channels_json='[\"general\"]' WHERE key_id=?")
-					case "channel_expand":
-						wantOther = false
-						updateKey("UPDATE mcp_api_keys SET allowed_channels_json='[]' WHERE key_id=?")
-						if mode == "bot" {
+					case "scope_reexpand":
+						updateKey("UPDATE mcp_api_keys SET scopes_json=? WHERE key_id=?", `["users:read"]`)
+					case "channel_reexpand":
+						updateKey("UPDATE mcp_api_keys SET allowed_channels_json=? WHERE key_id=?", `["general"]`)
+					case "none_reexpand":
+						updateKey("UPDATE mcp_api_keys SET allowed_channels_json=? WHERE key_id=?", `["other"]`)
+					}
+					changeAuthority := func() {
+						switch change {
+						case "unchanged":
+						case "revoked":
+							deny = true
+							err = srv.store.RevokeMCPAPIKey(actor.KeyID, time.Now().Unix())
+						case "expired":
+							deny = true
+							updateKey("UPDATE mcp_api_keys SET expires_at=1 WHERE key_id=?")
+						case "hash":
+							deny = true
+							updateKey("UPDATE mcp_api_keys SET key_hash='replacement-fixture' WHERE key_id=?")
+						case "owner":
+							deny = true
+							updateKey("UPDATE mcp_api_keys SET owner_user_id=? WHERE key_id=?", peer.UserID)
+						case "disabled":
+							deny = true
+							err = srv.store.DisableUser(actor.UserID)
+						case "role":
+							deny = true
+							err = srv.store.UpdateUserRole(actor.UserID, "member")
+						case "scope_empty":
+							deny = true
+							updateKey("UPDATE mcp_api_keys SET scopes_json='[]' WHERE key_id=?")
+						case "scope_narrow":
+							wantRead = false
+							wantWrite = false
+							updateKey("UPDATE mcp_api_keys SET scopes_json='[\"users:read\"]' WHERE key_id=?")
+						case "scope_expand":
+							wantRead, wantWrite = false, false
+							updateKey("UPDATE mcp_api_keys SET scopes_json=? WHERE key_id=?", "[\"users:read\", \"chat:read\", \"chat:write\"]")
+							if mode == "bot" {
+								v := []string{mcp.ScopeChatRead, mcp.ScopeChatWrite, mcp.ScopeUsersRead}
+								_, err = srv.store.UpdateBot(bot.BotID, store.BotPatch{Scopes: &v}, 1)
+							}
+						case "bot_binding":
+							deny = true
+							if mode == "bot" {
+								updateKey("UPDATE mcp_api_keys SET bot_id='' WHERE key_id=?")
+							} else {
+								// A stored personal key must not acquire a bot binding.
+								updateKey("UPDATE mcp_api_keys SET bot_id='nonexistent-fixture' WHERE key_id=?")
+							}
+						case "scope_reexpand":
+							wantRead, wantWrite = false, false
+							updateKey("UPDATE mcp_api_keys SET scopes_json=? WHERE key_id=?", `["users:read","chat:read","chat:write"]`)
+						case "channel_reexpand":
+							wantOther = false
+							updateKey("UPDATE mcp_api_keys SET allowed_channels_json='[]' WHERE key_id=?")
+						case "none_reexpand":
+							wantGeneral, wantOther = false, false
+							updateKey("UPDATE mcp_api_keys SET allowed_channels_json='[]' WHERE key_id=?")
+						case "channel_narrow":
+							wantOther = false
+							updateKey("UPDATE mcp_api_keys SET allowed_channels_json='[\"general\"]' WHERE key_id=?")
+						case "channel_expand":
+							wantOther = false
+							updateKey("UPDATE mcp_api_keys SET allowed_channels_json='[]' WHERE key_id=?")
+							if mode == "bot" {
+								v := []string{}
+								_, err = srv.store.UpdateBot(bot.BotID, store.BotPatch{AllowedChannels: &v}, 1)
+							}
+						case "channel_disjoint":
+							wantGeneral = false
+							wantOther = false
+							updateKey("UPDATE mcp_api_keys SET allowed_channels_json='[\"other\"]' WHERE key_id=?")
+						case "admitted_none":
+							wantGeneral = false
+							wantOther = false
+							updateKey("UPDATE mcp_api_keys SET allowed_channels_json='[]' WHERE key_id=?")
 							v := []string{}
 							_, err = srv.store.UpdateBot(bot.BotID, store.BotPatch{AllowedChannels: &v}, 1)
+						case "bot_disabled":
+							deny = true
+							v := false
+							_, err = srv.store.UpdateBot(bot.BotID, store.BotPatch{Enabled: &v}, 1)
+						case "bot_device":
+							deny = true
+							err = srv.store.RevokeDevice(bot.UserID, actor.DeviceID)
+						case "bot_scope":
+							deny = true
+							v := []string{}
+							_, err = srv.store.UpdateBot(bot.BotID, store.BotPatch{Scopes: &v}, 1)
+						case "bot_channel":
+							wantOther = false
+							v := []string{"general"}
+							_, err = srv.store.UpdateBot(bot.BotID, store.BotPatch{AllowedChannels: &v}, 1)
+						case "storage_error":
+							deny = true
+							_, err = srv.store.DB.Exec("ALTER TABLE mcp_api_keys RENAME TO unavailable_keys")
 						}
-					case "channel_disjoint":
-						wantGeneral = false
-						wantOther = false
-						updateKey("UPDATE mcp_api_keys SET allowed_channels_json='[\"other\"]' WHERE key_id=?")
-					case "admitted_none":
-						wantGeneral = false
-						wantOther = false
-						updateKey("UPDATE mcp_api_keys SET allowed_channels_json='[]' WHERE key_id=?")
-						v := []string{}
-						_, err = srv.store.UpdateBot(bot.BotID, store.BotPatch{AllowedChannels: &v}, 1)
-					case "bot_disabled":
-						deny = true
-						v := false
-						_, err = srv.store.UpdateBot(bot.BotID, store.BotPatch{Enabled: &v}, 1)
-					case "bot_device":
-						deny = true
-						err = srv.store.RevokeDevice(bot.UserID, actor.DeviceID)
-					case "bot_scope":
-						deny = true
-						v := []string{}
-						_, err = srv.store.UpdateBot(bot.BotID, store.BotPatch{Scopes: &v}, 1)
-					case "bot_channel":
-						wantOther = false
-						v := []string{"general"}
-						_, err = srv.store.UpdateBot(bot.BotID, store.BotPatch{AllowedChannels: &v}, 1)
-					case "storage_error":
-						deny = true
-						_, err = srv.store.DB.Exec("ALTER TABLE mcp_api_keys RENAME TO unavailable_keys")
-					}
-					if err != nil {
-						t.Fatal(err)
+						if err != nil {
+							t.Fatal(err)
+						}
 					}
 					ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 					defer cancel()
 					url := "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws?ticket=" + ticket
-					conn, response, err := websocket.Dial(ctx, url, nil)
+					type dialResult struct {
+						conn     *websocket.Conn
+						response *http.Response
+						err      error
+					}
+					var got dialResult
+					if registration {
+						pending := make(chan dialResult, 1)
+						go func() {
+							conn, response, err := websocket.Dial(ctx, url, &websocket.DialOptions{
+								HTTPHeader: http.Header{"X-Test-Hold": []string{"1"}},
+							})
+							pending <- dialResult{conn, response, err}
+						}()
+						select {
+						case <-arrived:
+						case premature := <-pending:
+							if premature.conn != nil {
+								premature.conn.CloseNow()
+							}
+							t.Fatalf("held handshake never reached authenticated barrier: %v", premature.err)
+						case <-ctx.Done():
+							t.Fatal("held handshake timed out before registration")
+						}
+						changeAuthority()
+						release()
+						select {
+						case got = <-pending:
+						case <-ctx.Done():
+							t.Fatal("held handshake timed out after release")
+						}
+					} else {
+						changeAuthority()
+						got.conn, got.response, got.err = websocket.Dial(ctx, url, nil)
+					}
+					conn, response, err := got.conn, got.response, got.err
 					if conn != nil {
 						defer conn.CloseNow()
 					}
 					if deny {
-						if err == nil || response == nil || response.StatusCode != http.StatusUnauthorized {
+						if registration {
+							if err != nil {
+								t.Fatalf("expected upgrade followed by policy close: %v", err)
+							}
+							// A stale registered socket responds to ping or sends an initial
+							// snapshot. A denied socket must close before either effect.
+							_ = conn.Write(ctx, websocket.MessageText, []byte(`{"t":"ping","id":"denied-registration-probe"}`))
+							_, _, readErr := conn.Read(ctx)
+							if websocket.CloseStatus(readErr) != websocket.StatusPolicyViolation {
+								t.Errorf("denied registration published a connection: %v", readErr)
+							}
+							if len(srv.hub.OnlineDeviceIDs()) != 0 {
+								t.Error("denied registration published a device in the hub")
+							}
+						} else if err == nil || response == nil || response.StatusCode != http.StatusUnauthorized {
 							t.Errorf("denied ticket accepted or wrong status: %v", err)
 						}
 					} else {

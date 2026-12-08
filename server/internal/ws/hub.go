@@ -36,6 +36,9 @@ type ClientOptions struct {
 	MCPKeyID         string
 	AllowedChannels  []string // nil: unrestricted; non-nil empty: deny all.
 	Scopes           []string
+	// ValidateMCPRegistration rechecks the redeemed credential and returns
+	// narrowed grants before publishing the connection. Must not reenter Hub.
+	ValidateMCPRegistration func() (scopes, allowedChannels []string, err error)
 }
 
 type Client struct {
@@ -821,6 +824,21 @@ func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request, userID, deviceID,
 	h.HandleWSWithOptions(w, r, userID, deviceID, role, ClientOptions{})
 }
 
+// normalizedGrantMap preserves the distinction between an unrestricted nil
+// channel grant and an explicit empty grant.
+func normalizedGrantMap(values []string) map[string]struct{} {
+	if values == nil {
+		return nil
+	}
+	out := make(map[string]struct{}, len(values))
+	for _, v := range values {
+		if v = strings.TrimSpace(v); v != "" {
+			out[v] = struct{}{}
+		}
+	}
+	return out
+}
+
 func (h *Hub) HandleWSWithOptions(w http.ResponseWriter, r *http.Request, userID, deviceID, role string, opts ClientOptions) {
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
@@ -829,25 +847,10 @@ func (h *Hub) HandleWSWithOptions(w http.ResponseWriter, r *http.Request, userID
 	}
 	conn.SetReadLimit(512 * 1024)
 
-	var allowedChans map[string]struct{}
-	if opts.AllowedChannels != nil {
-		allowedChans = make(map[string]struct{}, len(opts.AllowedChannels))
-		for _, ch := range opts.AllowedChannels {
-			ch = strings.TrimSpace(ch)
-			if ch != "" {
-				allowedChans[ch] = struct{}{}
-			}
-		}
-	}
+	allowedChans := normalizedGrantMap(opts.AllowedChannels)
 	var scopeSet map[string]struct{}
 	if opts.MCPKeyID != "" {
-		scopeSet = make(map[string]struct{}, len(opts.Scopes))
-		for _, s := range opts.Scopes {
-			s = strings.TrimSpace(s)
-			if s != "" {
-				scopeSet[s] = struct{}{}
-			}
-		}
+		scopeSet = normalizedGrantMap(opts.Scopes)
 	}
 
 	c := &Client{
@@ -865,10 +868,10 @@ func (h *Hub) HandleWSWithOptions(w http.ResponseWriter, r *http.Request, userID
 	}
 	c.lastPong.Store(time.Now().Unix())
 
-	if !h.register(c) {
+	if !h.register(c, opts.ValidateMCPRegistration) {
 		reason := "session no longer authorized"
 		if c.isMCPClient() {
-			reason = "mcp disabled"
+			reason = "mcp no longer authorized"
 		}
 		_ = conn.Close(websocket.StatusPolicyViolation, reason)
 		return
@@ -910,7 +913,7 @@ func (h *Hub) hasOtherActiveClient(userID, excludeDeviceID string) bool {
 	return false
 }
 
-func (h *Hub) register(c *Client) bool {
+func (h *Hub) register(c *Client, validateMCP func() ([]string, []string, error)) bool {
 	h.mu.Lock()
 	// The production ticket path carries the initiating session hash. Check
 	// it while holding the same lock used to publish/replace the connection
@@ -931,6 +934,18 @@ func (h *Hub) register(c *Client) bool {
 	if c.isMCPClient() && h.moduleEnabled != nil && !h.moduleEnabled("builtin.mcp") {
 		h.mu.Unlock()
 		return false
+	}
+	// Run after upgrade, while holding the publication/disconnect lock, and
+	// before touching any existing connection. The API supplies the redeemed
+	// credential's revalidation callback; trusted in-process callers do not.
+	if validateMCP != nil {
+		scopes, channels, err := validateMCP()
+		if err != nil {
+			h.mu.Unlock()
+			return false
+		}
+		c.Scopes = normalizedGrantMap(scopes)
+		c.AllowedChannels = normalizedGrantMap(channels)
 	}
 	if old, ok := h.clients[c.DeviceID]; ok {
 		old.closeSend()
