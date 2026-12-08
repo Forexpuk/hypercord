@@ -18,6 +18,7 @@ var (
 	ErrConflict                 = errors.New("resource conflict")
 	ErrInvalidChannelAccessList = errors.New("invalid channel access list")
 	ErrChannelAccessDenied      = errors.New("channel access denied")
+	ErrSessionAuthorityDenied   = errors.New("session authority denied")
 	ErrQuotaExceeded            = errors.New("storage quota exceeded")
 	ErrUploadLimitReached       = errors.New("upload count or concurrency limit reached")
 	ErrAlreadyInitialized       = errors.New("server already initialized")
@@ -1290,7 +1291,45 @@ func channelAccessAllowed(queryer messageQueryExecutor, channelID, userID, role 
 	return false, nil
 }
 
-func (s *Store) InsertMessageForUser(m Message, role string) (seq int64, inserted bool, err error) {
+// sessionMessageAuthority resolves the current actor role and expiry in the
+// same transaction as the message ACL and mutation. No cached role can
+// authorize a session-bound write.
+func sessionMessageAuthority(tx *sql.Tx, hash, userID, deviceID string) (string, int64, error) {
+	var role string
+	var expiresAt int64
+	err := tx.QueryRow(`
+		SELECT u.role, s.expires_at FROM sessions s
+		JOIN users u ON u.user_id = s.user_id
+		JOIN devices d ON d.device_id = s.device_id AND d.user_id = s.user_id
+		WHERE s.token_hash = ? AND s.user_id = ? AND s.device_id = ?
+		  AND u.disabled = 0 AND d.revoked = 0`,
+		hash, userID, deviceID).Scan(&role, &expiresAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", 0, ErrSessionAuthorityDenied
+	}
+	if err != nil {
+		return "", 0, err
+	}
+	if expiresAt <= time.Now().Unix() {
+		return "", 0, ErrSessionAuthorityDenied
+	}
+	return role, expiresAt, nil
+}
+
+// InsertMessageForSession requires a current persisted user session. Keep
+// InsertMessageForUser for existing non-session callers (including MCP).
+func (s *Store) InsertMessageForSession(m Message, sessionHash string) (int64, bool, error) {
+	if sessionHash == "" {
+		return 0, false, ErrSessionAuthorityDenied
+	}
+	return s.insertMessageForUser(m, "", sessionHash)
+}
+
+func (s *Store) InsertMessageForUser(m Message, role string) (int64, bool, error) {
+	return s.insertMessageForUser(m, role, "")
+}
+
+func (s *Store) insertMessageForUser(m Message, role, sessionHash string) (seq int64, inserted bool, err error) {
 	if m.ChannelID == "" {
 		m.ChannelID = "general"
 	}
@@ -1300,6 +1339,13 @@ func (s *Store) InsertMessageForUser(m Message, role string) (seq int64, inserte
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var expiresAt int64
+	if sessionHash != "" {
+		role, expiresAt, err = sessionMessageAuthority(tx, sessionHash, m.SenderUserID, m.SenderDeviceID)
+		if err != nil {
+			return 0, false, err
+		}
+	}
 	allowed, err := channelAccessAllowed(tx, m.ChannelID, m.SenderUserID, role)
 	if err != nil {
 		return 0, false, err
@@ -1311,7 +1357,15 @@ func (s *Store) InsertMessageForUser(m Message, role string) (seq int64, inserte
 	if err != nil {
 		return 0, false, err
 	}
+	if sessionHash != "" && expiresAt <= time.Now().Unix() {
+		return 0, false, ErrSessionAuthorityDenied
+	}
 	if err := tx.Commit(); err != nil {
+		// A session-bound caller must reauthorize in a fresh transaction
+		// before resolving an ambiguous commit through an exact retry.
+		if sessionHash != "" {
+			return 0, false, err
+		}
 		existingSeq, found, lookupErr := s.findExactMessageRetry(m)
 		if lookupErr != nil {
 			return 0, false, errors.Join(err, lookupErr)
@@ -1326,7 +1380,20 @@ func (s *Store) InsertMessageForUser(m Message, role string) (seq int64, inserte
 
 // InsertSystemMessageForUser inserts an immutable system notification (e.g. call_ended)
 // with an empty SenderUserID after verifying the triggering actor is a participant in the target DM channel.
-func (s *Store) InsertSystemMessageForUser(actorUserID, role string, m Message) (seq int64, inserted bool, err error) {
+func (s *Store) InsertSystemMessageForUser(actorUserID, role string, m Message) (int64, bool, error) {
+	return s.insertSystemMessageForUser(actorUserID, role, "", m)
+}
+
+// InsertSystemMessageForSession checks the triggering actor, not the empty
+// persisted sender of a system notification.
+func (s *Store) InsertSystemMessageForSession(actorUserID, sessionHash string, m Message) (int64, bool, error) {
+	if sessionHash == "" {
+		return 0, false, ErrSessionAuthorityDenied
+	}
+	return s.insertSystemMessageForUser(actorUserID, "", sessionHash, m)
+}
+
+func (s *Store) insertSystemMessageForUser(actorUserID, role, sessionHash string, m Message) (seq int64, inserted bool, err error) {
 	if m.ChannelID == "" || m.SystemType != "call_ended" {
 		return 0, false, ErrConflict
 	}
@@ -1336,6 +1403,13 @@ func (s *Store) InsertSystemMessageForUser(actorUserID, role string, m Message) 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	var expiresAt int64
+	if sessionHash != "" {
+		role, expiresAt, err = sessionMessageAuthority(tx, sessionHash, actorUserID, m.SenderDeviceID)
+		if err != nil {
+			return 0, false, err
+		}
+	}
 	var kind string
 	if err := tx.QueryRow(`SELECT kind FROM channels WHERE channel_id = ?`, m.ChannelID).Scan(&kind); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -1361,7 +1435,15 @@ func (s *Store) InsertSystemMessageForUser(actorUserID, role string, m Message) 
 	if err != nil {
 		return 0, false, err
 	}
+	if sessionHash != "" && expiresAt <= time.Now().Unix() {
+		return 0, false, ErrSessionAuthorityDenied
+	}
 	if err := tx.Commit(); err != nil {
+		// A session-bound caller must reauthorize in a fresh transaction
+		// before resolving an ambiguous commit through an exact retry.
+		if sessionHash != "" {
+			return 0, false, err
+		}
 		existingSeq, found, lookupErr := s.findExactMessageRetry(m)
 		if lookupErr != nil {
 			return 0, false, errors.Join(err, lookupErr)

@@ -1540,7 +1540,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 				IsSystem:       true,
 				SystemType:     p.SystemType,
 			}
-			seq, inserted, err = h.store.InsertSystemMessageForUser(c.UserID, liveRole, msg)
+			if c.sessionTokenHash != "" {
+				seq, inserted, err = h.store.InsertSystemMessageForSession(c.UserID, c.sessionTokenHash, msg)
+			} else {
+				seq, inserted, err = h.store.InsertSystemMessageForUser(c.UserID, liveRole, msg)
+			}
 		} else {
 			msg = store.Message{
 				MessageID:      p.MessageID,
@@ -1554,7 +1558,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 				HasFile:        p.HasFile,
 				ExpiresAt:      p.ExpiresAt,
 			}
-			seq, inserted, err = h.store.InsertMessageForUser(msg, liveRole)
+			if c.sessionTokenHash != "" {
+				seq, inserted, err = h.store.InsertMessageForSession(msg, c.sessionTokenHash)
+			} else {
+				seq, inserted, err = h.store.InsertMessageForUser(msg, liveRole)
+			}
 		}
 		if err != nil {
 			h.log.Warn("insert message failed", "err", err)
@@ -1562,6 +1570,9 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 				reason := "storage_error"
 				eventType := "msg.uncertain"
 				switch {
+				case errors.Is(err, store.ErrSessionAuthorityDenied):
+					reason = "forbidden"
+					eventType = "msg.rejected"
 				case errors.Is(err, store.ErrConflict):
 					reason = "message_id_conflict"
 					eventType = "msg.rejected"
