@@ -3234,17 +3234,23 @@ func (s *Store) GetUserPresenceStatus(userID string) string {
 // UpsertChannelReadForUser validates the current non-session actor and
 // channel ACL and returns the committed, monotonic cursor.
 func (s *Store) UpsertChannelReadForUser(channelID, userID, role string, upToSeq int64) (int64, error) {
-	return s.upsertChannelRead(channelID, userID, role, "", "", upToSeq)
+	return s.upsertChannelRead(channelID, userID, role, "", "", nil, upToSeq)
 }
 
 func (s *Store) UpsertChannelReadForSession(channelID, userID, role, deviceID, sessionHash string, upToSeq int64) (int64, error) {
 	if sessionHash == "" {
 		return 0, ErrSessionAuthorityDenied
 	}
-	return s.upsertChannelRead(channelID, userID, role, deviceID, sessionHash, upToSeq)
+	return s.upsertChannelRead(channelID, userID, role, deviceID, sessionHash, nil, upToSeq)
 }
 
-func (s *Store) upsertChannelRead(channelID, userID, role, deviceID, sessionHash string, upToSeq int64) (int64, error) {
+// UpsertChannelReadForMCPKey binds the actor's cursor to the current
+// stored credential within the existing channel cursor transaction.
+func (s *Store) UpsertChannelReadForMCPKey(channelID, userID, role string, authority MCPMessageAuthority, upToSeq int64) (int64, error) {
+	return s.upsertChannelRead(channelID, userID, role, "", "", &authority, upToSeq)
+}
+
+func (s *Store) upsertChannelRead(channelID, userID, role, deviceID, sessionHash string, mcpAuthority *MCPMessageAuthority, upToSeq int64) (int64, error) {
 	if channelID == "" || userID == "" || upToSeq <= 0 {
 		return 0, ErrChannelAccessDenied
 	}
@@ -3255,7 +3261,11 @@ func (s *Store) upsertChannelRead(channelID, userID, role, deviceID, sessionHash
 	defer func() { _ = tx.Rollback() }()
 	var currentRole string
 	var expiresAt int64
-	if sessionHash != "" {
+	var keyExpiry *int64
+	if mcpAuthority != nil {
+		keyExpiry, err = mcpMessageMutationAuthority(tx, userID, role, channelID, *mcpAuthority)
+		currentRole = role // The credential authority check verifies the persisted role.
+	} else if sessionHash != "" {
 		currentRole, expiresAt, err = sessionMessageAuthority(tx, sessionHash, userID, deviceID)
 	} else {
 		err = tx.QueryRow(`SELECT role FROM users WHERE user_id = ? AND disabled = 0`, userID).Scan(&currentRole)
@@ -3306,6 +3316,9 @@ func (s *Store) upsertChannelRead(channelID, userID, role, deviceID, sessionHash
 	}
 	if sessionHash != "" && expiresAt <= time.Now().Unix() {
 		return 0, ErrSessionAuthorityDenied
+	}
+	if keyExpiry != nil && *keyExpiry <= time.Now().Unix() {
+		return 0, ErrMCPAuthorityDenied
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
