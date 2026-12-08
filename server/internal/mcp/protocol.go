@@ -643,6 +643,19 @@ func (a *Actor) NewWebSocketTicket(am *auth.Manager) (string, time.Time, error) 
 // RedeemWebSocketGrant validates stored credentials and narrows the issued
 // scopes and channel grant. It cannot broaden any issued grant.
 func (s *Server) RedeemWebSocketGrant(t auth.WebSocketTicket) ([]string, []string, error) {
+	scopes, channels, err := s.CurrentWebSocketGrant(t)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !t.ExpiresAt.After(time.Now()) {
+		return nil, nil, errForbidden
+	}
+	return scopes, channels, nil
+}
+
+// CurrentWebSocketGrant rechecks the credential ceiling of an established
+// connection. The single-use ticket deadline is not a connection lifetime.
+func (s *Server) CurrentWebSocketGrant(t auth.WebSocketTicket) ([]string, []string, error) {
 	k, bot, err := s.store.MCPWebSocketGrants(t.MCPKeyID, t.MCPKeyHash, t.MCPBotID, t.UserID, t.DeviceID, t.Role)
 	if err != nil {
 		return nil, nil, err
@@ -662,7 +675,7 @@ func (s *Server) RedeemWebSocketGrant(t auth.WebSocketTicket) ([]string, []strin
 		}
 	}
 	actor := &Actor{Scopes: newScopeMap(scopes), AllowedChannels: intersectChannelGrants(issued, channels)}
-	if !actor.CanSubscribeWebSocket() || !t.ExpiresAt.After(time.Now()) {
+	if !actor.CanSubscribeWebSocket() {
 		return nil, nil, errForbidden
 	}
 	return scopes, actor.ChannelGrant(), nil
