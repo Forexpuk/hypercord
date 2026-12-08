@@ -367,7 +367,7 @@ func (s *Server) registerChatTools() {
 
 	s.registerTool(ToolDef{
 		Name:          "chat_delete_message",
-		Description:   "Delete a message (own message, or any message for admin)",
+		Description:   "Delete an accessible own or other-user message according to the acting user's current permissions",
 		RequiredScope: ScopeChatWrite,
 		InputSchema: map[string]any{
 			"type":     "object",
