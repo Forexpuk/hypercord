@@ -25,6 +25,7 @@ import { ModuleEventBus } from "./event-bus";
 import { describeDeclarativeWidget } from "./declarative-widget";
 import { bindPresentationForHost, type WidgetPresentationBinding, type WidgetPresentationPolicy } from "./widget-presentation-capability";
 import { createWidgetPresentationSession, type WidgetPresentationOwner, type WidgetPresentationSession } from "./widget-presentation-session";
+import { verifyWidgetPackage, type VerifiedWidgetPackageIdentity } from "./widget-package-verification";
 import {
   buildLocalDefaultSettings,
   MAX_LOCAL_CLIENT_PLUGINS,
@@ -847,7 +848,7 @@ export class ModuleRuntimeController {
   // ScopedCoreAPI, a manifest field, the hook or an untrusted message channel.
   async bindWidgetPresentation(
     moduleId: string, raw: string, authorize: WidgetPresentationPolicy,
-    openOwnModule: (mod: ModuleState) => void,
+    openOwnModule: (mod: ModuleState) => void, expectedManifest?: string,
   ): Promise<WidgetPresentationBinding> {
     const mod = this.modules.find(m => m.module_id === moduleId);
     const accountId = this.userId;
@@ -859,8 +860,12 @@ export class ModuleRuntimeController {
         typeof authorize !== "function" || typeof openOwnModule !== "function") {
       throw new Error("Widget presentation binding unavailable");
     }
+    const matchesExpectedManifest = () => {
+      if (expectedManifest === undefined) return true;
+      try { return JSON.stringify(mod.manifest) === expectedManifest; } catch { return false; }
+    };
     const isCurrent = () => !this.disposed && this.token === token && this.userId === accountId &&
-      this.contributionRevision === revision && this.modules.includes(mod) &&
+      this.contributionRevision === revision && this.modules.includes(mod) && matchesExpectedManifest() &&
       this.isModuleEnabled(moduleId) && mod.module_id === moduleId && mod.installed_by === accountId &&
       mod.version === version && mod.manifest === manifest && manifest.version === version &&
       !this.adapters.some(a => a.id === moduleId) && Boolean(describeDeclarativeWidget(mod));
@@ -875,7 +880,7 @@ export class ModuleRuntimeController {
   // its slot before hashing so concurrent requests cannot issue two sessions.
   async createManagedWidgetPresentation(
     moduleId: string, raw: string, owner: WidgetPresentationOwner,
-    openOwnModule: (mod: ModuleState) => void,
+    openOwnModule: (mod: ModuleState) => void, expectedManifest?: string,
   ): Promise<WidgetPresentationSession> {
     if (this.disposed || !owner || this.widgetSessions.has(moduleId) ||
         this.widgetSessions.size >= MAX_LOCAL_CLIENT_PLUGINS) {
@@ -886,7 +891,7 @@ export class ModuleRuntimeController {
     this.widgetSessions.set(moduleId, reservation);
     try {
       const session = await createWidgetPresentationSession({
-        bind: policy => this.bindWidgetPresentation(moduleId, raw, policy, openOwnModule),
+        bind: policy => this.bindWidgetPresentation(moduleId, raw, policy, openOwnModule, expectedManifest),
         subscribeRuntime: listener => this.subscribe(listener),
         owner,
         onClose: () => {
@@ -903,6 +908,35 @@ export class ModuleRuntimeController {
       if (this.widgetSessions.get(moduleId) === reservation) this.widgetSessions.delete(moduleId);
       throw error;
     }
+  }
+
+  // Experimental signed package entrypoint, trusted host only. The caller
+  // obtains the pinned publisher key and owner policy independently of the
+  // package. Existing raw presentation experiments remain separate.
+  async createVerifiedWidgetPresentation(
+    moduleId: string, rawPackage: string, pinnedPublicKeyHex: string,
+    owner: {
+      authorize: (request: Parameters<WidgetPresentationPolicy>[0], identity: VerifiedWidgetPackageIdentity) => boolean;
+      subscribe: WidgetPresentationOwner["subscribe"];
+    },
+    openOwnModule: (mod: ModuleState) => void,
+  ): Promise<WidgetPresentationSession> {
+    const verified = verifyWidgetPackage(rawPackage, pinnedPublicKeyHex);
+    const mod = this.modules.find(m => m.module_id === moduleId);
+    if (!mod || verified.identity.moduleId !== moduleId || mod.version !== verified.identity.moduleVersion ||
+        JSON.stringify(mod.manifest) !== verified.manifest ||
+        typeof owner?.authorize !== "function" || typeof owner.subscribe !== "function") {
+      throw new Error("Verified widget manifest mismatch");
+    }
+    const authorize = owner.authorize;
+    const subscribe = owner.subscribe;
+    return this.createManagedWidgetPresentation(moduleId, verified.presentation, {
+      authorize: request => this.modules.includes(mod) && JSON.stringify(mod.manifest) === verified.manifest &&
+        request.moduleId === verified.identity.moduleId && request.moduleVersion === verified.identity.moduleVersion &&
+        request.artifactSha256 === verified.identity.artifactSha256 &&
+        authorize(request, verified.identity) === true,
+      subscribe,
+    }, openOwnModule, verified.manifest);
   }
 
   getScopedAPI(moduleId: string): ScopedCoreAPI {
