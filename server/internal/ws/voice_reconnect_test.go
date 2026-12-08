@@ -111,15 +111,16 @@ func TestUnregisterReplacedClientDoesNotEvictSFUOrVoiceRoom(t *testing.T) {
 }
 
 func TestSFUOfferMissingPeerEmitsRejoinRequired(t *testing.T) {
-	hub, _ := openVoiceTestHub(t)
-	client := &Client{UserID: "u1", DeviceID: "dev-missing", Role: "member", Send: make(chan outboundFrame, 16)}
+	hub, _, _, member, _ := setupHubWithUsersAndChannels(t)
+	t.Cleanup(hub.CloseSFU)
+	client := &Client{UserID: member, DeviceID: "dev-bob", Role: "member", Send: make(chan outboundFrame, 16)}
 	hub.mu.Lock()
 	hub.clients[client.DeviceID] = client
 	hub.mu.Unlock()
 	defer hub.unregister(client)
 
 	payload, _ := json.Marshal(map[string]any{
-		"room_id": "room_voice-1",
+		"room_id": "room_general",
 		"sdp":     "v=0",
 	})
 	hub.handleMessage(client, Envelope{
@@ -133,7 +134,7 @@ func TestSFUOfferMissingPeerEmitsRejoinRequired(t *testing.T) {
 		if ev.Type == "sfu.rejoin_required" {
 			var p map[string]any
 			_ = json.Unmarshal(ev.Payload, &p)
-			if p["room_id"] == "room_voice-1" && p["reason"] == "peer_missing" {
+			if p["room_id"] == "room_general" && p["reason"] == "peer_missing" {
 				foundRejoin = true
 			}
 		}

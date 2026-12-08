@@ -333,3 +333,53 @@ func TestSFUTrackMetadataSourceAuthority(t *testing.T) {
 	}
 	check("storage-error", "voice", recipient, source, false)
 }
+
+func TestAuthorizeSFURoomSnapshot(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.CreateUserAndDevice(User{UserID: "actor", Username: "actor", Role: "member", KdfSalt: "fixture", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32), EncKeyBundle: "fixture", CreatedAt: 1}, Device{DeviceID: "device", UserID: "actor", CreatedAt: 1, LastSeenAt: 1}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession("active", "actor", "device", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{"voice", "text", "dm"} {
+		if err := st.CreateChannelWithACL(Channel{ChannelID: kind, Name: kind, Kind: kind, MaxParticipants: 4, CreatedBy: "actor", CreatedAt: 1, AllowedUsers: []string{"actor"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(name, channel, user, device, hash string, want bool, cap int) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			ch, ok, err := st.AuthorizeSFURoom(channel, user, device, hash)
+			if ok != want || (want && (err != nil || ch.ChannelID != channel || ch.Kind != channel || ch.MaxParticipants != cap || len(ch.AllowedUsers) != 1 || ch.AllowedUsers[0] != "actor")) || (!want && ch.ChannelID != "") {
+				t.Fatalf("unexpected admission result ok=%v channel=%+v err=%v", ok, ch, err)
+			}
+		})
+	}
+	check("voice", "voice", "actor", "device", "active", true, 4)
+	check("text", "text", "actor", "device", "active", true, 4)
+	check("dm", "dm", "actor", "device", "active", false, 0)
+	check("unknown-channel", "missing", "actor", "device", "active", false, 0)
+	check("wrong-session", "voice", "actor", "device", "wrong", false, 0)
+	check("trusted", "voice", "actor", "device", "", true, 4)
+	check("unknown-trusted-user", "voice", "unknown", "device", "", false, 0)
+	if _, err := st.DB.Exec("UPDATE channels SET max_participants=3 WHERE channel_id='voice'"); err != nil {
+		t.Fatal(err)
+	}
+	check("updated-limit", "voice", "actor", "device", "active", true, 3)
+	if _, err := st.UpdateUserPermissions("actor", map[string]bool{"can_use_voice": false}); err != nil {
+		t.Fatal(err)
+	}
+	check("permission", "voice", "actor", "device", "active", false, 0)
+	if _, err := st.UpdateUserPermissions("actor", map[string]bool{"can_use_voice": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("UPDATE channels SET allowed_users='not-json' WHERE channel_id='voice'"); err != nil {
+		t.Fatal(err)
+	}
+	check("malformed-acl", "voice", "actor", "device", "active", false, 0)
+}

@@ -2493,15 +2493,7 @@ func (h *Hub) resolveSFUChannel(c *Client, roomID string) (store.Channel, bool) 
 	if channelID == "" {
 		return store.Channel{}, false
 	}
-	ch, err := h.store.GetChannel(channelID)
-	if err != nil || ch.Kind == "dm" {
-		return store.Channel{}, false
-	}
-	liveRole, active := h.liveClientRole(c)
-	if !active {
-		return store.Channel{}, false
-	}
-	allowed, err := h.store.CanUserAccessChannel(channelID, c.UserID, liveRole)
+	ch, allowed, err := h.store.AuthorizeSFURoom(channelID, c.UserID, c.DeviceID, c.sessionTokenHash)
 	if err != nil || !allowed {
 		return store.Channel{}, false
 	}

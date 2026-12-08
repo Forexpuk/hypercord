@@ -604,3 +604,388 @@ func startSFUOfferPublisher(t *testing.T, ctx context.Context, h *Hub, admin, ro
 		}
 	}
 }
+
+// Inspect the queued response before the outbound gate can hide an admitted
+// but unauthorized SDP mutation. The pong orders actual inbound dispatch.
+func TestSFUInboundOfferPermissionTransport(t *testing.T) {
+	for _, change := range []string{"voice", "text", "permission", "acl"} {
+		t.Run(change, func(t *testing.T) {
+			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
+			t.Cleanup(h.CloseSFU)
+			h.SetSFUICEServers([]webrtc.ICEServer{})
+			const channel, room, device, session = "inbound-fixture", "room_inbound-fixture", "dev-bob", "inbound-fixture-session"
+			kind := "voice"
+			if change == "text" {
+				kind = "text"
+			}
+			if err := st.CreateChannelWithACL(store.Channel{ChannelID: channel, Kind: kind, Name: channel, CreatedBy: admin, CreatedAt: 1, AllowedUsers: []string{admin, user}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.CreateSession(session, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+				t.Fatal(err)
+			}
+			var armed atomic.Bool
+			arrived, released := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			release := func() { once.Do(func() { close(released) }) }
+			conn, closeConn := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+				h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: session, ValidateMCPLive: func() ([]string, []string, error) {
+					if armed.CompareAndSwap(true, false) {
+						close(arrived)
+						select {
+						case <-released:
+						case <-r.Context().Done():
+							return nil, nil, r.Context().Err()
+						}
+					}
+					return nil, nil, nil
+				}})
+			})
+			defer closeConn()
+			defer release()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			send := func(typ, id string, payload any) {
+				t.Helper()
+				raw, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wire, err := json.Marshal(Envelope{Type: typ, ID: id, Payload: raw})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := conn.Write(ctx, websocket.MessageText, wire); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := func() Envelope {
+				t.Helper()
+				_, raw, err := conn.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ev Envelope
+				if err := json.Unmarshal(raw, &ev); err != nil {
+					t.Fatal(err)
+				}
+				return ev
+			}
+			pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pc.Close()
+			if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+				t.Fatal(err)
+			}
+			offer, err := pc.CreateOffer(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := pc.SetLocalDescription(offer); err != nil {
+				t.Fatal(err)
+			}
+			send("sfu.join", "join", map[string]any{"room_id": room, "sdp": offer.SDP})
+			accept := func(ev Envelope) {
+				t.Helper()
+				var p struct {
+					RoomID string `json:"room_id"`
+					SDP    string `json:"sdp"`
+				}
+				if err := json.Unmarshal(ev.Payload, &p); err != nil || p.RoomID != room || p.SDP == "" {
+					t.Fatal("invalid SDP answer")
+				}
+				if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: p.SDP}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for {
+				ev := read()
+				if ev.Type == "sfu.error" {
+					t.Fatalf("join denied: %s", ev.Payload)
+				}
+				if ev.Type == "sfu.answer" {
+					accept(ev)
+					break
+				}
+			}
+			send("ping", "ready", nil)
+			for ev := read(); ev.Type != "pong" || ev.ID != "ready"; ev = read() {
+			}
+			h.mu.RLock()
+			c := h.clients[device]
+			h.mu.RUnlock()
+			if c == nil || h.SFUMetrics().ActivePeers != 1 {
+				t.Fatal("peer not admitted")
+			}
+			armed.Store(true)
+			h.SendToDevice(device, "fixture.before", nil)
+			select {
+			case <-arrived:
+			case <-ctx.Done():
+				t.Fatal("writer barrier missing")
+			}
+			switch change {
+			case "permission":
+				_, err = st.UpdateUserPermissions(user, map[string]bool{"can_use_voice": false})
+			case "acl":
+				err = st.UpdateChannel(channel, channel, []string{admin})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			next, err := pc.CreateOffer(&webrtc.OfferOptions{ICERestart: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := pc.SetLocalDescription(next); err != nil {
+				t.Fatal(err)
+			}
+			send("sfu.offer", "restart", map[string]any{"room_id": room, "sdp": next.SDP})
+			send("ping", "dispatched", nil)
+			var answers, denials int
+			for {
+				select {
+				case f := <-c.Send:
+					var ev Envelope
+					if err := json.Unmarshal(f.payload, &ev); err != nil {
+						t.Fatal(err)
+					}
+					if ev.Type == "sfu.answer" {
+						answers++
+						accept(ev)
+					}
+					if ev.Type == "sfu.error" {
+						denials++
+					}
+					if ev.Type == "pong" && ev.ID == "dispatched" {
+						goto checked
+					}
+				case <-ctx.Done():
+					t.Fatal("inbound dispatch marker missing")
+				}
+			}
+		checked:
+			want := change == "voice" || change == "text"
+			if (answers == 1 && denials == 0) != want || (!want && (answers != 0 || denials != 1)) {
+				t.Errorf("inbound offer processed=%d denials=%d want=%v", answers, denials, want)
+			}
+			if h.SFUMetrics().ActivePeers != 1 {
+				t.Fatal("unrelated peer eviction")
+			}
+		})
+	}
+}
+
+// Dispatch after the read-loop check, modeling a committed revocation in
+// that interval. Observe actual admission, not merely the outbound answer.
+func TestSFUInboundJoinCommitAuthority(t *testing.T) {
+	for _, change := range []string{"valid", "permission", "acl", "expiry", "logout", "device", "disabled", "binding", "dm", "deleted", "malformed_acl", "storage_error"} {
+		t.Run(change, func(t *testing.T) {
+			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
+			t.Cleanup(h.CloseSFU)
+			h.SetSFUICEServers([]webrtc.ICEServer{})
+			const channel, room, device, session = "inbound-fixture", "room_inbound-fixture", "dev-bob", "inbound-fixture-session"
+			if err := st.CreateChannelWithACL(store.Channel{ChannelID: channel, Kind: "voice", Name: channel, CreatedBy: admin, CreatedAt: 1, AllowedUsers: []string{admin, user}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.CreateSession(session, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+				t.Fatal(err)
+			}
+			c := &Client{UserID: user, DeviceID: device, Role: "member", sessionTokenHash: session, Send: make(chan outboundFrame, 64)}
+			h.mu.Lock()
+			h.clients[device] = c
+			h.mu.Unlock()
+			defer h.unregister(c)
+			pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pc.Close()
+			if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+				t.Fatal(err)
+			}
+			offer, err := pc.CreateOffer(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := pc.SetLocalDescription(offer); err != nil {
+				t.Fatal(err)
+			}
+			switch change {
+			case "permission":
+				_, err = st.UpdateUserPermissions(user, map[string]bool{"can_use_voice": false})
+			case "acl":
+				err = st.UpdateChannel(channel, channel, []string{admin})
+			case "expiry":
+				_, err = st.DB.Exec("UPDATE sessions SET expires_at=1 WHERE token_hash=?", session)
+			case "logout":
+				_, err = st.DB.Exec("DELETE FROM sessions WHERE token_hash=?", session)
+			case "device":
+				err = st.RevokeDevice(user, device)
+			case "disabled":
+				err = st.DisableUser(user)
+			case "binding":
+				_, err = st.DB.Exec("UPDATE sessions SET user_id=?,device_id='dev-admin' WHERE token_hash=?", admin, session)
+			case "dm":
+				_, err = st.DB.Exec("UPDATE channels SET kind='dm' WHERE channel_id=?", channel)
+			case "deleted":
+				err = st.DeleteChannel(channel)
+			case "malformed_acl":
+				_, err = st.DB.Exec("UPDATE channels SET allowed_users='not-json' WHERE channel_id=?", channel)
+			case "storage_error":
+				_, err = st.DB.Exec("ALTER TABLE channels RENAME TO unavailable_channels")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := json.Marshal(map[string]any{"room_id": room, "sdp": offer.SDP})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.handleMessage(c, Envelope{Type: "sfu.join", Payload: raw})
+			want := change == "valid"
+			answers := 0
+			for _, ev := range drainClientEvents(c) {
+				if ev.Type == "sfu.answer" {
+					answers++
+				}
+			}
+			peers := h.SFUMetrics().ActivePeers
+			if (peers == 1 && answers == 1) != want || (!want && (peers != 0 || answers != 0)) {
+				t.Errorf("inbound join admitted=%d answers=%d want=%v", peers, answers, want)
+			}
+		})
+	}
+}
+
+func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
+	for _, change := range []string{"valid", "permission"} {
+		t.Run(change, func(t *testing.T) {
+			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
+			t.Cleanup(h.CloseSFU)
+			h.SetSFUICEServers([]webrtc.ICEServer{})
+			const channel, room, device, session = "answer-fixture", "room_answer-fixture", "dev-bob", "answer-fixture-session"
+			if err := st.CreateChannelWithACL(store.Channel{ChannelID: channel, Kind: "voice", Name: channel, CreatedBy: admin, CreatedAt: 1, AllowedUsers: []string{admin, user}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.CreateSession(session, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			startSFUOfferPublisher(t, ctx, h, admin, room)
+			conn, closeConn := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+				h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: session})
+			})
+			defer closeConn()
+			send := func(typ, id string, payload any) {
+				t.Helper()
+				p, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := json.Marshal(Envelope{Type: typ, ID: id, Payload: p})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := func() Envelope {
+				t.Helper()
+				_, raw, err := conn.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ev Envelope
+				if err := json.Unmarshal(raw, &ev); err != nil {
+					t.Fatal(err)
+				}
+				return ev
+			}
+			pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pc.Close()
+			if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+				t.Fatal(err)
+			}
+			offer, err := pc.CreateOffer(nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := pc.SetLocalDescription(offer); err != nil {
+				t.Fatal(err)
+			}
+			send("sfu.join", "join", map[string]any{"room_id": room, "sdp": offer.SDP})
+			gotInitial := false
+			var answer webrtc.SessionDescription
+			for {
+				ev := read()
+				if ev.Type == "sfu.error" {
+					t.Fatalf("join denied: %s", ev.Payload)
+				}
+				if ev.Type != "sfu.answer" && ev.Type != "sfu.offer" {
+					continue
+				}
+				var p struct {
+					RoomID string `json:"room_id"`
+					SDP    string `json:"sdp"`
+				}
+				if err := json.Unmarshal(ev.Payload, &p); err != nil || p.RoomID != room || p.SDP == "" {
+					t.Fatal("invalid handshake")
+				}
+				typ := webrtc.SDPTypeAnswer
+				if ev.Type == "sfu.offer" {
+					if !gotInitial {
+						t.Fatal("offer before initial answer")
+					}
+					typ = webrtc.SDPTypeOffer
+				}
+				if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: typ, SDP: p.SDP}); err != nil {
+					t.Fatal(err)
+				}
+				if typ == webrtc.SDPTypeAnswer {
+					gotInitial = true
+					continue
+				}
+				answer, err = pc.CreateAnswer(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := pc.SetLocalDescription(answer); err != nil {
+					t.Fatal(err)
+				}
+				break
+			}
+			if change == "permission" {
+				if _, err := st.UpdateUserPermissions(user, map[string]bool{"can_use_voice": false}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			send("sfu.answer", "answer", map[string]any{"room_id": room, "sdp": answer.SDP})
+			send("ping", "dispatched", nil)
+			for ev := read(); ev.Type != "pong" || ev.ID != "dispatched"; ev = read() {
+			}
+			if h.SFUMetrics().ActivePeers != 2 {
+				t.Fatal("unexpected peer eviction")
+			}
+			// Pion accepts this exact pending answer once. If dispatch applied
+			// it, repeating the answer in stable state fails. After a denied
+			// dispatch, a trusted positive control must still be able to apply it.
+			if change == "permission" {
+				if _, err := st.UpdateUserPermissions(user, map[string]bool{"can_use_voice": true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = h.sfu.HandleAnswer(room, device, answer.SDP)
+			if (err == nil) != (change == "permission") {
+				t.Errorf("inbound answer already consumed=%v want=%v err=%v", err != nil, change == "valid", err)
+			}
+		})
+	}
+}

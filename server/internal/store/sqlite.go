@@ -1802,6 +1802,29 @@ func (s *Store) CanSFURecipientReceive(channelID, userID, deviceID, sessionHash 
 	return s.canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash, queuedSFURecipient)
 }
 
+// AuthorizeSFURoom returns admission parameters only from the same
+// persisted snapshot that authorized the session, permission and ACL.
+// It does not hold a database transaction across WebRTC operations.
+func (s *Store) AuthorizeSFURoom(channelID, userID, deviceID, sessionHash string) (Channel, bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return Channel{}, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	allowed, err := canQueuedRecipientReceiveTx(tx, channelID, userID, deviceID, sessionHash, queuedSFURecipient)
+	if err != nil || !allowed {
+		return Channel{}, false, err
+	}
+	ch, err := getChannelWith(tx, channelID)
+	if err != nil {
+		return Channel{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Channel{}, false, err
+	}
+	return ch, true, nil
+}
+
 // SFUPrincipal contains server-captured identity and session binding.
 type SFUPrincipal struct {
 	UserID, DeviceID, SessionHash string
