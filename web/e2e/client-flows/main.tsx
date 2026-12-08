@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar";
 import { CallDurationTimer } from "../../src/components/call/CallDurationTimer";
 import { ChatComposer, type ChatComposerHandle } from "../../src/components/chat/ChatComposer";
+import { runLocalManifestRetentionFlow } from "./local-manifest-retention";
 import {
   clearDecryptedImageCache,
   getCachedImageUrl,
@@ -106,6 +107,7 @@ function App() {
       stateRef.current.setCallConnectedAt(Date.now() - 2500);
       await waitFor(() => Boolean(document.querySelector('[data-testid="call-timer"]')), "call timer rendered");
       checks.push("call-duration-timer");
+      checks.push(...await runLocalManifestRetentionFlow());
 
       // 4. Logout clears decrypted image cache and account localStorage keys
       localStorage.setItem("hc_web_session", JSON.stringify({ token: "secret" }));

@@ -578,7 +578,8 @@ export function PluginsDialog({
   const [onlyPinned, setOnlyPinned] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [selectedSettingsMod, setSelectedSettingsMod] = useState<ModuleState | null>(null);
+  const [selectedSettingsId, setSelectedSettingsId] = useState<string | null>(null);
+  const selectedSettingsMod = modules.find((mod) => mod.module_id === selectedSettingsId);
 
   // Install third-party module form state
   const [newId, setNewId] = useState("");
@@ -846,7 +847,7 @@ export function PluginsDialog({
                 className="catalog-icon-btn"
                 aria-label={`Настройки ${m.manifest.name}`}
                 title="Настройки модуля"
-                onClick={() => setSelectedSettingsMod((prev) => (prev?.module_id === m.module_id ? null : m))}
+                onClick={() => setSelectedSettingsId((prev) => (prev === m.module_id ? null : m.module_id))}
               >
                 <TIcon id="tune" />
               </button>
@@ -1252,9 +1253,17 @@ export function PluginsDialog({
                     {field.label}
                     <input
                       defaultValue={String(selectedSettingsMod.settings?.[field.key] ?? field.default ?? "")}
-                      onBlur={(e) => {
-                        const val = field.type === "number" ? Number(e.target.value) : e.target.value;
-                        void onUpdateModuleSettings(selectedSettingsMod.module_id, { [field.key]: val });
+                      onBlur={async (e) => {
+                        const input = e.currentTarget;
+                        const attempted = input.value;
+                        const val = field.type === "number" ? Number(attempted) : attempted;
+                        setFeedback("");
+                        try {
+                          await onUpdateModuleSettings(selectedSettingsMod.module_id, { [field.key]: val });
+                        } catch (err) {
+                          if (input.isConnected && input.value === attempted) input.value = input.defaultValue;
+                          setFeedback(err instanceof Error ? err.message : "Ошибка сохранения настройки");
+                        }
                       }}
                     />
                   </label>
