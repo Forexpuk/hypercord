@@ -224,6 +224,7 @@ func (s *Server) authenticateKey(rawKey string) (*Actor, error) {
 	_ = s.store.TouchMCPAPIKey(k.KeyID, now)
 
 	return &Actor{
+		keyHash:         keyHash,
 		KeyID:           k.KeyID,
 		KeyPrefix:       k.KeyPrefix,
 		UserID:          u.UserID,

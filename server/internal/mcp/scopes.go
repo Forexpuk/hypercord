@@ -147,6 +147,7 @@ func ValidateMemberAssignableScopes(role string, scopes []string) error {
 
 // Actor describes the authenticated caller behind an MCP key.
 type Actor struct {
+	keyHash         string // Internal credential binding; never exposed in tool responses.
 	KeyID           string
 	KeyPrefix       string
 	UserID          string

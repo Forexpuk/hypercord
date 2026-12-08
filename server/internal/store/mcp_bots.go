@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 )
 
 // CreateUserByAdmin creates a Zero-Knowledge v2 user account and its initial device
@@ -828,4 +829,68 @@ func (s *Store) DeleteBot(botID string, now int64) (string, error) {
 		return "", err
 	}
 	return botUserID, nil
+}
+
+// mcpUserSendAuthority validates a personal key, its owner, scope, channel
+// restriction and selected device under the caller's message transaction.
+func mcpUserSendAuthority(tx *sql.Tx, m Message, role, keyID, keyHash string) (*int64, error) {
+	k, err := scanMCPAPIKey(tx.QueryRow(
+		`SELECT key_id, name, key_prefix, key_hash, owner_user_id, bot_id, scopes_json, allowed_channels_json, e2ee_pubkey, created_by, created_at, expires_at, last_used_at, revoked_at
+		 FROM mcp_api_keys WHERE key_id = ? AND key_hash = ?`, keyID, keyHash))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrMCPAuthorityDenied
+	}
+	if err != nil {
+		return nil, err
+	}
+	if k.OwnerUserID != m.SenderUserID || k.BotID != "" || k.RevokedAt != nil || (k.ExpiresAt != nil && *k.ExpiresAt <= time.Now().Unix()) {
+		return nil, ErrMCPAuthorityDenied
+	}
+	var currentRole string
+	err = tx.QueryRow(`SELECT role FROM users WHERE user_id = ? AND disabled = 0`, m.SenderUserID).Scan(&currentRole)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrMCPAuthorityDenied
+	}
+	if err != nil {
+		return nil, err
+	}
+	if currentRole != role {
+		return nil, ErrMCPAuthorityDenied
+	}
+	hasWrite := false
+	for _, scope := range k.Scopes {
+		if scope == "chat:write" {
+			hasWrite = true
+			break
+		}
+	}
+	if !hasWrite {
+		return nil, ErrMCPAuthorityDenied
+	}
+	if len(k.AllowedChannels) > 0 {
+		allowed := false
+		for _, channel := range k.AllowedChannels {
+			if strings.TrimSpace(channel) == m.ChannelID {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return nil, ErrMCPAuthorityDenied
+		}
+	}
+	if m.SenderDeviceID != "mcp-"+keyID {
+		if role == "bot" {
+			return nil, ErrMCPAuthorityDenied
+		}
+		var active int
+		err := tx.QueryRow(`SELECT 1 FROM devices WHERE device_id = ? AND user_id = ? AND revoked = 0`, m.SenderDeviceID, m.SenderUserID).Scan(&active)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrMCPAuthorityDenied
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return k.ExpiresAt, nil
 }

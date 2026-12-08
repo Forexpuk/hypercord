@@ -25,7 +25,7 @@ func TestMCPMessageOriginalAttemptOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, key, err := srv.mcp.CreateMCPKeyForUser(observer.UserID, owner.UserID, "attempt-fixture", []string{mcp.ScopeChatWrite}, "", nil, 0)
+	credential, key, err := srv.mcp.CreateMCPKeyForUser(observer.UserID, owner.UserID, "attempt-fixture", []string{mcp.ScopeChatWrite}, "", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func TestMCPMessageOriginalAttemptOverHTTP(t *testing.T) {
 	conn := dialTestWS(t, ts.URL, token)
 	defer conn.CloseNow()
 	readWSEvent(t, conn, "voice.snapshot", 3*time.Second)
-	const id = "mcp-original-attempt"
+	id := "mcp-original-attempt"
 	type reply struct {
 		Seq      int64 `json:"seq"`
 		Inserted bool  `json:"inserted"`
@@ -147,8 +147,37 @@ func TestMCPMessageOriginalAttemptOverHTTP(t *testing.T) {
 	args["nonce"] = "edited-nonce"
 	call("chat_send_message", args, false)
 	barrier("")
+	// The revoked credential cannot recover the old result or create a new row.
+	if err := srv.store.RevokeMCPAPIKey(credential.KeyID, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+	args["ciphertext"] = "original"
+	args["nonce"] = "original-nonce"
+	call("chat_send_message", args, false)
+	barrier("")
+	args["message_id"] = "after-revocation"
+	call("chat_send_message", args, false)
+	barrier("")
+	var count int
+	if err := srv.store.DB.QueryRow("SELECT COUNT(*) FROM messages WHERE message_id='after-revocation'").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("denied message: %d %v", count, err)
+	}
+	// A distinct authorized key can still send; revocation is credential-scoped.
+	_, key, err = srv.mcp.CreateMCPKeyForUser(observer.UserID, owner.UserID, "replacement-fixture", []string{mcp.ScopeChatWrite}, "", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args["message_id"] = id
+	call("chat_send_message", args, false)
+	barrier("")
 	stored, err := srv.store.GetMessageByID(id)
 	if err != nil || stored.Seq != first.Seq || stored.Ciphertext != "edited" || stored.Nonce != "edited-nonce" || stored.SenderUserID != owner.UserID {
 		t.Fatalf("stored record: %+v %v", stored, err)
 	}
+	id = "replacement-send"
+	args["message_id"] = id
+	if result := call("chat_send_message", args, true); !result.Inserted || result.Seq <= first.Seq {
+		t.Fatalf("replacement send: %+v", result)
+	}
+	barrier("msg.new")
 }
