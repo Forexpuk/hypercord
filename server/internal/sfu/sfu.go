@@ -89,8 +89,12 @@ type TrackRef struct {
 func (m *Manager) IsCurrentTrack(ref TrackRef, roomID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.isCurrentTrackLocked(ref.track, roomID)
+}
+
+// Caller holds m.mu.
+func (m *Manager) isCurrentTrackLocked(pt *publishedTrack, roomID string) bool {
 	rm := m.rooms[roomID]
-	pt := ref.track
 	return rm != nil && pt != nil && pt.track != nil && pt.publisher != nil &&
 		rm.tracks[pt.track.ID()] == pt &&
 		m.byDevice[pt.ownerDeviceID] == roomID &&
@@ -740,18 +744,20 @@ func (m *Manager) onJoinAnswerSent(roomID, deviceID string, expected *peerSessio
 		if peer != nil {
 			existingTracks = make([]*publishedTrack, 0, len(rm.tracks))
 			for _, pt := range rm.tracks {
-				if pt.ownerDeviceID != deviceID {
+				if pt.ownerDeviceID != deviceID && m.isCurrentTrackLocked(pt, roomID) {
 					existingTracks = append(existingTracks, pt)
 				}
 			}
 		}
 	}
-	m.mu.Unlock()
 	if peer == nil {
+		m.mu.Unlock()
 		return
 	}
-
+	// Acquire the subscriber lock before releasing the registry snapshot.
+	// Cleanup and subsequent attachment serialize on this same lock.
 	peer.mu.Lock()
+	m.mu.Unlock()
 	if peer.closed || peer.pc == nil {
 		peer.mu.Unlock()
 		return
@@ -762,14 +768,8 @@ func (m *Manager) onJoinAnswerSent(roomID, deviceID string, expected *peerSessio
 
 	addedTracks := make([]*publishedTrack, 0, len(existingTracks))
 	for _, pt := range existingTracks {
-		if _, already := peer.senders[pt.track.ID()]; already {
-			continue
-		}
-		if sender, addErr := peer.pc.AddTrack(pt.track); addErr == nil {
-			peer.senders[pt.track.ID()] = sender
+		if m.attachTrackLocked(peer, pt) {
 			addedTracks = append(addedTracks, pt)
-			go m.forwardSubscriberRTCP(sender, pt)
-			m.requestPLI(pt)
 		}
 	}
 	if len(addedTracks) > 0 {
@@ -782,6 +782,7 @@ func (m *Manager) onJoinAnswerSent(roomID, deviceID string, expected *peerSessio
 		m.emitPeerICE(roomID, peer, cand)
 	}
 	for _, pt := range addedTracks {
+		m.requestPLI(pt)
 		m.emitPeerTrackMeta(roomID, peer, pt)
 	}
 	m.emitPeerOffer(roomID, peer, offer)
@@ -1014,38 +1015,50 @@ func (m *Manager) prepareOfferLocked(peer *peerSession) *webrtc.SessionDescripti
 	return &offer
 }
 
-func (m *Manager) attachTrackAndRenegotiate(roomID string, sub *peerSession, track *webrtc.TrackLocalStaticRTP) {
-	m.attachPublishedTrackAndRenegotiate(roomID, sub, &publishedTrack{
-		track: track,
-		kind:  "video",
-	})
-}
-
-func (m *Manager) attachPublishedTrackAndRenegotiate(roomID string, sub *peerSession, pt *publishedTrack) {
-	if pt == nil || pt.track == nil {
-		return
-	}
-	sub.mu.Lock()
+// attachTrackLocked installs the captured forwarding track. Caller holds
+// sub.mu and has validated the publication and recipient registry snapshot.
+func (m *Manager) attachTrackLocked(sub *peerSession, pt *publishedTrack) bool {
 	if sub.closed || sub.pc == nil {
-		sub.mu.Unlock()
-		return
+		return false
 	}
-	if _, already := sub.senders[pt.track.ID()]; already {
-		sub.mu.Unlock()
-		return
+	tid := pt.track.ID()
+	if sender := sub.senders[tid]; sender != nil {
+		if sender.Track() == pt.track {
+			return false
+		}
+		// Stop the old sender (and its RTCP reader) before adding the new
+		// publication. Reusing the sender would retain the old RTCP source.
+		if err := sub.pc.RemoveTrack(sender); err != nil {
+			return false
+		}
+		delete(sub.senders, tid)
+		sub.needsRenegotiation = true
 	}
 	sender, err := sub.pc.AddTrack(pt.track)
 	if err != nil {
-		sub.mu.Unlock()
-		return
+		return false
 	}
-	sub.senders[pt.track.ID()] = sender
+	sub.senders[tid] = sender
 	go m.forwardSubscriberRTCP(sender, pt)
 	sub.needsRenegotiation = true
+	return true
+}
+
+func (m *Manager) attachPublishedTrackAndRenegotiate(roomID string, sub *peerSession, pt *publishedTrack) {
+	m.mu.Lock()
+	rm := m.rooms[roomID]
+	if sub == nil || !m.isCurrentTrackLocked(pt, roomID) ||
+		rm.peers[sub.deviceID] != sub || m.byDevice[sub.deviceID] != roomID ||
+		pt.ownerDeviceID == sub.deviceID {
+		m.mu.Unlock()
+		return
+	}
+	sub.mu.Lock()
+	m.mu.Unlock()
+	added := m.attachTrackLocked(sub, pt)
 	offer := m.prepareOfferLocked(sub)
 	sub.mu.Unlock()
-
-	if pt.ownerDeviceID != "" {
+	if added {
 		m.emitPeerTrackMeta(roomID, sub, pt)
 	}
 	m.emitPeerOffer(roomID, sub, offer)

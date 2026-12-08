@@ -608,12 +608,12 @@ func TestSFUPeerTrackMetaCarriesSubscriberIncarnation(t *testing.T) {
 		}
 	}
 	old := join()
-	mgr.attachPublishedTrackAndRenegotiate(roomID, old.peer, pt)
+	mgr.attachSyntheticTrack(roomID, old.peer, pt)
 	got := receive(old)
 	if !mgr.IsCurrentPeer(got.ref, roomID, userID, deviceID) {
 		t.Fatal("current subscriber not authorized")
 	}
-	mgr.attachPublishedTrackAndRenegotiate(roomID, old.peer, pt)
+	mgr.attachSyntheticTrack(roomID, old.peer, pt)
 	if len(events) != 0 {
 		t.Fatal("duplicate track attach emitted metadata")
 	}
@@ -627,7 +627,7 @@ func TestSFUPeerTrackMetaCarriesSubscriberIncarnation(t *testing.T) {
 	if mgr.IsCurrentPeer(late.ref, roomID, userID, deviceID) {
 		t.Fatal("late metadata inherited replacement authority")
 	}
-	mgr.attachPublishedTrackAndRenegotiate(roomID, fresh.peer, pt)
+	mgr.attachSyntheticTrack(roomID, fresh.peer, pt)
 	got = receive(fresh)
 	if !mgr.IsCurrentPeer(got.ref, roomID, userID, deviceID) || len(events) != 0 || len(legacy) != 0 {
 		t.Fatal("fresh subscriber metadata missing or duplicate")
@@ -788,4 +788,99 @@ func TestSFUTrackRefRequiresCurrentPublicationAndPublisher(t *testing.T) {
 	if mgr.IsCurrentTrack(stale, roomID) || mgr.IsCurrentTrack(current, roomID) {
 		t.Fatal("stale publisher or displaced track authorized")
 	}
+}
+
+func TestSFUStaleAttachmentCannotReplaceOrResurrectSender(t *testing.T) {
+	mgr := NewManager(nil, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const roomID = "room-attachment"
+	join := func(deviceID string) PeerRef {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, _, ref, err := mgr.JoinWithLimitRef(roomID, "u-"+deviceID, deviceID, makeOfferSDP(t, pc), 4)
+		if err != nil || ref == (PeerRef{}) {
+			t.Fatalf("join: %v", err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnJoinAnswerSentForPeer(roomID, deviceID, ref)
+		return ref
+	}
+	pub := join("source")
+	sub := join("sub")
+	const tid = "source-audio"
+	publish := func() *publishedTrack {
+		t.Helper()
+		track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, tid, "u-source")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pt := &publishedTrack{ownerDeviceID: "source", ownerUserID: "u-source", publisher: pub.peer, kind: "audio", track: track}
+		mgr.mu.Lock()
+		mgr.rooms[roomID].tracks[tid] = pt
+		mgr.mu.Unlock()
+		return pt
+	}
+	senderTrack := func() webrtc.TrackLocal {
+		sub.peer.mu.Lock()
+		defer sub.peer.mu.Unlock()
+		if sender := sub.peer.senders[tid]; sender != nil {
+			return sender.Track()
+		}
+		return nil
+	}
+	old := publish()
+	mgr.removePublishedTrack(roomID, old.track)
+	mgr.attachPublishedTrackAndRenegotiate(roomID, sub.peer, old)
+	if senderTrack() != nil {
+		t.Error("removed publication resurrected by stale attachment")
+	}
+	fresh := publish()
+	mgr.attachPublishedTrackAndRenegotiate(roomID, sub.peer, fresh)
+	if senderTrack() != fresh.track {
+		t.Error("current publication not attached")
+	}
+	mgr.attachPublishedTrackAndRenegotiate(roomID, sub.peer, old)
+	if senderTrack() != fresh.track {
+		t.Error("stale attachment displaced current sender")
+	}
+	mgr.removePublishedTrack(roomID, old.track)
+	if senderTrack() != fresh.track {
+		t.Error("stale cleanup displaced current sender")
+	}
+	mgr.removePublishedTrack(roomID, fresh.track)
+	if senderTrack() != nil {
+		t.Error("current sender not removed")
+	}
+	mgr.Leave(roomID, "source")
+	// Model an obsolete registry snapshot left by a departed publisher.
+	mgr.mu.Lock()
+	mgr.rooms[roomID].tracks[tid] = old
+	mgr.mu.Unlock()
+	late := join("late")
+	late.peer.mu.Lock()
+	staleSender := late.peer.senders[tid]
+	late.peer.mu.Unlock()
+	if staleSender != nil {
+		t.Error("initial join attached a departed publisher's stale track")
+	}
+}
+
+// Synthetic SDP negotiation fixture; deliberately bypasses the production
+// publication admission gate. Real publication regressions exercise that gate.
+func (m *Manager) attachTrackAndRenegotiate(roomID string, sub *peerSession, track *webrtc.TrackLocalStaticRTP) {
+	m.attachSyntheticTrack(roomID, sub, &publishedTrack{track: track, kind: "video"})
+}
+
+func (m *Manager) attachSyntheticTrack(roomID string, sub *peerSession, pt *publishedTrack) {
+	sub.mu.Lock()
+	added := m.attachTrackLocked(sub, pt)
+	offer := m.prepareOfferLocked(sub)
+	sub.mu.Unlock()
+	if added && pt.ownerDeviceID != "" {
+		m.emitPeerTrackMeta(roomID, sub, pt)
+	}
+	m.emitPeerOffer(roomID, sub, offer)
 }
