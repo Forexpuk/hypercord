@@ -175,7 +175,14 @@ func (s *Server) registerSelfTools() {
 				scopes = append(scopes, sc)
 			}
 			sortStrings(scopes)
-			allowedChans := sliceFromSet(actor.AllowedChannels)
+			allowedChans := actor.ChannelGrant()
+			channelAccess := "unrestricted"
+			if allowedChans != nil {
+				channelAccess = "restricted"
+				if len(allowedChans) == 0 {
+					channelAccess = "none"
+				}
+			}
 			sortStrings(allowedChans)
 			if allowedChans == nil {
 				allowedChans = []string{}
@@ -203,6 +210,7 @@ func (s *Server) registerSelfTools() {
 				"is_bootstrap":     actor.IsBootstrap,
 				"scopes":           scopes,
 				"allowed_channels": allowedChans,
+				"channel_access":   channelAccess,
 				"e2ee_ready":       keyProvisioned && len(epochs) > 0,
 				"e2ee_key_scope":   keyScope,
 				"e2ee_epochs":      epochs,
@@ -230,7 +238,7 @@ func (s *Server) registerSelfTools() {
 			for sc := range actor.Scopes {
 				scopes = append(scopes, sc)
 			}
-			allowedChans := sliceFromSet(actor.AllowedChannels)
+			allowedChans := actor.ChannelGrant()
 			ticket, expiresAt, err := s.auth.NewMCPWebSocketTicket(actor.UserID, actor.DeviceID, actor.Role, actor.KeyID, scopes, allowedChans)
 			if err != nil {
 				return nil, err

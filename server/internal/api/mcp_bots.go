@@ -199,10 +199,7 @@ func (s *Server) handleCreateMCPWebSocketTicket(w http.ResponseWriter, r *http.R
 	for sc := range actor.Scopes {
 		scopes = append(scopes, sc)
 	}
-	allowedChans := make([]string, 0, len(actor.AllowedChannels))
-	for ch := range actor.AllowedChannels {
-		allowedChans = append(allowedChans, ch)
-	}
+	allowedChans := actor.ChannelGrant()
 	ticket, expiresAt, err := s.auth.NewMCPWebSocketTicket(actor.UserID, actor.DeviceID, actor.Role, actor.KeyID, scopes, allowedChans)
 	if err != nil {
 		if errors.Is(err, auth.ErrWSTicketRateLimited) {
