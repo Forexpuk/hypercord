@@ -5,6 +5,7 @@ import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar
 import { CallDurationTimer } from "../../src/components/call/CallDurationTimer";
 import { ChatComposer, type ChatComposerHandle } from "../../src/components/chat/ChatComposer";
 import { runLocalManifestRetentionFlow } from "./local-manifest-retention";
+import { runClientManifestAdmissionFlow } from "./client-manifest-admission";
 import {
   clearDecryptedImageCache,
   getCachedImageUrl,
@@ -108,6 +109,7 @@ function App() {
       await waitFor(() => Boolean(document.querySelector('[data-testid="call-timer"]')), "call timer rendered");
       checks.push("call-duration-timer");
       checks.push(...await runLocalManifestRetentionFlow());
+      checks.push(...await runClientManifestAdmissionFlow());
 
       // 4. Logout clears decrypted image cache and account localStorage keys
       localStorage.setItem("hc_web_session", JSON.stringify({ token: "secret" }));

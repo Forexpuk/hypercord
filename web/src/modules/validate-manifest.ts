@@ -1,5 +1,4 @@
 import {
-  CORE_API_VERSION,
   type ModuleManifest,
   type ModulePermission,
   type ModuleSettingField,
@@ -34,7 +33,7 @@ export function validateClientPluginManifest(raw: unknown): ModuleManifest {
     throw new Error("Манифест должен быть JSON-объектом");
   }
   const serialized = JSON.stringify(raw);
-  if (serialized.length > MAX_CLIENT_MANIFEST_BYTES) {
+  if (new TextEncoder().encode(serialized).length > MAX_CLIENT_MANIFEST_BYTES) {
     throw new Error("Манифест превышает лимит 128 КБ");
   }
 
@@ -62,9 +61,8 @@ export function validateClientPluginManifest(raw: unknown): ModuleManifest {
     throw new Error(`Некорректная SemVer-версия "${version}"`);
   }
 
-  const apiVersion = typeof m.api_version === "string" ? m.api_version.trim() : CORE_API_VERSION;
-  const apiMatch = /^v?(\d+)\.(\d+)/.exec(apiVersion);
-  if (!apiMatch || Number(apiMatch[1]) !== 2) {
+  const apiVersion = typeof m.api_version === "string" ? m.api_version : "";
+  if (apiVersion.trim() !== apiVersion || !/^v?2\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?$/.test(apiVersion)) {
     throw new Error(`Несовместимая api_version "${apiVersion}" (требуется 2.x)`);
   }
 
@@ -165,7 +163,7 @@ export function validateClientPluginManifest(raw: unknown): ModuleManifest {
     }
   }
 
-  return {
+  const clean: ModuleManifest = {
     id,
     name,
     version,
@@ -192,6 +190,11 @@ export function validateClientPluginManifest(raw: unknown): ModuleManifest {
     },
     ...(cleanSchema.length > 0 ? { settings_schema: cleanSchema } : {}),
   };
+  // Persisted canonical manifests must also fit the admission limit on restore.
+  if (new TextEncoder().encode(JSON.stringify(clean)).length > MAX_CLIENT_MANIFEST_BYTES) {
+    throw new Error("Нормализованный манифест превышает лимит 128 КБ");
+  }
+  return clean;
 }
 
 export function buildLocalDefaultSettings(
