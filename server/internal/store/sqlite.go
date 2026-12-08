@@ -19,6 +19,7 @@ var (
 	ErrInvalidChannelAccessList = errors.New("invalid channel access list")
 	ErrChannelAccessDenied      = errors.New("channel access denied")
 	ErrSessionAuthorityDenied   = errors.New("session authority denied")
+	ErrReadCursorOutOfRange     = errors.New("read cursor exceeds channel history")
 	ErrQuotaExceeded            = errors.New("storage quota exceeded")
 	ErrUploadLimitReached       = errors.New("upload count or concurrency limit reached")
 	ErrAlreadyInitialized       = errors.New("server already initialized")
@@ -3155,6 +3156,21 @@ func (s *Store) upsertChannelRead(channelID, userID, role, deviceID, sessionHash
 	}
 	if !allowed {
 		return 0, ErrChannelAccessDenied
+	}
+	// Sequences are global, but a channel cursor can only advance through
+	// that channel's retained history. Preserve an already committed cursor
+	// when expiration has removed its message; a stale request cannot
+	// advance it beyond the current channel maximum.
+	var channelMax, previousSeq int64
+	err = tx.QueryRow(`
+		SELECT COALESCE((SELECT MAX(seq) FROM messages WHERE channel_id = ?), 0),
+		       COALESCE((SELECT up_to_seq FROM channel_reads WHERE channel_id = ? AND user_id = ?), 0)`,
+		channelID, channelID, userID).Scan(&channelMax, &previousSeq)
+	if err != nil {
+		return 0, err
+	}
+	if upToSeq > channelMax && upToSeq > previousSeq {
+		return 0, ErrReadCursorOutOfRange
 	}
 	var committedSeq int64
 	err = tx.QueryRow(

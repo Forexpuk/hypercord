@@ -42,6 +42,14 @@ func TestSessionReceiptAndCursorOverWebSocket(t *testing.T) {
 		}
 		seqs[id] = seq
 	}
+	// The global sequence in another channel must not extend this channel.
+	foreignSeq, _, err := srv.store.InsertMessageForUser(store.Message{MessageID: "foreign-cursor", ChannelID: "general", SenderUserID: peer.UserID, SenderDeviceID: "fixture-device", KeyEpoch: 1, Ciphertext: "fixture", Nonce: "fixture", CreatedAt: 1}, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if foreignSeq <= seqs["third"] {
+		t.Fatal("foreign sequence must exceed the channel maximum")
+	}
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 	a := dialTestWS(t, ts.URL, actorToken)
@@ -134,6 +142,8 @@ func TestSessionReceiptAndCursorOverWebSocket(t *testing.T) {
 	mark(seqs["second"], seqs["second"], true)
 	mark(seqs["first"], seqs["second"], true)
 	mark(0, seqs["second"], false)
+	mark(foreignSeq, seqs["second"], false)
+	mark(1<<63-1, seqs["second"], false)
 	// Check the real MCP HTTP path returns and broadcasts the same effective cursor.
 	callMCP := func(seq int64, allowed bool) {
 		t.Helper()
@@ -188,6 +198,11 @@ func TestSessionReceiptAndCursorOverWebSocket(t *testing.T) {
 		}
 	}
 	callMCP(seqs["first"], true)
+	callMCP(foreignSeq, false)
+	callMCP(1<<53-1, false)
+	if reads, err := srv.store.ListChannelReads(ch); err != nil || reads[actor.UserID] != seqs["second"] {
+		t.Fatalf("denied MCP cursor changed state: %v %v", reads, err)
+	}
 	if err := srv.store.UpdateChannel(ch, ch, []string{peer.UserID}); err != nil {
 		t.Fatal(err)
 	}

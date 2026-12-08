@@ -557,6 +557,9 @@ func (s *Server) registerChatTools() {
 				return nil, fmt.Errorf("%w: channel not found or not accessible", errForbidden)
 			}
 			committedSeq, err := s.store.UpsertChannelReadForUser(channelID, actor.UserID, actor.Role, upToSeq)
+			if errors.Is(err, store.ErrReadCursorOutOfRange) {
+				return nil, fmt.Errorf("%w: %v", errInvalidParams, err)
+			}
 			if err != nil {
 				return nil, err
 			}

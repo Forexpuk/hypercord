@@ -131,6 +131,13 @@ func TestChannelReadPublishesCommittedCursor(t *testing.T) {
 	if err := st.CreateSession("active", "sender", "sender-device", time.Now().Add(time.Hour).Unix()); err != nil {
 		t.Fatal(err)
 	}
+	// The three requested sequence numbers must exist in the target channel.
+	for i := 1; i <= 3; i++ {
+		seq, _, err := st.InsertMessageForUser(store.Message{MessageID: fmt.Sprintf("cursor-%d", i), ChannelID: "general", SenderUserID: "peer", SenderDeviceID: "peer-device", KeyEpoch: 1, Ciphertext: "fixture", Nonce: "fixture", CreatedAt: 1}, "member")
+		if err != nil || seq != int64(i) {
+			t.Fatalf("cursor fixture: %d %v", seq, err)
+		}
+	}
 	hub := NewHub(st, slog.Default())
 	actor := &Client{UserID: "sender", DeviceID: "sender-device", Role: "member", sessionTokenHash: "active", Send: make(chan []byte, 8)}
 	peer := &Client{UserID: "peer", DeviceID: "peer-device", Role: "member", Send: make(chan []byte, 8)}

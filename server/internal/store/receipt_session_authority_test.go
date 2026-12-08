@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -28,6 +29,11 @@ func TestReceiptAndCursorSessionPolicy(t *testing.T) {
 		}
 	}
 	seed("target", "general")
+	// Cursor requests must refer to the real sequence range of this channel.
+	for i := 2; i <= 12; i++ {
+		seed(fmt.Sprintf("cursor-%d", i), "general")
+	}
+
 	delivered, read := int64(10), int64(20)
 	if err := st.UpsertReceiptForUser("target", "owner", "member", &delivered, nil); err != nil {
 		t.Fatal(err)
