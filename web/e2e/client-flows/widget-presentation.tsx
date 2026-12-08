@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
-import { TamagotchiPet } from "../../src/components/TamagotchiPet";
+import { TamagotchiPet } from "../reference/tamagotchi/TamagotchiPet";
 import { WidgetDrawing } from "../../src/modules/WidgetDrawing";
 import { ManagedWidgetPresentation } from "../../src/modules/ManagedWidgetPresentation";
 import type {WidgetPresentationView} from "../../src/modules/widget-presentation-session";

@@ -1,0 +1,41 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe,it,expect,vi } from "vitest";
+import { LegacyMonitorButton,createLegacyMonitorAdapter } from "./legacy-monitor-adapter";
+import { BUILTIN_MODULE_IDS,type ModuleState,type ModuleWidgetSnapshot } from "./contracts";
+
+const snapshot:ModuleWidgetSnapshot={lastMessageAt:0,connected:true,latencyMs:24,loadHigh:false,
+  clientVersion:"1.0.0",serverVersion:"1.0.0",ramPercent:42.7};
+const render=(patch:Partial<ModuleWidgetSnapshot>={})=>renderToStaticMarkup(
+  <LegacyMonitorButton snapshot={{...snapshot,...patch}} onOpen={()=>{}}/>);
+describe("Legacy monitor compatibility without compiled pet",()=>{
+  it("preserves monitoring tooltip with ping and RAM and uses only fixed navigation artwork",()=>{
+    const html=render();
+    expect(html).toContain("Ping: 24 ms • RAM 43%");
+    expect(html).toContain('data-monitor-state="ok"');
+    expect(html).not.toContain("tamagotchi-pet");
+    expect(html).not.toContain("M10 13 C10");
+    expect(render({ramPercent:NaN})).not.toContain("RAM");
+  });
+  it("preserves disconnect, load, latency and upgrade indication",()=>{
+    expect(render({connected:false})).toContain("Нет связи с сервером");
+    expect(render({latencyMs:301,loadHigh:true})).toContain('data-monitor-state="dead"');
+    expect(render({latencyMs:300,loadHigh:true})).toContain('data-monitor-state="hot"');
+    expect(render({serverVersion:"v1.0.1"})).toContain("Сервер обновлён до v1.0.1");
+    expect(render({serverVersion:"v1.0.1"})).toContain('data-monitor-update="true"');
+    expect(render({serverVersion:"0.9.9"})).toContain('data-monitor-update="false"');
+  });
+  it("retains the old registry identity only for the existing monitor navigation",()=>{
+    const open=vi.fn();
+    const adapter=createLegacyMonitorAdapter(open);
+    const m={module_id:BUILTIN_MODULE_IDS.TAMAGOTCHI} as ModuleState;
+    expect(adapter.id).toBe(m.module_id);
+    expect(adapter.getContributions!(m,{isAdmin:false})).toEqual({moduleId:m.module_id});
+    const result=adapter.getContributions!(m,{isAdmin:false,widgetSnapshot:snapshot});
+    expect(result.widgets).toHaveLength(1);
+    expect(result.rail).toBeUndefined();expect(result.spotlight).toBeUndefined();
+    expect(result.widgets![0].mobile).toEqual({label:"Монитор",icon:"activity"});
+    result.widgets![0].onOpen();
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+});

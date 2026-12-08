@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { TemplateWorkspace } from "../../src/components/template/TemplateWorkspace";
 import { makeWorkspaceProps } from "../../src/components/template/__tests__/workspace-fixture";
 import { useModules } from "../../src/modules/registry";
-import { createTamagotchiAdapter } from "../../src/composition/official-widgets";
+import { createLegacyMonitorAdapter } from "../../src/modules/legacy-monitor-adapter";
 import { BUILTIN_MODULE_IDS, type ModuleState } from "../../src/modules/contracts";
 
 export async function runModuleWidgetSlotFlow(): Promise<string[]> {
@@ -22,7 +22,7 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
   let opens = 0;
   let fail = true;
   const open = () => { opens++; };
-  const petAdapter = createTamagotchiAdapter(open);
+  const petAdapter = createLegacyMonitorAdapter(open);
   petAdapter.onActivate = () => { if (fail) throw new Error("Synthetic widget activation failure"); };
   const generic: ModuleState = {
     ...pet, module_id: "community.widget-example", builtin: false, kind: "client",
@@ -63,28 +63,32 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     }
     throw new Error("Widget fixture timed out: " + label);
   };
-  const widget = () => host.querySelector<HTMLButtonElement>('.rail-footer [data-testid="tamagotchi-pet"]');
+  const widget = () => host.querySelector<HTMLButtonElement>('.rail-footer [data-testid="legacy-monitor-button"]');
   const mobile = () => host.querySelector<HTMLButtonElement>('.mobile-account [data-module-widget="builtin.tamagotchi:monitor"]');
   try {
     root.render(<Fixture />);
     await waitFor(() => runtime?.adapterStates[pet.module_id] === "failed", "failed adapter");
-    if (widget()) throw new Error("Failed pet adapter still renders widget");
+    if (widget()) throw new Error("Failed monitor adapter still renders widget");
     await waitFor(() => Boolean(host.querySelector('.rail-footer [data-testid="generic-widget"]')), "generic widget");
     host.querySelector<HTMLButtonElement>('.rail-footer [data-testid="generic-widget"]')!.click();
     if (genericOpens !== 1) throw new Error("Generic widget did not dispatch once");
     fail = false;
     await runtime!.refreshModules();
     await waitFor(() => Boolean(widget() && mobile()), "registered widget surfaces");
-    if (widget()!.nextElementSibling?.getAttribute("aria-label") !== "Настройки") throw new Error("Pet moved from original footer position");
+    if (widget()!.nextElementSibling?.getAttribute("aria-label") !== "Настройки") throw new Error("Monitor moved from original footer position");
+    if(host.querySelector('[data-testid="tamagotchi-pet"]')) throw new Error("Compiled pet still present");
     widget()!.click();
     mobile()!.click();
     if (opens !== 2) throw new Error("Widget actions did not dispatch");
     updateConnection(false);
-    await waitFor(() => widget()?.dataset.health === "dead", "live disconnected state");
+    await waitFor(() => widget()?.dataset.monitorState === "dead", "live disconnected state");
     updateConnection(true);
-    await waitFor(() => widget()?.dataset.health === "ok", "live reconnect state");
+    await waitFor(() => widget()?.dataset.monitorState === "ok", "live reconnect state");
+    const retainedMonitor=widget()!;
     runtime!.setModuleLocallyDisabled(pet.module_id, true);
     await waitFor(() => !widget() && !mobile(), "disabled widget");
+    retainedMonitor.click();
+    if(opens!==2)throw new Error("Disabled monitor retained authority");
     runtime!.setModuleLocallyDisabled(pet.module_id, false);
     await runtime!.refreshModules();
     await waitFor(() => Boolean(widget() && mobile()), "restored widget");

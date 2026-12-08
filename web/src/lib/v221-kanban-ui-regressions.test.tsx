@@ -11,7 +11,7 @@ import { DEFAULT_CLIENT_SETTINGS, type Channel, type SessionData } from "@/lib/a
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import { EMPTY_AUDIO_DIAGNOSTICS } from "@/hooks/useCallManager";
 import { BUILTIN_MODULE_IDS, type ModuleState } from "@/modules/contracts";
-import { createTamagotchiAdapter } from "@/composition/official-widgets";
+import { createLegacyMonitorAdapter } from "@/modules/legacy-monitor-adapter";
 
 const cssPath = path.resolve(__dirname, "../styles/hypercord-template.css");
 const templateCss = fs.readFileSync(cssPath, "utf8").replace(/\r\n/g, "\n");
@@ -76,7 +76,7 @@ function renderWorkspace(messages: ChatMessage[], readUpToByPeer: Record<string,
       entrypoints: {client: {slot: "widget", view_type: "builtin", builtin_view: "tamagotchi"}},
     },
   };
-  const petAdapter = createTamagotchiAdapter(vi.fn());
+  const petAdapter = createLegacyMonitorAdapter(vi.fn());
   return renderToStaticMarkup(
     <TemplateWorkspace
       session={makeSession(role)}
@@ -406,18 +406,19 @@ describe("v2.2.1 Kanban UI regressions", () => {
     expect(inlineHtml).toContain("↑120 / ↓118");
   });
 
-  it("Kanban #4: restores compact Tamagotchi directly above Settings button in rail-footer for regular members and shows RAM in ServerMonitorModal", () => {
+  it("Kanban #4: preserves monitoring access directly above Settings for regular members without compiled pet and shows RAM in ServerMonitorModal", () => {
     const html = renderWorkspace([], {}, "member");
     const railFooterStart = html.indexOf('class="rail-footer"');
     expect(railFooterStart).toBeGreaterThan(-1);
     const railFooterSlice = html.slice(railFooterStart, railFooterStart + 2500);
-    const petIdx = railFooterSlice.indexOf('data-testid="tamagotchi-pet"');
+    const petIdx = railFooterSlice.indexOf('data-testid="legacy-monitor-button"');
     const settingsIdx = railFooterSlice.indexOf('data-open-settings=""');
     const avatarIdx = railFooterSlice.indexOf('class="account-avatar"');
     expect(petIdx).toBeGreaterThan(-1);
     expect(settingsIdx).toBeGreaterThan(petIdx);
     expect(avatarIdx).toBeGreaterThan(settingsIdx);
-    expect(railFooterSlice).toContain('data-compact="true"');
+    expect(railFooterSlice).not.toContain('data-testid="tamagotchi-pet"');
+    expect(railFooterSlice).toContain('data-monitor-state="ok"');
 
     const modalHtml = renderToStaticMarkup(
       <ServerMonitorModal

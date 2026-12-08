@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { TamagotchiPet } from "@/components/TamagotchiPet";
+import { TamagotchiPet } from "../../e2e/reference/tamagotchi/TamagotchiPet";
 import { normalizeVersionStr, isServerVersionNewer } from "@/module-sdk/version-display";
 
 type Facts = {
