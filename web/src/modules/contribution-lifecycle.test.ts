@@ -313,3 +313,46 @@ describe("Composition-bound module routing", () => {
     } finally { await ctrl.dispose(); }
   });
 });
+
+describe("Trusted call action contribution lifecycle", () => {
+  it("guards all call action handles across disable, replacement and logout", async () => {
+    const m = state("community.call-action");
+    const run = vi.fn();
+    const make = (): ClientModuleAdapter => ({
+      id: m.module_id,
+      getContributions: () => ({moduleId: m.module_id, callActions: [{
+        id: "action", moduleId: m.module_id, label: "Action", title: "Synthetic action", icon: "puzzle", onRun: run,
+      }]}),
+    });
+    const ctrl = new ModuleRuntimeController(async () => ({modules: [m]}), [make()]);
+    const currentAction = () => ctrl.resolveContributions(ctx)[0]?.callActions?.[0];
+    try {
+      await ctrl.setToken("call-action-session");
+      const initial = currentAction()!;
+      initial.onRun();
+      expect(run).toHaveBeenCalledTimes(1);
+      ctrl.setModuleLocallyDisabled(m.module_id, true);
+      initial.onRun();
+      expect(currentAction()).toBeUndefined();
+      expect(run).toHaveBeenCalledTimes(1);
+      ctrl.setModuleLocallyDisabled(m.module_id, false);
+      await ctrl.refreshModules();
+      initial.onRun();
+      expect(run).toHaveBeenCalledTimes(1);
+      const restored = currentAction()!;
+      restored.onRun();
+      expect(run).toHaveBeenCalledTimes(2);
+      ctrl.setAdapters([make()]);
+      await ctrl.refreshModules();
+      restored.onRun();
+      expect(run).toHaveBeenCalledTimes(2);
+      const replaced = currentAction()!;
+      replaced.onRun();
+      expect(run).toHaveBeenCalledTimes(3);
+      await ctrl.setToken(null);
+      replaced.onRun();
+      expect(currentAction()).toBeUndefined();
+      expect(run).toHaveBeenCalledTimes(3);
+    } finally { await ctrl.dispose(); }
+  });
+});

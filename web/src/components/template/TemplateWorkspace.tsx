@@ -287,7 +287,8 @@ export interface TemplateWorkspaceProps {
   lastMessageAt?: number;
   tamagotchiEnabled?: boolean;
   onOpenMediaPlayer?: () => void;
-  onOpenSoundpad?: () => void;
+  // Legacy slash-command suggestion visibility; call actions come from the runtime.
+  soundpadEnabled?: boolean;
   // Unified Graphite Files & Settings props (HC-06, HC-07, HC-14)
   activeUploadProgress?: FileTransferProgress | null;
   onDismissUploadProgress?: () => void;
@@ -441,7 +442,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     onOpenTamagotchi,
     lastMessageAt = 0,
     tamagotchiEnabled = true,
-    onOpenSoundpad,
+    soundpadEnabled = false,
     activeUploadProgress = null,
     onDismissUploadProgress,
     fileTransfers,
@@ -687,10 +688,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       slashDismissed
         ? []
         : filterSlashCommands(draft, {
-            soundpadEnabled: Boolean(onOpenSoundpad),
+            soundpadEnabled,
             editing: Boolean(editingMsg),
           }),
-    [draft, editingMsg, onOpenSoundpad, slashDismissed],
+    [draft, editingMsg, soundpadEnabled, slashDismissed],
   );
   const slashMenuOpen = slashMatches.length > 0;
 
@@ -993,8 +994,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const moduleContributions = useMemo<ModuleContributions[]>(() => {
     const ctx: ModuleContributionContext = {
       isAdmin: session.role === "admin",
-      openSoundpad: onOpenSoundpad,
-      openSettingsMcp: () => openUnifiedSettings("mcp"),
+      openSettingsTab: openUnifiedSettings,
       openCustomModule: (mod) => setActiveCustomModule(mod),
       notify: showNotice,
     };
@@ -1035,7 +1035,6 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       });
   }, [
     modules,
-    onOpenSoundpad,
     openUnifiedSettings,
     resolveModuleContributions,
     session.role,
@@ -1052,6 +1051,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   );
   const messageActionContributions = useMemo(
     () => moduleContributions.flatMap((c) => c.messageActions || []),
+    [moduleContributions],
+  );
+  const callActionContributions = useMemo(
+    () => moduleContributions.flatMap((c) => c.callActions || []),
     [moduleContributions],
   );
   const contribByModuleId = useMemo(() => {
@@ -2522,7 +2525,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             onToggleDeafen={onToggleDeafen}
             onToggleCam={onToggleCam}
             onToggleScreen={onToggleScreen}
-            onOpenSoundpad={onOpenSoundpad}
+            moduleCallActions={callActionContributions}
             onOpenStreamSettings={() => openUnifiedSettings("media")}
             onFinish={activeVoiceChannelId ? onLeaveVoiceChannel : onHangupCall}
             onFullscreenStream={onFullscreenStream}

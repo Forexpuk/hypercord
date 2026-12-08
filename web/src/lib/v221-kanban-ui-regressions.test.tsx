@@ -177,7 +177,7 @@ function renderWorkspace(messages: ChatMessage[], readUpToByPeer: Record<string,
       onOpenFullSettings={vi.fn()}
       onOpenFilesDrawer={vi.fn()}
       onOpenTamagotchi={vi.fn()}
-      onOpenSoundpad={vi.fn()}
+      soundpadEnabled
       lastMessageAt={1700000100}
       tamagotchiEnabled={true}
       serverMetrics={{

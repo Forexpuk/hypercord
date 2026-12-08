@@ -139,6 +139,7 @@ export default function HyperCordPage() {
   const builtinAdapters = useMemo(() => createBuiltinClientAdapters({
     openWhiteboard: () => setShowBoard(true),
     openKanban: () => setShowKanban(true),
+    openSoundpad: () => setShowSoundpad(true),
     createKanbanFromMessage: (draft) => {
       setKanbanFocusTaskId(null);
       setKanbanInitialDraft(draft);
@@ -705,7 +706,7 @@ export default function HyperCordPage() {
         onSendThreadReply={async (rootMessageId, text) => {
           await chat.sendThreadReply(rootMessageId, text, outbox);
         }}
-        onOpenSoundpad={soundpadEnabled ? () => setShowSoundpad(true) : undefined}
+        soundpadEnabled={soundpadEnabled}
         activeUploadProgress={chat.activeUploadProgress}
         onDismissUploadProgress={chat.dismissUploadProgress}
         fileTransfers={chat.fileTransfers}

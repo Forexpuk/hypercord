@@ -1,3 +1,5 @@
+import type { UnifiedSettingsTab } from "@/lib/app-types";
+
 export const CORE_API_VERSION = "2.0";
 
 export const BUILTIN_MODULE_IDS = {
@@ -279,18 +281,28 @@ export interface ModuleMessageActionContribution {
   onRun: (payload: ModuleMessageActionPayload) => void;
 }
 
+// Trusted compiled adapter contributions. Not a public manifest or IPC contract.
+export interface ModuleCallActionContribution {
+  id: string;
+  moduleId: string;
+  label: string;
+  title: string;
+  icon: string;
+  onRun: () => void;
+}
+
 export interface ModuleContributions {
   moduleId?: string;
   rail?: ModuleRailContribution;
   spotlight?: ModuleSpotlightContribution[];
   messageActions?: ModuleMessageActionContribution[];
+  callActions?: ModuleCallActionContribution[];
   open?: () => void;
 }
 
 export interface ModuleContributionContext {
   isAdmin: boolean;
-  openSoundpad?: () => void;
-  openSettingsMcp?: () => void;
+  openSettingsTab?: (tab: UnifiedSettingsTab) => void;
   openCustomModule?: (mod: ModuleState) => void;
   notify?: (msg: string) => void;
 }

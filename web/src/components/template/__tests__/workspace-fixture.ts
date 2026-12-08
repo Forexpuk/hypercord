@@ -182,7 +182,7 @@ export function makeWorkspaceProps(overrides: Partial<TemplateWorkspaceProps> = 
     onOpenFilesDrawer: () => {},
     onOpenTamagotchi: () => {},
     onOpenMediaPlayer: () => {},
-    onOpenSoundpad: () => {},
+    soundpadEnabled: true,
     ...overrides,
   };
 }

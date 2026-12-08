@@ -217,7 +217,7 @@ describe("PR 2 Voice Audio, E2EE Consistency & Chat UX Regressions", () => {
         onOpenFilesDrawer={() => {}}
         onOpenTamagotchi={() => {}}
         onOpenMediaPlayer={() => {}}
-        onOpenSoundpad={() => {}}
+        soundpadEnabled
       />,
     );
     expect(html).toContain('data-testid="call-history-card"');
@@ -320,7 +320,7 @@ describe("PR 2 Voice Audio, E2EE Consistency & Chat UX Regressions", () => {
         onToggleDeafen={() => {}}
         onToggleCam={() => {}}
         onToggleScreen={() => {}}
-        onOpenSoundpad={() => {}}
+        moduleCallActions={[{id: "soundpad-open", moduleId: "plugin.soundpad", label: "Звуки", title: "Soundpad", icon: "music", onRun: () => {}}]}
         onOpenStreamSettings={() => {}}
         onFinish={() => {}}
         onFullscreenStream={() => {}}
@@ -462,7 +462,7 @@ describe("PR 2 Voice Audio, E2EE Consistency & Chat UX Regressions", () => {
         onOpenFilesDrawer={() => {}}
         onOpenTamagotchi={() => {}}
         onOpenMediaPlayer={() => {}}
-        onOpenSoundpad={() => {}}
+        soundpadEnabled
       />,
     );
     // Joined room starts collapsed until expanded -> chevron aria-expanded="false" and +1 overflow shown!

@@ -734,6 +734,9 @@ export class ModuleRuntimeController {
         ...(contribution.messageActions ? { messageActions: contribution.messageActions.map((action) => ({
           ...action, onRun: guard(action.onRun),
         })) } : {}),
+        ...(contribution.callActions ? { callActions: contribution.callActions.map((action) => ({
+          ...action, onRun: guard(action.onRun),
+        })) } : {}),
       });
 
       if (adapter?.getContributions) {

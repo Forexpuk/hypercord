@@ -243,7 +243,7 @@ describe("v2.0 Template UI, Voice Channels & Modular Plugins", () => {
         onOpenFilesDrawer={() => {}}
         onOpenTamagotchi={() => {}}
         onOpenMediaPlayer={() => {}}
-        onOpenSoundpad={() => {}}
+        soundpadEnabled
       />,
     );
 
@@ -341,7 +341,7 @@ describe("v2.0 Template UI, Voice Channels & Modular Plugins", () => {
         onToggleDeafen={() => {}}
         onToggleCam={() => {}}
         onToggleScreen={() => {}}
-        onOpenSoundpad={() => {}}
+        moduleCallActions={[{id: "soundpad-open", moduleId: "plugin.soundpad", label: "Звуки", title: "Soundpad", icon: "music", onRun: () => {}}]}
         onOpenStreamSettings={() => {}}
         onFinish={() => {}}
         onFullscreenStream={() => {}}
