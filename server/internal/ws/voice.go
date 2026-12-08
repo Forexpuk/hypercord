@@ -434,6 +434,12 @@ func (h *Hub) handleVoiceState(c *Client, muted, deafened, speaking, camOn, scre
 		return
 	}
 	h.mu.Lock()
+	// The frame may have been read before this socket was replaced.
+	// Check the connection incarnation in the roster mutation lock.
+	if h.clients[c.DeviceID] != c {
+		h.mu.Unlock()
+		return
+	}
 	cur := h.voiceDeviceRoom[c.DeviceID]
 	if cur == "" {
 		h.mu.Unlock()

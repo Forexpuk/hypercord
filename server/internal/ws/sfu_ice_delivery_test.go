@@ -1750,3 +1750,204 @@ func testDisconnectKeepsReplacement(t *testing.T, withVoice bool) {
 		})
 	}
 }
+
+// Pause a real inbound frame after Read, before dispatch. The original
+// test handler deliberately has no writer so only readLoop uses the barrier.
+func TestVoiceStateRequiresCurrentSocket(t *testing.T) {
+	for _, change := range []string{"current", "same-session", "different-session"} {
+		t.Run(change, func(t *testing.T) {
+			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
+			t.Cleanup(h.CloseSFU)
+			const channel, device, original, replacement = "voice-state-fixture", "dev-bob", "state-original", "state-new"
+			if err := st.CreateChannel(store.Channel{ChannelID: channel, Name: "Voice state", Kind: "voice", CreatedBy: admin, CreatedAt: time.Now().Unix()}); err != nil {
+				t.Fatal(err)
+			}
+			for _, hash := range []string{original, replacement} {
+				if err := st.CreateSession(hash, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			send := func(conn *websocket.Conn, typ, id string, payload any) {
+				t.Helper()
+				p, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := json.Marshal(Envelope{Type: typ, ID: id, Payload: p})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := func(conn *websocket.Conn) Envelope {
+				t.Helper()
+				_, raw, err := conn.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ev Envelope
+				if err := json.Unmarshal(raw, &ev); err != nil {
+					t.Fatal(err)
+				}
+				return ev
+			}
+			ping := func(conn *websocket.Conn, id string) {
+				t.Helper()
+				send(conn, "ping", id, nil)
+				for ev := read(conn); ev.Type != "pong" || ev.ID != id; ev = read(conn) {
+				}
+			}
+			observer, closeObserver := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) { h.HandleWS(w, r, admin, "dev-admin", "admin") })
+			defer closeObserver()
+			ping(observer, "observer-ready")
+			entered, release, oldDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			registered := make(chan bool, 1)
+			var armed atomic.Bool
+			var once sync.Once
+			resume := func() { once.Do(func() { close(release) }) }
+			old, closeOld := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+				defer close(oldDone)
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					registered <- false
+					return
+				}
+				c := &Client{UserID: user, DeviceID: device, Role: "member", sessionTokenHash: original, Conn: conn, Send: make(chan outboundFrame, 64),
+					validateMCPLive: func() ([]string, []string, error) {
+						if armed.CompareAndSwap(true, false) {
+							close(entered)
+							select {
+							case <-release:
+							case <-ctx.Done():
+								return nil, nil, ctx.Err()
+							}
+						}
+						return nil, nil, nil
+					},
+				}
+				if !h.register(c, nil) {
+					registered <- false
+					_ = conn.CloseNow()
+					return
+				}
+				defer h.unregister(c)
+				h.handleVoiceJoin(c, channel, true, false, false, false, true)
+				registered <- true
+				h.readLoop(r.Context(), c)
+			})
+			defer closeOld()
+			defer resume()
+			select {
+			case ok := <-registered:
+				if !ok {
+					t.Fatal("old registration failed")
+				}
+			case <-ctx.Done():
+				t.Fatal("old registration timed out")
+			}
+			ping(observer, "initial-roster")
+			check := func(wantMuted, wantDeafened, wantCam bool) {
+				t.Helper()
+				rooms := h.VoiceRoomsSnapshotForUser(user, "member")
+				if len(rooms) != 1 || rooms[0].ChannelID != channel || len(rooms[0].Participants) != 1 {
+					t.Fatalf("missing voice roster: %+v", rooms)
+				}
+				p := rooms[0].Participants[0]
+				if p.UserID != user || p.DeviceID != device || !p.MediaE2EE || p.Muted != wantMuted || p.Deafened != wantDeafened || p.CamOn != wantCam {
+					t.Errorf("stale socket changed voice state: got muted=%v deafened=%v cam=%v want %v/%v/%v", p.Muted, p.Deafened, p.CamOn, wantMuted, wantDeafened, wantCam)
+				}
+			}
+			check(true, false, false)
+			armed.Store(true)
+			send(old, "voice.state", "in-flight", map[string]any{"muted": false, "deafened": true, "cam_on": true})
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("old frame did not enter barrier")
+			}
+			if change == "current" {
+				resume()
+				for {
+					ev := read(observer)
+					if ev.Type == "voice.room_update" {
+						var p VoiceRoomSnapshot
+						if err := json.Unmarshal(ev.Payload, &p); err != nil {
+							t.Fatal(err)
+						}
+						if p.ChannelID == channel && len(p.Participants) == 1 && p.Participants[0].Deafened {
+							if p.Participants[0].Muted || !p.Participants[0].CamOn {
+								t.Fatal("incorrect current-state event")
+							}
+							break
+						}
+					}
+				}
+				check(false, true, true)
+				return
+			}
+			drained := make(chan struct{})
+			go func() {
+				defer close(drained)
+				for {
+					if _, _, err := old.Read(ctx); err != nil {
+						return
+					}
+				}
+			}()
+			hash := original
+			if change == "different-session" {
+				hash = replacement
+			}
+			fresh, closeFresh := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+				h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: hash})
+			})
+			defer closeFresh()
+			send(fresh, "voice.join", "fresh-join", map[string]any{"channel_id": channel, "muted": true, "media_e2ee": true})
+			ping(fresh, "fresh-ready")
+			select {
+			case <-drained:
+			case <-ctx.Done():
+				t.Fatal("old close not observed")
+			}
+			select {
+			case <-oldDone:
+				t.Fatal("old dispatch did not remain paused")
+			default:
+			}
+			check(true, false, false)
+			ping(observer, "replacement-roster")
+			resume()
+			select {
+			case <-oldDone:
+			case <-ctx.Done():
+				t.Fatal("old dispatch did not finish")
+			}
+			check(true, false, false)
+			// A FIFO marker after completed old dispatch proves whether a
+			// stale roster event escaped, independently of server state.
+			send(observer, "ping", "after-old-dispatch", nil)
+			for {
+				ev := read(observer)
+				if ev.Type == "voice.room_update" {
+					var p VoiceRoomSnapshot
+					if err := json.Unmarshal(ev.Payload, &p); err != nil {
+						t.Fatal(err)
+					}
+					if p.ChannelID == channel {
+						t.Errorf("stale socket emitted voice state: %+v", p)
+					}
+				}
+				if ev.Type == "pong" && ev.ID == "after-old-dispatch" {
+					break
+				}
+			}
+			send(fresh, "voice.state", "current-state", map[string]any{"muted": false, "deafened": true, "cam_on": true})
+			ping(fresh, "current-state-complete")
+			check(false, true, true)
+		})
+	}
+}
