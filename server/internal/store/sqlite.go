@@ -1785,6 +1785,20 @@ func (s *Store) PinMessageForUser(messageID, userID, role string, pinned bool) e
 
 func (s *Store) EditMessageForUser(messageID, senderUserID, role, ciphertext, nonce string, editedAt int64) error {
 	return s.withMessageChannelAccess(messageID, senderUserID, role, func(tx *sql.Tx) error {
+		// Reject stale authority and resolve the edit grant in the same
+		// transaction as the channel ACL and owner-bound mutation.
+		var currentRole, permissionsJSON string
+		var disabled int
+		err := tx.QueryRow(`SELECT role, permissions_json, disabled FROM users WHERE user_id = ?`, senderUserID).Scan(&currentRole, &permissionsJSON, &disabled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrChannelAccessDenied
+		}
+		if err != nil {
+			return err
+		}
+		if disabled != 0 || currentRole != role || !ResolveUserPermissions(currentRole, permissionsJSON).CanEditOwnMessages {
+			return ErrChannelAccessDenied
+		}
 		res, err := tx.Exec(
 			`UPDATE messages SET ciphertext = ?, nonce = ?, edited_at = ? WHERE message_id = ? AND sender_user_id = ? AND deleted = 0 AND is_system = 0`,
 			ciphertext, nonce, editedAt, messageID, senderUserID,
