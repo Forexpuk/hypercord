@@ -80,4 +80,29 @@ const artifact = {
   ],
   frames,
 };
-process.stdout.write(JSON.stringify(artifact, null, 2) + "\n");
+// Preserve the original offline prototype and its digest. The renderable
+// experiment deliberately uses a different, generic, versioned data shape.
+function drawing(n) {
+  const { "data-testid": _test, ...attrs } = n.attrs;
+  return {tag: n.tag, attrs, ...(n.children ? {children: n.children.map(drawing)} : {})};
+}
+const renderable = () => ({
+  format: "hypercord.widget-presentation.prototype/2",
+  name: artifact.name,
+  size: artifact.size,
+  axes: [
+    {id: "body", rules: artifact.bodyRules},
+    {id: "head", rules: artifact.helmetRules},
+  ],
+  frames: frames.map(f => ({
+    id: f.id,
+    motion: f.bounce ? "bounce" : "none",
+    badge: f.updateAvailable,
+    nodes: f.nodes.map(drawing),
+  })),
+});
+const args = process.argv.slice(2);
+if (args.length > 1 || (args.length === 1 && args[0] !== "--renderable")) {
+  throw new Error("Usage: node build.mjs [--renderable]");
+}
+process.stdout.write(JSON.stringify(args.length ? renderable() : artifact, null, 2) + "\n");
