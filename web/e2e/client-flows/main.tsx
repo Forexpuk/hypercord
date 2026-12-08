@@ -8,6 +8,7 @@ import { runWidgetPresentationFlow } from "./widget-presentation";
 import { runWidgetPresentationCapabilityFlow } from "./widget-presentation-capability";
 import { runWidgetPresentationSessionFlow } from "./widget-presentation-session";
 import { runSignedWidgetPackageFlow } from "./widget-package-verification";
+import { runSignedWidgetInstallationFlow } from "./widget-package-installation";
 
 import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar";
 import { CallDurationTimer } from "../../src/components/call/CallDurationTimer";
@@ -84,6 +85,7 @@ function App() {
       checks.push(...await runWidgetPresentationCapabilityFlow());
       checks.push(...await runWidgetPresentationSessionFlow());
       checks.push(...await runSignedWidgetPackageFlow());
+      checks.push(...await runSignedWidgetInstallationFlow());
 
       // 1. Typing indicator bar renders active typers and hides when cleared
       stateRef.current.setTypingNames(["alice"]);

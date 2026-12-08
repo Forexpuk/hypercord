@@ -26,6 +26,8 @@ import { describeDeclarativeWidget } from "./declarative-widget";
 import { bindPresentationForHost, type WidgetPresentationBinding, type WidgetPresentationPolicy } from "./widget-presentation-capability";
 import { createWidgetPresentationSession, type WidgetPresentationOwner, type WidgetPresentationSession } from "./widget-presentation-session";
 import { verifyWidgetPackage, type VerifiedWidgetPackageIdentity } from "./widget-package-verification";
+import { restoreWidgetInstallation, validateWidgetInstallManifest, isNewerWidgetVersion,
+  type WidgetPackageInstallation, type WidgetPackageInstallPolicy } from "./widget-package-installation";
 import {
   buildLocalDefaultSettings,
   MAX_LOCAL_CLIENT_PLUGINS,
@@ -78,6 +80,9 @@ function readLocalClientPlugins(userId: string | null): LocalPluginSnapshot {
         }
         seen.add(cleanManifest.id);
         const rec = item as ModuleState;
+        const widgetPackage = Object.hasOwn(rec, "widget_package")
+          ? restoreWidgetInstallation(rec.widget_package, cleanManifest) : undefined;
+        if (widgetPackage && rec.installed_by !== userId) throw new Error("Invalid widget owner");
         out.push({
           module_id: cleanManifest.id,
           kind: "client",
@@ -87,6 +92,7 @@ function readLocalClientPlugins(userId: string | null): LocalPluginSnapshot {
           status: rec.enabled === false ? "disabled" : "active",
           install_scope: "local",
           manifest: cleanManifest,
+          ...(widgetPackage ? {widget_package: widgetPackage} : {}),
           settings: buildLocalDefaultSettings(cleanManifest.settings_schema, rec.settings),
           installed_by: rec.installed_by || userId,
           installed_at: Number(rec.installed_at || Math.floor(Date.now() / 1000)),
@@ -630,6 +636,7 @@ export class ModuleRuntimeController {
           state &&
           state.enabled &&
           state.status === "active" &&
+          !state.widget_package &&
           !this.localDisabledIds.has(adapter.id),
       );
       this.desiredActive.set(adapter.id, shouldBeActive);
@@ -764,7 +771,7 @@ export class ModuleRuntimeController {
     const adapterMap = new Map(this.adapters.map((a) => [a.id, a]));
     const out: ModuleContributions[] = [];
     for (const mod of this.modules) {
-      if (!mod.enabled || mod.status !== "active" || this.localDisabledIds.has(mod.module_id)) continue;
+      if (!mod.enabled || mod.status !== "active" || this.localDisabledIds.has(mod.module_id) || mod.widget_package) continue;
       const adapter = adapterMap.get(mod.module_id);
       if (adapter && (this.lifecycle.get(adapter.id) !== "active" || this.activeAdapters.get(adapter.id) !== adapter)) continue;
 
@@ -848,7 +855,15 @@ export class ModuleRuntimeController {
   // ScopedCoreAPI, a manifest field, the hook or an untrusted message channel.
   async bindWidgetPresentation(
     moduleId: string, raw: string, authorize: WidgetPresentationPolicy,
+    openOwnModule: (mod: ModuleState) => void,
+  ): Promise<WidgetPresentationBinding> {
+    return this.bindWidgetPresentationInternal(moduleId, raw, authorize, openOwnModule);
+  }
+
+  private async bindWidgetPresentationInternal(
+    moduleId: string, raw: string, authorize: WidgetPresentationPolicy,
     openOwnModule: (mod: ModuleState) => void, expectedManifest?: string,
+    expectedInstallation?: WidgetPackageInstallation,
   ): Promise<WidgetPresentationBinding> {
     const mod = this.modules.find(m => m.module_id === moduleId);
     const accountId = this.userId;
@@ -864,8 +879,20 @@ export class ModuleRuntimeController {
       if (expectedManifest === undefined) return true;
       try { return JSON.stringify(mod.manifest) === expectedManifest; } catch { return false; }
     };
+    const matchesPersistedInstallation = () => {
+      if (!expectedInstallation) return true;
+      // Refuse operations on a stale controller after another completed
+      // storage write. This is not a cross-tab atomic transaction or a
+      // tamper-proof persistent generation counter.
+      const snapshot = this.localPluginSnapshot;
+      try {
+        return Boolean(snapshot?.complete && typeof window !== "undefined" &&
+          window.localStorage.getItem(localPluginsKey(accountId)) === snapshot.raw);
+      } catch { return false; }
+    };
     const isCurrent = () => !this.disposed && this.token === token && this.userId === accountId &&
       this.contributionRevision === revision && this.modules.includes(mod) && matchesExpectedManifest() &&
+      mod.widget_package === expectedInstallation && matchesPersistedInstallation() &&
       this.isModuleEnabled(moduleId) && mod.module_id === moduleId && mod.installed_by === accountId &&
       mod.version === version && mod.manifest === manifest && manifest.version === version &&
       !this.adapters.some(a => a.id === moduleId) && Boolean(describeDeclarativeWidget(mod));
@@ -880,7 +907,15 @@ export class ModuleRuntimeController {
   // its slot before hashing so concurrent requests cannot issue two sessions.
   async createManagedWidgetPresentation(
     moduleId: string, raw: string, owner: WidgetPresentationOwner,
+    openOwnModule: (mod: ModuleState) => void,
+  ): Promise<WidgetPresentationSession> {
+    return this.createManagedWidgetPresentationInternal(moduleId, raw, owner, openOwnModule);
+  }
+
+  private async createManagedWidgetPresentationInternal(
+    moduleId: string, raw: string, owner: WidgetPresentationOwner,
     openOwnModule: (mod: ModuleState) => void, expectedManifest?: string,
+    expectedInstallation?: WidgetPackageInstallation,
   ): Promise<WidgetPresentationSession> {
     if (this.disposed || !owner || this.widgetSessions.has(moduleId) ||
         this.widgetSessions.size >= MAX_LOCAL_CLIENT_PLUGINS) {
@@ -891,7 +926,7 @@ export class ModuleRuntimeController {
     this.widgetSessions.set(moduleId, reservation);
     try {
       const session = await createWidgetPresentationSession({
-        bind: policy => this.bindWidgetPresentation(moduleId, raw, policy, openOwnModule, expectedManifest),
+        bind: policy => this.bindWidgetPresentationInternal(moduleId, raw, policy, openOwnModule, expectedManifest, expectedInstallation),
         subscribeRuntime: listener => this.subscribe(listener),
         owner,
         onClose: () => {
@@ -916,7 +951,7 @@ export class ModuleRuntimeController {
   async createVerifiedWidgetPresentation(
     moduleId: string, rawPackage: string, pinnedPublicKeyHex: string,
     owner: {
-      authorize: (request: Parameters<WidgetPresentationPolicy>[0], identity: VerifiedWidgetPackageIdentity) => boolean;
+      authorize: (request: Parameters<WidgetPresentationPolicy>[0], identity: VerifiedWidgetPackageIdentity, installationGeneration: string | null) => boolean;
       subscribe: WidgetPresentationOwner["subscribe"];
     },
     openOwnModule: (mod: ModuleState) => void,
@@ -928,20 +963,24 @@ export class ModuleRuntimeController {
         typeof owner?.authorize !== "function" || typeof owner.subscribe !== "function") {
       throw new Error("Verified widget manifest mismatch");
     }
+    const installation = mod.widget_package;
+    if (installation && (installation.envelope !== rawPackage || installation.publicKey !== pinnedPublicKeyHex)) {
+      throw new Error("Verified widget installation mismatch");
+    }
     const authorize = owner.authorize;
     const subscribe = owner.subscribe;
-    return this.createManagedWidgetPresentation(moduleId, verified.presentation, {
+    return this.createManagedWidgetPresentationInternal(moduleId, verified.presentation, {
       authorize: request => this.modules.includes(mod) && JSON.stringify(mod.manifest) === verified.manifest &&
         request.moduleId === verified.identity.moduleId && request.moduleVersion === verified.identity.moduleVersion &&
         request.artifactSha256 === verified.identity.artifactSha256 &&
-        authorize(request, verified.identity) === true,
+        authorize(request, verified.identity, installation?.generation ?? null) === true,
       subscribe,
-    }, openOwnModule, verified.manifest);
+    }, openOwnModule, verified.manifest, installation);
   }
 
   getScopedAPI(moduleId: string): ScopedCoreAPI {
     return createScopedCoreAPI(
-      () => this.modules.find((m) => m.module_id === moduleId),
+      () => this.modules.find((m) => m.module_id === moduleId && !m.widget_package),
       this.bus,
       this.transport,
       undefined,
@@ -974,6 +1013,58 @@ export class ModuleRuntimeController {
         payload: (payload.payload as Record<string, unknown>) || {},
       });
     }
+  }
+
+  // Trusted host only. The supplied key and current policy must come from
+  // outside the package. This neither enrolls keys nor persists approvals.
+  async installSignedWidgetPackage(
+    raw: string, pinnedPublicKeyHex: string, authorize: WidgetPackageInstallPolicy,
+  ): Promise<ModuleState> {
+    const accountId = this.userId, token = this.token, snapshot = this.localPluginSnapshot;
+    const revision = this.contributionRevision, modules = this.modules;
+    if (this.disposed || !accountId || !token || !snapshot?.complete ||
+        this.registryState !== "ready" || typeof authorize !== "function") {
+      throw new Error("Signed widget installation unavailable");
+    }
+    const verified = verifyWidgetPackage(raw, pinnedPublicKeyHex);
+    const clean = JSON.parse(verified.manifest) as ModuleManifest;
+    validateWidgetInstallManifest(clean);
+    const id = clean.id;
+    const previous = this.localModules.find(m => m.module_id === id);
+    if (this.serverModules.some(m => m.module_id === id) || this.adapters.some(a => a.id === id) ||
+        (previous && (!previous.widget_package || previous.installed_by !== accountId ||
+          previous.widget_package.publicKey !== pinnedPublicKeyHex ||
+          !isNewerWidgetVersion(clean.version, previous.version))) ||
+        (!previous && this.localModules.length >= MAX_LOCAL_CLIENT_PLUGINS)) {
+      throw new Error("Signed widget installation conflict");
+    }
+    const installation: WidgetPackageInstallation = Object.freeze({
+      envelope: raw, publicKey: pinnedPublicKeyHex, generation: crypto.randomUUID(),
+    });
+    const request = Object.freeze({
+      accountId, operation: previous ? "update" as const : "install" as const,
+      identity: verified.identity, generation: installation.generation,
+      previousVersion: previous?.version ?? null,
+    });
+    if (authorize(request) !== true || this.disposed || this.userId !== accountId || this.token !== token ||
+        this.localPluginSnapshot !== snapshot || this.contributionRevision !== revision ||
+        this.modules !== modules || this.registryState !== "ready") {
+      throw new Error("Signed widget installation denied");
+    }
+    const now = Math.floor(Date.now()/1000);
+    const created: ModuleState = {
+      module_id: id, kind: "client", version: clean.version, builtin: false,
+      enabled: false, status: "disabled", install_scope: "local", manifest: clean,
+      widget_package: installation,
+      settings: buildLocalDefaultSettings(clean.settings_schema, previous?.settings),
+      installed_by: accountId, installed_at: previous?.installed_at ?? now, updated_at: now,
+    };
+    this.commitLocalPlugins(previous ? this.localModules.map(m => m === previous ? created : m) :
+      [...this.localModules, created]);
+    this.recomputeModules();
+    this.notify();
+    await this.syncAdapters();
+    return created;
   }
 
   async installLocalClientModule(manifest: ModuleManifest): Promise<ModuleState> {
@@ -1018,6 +1109,7 @@ export class ModuleRuntimeController {
   async updateModule(moduleId: string, manifest: ModuleManifest): Promise<ModuleState> {
     const existingLocal = this.localModules.find((m) => m.module_id === moduleId);
     if (existingLocal) {
+      if (existingLocal.widget_package) throw new Error("Signed widget requires a signed update");
       const clean = validateClientPluginManifest({ ...manifest, id: manifest.id || moduleId });
       if (clean.id !== moduleId) {
         throw new Error(`ID манифеста "${clean.id}" не совпадает с обновляемым "${moduleId}"`);
