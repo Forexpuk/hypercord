@@ -260,6 +260,18 @@ func (s *Server) registerChatTools() {
 			if err != nil || !validSafeID(messageID) {
 				return nil, fmt.Errorf("%w: invalid message_id", errInvalidParams)
 			}
+			if !actor.IsBootstrap {
+				msg, err := s.store.GetMessageForMCPKey(messageID, actor.UserID, actor.Role, store.MCPMessageAuthority{
+					KeyID: actor.KeyID, KeyHash: actor.keyHash, BotID: actor.BotID,
+				}, actor.AllowedChannels)
+				if errors.Is(err, store.ErrMCPAuthorityDenied) || errors.Is(err, store.ErrChannelAccessDenied) {
+					return nil, errForbidden
+				}
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"message": msg}, nil
+			}
 			msg, err := s.store.GetMessageByID(messageID)
 			if err != nil {
 				return nil, err
