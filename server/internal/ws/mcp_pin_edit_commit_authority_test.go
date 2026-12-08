@@ -3,6 +3,7 @@ package ws
 import (
 	"encoding/json"
 	"log/slog"
+	"strings"
 	"testing"
 
 	"hypercord/server/internal/store"
@@ -16,6 +17,10 @@ func TestAdmittedMCPDeleteRechecksCommitAuthority(t *testing.T) {
 	testAdmittedMCPMutationRechecksCommitAuthority(t, []string{"delete-own", "delete-other"})
 }
 
+func TestAdmittedMCPReactionTodoRechecksCommitAuthority(t *testing.T) {
+	testAdmittedMCPMutationRechecksCommitAuthority(t, []string{"reaction-add", "reaction-remove", "todo-create", "todo-clear"})
+}
+
 func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []string) {
 	for _, operation := range operations {
 		for _, mode := range []string{"personal", "bot"} {
@@ -23,6 +28,8 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 				continue // Bots cannot delete another user's message; covered by the network test.
 			}
 			deleting := operation == "delete-own" || operation == "delete-other"
+			reaction := strings.HasPrefix(operation, "reaction-")
+			todo := strings.HasPrefix(operation, "todo-")
 			for _, change := range []string{"unchanged", "missing_binding", "wrong_binding", "wrong_device", "wrong_hash", "wrong_bot"} {
 				t.Run(operation+"/"+mode+"/"+change, func(t *testing.T) {
 					st, err := store.Open(t.TempDir())
@@ -81,6 +88,27 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 							t.Fatal(err)
 						}
 					}
+					// Seed unrelated state to check mutation isolation in both outcomes.
+					if reaction {
+						if active, err := st.ToggleReactionForUser(msg.MessageID, peer.UserID, "admin", "fixture"); err != nil || !active {
+							t.Fatalf("seed peer reaction: active=%v err=%v", active, err)
+						}
+						if operation == "reaction-remove" {
+							if active, err := st.ToggleReactionForUser(msg.MessageID, senderID, role, "fixture"); err != nil || !active {
+								t.Fatalf("seed actor reaction: active=%v err=%v", active, err)
+							}
+						}
+					}
+					if todo {
+						if err := st.SetTodoCheckForUser(msg.MessageID, 2, true, peer.UserID, "admin"); err != nil {
+							t.Fatal(err)
+						}
+						if operation == "todo-clear" {
+							if err := st.SetTodoCheckForUser(msg.MessageID, 1, true, senderID, role); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
 					before, err := st.GetMessageByID(msg.MessageID)
 					if err != nil {
 						t.Fatal(err)
@@ -94,6 +122,14 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 					if deleting {
 						typ = "msg.delete"
 						payload = map[string]any{"message_id": msg.MessageID}
+					}
+					if reaction {
+						typ = "msg.react"
+						payload = map[string]any{"message_id": msg.MessageID, "emoji": "fixture"}
+					}
+					if todo {
+						typ = "msg.todo.toggle"
+						payload = map[string]any{"message_id": msg.MessageID, "item_idx": 1, "done": operation == "todo-create"}
 					}
 					b, err := json.Marshal(payload)
 					if err != nil {
@@ -135,6 +171,49 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 					if err != nil {
 						t.Fatal(err)
 					}
+					if reaction {
+						wantActor := 0
+						if (operation == "reaction-add" && change == "unchanged") || (operation == "reaction-remove" && change != "unchanged") {
+							wantActor = 1
+						}
+						var actorRows, peerRows, total int
+						if err := st.DB.QueryRow("SELECT COUNT(*) FROM reactions WHERE message_id=? AND user_id=? AND emoji=?", msg.MessageID, senderID, "fixture").Scan(&actorRows); err != nil {
+							t.Fatal(err)
+						}
+						if err := st.DB.QueryRow("SELECT COUNT(*) FROM reactions WHERE message_id=? AND user_id=? AND emoji=?", msg.MessageID, peer.UserID, "fixture").Scan(&peerRows); err != nil {
+							t.Fatal(err)
+						}
+						if err := st.DB.QueryRow("SELECT COUNT(*) FROM reactions WHERE message_id=?", msg.MessageID).Scan(&total); err != nil {
+							t.Fatal(err)
+						}
+						if actorRows != wantActor || peerRows != 1 || total != wantActor+1 {
+							t.Errorf("reaction state actor=%d peer=%d total=%d want actor=%d peer=1 total=%d", actorRows, peerRows, total, wantActor, wantActor+1)
+						}
+					}
+					if todo {
+						wantRows, wantDone := 0, 0
+						if operation == "todo-clear" {
+							wantRows, wantDone = 1, 1
+							if change == "unchanged" {
+								wantDone = 0
+							}
+						} else if change == "unchanged" {
+							wantRows, wantDone = 1, 1
+						}
+						var rows, done, other, total int
+						if err := st.DB.QueryRow("SELECT COUNT(*), COALESCE(SUM(done),0) FROM todo_checks WHERE message_id=? AND item_idx=1", msg.MessageID).Scan(&rows, &done); err != nil {
+							t.Fatal(err)
+						}
+						if err := st.DB.QueryRow("SELECT COUNT(*) FROM todo_checks WHERE message_id=? AND item_idx=2 AND done=1", msg.MessageID).Scan(&other); err != nil {
+							t.Fatal(err)
+						}
+						if err := st.DB.QueryRow("SELECT COUNT(*) FROM todo_checks WHERE message_id=?", msg.MessageID).Scan(&total); err != nil {
+							t.Fatal(err)
+						}
+						if rows != wantRows || done != wantDone || other != 1 || total != wantRows+1 {
+							t.Errorf("checklist state rows=%d done=%d other=%d total=%d want rows=%d done=%d other=1 total=%d", rows, done, other, total, wantRows, wantDone, wantRows+1)
+						}
+					}
 					if change == "unchanged" {
 						if deleting {
 							if !after.Deleted || after.Ciphertext != "" || after.Nonce != "" {
@@ -144,12 +223,28 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 							if after.Ciphertext != "edited" || after.Nonce != "edited-nonce" || after.EditedAt == nil {
 								t.Error("allowed edit missing")
 							}
-						} else if after.Pinned != (operation == "pin") {
+						} else if !reaction && !todo && after.Pinned != (operation == "pin") {
 							t.Error("allowed pin missing")
 						}
 						for _, c := range []*Client{sender, peer} {
-							if ev := readHubTestEnvelope(t, c.Send); ev.Type != typ {
+							ev := readHubTestEnvelope(t, c.Send)
+							if ev.Type != typ {
 								t.Errorf("event %s want %s", ev.Type, typ)
+							}
+							if reaction || todo {
+								var payload map[string]any
+								if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+									t.Fatal(err)
+								}
+								if payload["message_id"] != msg.MessageID || payload["user_id"] != senderID {
+									t.Errorf("wrong mutation event identity: %+v", payload)
+								}
+								if reaction && (payload["emoji"] != "fixture" || payload["active"] != (operation == "reaction-add")) {
+									t.Errorf("wrong reaction event: %+v", payload)
+								}
+								if todo && (payload["item_idx"] != float64(1) || payload["done"] != (operation == "todo-create")) {
+									t.Errorf("wrong checklist event: %+v", payload)
+								}
 							}
 						}
 					} else {

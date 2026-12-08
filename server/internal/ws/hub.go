@@ -1775,6 +1775,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		var activeReact bool
 		if c.sessionTokenHash != "" {
 			activeReact, err = h.store.ToggleReactionForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.Emoji)
+		} else if c.usesStoredMCPAuthority() {
+			if !c.validStoredMCPBinding() {
+				return
+			}
+			activeReact, err = h.store.ToggleReactionForMCPKey(p.MessageID, c.UserID, c.Role, c.mcpAuthority, p.Emoji)
 		} else {
 			activeReact, err = h.store.ToggleReactionForUser(p.MessageID, c.UserID, liveRole, p.Emoji)
 		}
@@ -1807,6 +1812,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		}
 		if c.sessionTokenHash != "" {
 			err = h.store.SetTodoCheckForSession(p.MessageID, p.ItemIdx, p.Done, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash)
+		} else if c.usesStoredMCPAuthority() {
+			if !c.validStoredMCPBinding() {
+				return
+			}
+			err = h.store.SetTodoCheckForMCPKey(p.MessageID, p.ItemIdx, p.Done, c.UserID, c.Role, c.mcpAuthority)
 		} else {
 			err = h.store.SetTodoCheckForUser(p.MessageID, p.ItemIdx, p.Done, c.UserID, liveRole)
 		}
