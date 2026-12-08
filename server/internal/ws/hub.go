@@ -39,6 +39,9 @@ type ClientOptions struct {
 	// ValidateMCPRegistration rechecks the redeemed credential and returns
 	// narrowed grants before publishing the connection. Must not reenter Hub.
 	ValidateMCPRegistration func() (scopes, allowedChannels []string, err error)
+	// ValidateMCPLive checks current authority without the ticket deadline.
+	// It must be safe for concurrent calls from the read and write loops.
+	ValidateMCPLive func() (scopes, allowedChannels []string, err error)
 }
 
 type Client struct {
@@ -51,6 +54,7 @@ type Client struct {
 	AllowedChannels  map[string]struct{}
 	Scopes           map[string]struct{}
 	sessionTokenHash string
+	validateMCPLive  func() (scopes, allowedChannels []string, err error)
 	Conn             *websocket.Conn
 	Send             chan []byte
 
@@ -863,6 +867,7 @@ func (h *Hub) HandleWSWithOptions(w http.ResponseWriter, r *http.Request, userID
 		AllowedChannels:  allowedChans,
 		Scopes:           scopeSet,
 		sessionTokenHash: opts.SessionTokenHash,
+		validateMCPLive:  opts.ValidateMCPLive,
 		Conn:             conn,
 		Send:             make(chan []byte, 64),
 	}
@@ -1397,6 +1402,38 @@ func (h *Hub) sendRaw(c *Client, env Envelope) {
 	}
 }
 
+// retainsMCPGrant checks the immutable registered grant against current
+// authority. Close instead of mutating the shared maps: a new ticket is
+// required to adopt changed permissions. Nil channels mean unrestricted.
+func (c *Client) retainsMCPGrant() bool {
+	if c.validateMCPLive == nil {
+		return true // Session, bootstrap or trusted in-process connection.
+	}
+	scopes, channels, err := c.validateMCPLive()
+	if err != nil {
+		return false
+	}
+	currentScopes := normalizedGrantMap(scopes)
+	for scope := range c.Scopes {
+		if _, ok := currentScopes[scope]; !ok {
+			return false
+		}
+	}
+	if channels == nil {
+		return true
+	}
+	if c.AllowedChannels == nil {
+		return false
+	}
+	currentChannels := normalizedGrantMap(channels)
+	for channel := range c.AllowedChannels {
+		if _, ok := currentChannels[channel]; !ok {
+			return false
+		}
+	}
+	return true
+}
+
 func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 	ticker := time.NewTicker(wsPingInterval)
 	defer ticker.Stop()
@@ -1409,6 +1446,10 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 			if !ok {
 				return
 			}
+			if !c.retainsMCPGrant() {
+				_ = c.Conn.Close(websocket.StatusPolicyViolation, "mcp no longer authorized")
+				return
+			}
 			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			err := c.Conn.Write(wctx, websocket.MessageText, msg)
 			cancel()
@@ -1416,6 +1457,10 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 				return
 			}
 		case <-ticker.C:
+			if !c.retainsMCPGrant() {
+				_ = c.Conn.Close(websocket.StatusPolicyViolation, "mcp no longer authorized")
+				return
+			}
 			lastPong := time.Unix(c.lastPong.Load(), 0)
 			if time.Since(lastPong) > wsPongTimeout {
 				_ = c.Conn.Close(websocket.StatusGoingAway, "heartbeat timeout")
@@ -1459,8 +1504,11 @@ func (h *Hub) readLoop(ctx context.Context, c *Client) {
 			return
 		}
 		// Recheck ticket-bound authority before dispatch, including ephemeral
-		// frames. The post-commit disconnect may not have run yet. MCP and
-		// trusted in-process connections use their existing admission paths.
+		// frames. The post-commit disconnect may not have run yet.
+		if !c.retainsMCPGrant() {
+			_ = c.Conn.Close(websocket.StatusPolicyViolation, "mcp no longer authorized")
+			return
+		}
 		if c.sessionTokenHash != "" {
 			if h.store == nil {
 				_ = c.Conn.Close(websocket.StatusPolicyViolation, "session no longer authorized")

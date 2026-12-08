@@ -405,6 +405,9 @@ func (s *Server) authenticateWebSocketRequest(r *http.Request) (string, string, 
 				ValidateMCPRegistration: func() ([]string, []string, error) {
 					return s.mcp.RedeemWebSocketGrant(ticket)
 				},
+				ValidateMCPLive: func() ([]string, []string, error) {
+					return s.mcp.CurrentWebSocketGrant(ticket)
+				},
 			}, true
 		}
 		user, err := s.store.GetUserByID(ticket.UserID)
