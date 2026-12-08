@@ -1436,14 +1436,26 @@ func (h *Hub) readLoop(ctx context.Context, c *Client) {
 		if env.Type == "wb.cursor" || env.Type == "typing" {
 			// Ephemeral traffic is dropped when over budget, without consuming
 			// the control-message budget or disconnecting the WebSocket.
-			if c.allowEphemeralInbound(time.Now()) {
-				h.handleMessage(c, env)
+			if !c.allowEphemeralInbound(time.Now()) {
+				continue
 			}
-			continue
-		}
-		if !c.allowInbound(time.Now()) {
+		} else if !c.allowInbound(time.Now()) {
 			_ = c.Conn.Close(websocket.StatusPolicyViolation, "message rate limit exceeded")
 			return
+		}
+		// Recheck ticket-bound authority before dispatch, including ephemeral
+		// frames. The post-commit disconnect may not have run yet. MCP and
+		// trusted in-process connections use their existing admission paths.
+		if c.sessionTokenHash != "" {
+			if h.store == nil {
+				_ = c.Conn.Close(websocket.StatusPolicyViolation, "session no longer authorized")
+				return
+			}
+			userID, deviceID, err := h.store.ValidateSession(c.sessionTokenHash, time.Now().Unix())
+			if err != nil || userID != c.UserID || deviceID != c.DeviceID {
+				_ = c.Conn.Close(websocket.StatusPolicyViolation, "session no longer authorized")
+				return
+			}
 		}
 		h.handleMessage(c, env)
 	}
