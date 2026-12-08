@@ -125,6 +125,24 @@ func (c *Client) allowsOutboundEvent(eventType string) bool {
 	}
 }
 
+// usesStoredMCPAuthority distinguishes the credential-bound production path
+// from bootstrap and trusted unbound in-process clients.
+func (c *Client) usesStoredMCPAuthority() bool {
+	return c.validateMCPLive != nil || c.mcpAuthority.KeyID != ""
+}
+
+// validStoredMCPBinding requires the exact admitted credential and assigned device.
+func (c *Client) validStoredMCPBinding() bool {
+	a := c.mcpAuthority
+	if a.KeyID == "" || a.KeyID != c.MCPKeyID || a.KeyHash == "" {
+		return false
+	}
+	if a.BotID != "" {
+		return c.DeviceID == "bot-"+a.BotID
+	}
+	return c.DeviceID == "mcp-"+a.KeyID
+}
+
 func (c *Client) allowsInboundType(msgType string) bool {
 	if !c.isMCPClient() {
 		return true
@@ -1629,12 +1647,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			}
 			if c.sessionTokenHash != "" {
 				seq, inserted, err = h.store.InsertMessageForSession(msg, c.sessionTokenHash)
-			} else if c.validateMCPLive != nil || c.mcpAuthority.KeyID != "" {
+			} else if c.usesStoredMCPAuthority() {
 				a := c.mcpAuthority
 				// Bind the transaction to the admitted role and credential,
 				// not a newer role read outside the transaction.
 				switch {
-				case a.KeyID == "" || a.KeyID != c.MCPKeyID || a.KeyHash == "":
+				case !c.validStoredMCPBinding():
 					err = store.ErrMCPAuthorityDenied
 				case a.BotID != "":
 					seq, inserted, err = h.store.InsertMessageForMCPBotKey(msg, store.MCPBotSendAuthority{
@@ -1642,8 +1660,6 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 						InitiatorUserID: c.UserID, InitiatorRole: c.Role,
 						InitiatorBotID: a.BotID, TargetBotID: a.BotID,
 					})
-				case c.DeviceID != "mcp-"+a.KeyID:
-					err = store.ErrMCPAuthorityDenied
 				default:
 					seq, inserted, err = h.store.InsertMessageForMCPUserKey(msg, c.Role, a.KeyID, a.KeyHash)
 				}
@@ -1724,6 +1740,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		}
 		if c.sessionTokenHash != "" {
 			err = h.store.PinMessageForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.Pinned)
+		} else if c.usesStoredMCPAuthority() {
+			if !c.validStoredMCPBinding() {
+				return
+			}
+			err = h.store.PinMessageForMCPKey(p.MessageID, c.UserID, c.Role, c.mcpAuthority, p.Pinned)
 		} else {
 			err = h.store.PinMessageForUser(p.MessageID, c.UserID, liveRole, p.Pinned)
 		}
@@ -1819,6 +1840,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		}
 		if c.sessionTokenHash != "" {
 			err = h.store.EditMessageForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.Ciphertext, p.Nonce, now)
+		} else if c.usesStoredMCPAuthority() {
+			if !c.validStoredMCPBinding() {
+				return
+			}
+			err = h.store.EditMessageForMCPKey(p.MessageID, c.UserID, c.Role, c.mcpAuthority, p.Ciphertext, p.Nonce, now)
 		} else {
 			err = h.store.EditMessageForUser(p.MessageID, c.UserID, liveRole, p.Ciphertext, p.Nonce, now)
 		}
