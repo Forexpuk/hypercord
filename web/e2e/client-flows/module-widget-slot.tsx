@@ -48,7 +48,7 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
   function Fixture() {
     const [connected, setConnected] = useState(true);
     updateConnection = setConnected;
-    const m = useModules({token: "synthetic-widget-session", apiFetch, adapters});
+    const m = useModules({token: "synthetic-widget-session", userId: "synthetic-widget-projection-user", apiFetch, adapters});
     runtime = m;
     return <TemplateWorkspace {...props} wsConnected={connected}
       modules={m.modules} registryState={m.registryState} registryError={m.registryError}
@@ -90,6 +90,48 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     await waitFor(() => Boolean(widget() && mobile()), "restored widget");
     widget()!.click();
     if (Number(opens) !== 3) throw new Error("Restored widget did not dispatch");
-    return ["module-widget-failed-hidden", "module-widget-desktop-mobile", "module-widget-live-state", "module-widget-disable-reenable", "module-generic-widget"];
+    // Install via the normal registry API in the isolated synthetic test profile.
+    const id = "community.widget-declarative";
+    await runtime!.installLocalClientModule({
+      id, name: "Synthetic declarative widget", kind: "client", version: "1.0.0",
+      api_version: "2.0", icon: "activity", permissions: ["ui:rail"],
+      entrypoints: {client: {slot: "widget", view_type: "declarative", title: "Synthetic own view"}},
+    });
+    const dataWidget = () => host.querySelector<HTMLButtonElement>('.rail-footer [data-declarative-widget="' + id + '"]');
+    const dataMobile = () => host.querySelector<HTMLButtonElement>('.mobile-account [data-declarative-widget="' + id + '"]');
+    const ownView = () => host.querySelector<HTMLDialogElement>("#custom-module-dialog");
+    await waitFor(() => Boolean(dataWidget() && dataMobile()), "declarative install");
+    if (adapters.some(a => a.id === id)) throw new Error("Declarative widget required a compiled adapter");
+    if (host.querySelector('[data-plugin="' + id + '"]')) throw new Error("Default widget duplicated pinned rail");
+    dataWidget()!.click();
+    await waitFor(() => Boolean(ownView()?.open && ownView()?.textContent?.includes(id)), "declarative own view");
+    host.querySelector<HTMLButtonElement>('#custom-module-dialog button[aria-label="Закрыть модуль"]')!.click();
+    await waitFor(() => !ownView()?.open, "view closed");
+    dataMobile()!.click();
+    await waitFor(() => Boolean(ownView()?.open && ownView()?.textContent?.includes(id)), "declarative mobile own view");
+    host.querySelector<HTMLButtonElement>('#custom-module-dialog button[aria-label="Закрыть модуль"]')!.click();
+    await waitFor(() => !ownView()?.open, "mobile view closed");
+    host.querySelector<HTMLButtonElement>('button[aria-label="Плагины и модули"]')!.click();
+    await waitFor(() => Boolean(host.querySelector("#plugin-catalog")?.closest("dialog")?.open), "declarative catalog");
+    host.querySelector<HTMLButtonElement>('[data-plugin-tab="personal"]')!.click();
+    const pin = () => host.querySelector<HTMLButtonElement>('[data-catalog-plugin="' + id + '"] button[aria-label="Закрепить Synthetic declarative widget"]');
+    await waitFor(() => Boolean(pin()), "declarative pin control");
+    pin()!.click();
+    await waitFor(() => !dataWidget() && !!host.querySelector('[data-plugin="' + id + '"]'), "pin without duplicate");
+    host.querySelector<HTMLButtonElement>('button[aria-label="Закрыть плагины"]')!.click();
+    host.querySelector<HTMLButtonElement>('[data-plugin="' + id + '"] button.pinned-icon')!.click();
+    await waitFor(() => Boolean(ownView()?.open && ownView()?.textContent?.includes(id)), "pinned own view");
+    host.querySelector<HTMLButtonElement>('#custom-module-dialog button[aria-label="Закрыть модуль"]')!.click();
+    await waitFor(() => !ownView()?.open, "pinned view closed");
+    host.querySelector<HTMLButtonElement>('[data-plugin="' + id + '"] button.unpin')!.click();
+    await waitFor(() => !!dataWidget() && !host.querySelector('[data-plugin="' + id + '"]'), "unpin returns footer");
+    await runtime!.setModuleEnabled(id, false);
+    await waitFor(() => !dataWidget() && !dataMobile(), "declarative disabled");
+    await runtime!.setModuleEnabled(id, true);
+    await waitFor(() => Boolean(dataWidget() && dataMobile()), "declarative enabled");
+    await runtime!.uninstallModule(id);
+    await waitFor(() => !dataWidget() && !dataMobile(), "declarative removed");
+    return ["module-widget-failed-hidden", "module-widget-desktop-mobile", "module-widget-live-state", "module-widget-disable-reenable", "module-generic-widget",
+      "declarative-widget-install", "declarative-widget-own-view", "declarative-widget-mobile-view", "declarative-widget-pin", "declarative-widget-disable-reenable", "declarative-widget-remove"];
   } finally { root.unmount(); host.remove(); }
 }

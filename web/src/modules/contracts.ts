@@ -312,6 +312,23 @@ export interface ModuleWidgetContribution {
   mobile?: { label: string; icon: string };
 }
 
+// Host-derived data, not a new public manifest field or executable IPC contract.
+export interface DeclarativeWidgetDescriptor {
+  readonly version: 1;
+  readonly kind: "button";
+  readonly slot: "rail-footer";
+  readonly moduleId: string;
+  readonly label: string;
+  readonly icon: string;
+  readonly action: "open-own-module";
+}
+
+export interface ModuleDeclarativeWidgetContribution {
+  descriptor: DeclarativeWidgetDescriptor;
+  // Only the Core binds this handle; no callback is read from the package.
+  onOpen: () => void;
+}
+
 export interface ModuleContributions {
   moduleId?: string;
   rail?: ModuleRailContribution;
@@ -319,6 +336,7 @@ export interface ModuleContributions {
   messageActions?: ModuleMessageActionContribution[];
   callActions?: ModuleCallActionContribution[];
   widgets?: ModuleWidgetContribution[];
+  declarativeWidget?: ModuleDeclarativeWidgetContribution;
   open?: () => void;
 }
 

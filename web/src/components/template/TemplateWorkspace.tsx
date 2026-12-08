@@ -1071,6 +1071,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     () => moduleContributions.flatMap((c) => c.widgets || []).filter(w => w.slot === "rail-footer"),
     [moduleContributions],
   );
+  const declarativeWidgets = useMemo(
+    () => moduleContributions.flatMap(c => c.declarativeWidget ? [c.declarativeWidget] : []),
+    [moduleContributions],
+  );
   const contribByModuleId = useMemo(() => {
     const map = new Map<string, ModuleContributions>();
     for (const c of moduleContributions) {
@@ -1080,10 +1084,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     return map;
   }, [moduleContributions]);
 
-  const effectivePinnedIds = useMemo(
-    () => pinnedModules ?? railContributions.map((r) => r.moduleId),
-    [pinnedModules, railContributions],
+  // An explicit widget slot defaults to the footer; existing explicit pins
+  // still use the existing rail path without duplicating a desktop button.
+  const defaultPinnedIds = useMemo(() =>
+    railContributions.filter(r => !declarativeWidgets.some(w => w.descriptor.moduleId === r.moduleId))
+      .map(r => r.moduleId),
+    [railContributions, declarativeWidgets],
   );
+  const effectivePinnedIds = pinnedModules ?? defaultPinnedIds;
 
   const openModuleByState = useCallback(
     (mod: ModuleState) => {
@@ -1105,11 +1113,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const togglePinModule = useCallback(
     (moduleId: string) => {
       setPinnedModules((prev) => {
-        const base = prev ?? railContributions.map((r) => r.moduleId);
+        const base = prev ?? defaultPinnedIds;
         return base.includes(moduleId) ? base.filter((id) => id !== moduleId) : [...base, moduleId];
       });
     },
-    [railContributions],
+    [defaultPinnedIds],
   );
 
   // Sidebar search filter
@@ -1890,6 +1898,19 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           </div>
 
           <div className="rail-footer">
+            {declarativeWidgets.filter(w => !effectivePinnedIds.includes(w.descriptor.moduleId)).map(w => (
+              <button
+                key={w.descriptor.moduleId}
+                type="button"
+                className="icon"
+                data-declarative-widget={w.descriptor.moduleId}
+                aria-label={`Открыть модуль: ${w.descriptor.label}`}
+                title={`Модуль: ${w.descriptor.label}`}
+                onClick={w.onOpen}
+              >
+                <TIcon id={w.descriptor.icon} />
+              </button>
+            ))}
             {railFooterWidgets.map((widget) => (
               <React.Fragment key={`${widget.moduleId}:${widget.id}`}>
                 {widget.render(widget.onOpen)}
@@ -2291,6 +2312,20 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <TIcon id="search" />
               <span>Команды</span>
             </button>
+            {declarativeWidgets.map(w => (
+              <button
+                key={w.descriptor.moduleId}
+                type="button"
+                data-declarative-widget={w.descriptor.moduleId}
+                onClick={() => {
+                  setNavOpenMobile(false);
+                  w.onOpen();
+                }}
+              >
+                <TIcon id={w.descriptor.icon} />
+                <span>Модуль: {w.descriptor.label}</span>
+              </button>
+            ))}
             {railFooterWidgets.map((widget) => widget.mobile && (
               <button
                 key={`${widget.moduleId}:${widget.id}`}
