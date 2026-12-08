@@ -381,7 +381,7 @@ func TestSFUPeerOfferCarriesProducerIncarnation(t *testing.T) {
 		}
 	}, nil, func(roomID, deviceID string, ref PeerRef, offer webrtc.SessionDescription) {
 		events <- event{roomID, deviceID, ref, offer}
-	}, nil, nil, nil, []webrtc.ICEServer{})
+	}, nil, nil, nil, nil, []webrtc.ICEServer{})
 	defer mgr.CloseAll()
 	const roomID, userID, deviceID = "room-offer-ref", "u-offer", "d-offer"
 	join := func() (*webrtc.PeerConnection, PeerRef) {
@@ -495,7 +495,7 @@ func TestSFUPeerTelemetryCarriesProducerIncarnation(t *testing.T) {
 		}
 	}, nil, nil, func(roomID, deviceID string, ref PeerRef, payload map[string]any) {
 		events <- event{roomID, deviceID, ref, payload}
-	}, nil, nil, []webrtc.ICEServer{})
+	}, nil, nil, nil, []webrtc.ICEServer{})
 	defer mgr.CloseAll()
 	const roomID, userID, deviceID = "room-telemetry-ref", "u-telemetry", "d-telemetry"
 	join := func() PeerRef {
@@ -571,7 +571,7 @@ func TestSFUPeerTrackMetaCarriesSubscriberIncarnation(t *testing.T) {
 		}
 	}, nil, nil, nil, func(roomID, deviceID string, ref PeerRef, payload map[string]any) {
 		events <- event{roomID, deviceID, ref, payload}
-	}, nil, []webrtc.ICEServer{})
+	}, nil, nil, []webrtc.ICEServer{})
 	defer mgr.CloseAll()
 	const roomID, userID, deviceID = "room-trackmeta-ref", "u-sub", "d-sub"
 	join := func() PeerRef {
@@ -630,5 +630,104 @@ func TestSFUPeerTrackMetaCarriesSubscriberIncarnation(t *testing.T) {
 	got = receive(fresh)
 	if !mgr.IsCurrentPeer(got.ref, roomID, userID, deviceID) || len(events) != 0 || len(legacy) != 0 {
 		t.Fatal("fresh subscriber metadata missing or duplicate")
+	}
+}
+
+func TestSFUPeerLeftCapturesRemainingIncarnations(t *testing.T) {
+	type event struct {
+		roomID, deviceID string
+		ref              PeerRef
+		payload          map[string]any
+	}
+	const roomID = "room-left-ref"
+	events := make([]event, 0, 4)
+	legacy := make(chan string, 16)
+	var replaceOther func(string)
+	mgr := NewManagerWithPeerSignaling(func(deviceID, eventType string, payload map[string]any) {
+		if eventType == "sfu.peer_left" || eventType == "sfu.evicted" || eventType == "sfu.rejoin_required" {
+			legacy <- eventType + ":" + deviceID
+		}
+	}, nil, nil, nil, nil, func(roomID, deviceID string, ref PeerRef, payload map[string]any) {
+		// Nested departure caused by the deliberate recipient replacement
+		// is not part of the original source's audience.
+		if payload["device_id"] != "source" {
+			return
+		}
+		events = append(events, event{roomID, deviceID, ref, payload})
+		if len(events) == 1 && replaceOther != nil {
+			replaceOther(deviceID)
+		}
+	}, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	join := func(deviceID string) PeerRef {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, _, ref, err := mgr.JoinWithLimitRef(roomID, "u-"+deviceID, deviceID, makeOfferSDP(t, pc), 4)
+		if err != nil || ref == (PeerRef{}) {
+			t.Fatalf("join %s: %v", deviceID, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnJoinAnswerSentForPeer(roomID, deviceID, ref)
+		return ref
+	}
+	source := join("source")
+	old := map[string]PeerRef{"a": join("a"), "b": join("b")}
+	var replaced string
+	var fresh PeerRef
+	replaceOther = func(first string) {
+		replaced = "a"
+		if first == "a" {
+			replaced = "b"
+		}
+		mgr.Leave(roomID, replaced)
+		fresh = join(replaced)
+	}
+	mgr.Leave(roomID, "source")
+	if len(events) != 2 || replaced == "" || fresh == old[replaced] || mgr.IsCurrentPeer(source, roomID, "u-source", "source") {
+		t.Fatal("departure audience or replacement incorrect")
+	}
+	seen := map[string]bool{}
+	for _, got := range events {
+		if seen[got.deviceID] || got.ref != old[got.deviceID] || got.roomID != roomID || len(got.payload) != 4 || got.payload["room_id"] != roomID || got.payload["user_id"] != "u-source" || got.payload["device_id"] != "source" || got.payload["peer_count"] != 2 {
+			t.Fatalf("incorrect captured departure audience: %v", got.payload)
+		}
+		seen[got.deviceID] = true
+		if mgr.IsCurrentPeer(got.ref, roomID, "u-"+got.deviceID, got.deviceID) != (got.deviceID != replaced) {
+			t.Fatal("stale recipient inherited replacement authority")
+		}
+	}
+	if len(legacy) != 0 || !mgr.IsCurrentPeer(fresh, roomID, "u-"+replaced, replaced) {
+		t.Fatal("legacy duplicate or missing replacement")
+	}
+	// Real eviction remains a device-targeted recovery control even after
+	// the peer has been removed. Scoped peer_left must not replace it.
+	replaceOther = nil
+	mgr.EvictUserFromRoom(roomID, "u-"+replaced)
+	select {
+	case got := <-legacy:
+		if got != "sfu.evicted:"+replaced {
+			t.Fatalf("wrong eviction notification: %s", got)
+		}
+	default:
+		t.Fatal("eviction control missing")
+	}
+	other := "a"
+	if replaced == "a" {
+		other = "b"
+	}
+	mgr.evictTransportFailure(roomID, other, old[other].peer, "ice_failed")
+	select {
+	case got := <-legacy:
+		if got != "sfu.rejoin_required:"+other {
+			t.Fatalf("wrong recovery notification: %s", got)
+		}
+	default:
+		t.Fatal("recovery control missing")
+	}
+	if len(legacy) != 0 {
+		t.Fatal("duplicate legacy control or departure")
 	}
 }

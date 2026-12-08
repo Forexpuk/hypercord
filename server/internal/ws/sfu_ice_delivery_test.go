@@ -32,6 +32,10 @@ func TestQueuedSFUTrackMetaRecipientAuthority(t *testing.T) {
 	testQueuedSFUPeerEventAuthority(t, "sfu.track_meta")
 }
 
+func TestQueuedSFUPeerLeftRecipientAuthority(t *testing.T) {
+	testQueuedSFUPeerEventAuthority(t, "sfu.peer_left")
+}
+
 func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 	t.Helper()
 	for _, change := range []string{"voice", "text", "acl", "permission", "expiry", "logout", "device", "disabled", "deleted", "dm", "malformed_acl", "storage_error", "leave", "rejoin"} {
@@ -120,6 +124,31 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 			}
 			join := func() *webrtc.PeerConnection {
 				t.Helper()
+				if eventType == "sfu.peer_left" {
+					source, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = source.Close() })
+					if _, err := source.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+						t.Fatal(err)
+					}
+					offer, err := source.CreateOffer(nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := source.SetLocalDescription(offer); err != nil {
+						t.Fatal(err)
+					}
+					answer, count, ref, err := h.sfu.JoinWithLimitRef(room, admin, "dev-admin", offer.SDP, 10)
+					if err != nil || count != 1 {
+						t.Fatalf("source join count=%d err=%v", count, err)
+					}
+					if err := source.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+						t.Fatal(err)
+					}
+					h.sfu.OnJoinAnswerSentForPeer(room, "dev-admin", ref)
+				}
 				pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
 				if err != nil {
 					t.Fatal(err)
@@ -156,6 +185,17 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 						}
 						if env.Type == "sfu.answer" {
 							answerID = env.ID
+							if eventType == "sfu.peer_left" {
+								// Real Manager departure after the recipient was
+								// admitted and its initial answer was enqueued.
+								if h.SFUMetrics().ActivePeers != 2 {
+									t.Fatal("expected two admitted peers")
+								}
+								h.sfu.Leave(room, "dev-admin")
+								if h.SFUMetrics().ActivePeers != 1 {
+									t.Fatal("departing peer not removed")
+								}
+							}
 						}
 						if env.Type != eventType {
 							continue
@@ -304,6 +344,13 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 								t.Fatal(err)
 							}
 							send("sfu.answer", map[string]any{"room_id": room, "sdp": answer.SDP})
+							continue
+						}
+						if eventType == "sfu.peer_left" {
+							var p map[string]any
+							if err := json.Unmarshal(ev.Payload, &p); err != nil || len(p) != 4 || p["room_id"] != room || p["user_id"] != admin || p["device_id"] != "dev-admin" || p["peer_count"] != float64(1) {
+								t.Fatalf("invalid departure notification: %v %v", p, err)
+							}
 							continue
 						}
 						if eventType == "sfu.track_meta" {

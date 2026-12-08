@@ -49,6 +49,9 @@ type PeerTelemetryFunc func(roomID, deviceID string, ref PeerRef, payload map[st
 // PeerTrackMetaFunc binds track metadata to the original subscribing peer.
 type PeerTrackMetaFunc func(roomID, deviceID string, ref PeerRef, payload map[string]any)
 
+// PeerLeftFunc carries the remaining recipient's incarnation at peer removal.
+type PeerLeftFunc func(roomID, deviceID string, ref PeerRef, payload map[string]any)
+
 // MetricsSnapshot captures live SFU operational telemetry.
 type MetricsSnapshot struct {
 	ActiveRooms      int    `json:"active_rooms"`
@@ -134,6 +137,7 @@ type Manager struct {
 	peerOffer      PeerOfferFunc
 	peerTelemetry  PeerTelemetryFunc
 	peerTrackMeta  PeerTrackMetaFunc
+	peerLeft       PeerLeftFunc
 	onPeerRemoved  func(roomID, deviceID, reason string)
 	log            *slog.Logger
 	ice            []webrtc.ICEServer
@@ -169,11 +173,11 @@ func NewManager(signal SignalFunc, log *slog.Logger, iceServers []webrtc.ICEServ
 // NewManagerWithPeerICE sets the ICE-specific delivery callback before any peer
 // can be admitted. Existing Manager callers retain the legacy signal contract.
 func NewManagerWithPeerICE(signal SignalFunc, peerICE PeerICEFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
-	return NewManagerWithPeerSignaling(signal, peerICE, nil, nil, nil, log, iceServers)
+	return NewManagerWithPeerSignaling(signal, peerICE, nil, nil, nil, nil, log, iceServers)
 }
 
 // NewManagerWithPeerSignaling sets scoped delivery callbacks before admission.
-func NewManagerWithPeerSignaling(signal SignalFunc, peerICE PeerICEFunc, peerOffer PeerOfferFunc, peerTelemetry PeerTelemetryFunc, peerTrackMeta PeerTrackMetaFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
+func NewManagerWithPeerSignaling(signal SignalFunc, peerICE PeerICEFunc, peerOffer PeerOfferFunc, peerTelemetry PeerTelemetryFunc, peerTrackMeta PeerTrackMetaFunc, peerLeft PeerLeftFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -191,6 +195,7 @@ func NewManagerWithPeerSignaling(signal SignalFunc, peerICE PeerICEFunc, peerOff
 		peerOffer:      peerOffer,
 		peerTelemetry:  peerTelemetry,
 		peerTrackMeta:  peerTrackMeta,
+		peerLeft:       peerLeft,
 		log:            log,
 		ice:            iceServers,
 		api:            api,
@@ -1153,9 +1158,9 @@ func (m *Manager) leaveIfSame(roomID, deviceID string, expected *peerSession) bo
 			delete(rm.tracks, tid)
 		}
 	}
-	remaining := make([]string, 0, len(rm.peers))
-	for devID := range rm.peers {
-		remaining = append(remaining, devID)
+	remaining := make([]*peerSession, 0, len(rm.peers))
+	for _, recipient := range rm.peers {
+		remaining = append(remaining, recipient)
 	}
 	if len(rm.peers) == 0 {
 		delete(m.rooms, roomID)
@@ -1180,14 +1185,19 @@ func (m *Manager) leaveIfSame(roomID, deviceID string, expected *peerSession) bo
 	for _, tid := range ownedTracks {
 		m.removePublishedTrack(roomID, tid)
 	}
-	if m.signal != nil {
-		for _, devID := range remaining {
-			m.signal(devID, "sfu.peer_left", map[string]any{
+	if m.peerLeft != nil || m.signal != nil {
+		for _, recipient := range remaining {
+			payload := map[string]any{
 				"room_id":    roomID,
 				"user_id":    peer.userID,
 				"device_id":  deviceID,
 				"peer_count": len(remaining),
-			})
+			}
+			if m.peerLeft != nil {
+				m.peerLeft(roomID, recipient.deviceID, PeerRef{peer: recipient}, payload)
+			} else {
+				m.signal(recipient.deviceID, "sfu.peer_left", payload)
+			}
 		}
 	}
 	return true
