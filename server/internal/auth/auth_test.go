@@ -343,7 +343,7 @@ func TestMCPWebSocketTicketPreservesChannelGrant(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			manager := NewManager()
-			ticket, _, err := manager.NewMCPWebSocketTicket("user", "device", "member", "key", []string{"chat:read"}, tc.grant)
+			ticket, _, err := manager.NewMCPWebSocketTicket("user", "device", "member", "key", "hash-fixture", "bot-fixture", []string{"chat:read"}, tc.grant)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -353,6 +353,9 @@ func TestMCPWebSocketTicketPreservesChannelGrant(t *testing.T) {
 			value, ok := manager.ConsumeWebSocketTicket(ticket)
 			if !ok || (value.AllowedChannels == nil) != (tc.grant == nil) || len(value.AllowedChannels) != len(tc.grant) {
 				t.Fatalf("channel grant changed: %#v", value.AllowedChannels)
+			}
+			if value.MCPKeyHash != "hash-fixture" || value.MCPBotID != "bot-fixture" {
+				t.Fatal("ticket lost credential binding")
 			}
 			if len(value.AllowedChannels) != 0 && value.AllowedChannels[0] != "general" {
 				t.Fatal("ticket aliased caller slice")

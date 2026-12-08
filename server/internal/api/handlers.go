@@ -394,16 +394,13 @@ func (s *Server) authenticateWebSocketRequest(r *http.Request) (string, string, 
 			return "", "", "", ws.ClientOptions{}, false
 		}
 		if ticket.MCPKeyID != "bootstrap" {
-			k, err := s.store.GetMCPAPIKeyByID(ticket.MCPKeyID)
-			if err != nil || k.RevokedAt != nil || (k.ExpiresAt != nil && *k.ExpiresAt <= now) {
+			scopes, channels, err := s.mcp.RedeemWebSocketGrant(ticket)
+			if err != nil {
 				return "", "", "", ws.ClientOptions{}, false
 			}
-			if k.BotID != "" {
-				bot, err := s.store.GetBot(k.BotID)
-				if err != nil || !bot.Enabled {
-					return "", "", "", ws.ClientOptions{}, false
-				}
-			}
+			return ticket.UserID, ticket.DeviceID, ticket.Role, ws.ClientOptions{
+				MCPKeyID: ticket.MCPKeyID, Scopes: scopes, AllowedChannels: channels,
+			}, true
 		}
 		user, err := s.store.GetUserByID(ticket.UserID)
 		if err != nil || user.Disabled {
