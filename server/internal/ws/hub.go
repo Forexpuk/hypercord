@@ -49,9 +49,10 @@ type ClientOptions struct {
 // outboundFrame keeps trusted routing metadata separate from the wire envelope.
 // All frames share one bounded FIFO, including unscoped control responses.
 type outboundFrame struct {
-	payload   []byte
-	channelID string
-	adminOnly bool
+	payload         []byte
+	channelID       string
+	adminOnly       bool
+	directRecipient bool
 }
 
 type Client struct {
@@ -668,11 +669,11 @@ func (h *Hub) deliverPendingSignals(c *Client) {
 			continue
 		}
 		raw, _ := json.Marshal(ps.Payload)
-		h.sendRaw(c, Envelope{
+		h.sendRawWithRecipient(c, Envelope{
 			Type:    "signal",
 			TS:      now.Unix(),
 			Payload: raw,
-		})
+		}, true)
 	}
 }
 
@@ -1392,12 +1393,19 @@ func (h *Hub) SendToUser(userID string, eventType string, payload any, excludeDe
 			if desktopOnly && c.IsMobile {
 				continue
 			}
-			c.trySend(outboundFrame{payload: b})
+			c.trySend(outboundFrame{payload: b, directRecipient: true})
 		}
 	}
 }
 
+// SendToDevice retains the legacy unscoped device-delivery behavior.
+// Call signaling uses the explicitly marked recipient-check path; other
+// callers retain their existing resource and control-notification policies.
 func (h *Hub) SendToDevice(deviceID string, eventType string, payload any) {
+	h.sendToDevice(deviceID, eventType, payload, false)
+}
+
+func (h *Hub) sendToDevice(deviceID string, eventType string, payload any, directRecipient bool) {
 	rawPayload, _ := json.Marshal(payload)
 	env := Envelope{
 		Type:    eventType,
@@ -1414,12 +1422,16 @@ func (h *Hub) SendToDevice(deviceID string, eventType string, payload any) {
 		return
 	}
 	select {
-	case c.Send <- outboundFrame{payload: b}:
+	case c.Send <- outboundFrame{payload: b, directRecipient: directRecipient}:
 	default:
 	}
 }
 
 func (h *Hub) sendRaw(c *Client, env Envelope) {
+	h.sendRawWithRecipient(c, env, false)
+}
+
+func (h *Hub) sendRawWithRecipient(c *Client, env Envelope, directRecipient bool) {
 	b, _ := json.Marshal(env)
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -1427,7 +1439,7 @@ func (h *Hub) sendRaw(c *Client, env Envelope) {
 		return
 	}
 	select {
-	case c.Send <- outboundFrame{payload: b}:
+	case c.Send <- outboundFrame{payload: b, directRecipient: directRecipient}:
 	default:
 	}
 }
@@ -1479,6 +1491,15 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 			if !c.retainsMCPGrant() {
 				_ = c.Conn.Close(websocket.StatusPolicyViolation, "mcp no longer authorized")
 				return
+			}
+			if frame.directRecipient {
+				if h.store == nil {
+					continue
+				}
+				allowed, err := h.store.CanDirectRecipientReceive(c.UserID, c.DeviceID, c.sessionTokenHash)
+				if err != nil || !allowed {
+					continue
+				}
 			}
 			if frame.adminOnly {
 				if h.store == nil {
@@ -2050,7 +2071,7 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			"nonce":          p.Nonce,
 		}
 		if p.ToDeviceID != "" {
-			h.SendToDevice(p.ToDeviceID, "signal", out)
+			h.sendToDevice(p.ToDeviceID, "signal", out, true)
 		} else if p.ToUserID != "" {
 			if p.Cancel {
 				h.cancelPendingSignal(p.ToUserID, p.CallID, c.DeviceID)

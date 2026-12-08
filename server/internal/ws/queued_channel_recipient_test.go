@@ -30,7 +30,7 @@ func TestQueuedChannelFrameKeepsTrustedRoutingMetadata(t *testing.T) {
 		t.Fatalf("queue length=%d", len(c.Send))
 	}
 	marker, frame := <-c.Send, <-c.Send
-	if marker.channelID != "" || frame.channelID != "general" || marker.adminOnly || frame.adminOnly {
+	if marker.channelID != "" || frame.channelID != "general" || marker.adminOnly || frame.adminOnly || marker.directRecipient || frame.directRecipient {
 		t.Fatalf("unexpected routing metadata: marker=%q channel=%q", marker.channelID, frame.channelID)
 	}
 	var env Envelope
@@ -53,7 +53,7 @@ func TestQueuedChannelFrameKeepsTrustedRoutingMetadata(t *testing.T) {
 		t.Fatalf("admin and explicit unscoped queue length=%d", len(c.Send))
 	}
 	admin, unscoped := <-c.Send, <-c.Send
-	if !admin.adminOnly || admin.channelID != "" || unscoped.adminOnly || unscoped.channelID != "" {
+	if !admin.adminOnly || admin.channelID != "" || unscoped.adminOnly || unscoped.channelID != "" || admin.directRecipient || unscoped.directRecipient {
 		t.Fatal("administrative audience metadata was lost or inferred from event type")
 	}
 	for _, frame := range []outboundFrame{admin, unscoped} {
@@ -64,6 +64,45 @@ func TestQueuedChannelFrameKeepsTrustedRoutingMetadata(t *testing.T) {
 		var payload map[string]string
 		if err := json.Unmarshal(env.Payload, &payload); err != nil || len(payload) != 1 || payload["user_id"] != "target" {
 			t.Fatalf("wire payload changed: %s %v", env.Payload, err)
+		}
+	}
+}
+
+func TestQueuedDirectFrameKeepsTrustedRecipientMetadata(t *testing.T) {
+	hub := NewHub(nil, slog.Default())
+	c := &Client{UserID: "actor", DeviceID: "device", Send: make(chan outboundFrame, 6)}
+	other := &Client{UserID: "other", DeviceID: "other-device", Send: make(chan outboundFrame, 6)}
+	mcp := &Client{UserID: c.UserID, DeviceID: "mcp-fixture", MCPKeyID: "fixture", Send: make(chan outboundFrame, 6)}
+	hub.clients[c.DeviceID] = c
+	hub.clients[other.DeviceID] = other
+	hub.clients[mcp.DeviceID] = mcp
+	payload := map[string]any{"call_id": "fixture", "blob": "ciphertext", "seq": int64(1)}
+	hub.SendToUser(c.UserID, "signal", payload, "")
+	hub.sendToDevice(c.DeviceID, "signal", payload, true)
+	if !hub.queuePendingSignal(c.UserID, "fixture", payload) {
+		t.Fatal("queue pending signal failed")
+	}
+	hub.deliverPendingSignals(c)
+	// Identical event names are not authorization metadata. These unscoped
+	// paths are reserved for control delivery and correlated responses.
+	hub.SendToDevice(c.DeviceID, "signal", payload)
+	hub.sendRaw(c, Envelope{Type: "signal", Payload: json.RawMessage(`{"call_id":"fixture","blob":"ciphertext","seq":1}`)})
+	hub.SendToUser(c.UserID, "signal", payload, c.DeviceID)
+	if len(c.Send) != 5 || len(other.Send) != 0 || len(mcp.Send) != 0 {
+		t.Fatalf("unexpected queue lengths: recipient=%d other=%d mcp=%d", len(c.Send), len(other.Send), len(mcp.Send))
+	}
+	for i := 0; i < 5; i++ {
+		frame := <-c.Send
+		if frame.directRecipient != (i < 3) || frame.adminOnly || frame.channelID != "" {
+			t.Fatalf("unexpected audience metadata at frame %d", i)
+		}
+		var env Envelope
+		if err := json.Unmarshal(frame.payload, &env); err != nil || env.Type != "signal" {
+			t.Fatalf("event %d: %s %v", i, frame.payload, err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(env.Payload, &got); err != nil || len(got) != 3 || got["call_id"] != "fixture" || got["blob"] != "ciphertext" || got["seq"] != float64(1) {
+			t.Fatalf("payload %d: %s %v", i, env.Payload, err)
 		}
 	}
 }

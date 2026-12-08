@@ -123,3 +123,74 @@ func TestAdminRecipientAuthority(t *testing.T) {
 	}
 	check("store-error", "peer", "", "", false)
 }
+
+func TestDirectRecipientAuthority(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	for _, id := range []string{"actor", "peer"} {
+		// Keep a second active admin so the real last-admin policy permits
+		// the tested demotion.
+		role := "admin"
+		if err := st.CreateUserAndDevice(User{UserID: id, Username: id, Role: role, KdfSalt: "fixture", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32), EncKeyBundle: "fixture", CreatedAt: 1}, Device{DeviceID: id + "-device", UserID: id, CreatedAt: 1, LastSeenAt: 1}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.CreateSession("active", "actor", "actor-device", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	check := func(name, userID, deviceID, hash string, want bool) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			got, err := st.CanDirectRecipientReceive(userID, deviceID, hash)
+			if got != want || (want && err != nil) {
+				t.Fatalf("direct allowed=%v err=%v want=%v", got, err, want)
+			}
+		})
+	}
+	check("session", "actor", "actor-device", "active", true)
+	check("stored", "actor", "", "", true)
+	check("missing", "missing", "", "", false)
+	check("wrong-hash", "actor", "actor-device", "wrong", false)
+	check("wrong-owner", "peer", "peer-device", "active", false)
+	check("wrong-device", "actor", "peer-device", "active", false)
+	if err := st.UpdateUserRole("actor", "member"); err != nil {
+		t.Fatal(err)
+	}
+	check("demoted-session", "actor", "actor-device", "active", true)
+	check("demoted-stored", "actor", "", "", true)
+	t.Run("unknown-audience", func(t *testing.T) {
+		allowed, err := st.canQueuedRecipientReceive("", "actor", "actor-device", "active", 0)
+		if allowed {
+			t.Fatalf("unknown audience allowed: err=%v", err)
+		}
+	})
+	t.Run("empty-channel-is-not-direct", func(t *testing.T) {
+		allowed, err := st.CanChannelRecipientReceive("", "actor", "actor-device", "active")
+		if allowed {
+			t.Fatalf("empty channel allowed: err=%v", err)
+		}
+	})
+	if _, err := st.DB.Exec("UPDATE sessions SET expires_at=1 WHERE token_hash='active'"); err != nil {
+		t.Fatal(err)
+	}
+	check("expired", "actor", "actor-device", "active", false)
+	if _, err := st.DB.Exec("UPDATE sessions SET expires_at=? WHERE token_hash='active'", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	check("fresh", "actor", "actor-device", "active", true)
+	if err := st.RevokeDevice("actor", "actor-device"); err != nil {
+		t.Fatal(err)
+	}
+	check("revoked-device", "actor", "actor-device", "active", false)
+	if err := st.DisableUser("actor"); err != nil {
+		t.Fatal(err)
+	}
+	check("disabled-stored", "actor", "", "", false)
+	if _, err := st.DB.Exec("ALTER TABLE users RENAME TO unavailable_users"); err != nil {
+		t.Fatal(err)
+	}
+	check("store-error", "peer", "", "", false)
+}

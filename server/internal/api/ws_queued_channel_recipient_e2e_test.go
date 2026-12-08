@@ -187,7 +187,16 @@ func TestQueuedChannelRecipientAuthority(t *testing.T) {
 // pauses the writer before subsequent queued events can reach the transport.
 func openPausedRecipientSocket(t *testing.T, srv *Server, router http.Handler, path, raw string) (string, context.Context, *websocket.Conn, func()) {
 	t.Helper()
+	return openPausedRecipientSocketAt(t, srv, router, path, raw, false)
+}
+
+// When early is true, pause the first outbound write during registration,
+// before pending signals can leave the queue. The caller must independently
+// observe completion of an inbound operation before changing authority.
+func openPausedRecipientSocketAt(t *testing.T, srv *Server, router http.Handler, path, raw string, early bool) (string, context.Context, *websocket.Conn, func()) {
+	t.Helper()
 	var armed atomic.Bool
+	armed.Store(early)
 	arrived, released, registered := make(chan struct{}), make(chan struct{}), make(chan string, 1)
 	var once sync.Once
 	release := func() { once.Do(func() { close(released) }) }
@@ -250,6 +259,14 @@ func openPausedRecipientSocket(t *testing.T, srv *Server, router http.Handler, p
 	}
 	t.Cleanup(func() { _ = conn.CloseNow() })
 	deviceID := <-registered
+	if early {
+		select {
+		case <-arrived:
+		case <-ctx.Done():
+			t.Fatal("initial writer barrier not reached")
+		}
+		return deviceID, ctx, conn, release
+	}
 	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"t":"ping","id":"ready"}`)); err != nil {
 		t.Fatal(err)
 	}

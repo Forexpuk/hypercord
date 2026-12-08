@@ -1721,16 +1721,31 @@ func (s *Store) GetChannelAllowedUsers(channelID string) ([]string, error) {
 // one snapshot immediately before a queued channel event is sent. Session
 // recipients also require the current device-bound session.
 func (s *Store) CanChannelRecipientReceive(channelID, userID, deviceID, sessionHash string) (bool, error) {
-	return s.canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash, false)
+	return s.canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash, queuedChannelRecipient)
 }
 
 // CanAdminRecipientReceive requires a current active admin and, when bound,
 // its current device session. It does not interpret any channel identifier.
 func (s *Store) CanAdminRecipientReceive(userID, deviceID, sessionHash string) (bool, error) {
-	return s.canQueuedRecipientReceive("", userID, deviceID, sessionHash, true)
+	return s.canQueuedRecipientReceive("", userID, deviceID, sessionHash, queuedAdminRecipient)
 }
 
-func (s *Store) canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash string, adminOnly bool) (bool, error) {
+// CanDirectRecipientReceive requires the current active recipient and, when
+// session-bound, the exact current device session. It does not grant resource
+// access or call membership; those remain separate authorization decisions.
+func (s *Store) CanDirectRecipientReceive(userID, deviceID, sessionHash string) (bool, error) {
+	return s.canQueuedRecipientReceive("", userID, deviceID, sessionHash, queuedDirectRecipient)
+}
+
+type queuedRecipientAudience uint8
+
+const (
+	queuedChannelRecipient queuedRecipientAudience = iota + 1
+	queuedAdminRecipient
+	queuedDirectRecipient
+)
+
+func (s *Store) canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash string, audience queuedRecipientAudience) (bool, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return false, err
@@ -1746,9 +1761,14 @@ func (s *Store) canQueuedRecipientReceive(channelID, userID, deviceID, sessionHa
 	if err != nil {
 		return false, err
 	}
-	allowed := role == "admin"
-	if !adminOnly {
+	var allowed bool
+	switch audience {
+	case queuedChannelRecipient:
 		allowed, err = channelAccessAllowed(tx, channelID, userID, role)
+	case queuedAdminRecipient:
+		allowed = role == "admin"
+	case queuedDirectRecipient:
+		allowed = true // The addressed recipient passed the identity check above.
 	}
 	if err != nil || !allowed {
 		return false, err
