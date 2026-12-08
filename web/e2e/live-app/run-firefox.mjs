@@ -149,7 +149,9 @@ async function liveSignedWidgetFlow(){
   const monitorModal='[data-testid="server-monitor-modal"]';
   const openMonitor=async()=>{
     const rect=await evaluate("const b=document.querySelector(arguments[0])?.getBoundingClientRect();return b?[b.width,b.height]:null",[monitor]);
-    assert.deepEqual(rect,[36,36],"legacy monitoring control geometry");
+    assert.deepEqual(rect,[36,36],"monitoring control geometry");
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.dataset.monitorOwner",[monitor]),
+      process.env.HC_TEST_MONITOR_ID||"builtin.tamagotchi","actual discovered monitor owner");
     await click(monitor);
     await find(monitorModal+' [data-testid="monitor-ram-usage"]');
     await click(monitorModal+' button[aria-label="Закрыть мониторинг"]');
@@ -164,7 +166,25 @@ async function liveSignedWidgetFlow(){
       "compiled legacy pet drawing present in "+name);
   }
   await openMonitor();
+  // Simulate an existing old-client preference before a real reload. The
+  // current client must honor the same persisted value for either identity.
+  const prefKey="hc_client_disabled_modules_v1";
+  const rawPref=JSON.stringify(["builtin.tamagotchi","community.unrelated-disabled"]);
+  await evaluate("localStorage.setItem(arguments[0],arguments[1]);return true",[prefKey,rawPref]);
+  await command("/refresh","POST",{});
+  await find('[aria-label="Мой профиль"]');
+  await find('[aria-label="Плагины и модули"]');
+  await click('[aria-label="Плагины и модули"]');
+  await find('[data-catalog-plugin="builtin.kanban"]');
+  assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[monitor]),false,"old monitor disable preference ignored");
+  assert.equal(await evaluate("return localStorage.getItem(arguments[0])",[prefKey]),rawPref,"read-only preference modified");
+  await evaluate("localStorage.removeItem(arguments[0]);return true",[prefKey]);
+  await command("/refresh","POST",{});
+  await find('[aria-label="Мой профиль"]');
+  await wait("monitor restored",()=>evaluate("return Boolean(document.querySelector(arguments[0]))",[monitor]));
+  await openMonitor();
   checks.push("compiled pet absent; existing monitor accessible before installation");
+  checks.push("actual discovered monitor owner honors legacy disable preference across reload");
   const install=async()=>{
     await clickText("Установить подписанный пакет");
     await type(installer+' input[type="file"]',pkg);

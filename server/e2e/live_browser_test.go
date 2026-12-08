@@ -28,7 +28,11 @@ func TestLiveWebBrowser(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "web", "e2e", "live-app", "run-firefox.mjs"))
-			cmd.Env = append(os.Environ(), "HC_TEST_URL="+ts.URL, "HC_TEST_SETUP_TOKEN=e2e-setup-token")
+			monitorID := "builtin.tamagotchi"
+			if migrated {
+				monitorID = "builtin.server-monitor"
+			}
+			cmd.Env = append(os.Environ(), "HC_TEST_URL="+ts.URL, "HC_TEST_SETUP_TOKEN=e2e-setup-token", "HC_TEST_MONITOR_ID="+monitorID)
 			output, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("real browser regression failed: %v\n%s", err, output)
