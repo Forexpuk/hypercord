@@ -77,3 +77,28 @@ func LegacyMonitorView(st ModuleState) ModuleState {
 	}
 	return st
 }
+
+// ValidateMonitorIdentityMove limits operator staging to the exact reviewed
+// bundled authority contract. A generic reserved-namespace rename is not
+// sufficient to establish equivalence.
+func ValidateMonitorIdentityMove(row PersistedModule, target string) error {
+	legacy, canonical := monitorManifests()
+	var accepted []Manifest
+	switch {
+	case row.ModuleID == BuiltinTamagotchiID && target == BuiltinServerMonitorID:
+		accepted = []Manifest{legacy}
+	case row.ModuleID == BuiltinServerMonitorID && target == BuiltinTamagotchiID:
+		legacy.ID = BuiltinServerMonitorID
+		accepted = []Manifest{legacy, canonical}
+	default:
+		return ErrBuiltinProtected
+	}
+	for _, m := range accepted {
+		raw, err := json.Marshal(m)
+		if err == nil && row.Builtin && row.Kind == string(m.Kind) &&
+			row.Version == m.Version && row.ManifestJSON == string(raw) {
+			return nil
+		}
+	}
+	return ErrInvalidManifest
+}
