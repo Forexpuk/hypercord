@@ -261,7 +261,7 @@ describe("PR 4 Chat UX, sidebar order, read receipts, progress bars, cross-chann
         onLogout={vi.fn()}
         onOpenFullSettings={vi.fn()}
         onOpenFilesDrawer={vi.fn()}
-        onOpenSoundpad={vi.fn()}
+        soundpadEnabled
       />,
     );
 

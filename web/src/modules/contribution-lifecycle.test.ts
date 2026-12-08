@@ -313,3 +313,106 @@ describe("Composition-bound module routing", () => {
     } finally { await ctrl.dispose(); }
   });
 });
+
+describe("Trusted call action contribution lifecycle", () => {
+  it("guards all call action handles across disable, replacement and logout", async () => {
+    const m = state("community.call-action");
+    const run = vi.fn();
+    const make = (): ClientModuleAdapter => ({
+      id: m.module_id,
+      getContributions: () => ({moduleId: m.module_id, callActions: [{
+        id: "action", moduleId: m.module_id, label: "Action", title: "Synthetic action", icon: "puzzle", onRun: run,
+      }]}),
+    });
+    const ctrl = new ModuleRuntimeController(async () => ({modules: [m]}), [make()]);
+    const currentAction = () => ctrl.resolveContributions(ctx)[0]?.callActions?.[0];
+    try {
+      await ctrl.setToken("call-action-session");
+      const initial = currentAction()!;
+      initial.onRun();
+      expect(run).toHaveBeenCalledTimes(1);
+      ctrl.setModuleLocallyDisabled(m.module_id, true);
+      initial.onRun();
+      expect(currentAction()).toBeUndefined();
+      expect(run).toHaveBeenCalledTimes(1);
+      ctrl.setModuleLocallyDisabled(m.module_id, false);
+      await ctrl.refreshModules();
+      initial.onRun();
+      expect(run).toHaveBeenCalledTimes(1);
+      const restored = currentAction()!;
+      restored.onRun();
+      expect(run).toHaveBeenCalledTimes(2);
+      ctrl.setAdapters([make()]);
+      await ctrl.refreshModules();
+      restored.onRun();
+      expect(run).toHaveBeenCalledTimes(2);
+      const replaced = currentAction()!;
+      replaced.onRun();
+      expect(run).toHaveBeenCalledTimes(3);
+      await ctrl.setToken(null);
+      replaced.onRun();
+      expect(currentAction()).toBeUndefined();
+      expect(run).toHaveBeenCalledTimes(3);
+    } finally { await ctrl.dispose(); }
+  });
+});
+
+describe("Trusted widget lifecycle", () => {
+  it("only renders current widgets and injects the guarded opening handle", async () => {
+    const m = state("community.widget-lifecycle");
+    const open = vi.fn();
+    const forged = vi.fn();
+    let renderedOpen: (() => void) | undefined;
+    const render = vi.fn((onOpen: () => void) => {
+      renderedOpen = onOpen;
+      return "synthetic widget";
+    });
+    const make = (): ClientModuleAdapter => ({
+      id: m.module_id,
+      getContributions: () => ({moduleId: m.module_id, widgets: [{
+        id: "widget", moduleId: m.module_id, slot: "rail-footer", render, onOpen: open,
+        mobile: {label: "Synthetic", icon: "puzzle"},
+      }]}),
+    });
+    const ctrl = new ModuleRuntimeController(async () => ({modules: [m]}), [make()]);
+    const currentWidget = () => ctrl.resolveContributions(ctx)[0]?.widgets?.[0];
+    try {
+      await ctrl.setToken("widget-session");
+      const initial = currentWidget()!;
+      expect(initial.render(forged)).toBe("synthetic widget");
+      renderedOpen!();
+      initial.onOpen();
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(forged).not.toHaveBeenCalled();
+      const staleOpen = renderedOpen!;
+      ctrl.setModuleLocallyDisabled(m.module_id, true);
+      expect(currentWidget()).toBeUndefined();
+      expect(initial.render(forged)).toBeNull();
+      staleOpen();
+      initial.onOpen();
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(render).toHaveBeenCalledTimes(1);
+      ctrl.setModuleLocallyDisabled(m.module_id, false);
+      await ctrl.refreshModules();
+      expect(initial.render(forged)).toBeNull();
+      const restored = currentWidget()!;
+      expect(restored.render(forged)).toBe("synthetic widget");
+      restored.onOpen();
+      expect(open).toHaveBeenCalledTimes(3);
+      ctrl.setAdapters([make()]);
+      await ctrl.refreshModules();
+      expect(restored.render(forged)).toBeNull();
+      restored.onOpen();
+      expect(open).toHaveBeenCalledTimes(3);
+      const replacement = currentWidget()!;
+      replacement.onOpen();
+      expect(open).toHaveBeenCalledTimes(4);
+      await ctrl.setToken(null);
+      expect(replacement.render(forged)).toBeNull();
+      replacement.onOpen();
+      expect(currentWidget()).toBeUndefined();
+      expect(open).toHaveBeenCalledTimes(4);
+      expect(forged).not.toHaveBeenCalled();
+    } finally { await ctrl.dispose(); }
+  });
+});

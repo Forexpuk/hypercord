@@ -717,12 +717,12 @@ export class ModuleRuntimeController {
 
       // A contribution is a snapshot, not an enduring authorization to dispatch.
       const revision = this.contributionRevision;
+      const isCurrent = () => !this.disposed && Boolean(this.token) && this.contributionRevision === revision &&
+        this.modules.includes(mod) && this.isModuleEnabled(mod.module_id) &&
+        this.adapters.find((item) => item.id === mod.module_id) === adapter &&
+        (!adapter || (this.lifecycle.get(adapter.id) === "active" && this.activeAdapters.get(adapter.id) === adapter));
       const guard = <Args extends unknown[]>(run: (...args: Args) => void) => (...args: Args): void => {
-        if (this.disposed || !this.token || this.contributionRevision !== revision ||
-            !this.modules.includes(mod) || !this.isModuleEnabled(mod.module_id) ||
-            this.adapters.find((item) => item.id === mod.module_id) !== adapter ||
-            (adapter && (this.lifecycle.get(adapter.id) !== "active" || this.activeAdapters.get(adapter.id) !== adapter))) return;
-        run(...args);
+        if (isCurrent()) run(...args);
       };
       const protect = (contribution: ModuleContributions): ModuleContributions => ({
         ...contribution,
@@ -734,6 +734,16 @@ export class ModuleRuntimeController {
         ...(contribution.messageActions ? { messageActions: contribution.messageActions.map((action) => ({
           ...action, onRun: guard(action.onRun),
         })) } : {}),
+        ...(contribution.callActions ? { callActions: contribution.callActions.map((action) => ({
+          ...action, onRun: guard(action.onRun),
+        })) } : {}),
+        ...(contribution.widgets ? { widgets: contribution.widgets.map((widget) => {
+          const onOpen = guard(widget.onOpen);
+          return {
+            ...widget, onOpen,
+            render: () => isCurrent() ? widget.render(onOpen) : null,
+          };
+        }) } : {}),
       });
 
       if (adapter?.getContributions) {

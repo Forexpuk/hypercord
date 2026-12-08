@@ -35,6 +35,7 @@ import { ServerMonitorModal, type TelemetryPoint } from "@/components/ServerMoni
 import { TemplateWorkspace } from "@/components/template/TemplateWorkspace";
 import { BUILTIN_MODULE_IDS, useModules } from "@/modules/registry";
 import { createBuiltinClientAdapters } from "@/modules/builtin-adapters";
+import { createTamagotchiAdapter } from "@/composition/official-widgets";
 import { useTypingIndicator } from "@/hooks/useTypingIndicator";
 import { useOutboxAndSync } from "@/hooks/useOutboxAndSync";
 import { useAuthSession } from "@/hooks/useAuthSession";
@@ -136,15 +137,16 @@ export default function HyperCordPage() {
 
   // Transitional trusted bindings live at the composition root, not in the Shell context.
   // The runtime guards each contributed action; modal mounting remains gated below.
-  const builtinAdapters = useMemo(() => createBuiltinClientAdapters({
+  const builtinAdapters = useMemo(() => [...createBuiltinClientAdapters({
     openWhiteboard: () => setShowBoard(true),
     openKanban: () => setShowKanban(true),
+    openSoundpad: () => setShowSoundpad(true),
     createKanbanFromMessage: (draft) => {
       setKanbanFocusTaskId(null);
       setKanbanInitialDraft(draft);
       setShowKanban(true);
     },
-  }), []);
+  }), createTamagotchiAdapter(() => setShowServerMonitor(true))], []);
   const modulesMgr = useModules({
     token: auth.session?.token ?? null,
     userId: auth.session?.userId ?? null,
@@ -534,12 +536,10 @@ export default function HyperCordPage() {
   }
 
   const session = auth.session;
-  const lastMessageAt = chat.messages.length > 0 ? chat.messages[chat.messages.length - 1].created_at : 0;
   const typingUserIds = typing.getActiveTypingUserIds(activeChannelId, session.userId);
   const whiteboardEnabled = modulesMgr.isModuleEnabled(BUILTIN_MODULE_IDS.WHITEBOARD);
   const kanbanEnabled = modulesMgr.isModuleEnabled(BUILTIN_MODULE_IDS.KANBAN);
   const soundpadEnabled = modulesMgr.isModuleEnabled(BUILTIN_MODULE_IDS.SOUNDPAD);
-  const tamagotchiEnabled = modulesMgr.isModuleEnabled(BUILTIN_MODULE_IDS.TAMAGOTCHI);
 
   return (
     <>
@@ -705,7 +705,7 @@ export default function HyperCordPage() {
         onSendThreadReply={async (rootMessageId, text) => {
           await chat.sendThreadReply(rootMessageId, text, outbox);
         }}
-        onOpenSoundpad={soundpadEnabled ? () => setShowSoundpad(true) : undefined}
+        soundpadEnabled={soundpadEnabled}
         activeUploadProgress={chat.activeUploadProgress}
         onDismissUploadProgress={chat.dismissUploadProgress}
         fileTransfers={chat.fileTransfers}
@@ -801,9 +801,6 @@ export default function HyperCordPage() {
           auth.persistSession({ ...session, bundle: nextBundle });
         }}
         onSavePqcSeed={auth.handleSavePqcSeed}
-        onOpenTamagotchi={() => setShowServerMonitor(true)}
-        lastMessageAt={lastMessageAt}
-        tamagotchiEnabled={tamagotchiEnabled}
         serverMetrics={wsConn.serverMetrics}
         clientVersion={packageJson.version}
         telemetryHistory={telemetryHistory}
