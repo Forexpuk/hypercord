@@ -4,6 +4,7 @@ import { runModuleContributionFlow } from "./module-contributions";
 import { runModuleCatalogRoutingFlow } from "./module-catalog-routing";
 import { runModuleCallContributionsFlow } from "./module-call-contributions";
 import { runModuleWidgetSlotFlow } from "./module-widget-slot";
+import { runWidgetPresentationFlow } from "./widget-presentation";
 
 import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar";
 import { CallDurationTimer } from "../../src/components/call/CallDurationTimer";
@@ -76,6 +77,7 @@ function App() {
       checks.push(...await runModuleCatalogRoutingFlow());
       checks.push(...await runModuleCallContributionsFlow());
       checks.push(...await runModuleWidgetSlotFlow());
+      checks.push(...await runWidgetPresentationFlow());
 
       // 1. Typing indicator bar renders active typers and hides when cleared
       stateRef.current.setTypingNames(["alice"]);
