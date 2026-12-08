@@ -11,6 +11,7 @@ import (
 	"github.com/pion/webrtc/v4"
 
 	"hypercord/server/internal/sfu"
+	"hypercord/server/internal/store"
 )
 
 // VoiceParticipant describes one live connected device inside a multi-user voice channel.
@@ -480,9 +481,15 @@ func (h *Hub) handleVoiceState(c *Client, muted, deafened, speaking, camOn, scre
 	}
 }
 
-// queueVoiceKey binds a key packet to the current recipient connection and
-// membership incarnation. The participant object is stable across in-room
-// state changes, but a leave/rejoin creates a different object.
+// queuedVoiceKey captures both endpoints at admission. Participant objects
+// survive in-room state changes but not leave/rejoin.
+type queuedVoiceKey struct {
+	source                     *Client
+	sourceMember, targetMember *VoiceParticipant
+}
+
+// queueVoiceKey binds a key packet to the current source and recipient
+// connections and membership incarnations.
 func (h *Hub) queueVoiceKey(sender *Client, channelID, deviceID, eventType string, payload any) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -503,19 +510,33 @@ func (h *Hub) queueVoiceKey(sender *Client, channelID, deviceID, eventType strin
 		return
 	}
 	select {
-	case target.Send <- outboundFrame{payload: b, channelID: channelID, voiceMember: targetMember}:
+	case target.Send <- outboundFrame{payload: b, channelID: channelID, voiceKey: &queuedVoiceKey{source: sender, sourceMember: sourceMember, targetMember: targetMember}}:
 	default:
 	}
 }
 
-// currentVoiceRecipient performs the final in-memory audience check without
-// holding the Hub lock across SQLite queries or network writes.
-func (h *Hub) currentVoiceRecipient(c *Client, channelID string, member *VoiceParticipant) bool {
+func (h *Hub) canDeliverVoiceKey(c *Client, frame outboundFrame) bool {
+	key := frame.voiceKey
+	if key == nil || key.source == nil || c.isMCPClient() || key.source.isMCPClient() || h.store == nil {
+		return false
+	}
+	allowed, err := h.store.CanVoiceKeyReceive(frame.channelID,
+		store.VoicePrincipal{UserID: c.UserID, DeviceID: c.DeviceID, SessionHash: c.sessionTokenHash},
+		store.VoicePrincipal{UserID: key.source.UserID, DeviceID: key.source.DeviceID, SessionHash: key.source.sessionTokenHash})
+	return err == nil && allowed && h.currentVoiceKeyAudience(c, frame.channelID, key)
+}
+
+// Check both endpoints in one Hub snapshot, after the persisted authority
+// check. No Hub lock is held across SQLite queries or network writes.
+func (h *Hub) currentVoiceKeyAudience(c *Client, channelID string, key *queuedVoiceKey) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return member != nil && h.clients[c.DeviceID] == c &&
-		h.voiceDeviceRoom[c.DeviceID] == channelID &&
-		h.voiceRooms[channelID][c.DeviceID] == member && member.UserID == c.UserID
+	current := func(client *Client, member *VoiceParticipant) bool {
+		return client != nil && member != nil && h.clients[client.DeviceID] == client &&
+			h.voiceDeviceRoom[client.DeviceID] == channelID &&
+			h.voiceRooms[channelID][client.DeviceID] == member && member.UserID == client.UserID
+	}
+	return key != nil && current(c, key.targetMember) && current(key.source, key.sourceMember)
 }
 
 // handleVoiceKeyDist relays an E2EE media key distribution packet strictly between two

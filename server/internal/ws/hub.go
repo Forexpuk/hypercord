@@ -53,7 +53,7 @@ type outboundFrame struct {
 	channelID       string
 	adminOnly       bool
 	directRecipient bool
-	voiceMember     *VoiceParticipant
+	voiceKey        *queuedVoiceKey
 	voiceSnapshot   *queuedVoiceSnapshot
 	sfuPeer         *queuedSFUPeer
 }
@@ -1528,12 +1528,8 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 				if !h.canDeliverSFUPeerFrame(c, frame) {
 					continue
 				}
-			} else if frame.voiceMember != nil {
-				if h.store == nil || c.isMCPClient() {
-					continue
-				}
-				allowed, err := h.store.CanVoiceRecipientReceive(frame.channelID, c.UserID, c.DeviceID, c.sessionTokenHash)
-				if err != nil || !allowed || !h.currentVoiceRecipient(c, frame.channelID, frame.voiceMember) {
+			} else if frame.voiceKey != nil {
+				if !h.canDeliverVoiceKey(c, frame) {
 					continue
 				}
 			} else if frame.channelID != "" {

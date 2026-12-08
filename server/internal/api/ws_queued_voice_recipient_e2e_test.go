@@ -4,17 +4,32 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 	"hypercord/server/internal/store"
 )
 
 func TestQueuedVoiceRecipientAuthority(t *testing.T) {
-	for _, change := range []string{"unchanged", "duplicate_join", "leave", "switch", "leave_rejoin", "evict", "acl", "permission", "disabled", "expiry", "device", "logout", "deleted", "malformed_acl", "storage_error"} {
+	testQueuedVoiceAuthority(t, []string{"unchanged", "duplicate_join", "leave", "switch", "leave_rejoin", "evict", "acl", "permission", "disabled", "expiry", "device", "logout", "deleted", "malformed_acl", "storage_error"})
+}
+
+func TestQueuedVoiceSourceAuthority(t *testing.T) {
+	testQueuedVoiceAuthority(t, []string{"source_unchanged", "source_duplicate_join", "source_leave", "source_switch", "source_leave_rejoin", "source_evict", "source_acl", "source_permission", "source_disabled", "source_expiry", "source_device", "source_logout", "source_replace"})
+}
+
+func testQueuedVoiceAuthority(t *testing.T, changes []string) {
+	t.Helper()
+	for _, change := range changes {
 		t.Run(change, func(t *testing.T) {
 			srv, router := newTestServer(t, 5)
-			senderToken := createTestSession(t, srv, "voice-sender", "admin")
+			senderRole := "admin"
+			if strings.HasPrefix(change, "source_") {
+				senderRole = "member"
+			}
+			senderToken := createTestSession(t, srv, "voice-sender", senderRole)
 			recipientToken := createTestSession(t, srv, "voice-recipient", "member")
 			senderUser, err := srv.store.GetUserByUsername("voice-sender")
 			if err != nil {
@@ -32,6 +47,7 @@ func TestQueuedVoiceRecipientAuthority(t *testing.T) {
 			}
 			senderDevice, senderCtx, sender, releaseSender := openPausedRecipientSocket(t, srv, router, "/api/ws-ticket", senderToken)
 			releaseSender()
+			senderReadyAt := time.Now()
 			recipientDevice, recipientCtx, recipient, releaseRecipient := openPausedRecipientSocket(t, srv, router, "/api/ws-ticket", recipientToken)
 			write := func(ctx context.Context, conn *websocket.Conn, typ string, payload map[string]any) {
 				t.Helper()
@@ -98,7 +114,86 @@ func TestQueuedVoiceRecipientAuthority(t *testing.T) {
 				}
 			}
 
+			freshSourceRequest := func() {
+				t.Helper()
+				write(senderCtx, sender, "voice.key_request", map[string]any{"channel_id": room, "to_device_id": recipientDevice, "reason": "new-source"})
+				if err := sender.Write(senderCtx, websocket.MessageText, []byte(`{"t":"ping","id":"source-enqueued"}`)); err != nil {
+					t.Fatal(err)
+				}
+				for {
+					ev := read(senderCtx, sender)
+					if ev.Type == "pong" && ev.ID == "source-enqueued" {
+						break
+					}
+				}
+			}
 			switch change {
+			case "source_duplicate_join":
+				join(senderCtx, sender, room)
+				waitRoster(room, senderDevice, recipientDevice)
+			case "source_leave", "source_leave_rejoin":
+				write(senderCtx, sender, "voice.leave", map[string]any{"channel_id": room})
+				waitRoster(room, recipientDevice)
+				if change == "source_leave_rejoin" {
+					join(senderCtx, sender, room)
+					waitRoster(room, senderDevice, recipientDevice)
+					freshSourceRequest()
+				}
+			case "source_switch":
+				join(senderCtx, sender, second)
+				waitRoster(room, recipientDevice)
+				waitRoster(second, senderDevice)
+			case "source_evict":
+				srv.hub.EvictVoiceUser(senderUser.UserID)
+				waitRoster(room, recipientDevice)
+			case "source_acl":
+				err = srv.store.UpdateChannel(room, room, []string{recipientUser.UserID})
+			case "source_permission":
+				_, err = srv.store.UpdateUserPermissions(senderUser.UserID, map[string]bool{"can_use_voice": false})
+			case "source_disabled":
+				err = srv.store.DisableUser(senderUser.UserID)
+			case "source_expiry":
+				_, err = srv.store.DB.Exec("UPDATE sessions SET expires_at=1 WHERE user_id=?", senderUser.UserID)
+			case "source_device":
+				err = srv.store.RevokeDevice(senderUser.UserID, senderDevice)
+			case "source_logout":
+				_, err = srv.store.DB.Exec("DELETE FROM sessions WHERE user_id=?", senderUser.UserID)
+			case "source_replace":
+				// Honor the auth manager's one-second per-device ticket
+				// interval. The delivery barrier remains held throughout.
+				timer := time.NewTimer(time.Until(senderReadyAt.Add(time.Second)))
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+				case <-senderCtx.Done():
+					t.Fatal("ticket interval exceeded fixture deadline")
+				}
+				// Read the old close handshake while the new ticket is redeemed.
+				old, oldCtx := sender, senderCtx
+				drained := make(chan struct{})
+				go func() {
+					defer close(drained)
+					for {
+						if _, _, err := old.Read(oldCtx); err != nil {
+							return
+						}
+					}
+				}()
+				var nextDevice string
+				var release func()
+				nextDevice, senderCtx, sender, release = openPausedRecipientSocket(t, srv, router, "/api/ws-ticket", senderToken)
+				release()
+				if nextDevice != senderDevice {
+					t.Fatal("replacement changed device")
+				}
+				select {
+				case <-drained:
+				case <-senderCtx.Done():
+					t.Fatal("old transport did not close")
+				}
+				join(senderCtx, sender, room)
+				waitRoster(room, senderDevice, recipientDevice)
+				freshSourceRequest()
 			case "duplicate_join":
 				join(recipientCtx, recipient, room)
 				waitRoster(room, senderDevice, recipientDevice)
@@ -182,11 +277,14 @@ func TestQueuedVoiceRecipientAuthority(t *testing.T) {
 				}
 			}
 			want := []string{"fixture.before"}
-			if change == "unchanged" || change == "duplicate_join" {
+			if change == "unchanged" || change == "duplicate_join" || change == "source_unchanged" || change == "source_duplicate_join" {
 				want = append(want, "voice.key_dist", "voice.key_request/direct", "voice.key_request/broadcast")
 			}
 			if change == "leave_rejoin" {
 				want = append(want, "voice.key_request/new-membership")
+			}
+			if change == "source_leave_rejoin" || change == "source_replace" {
+				want = append(want, "voice.key_request/new-source")
 			}
 			if change == "evict" {
 				want = append(want, "voice.evicted")

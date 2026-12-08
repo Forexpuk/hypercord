@@ -43,7 +43,7 @@ func TestQueuedSFUInitialAnswerKeepsPeerAudience(t *testing.T) {
 		t.Fatal("bounded queue accepted overflow")
 	}
 	first, frame := <-c.Send, <-c.Send
-	if first.sfuPeer != nil || frame.sfuPeer == nil || frame.channelID != "fixture" || frame.adminOnly || frame.directRecipient || frame.voiceMember != nil || frame.voiceSnapshot != nil {
+	if first.sfuPeer != nil || frame.sfuPeer == nil || frame.channelID != "fixture" || frame.adminOnly || frame.directRecipient || frame.voiceKey != nil || frame.voiceSnapshot != nil {
 		t.Fatal("incorrect explicit audience metadata")
 	}
 	if !hub.currentSFUPeerRecipient(c, frame.sfuPeer) {

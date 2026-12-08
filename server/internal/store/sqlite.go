@@ -1744,6 +1744,31 @@ func (s *Store) CanVoiceRecipientReceive(channelID, userID, deviceID, sessionHas
 	return s.canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash, queuedVoiceRecipient)
 }
 
+// VoicePrincipal contains server-captured identity and session binding.
+type VoicePrincipal struct {
+	UserID, DeviceID, SessionHash string
+}
+
+// CanVoiceKeyReceive checks both endpoints of a queued voice key packet in
+// one persisted snapshot. Live membership is checked separately by the Hub.
+func (s *Store) CanVoiceKeyReceive(channelID string, recipient, source VoicePrincipal) (bool, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, principal := range []VoicePrincipal{recipient, source} {
+		allowed, err := canQueuedRecipientReceiveTx(tx, channelID, principal.UserID, principal.DeviceID, principal.SessionHash, queuedVoiceRecipient)
+		if err != nil || !allowed {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // FilterVoiceSnapshotChannels intersects the captured room IDs with current
 // roster visibility in one Store snapshot. Visibility does not require the
 // permission to join a voice call.

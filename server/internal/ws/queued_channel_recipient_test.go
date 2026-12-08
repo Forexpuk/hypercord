@@ -124,24 +124,43 @@ func TestQueuedVoiceFrameMembershipIncarnation(t *testing.T) {
 		t.Fatal("authorized key frame not queued")
 	}
 	frame := <-target.Send
-	if frame.channelID != room || frame.voiceMember != old || frame.adminOnly || frame.directRecipient || !hub.currentVoiceRecipient(target, room, frame.voiceMember) {
+	if frame.channelID != room || frame.voiceKey == nil || frame.voiceKey.targetMember != old || frame.voiceKey.source != source || frame.voiceKey.sourceMember != hub.voiceRooms[room][source.DeviceID] || frame.adminOnly || frame.directRecipient || !hub.currentVoiceKeyAudience(target, room, frame.voiceKey) {
 		t.Fatal("trusted membership metadata missing")
 	}
 	old.Muted = true
-	if !hub.currentVoiceRecipient(target, room, frame.voiceMember) {
+	if !hub.currentVoiceKeyAudience(target, room, frame.voiceKey) {
 		t.Fatal("in-room state change invalidated membership")
 	}
+	sourceMember := hub.voiceRooms[room][source.DeviceID]
+	sourceMember.Muted = true
+	if !hub.currentVoiceKeyAudience(target, room, frame.voiceKey) {
+		t.Fatal("in-room source change invalidated key frame")
+	}
+	delete(hub.voiceRooms[room], source.DeviceID)
+	if hub.currentVoiceKeyAudience(target, room, frame.voiceKey) {
+		t.Fatal("departed source remains authorized")
+	}
+	hub.voiceRooms[room][source.DeviceID] = &VoiceParticipant{UserID: source.UserID, DeviceID: source.DeviceID}
+	if hub.currentVoiceKeyAudience(target, room, frame.voiceKey) {
+		t.Fatal("new source membership authorized old frame")
+	}
+	hub.voiceRooms[room][source.DeviceID] = sourceMember
+	hub.clients[source.DeviceID] = &Client{UserID: source.UserID, DeviceID: source.DeviceID}
+	if hub.currentVoiceKeyAudience(target, room, frame.voiceKey) {
+		t.Fatal("replaced source connection remains authorized")
+	}
+	hub.clients[source.DeviceID] = source
 	delete(hub.voiceRooms[room], target.DeviceID)
-	if hub.currentVoiceRecipient(target, room, frame.voiceMember) {
+	if hub.currentVoiceKeyAudience(target, room, frame.voiceKey) {
 		t.Fatal("departed recipient remains authorized")
 	}
 	hub.voiceRooms[room][target.DeviceID] = &VoiceParticipant{UserID: target.UserID, DeviceID: target.DeviceID}
-	if hub.currentVoiceRecipient(target, room, frame.voiceMember) {
+	if hub.currentVoiceKeyAudience(target, room, frame.voiceKey) {
 		t.Fatal("new membership authorized old frame")
 	}
 	replacement := &Client{UserID: target.UserID, DeviceID: target.DeviceID, Send: make(chan outboundFrame, 4)}
 	hub.clients[target.DeviceID] = replacement
-	if hub.currentVoiceRecipient(target, room, hub.voiceRooms[room][target.DeviceID]) {
+	if hub.currentVoiceKeyAudience(target, room, &queuedVoiceKey{source: source, sourceMember: hub.voiceRooms[room][source.DeviceID], targetMember: hub.voiceRooms[room][target.DeviceID]}) {
 		t.Fatal("replaced connection remains authorized")
 	}
 	delete(hub.clients, source.DeviceID)
@@ -185,7 +204,7 @@ func TestQueuedVoiceSnapshotKeepsCapturedAudience(t *testing.T) {
 		t.Fatalf("snapshot did not share bounded FIFO: %d", len(c.Send))
 	}
 	unscoped, frame := <-c.Send, <-c.Send
-	if unscoped.voiceSnapshot != nil || frame.voiceSnapshot == nil || frame.payload != nil || frame.channelID != "" || frame.adminOnly || frame.directRecipient || frame.voiceMember != nil {
+	if unscoped.voiceSnapshot != nil || frame.voiceSnapshot == nil || frame.payload != nil || frame.channelID != "" || frame.adminOnly || frame.directRecipient || frame.voiceKey != nil {
 		t.Fatal("snapshot metadata missing or inferred from event name")
 	}
 	member.Muted = true
