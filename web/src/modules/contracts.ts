@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { UnifiedSettingsTab } from "@/lib/app-types";
 
 export const CORE_API_VERSION = "2.0";
@@ -291,17 +292,39 @@ export interface ModuleCallActionContribution {
   onRun: () => void;
 }
 
+// Transitional trusted composition only. No executable widget in a manifest.
+export interface ModuleWidgetSnapshot {
+  lastMessageAt: number;
+  connected: boolean;
+  latencyMs: number;
+  loadHigh: boolean;
+  clientVersion: string;
+  serverVersion: string;
+  ramPercent?: number;
+}
+
+export interface ModuleWidgetContribution {
+  id: string;
+  moduleId: string;
+  slot: "rail-footer";
+  render: (onOpen: () => void) => ReactNode;
+  onOpen: () => void;
+  mobile?: { label: string; icon: string };
+}
+
 export interface ModuleContributions {
   moduleId?: string;
   rail?: ModuleRailContribution;
   spotlight?: ModuleSpotlightContribution[];
   messageActions?: ModuleMessageActionContribution[];
   callActions?: ModuleCallActionContribution[];
+  widgets?: ModuleWidgetContribution[];
   open?: () => void;
 }
 
 export interface ModuleContributionContext {
   isAdmin: boolean;
+  widgetSnapshot?: ModuleWidgetSnapshot;
   openSettingsTab?: (tab: UnifiedSettingsTab) => void;
   openCustomModule?: (mod: ModuleState) => void;
   notify?: (msg: string) => void;

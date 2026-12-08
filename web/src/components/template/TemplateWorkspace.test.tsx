@@ -241,7 +241,6 @@ describe("v2.0 Template UI, Voice Channels & Modular Plugins", () => {
         onLogout={() => {}}
         onOpenFullSettings={() => {}}
         onOpenFilesDrawer={() => {}}
-        onOpenTamagotchi={() => {}}
         onOpenMediaPlayer={() => {}}
         soundpadEnabled
       />,
