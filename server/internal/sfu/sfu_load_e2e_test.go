@@ -662,9 +662,19 @@ func TestSFUImpairedNetworkAndConcurrentDirectP2PCall(t *testing.T) {
 	}
 	defer p2pB.Close()
 
-	p2pTrack, _ := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, "p2p-a", "p2p-user-a")
-	_, _ = p2pA.AddTrack(p2pTrack)
-	dcA, _ := p2pA.CreateDataChannel("files", nil)
+	p2pTrack, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, "p2p-a", "p2p-user-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p2pA.AddTrack(p2pTrack); err != nil {
+		t.Fatal(err)
+	}
+	dcA, err := p2pA.CreateDataChannel("files", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dcOpenCh := make(chan struct{})
+	dcA.OnOpen(func() { close(dcOpenCh) })
 
 	var p2pAudioRx atomic.Uint64
 	p2pFileMsgCh := make(chan string, 1)
@@ -685,31 +695,54 @@ func TestSFUImpairedNetworkAndConcurrentDirectP2PCall(t *testing.T) {
 			}
 		})
 	})
-	p2pA.OnICECandidate(func(c *webrtc.ICECandidate) {
-		if c != nil {
-			_ = p2pB.AddICECandidate(c.ToJSON())
+	// Trickle ICE callbacks can run before the receiving peer has applied
+	// the offer or answer. Serialize candidate delivery with that transition.
+	toA, toB := &directP2PIceInbox{pc: p2pA}, &directP2PIceInbox{pc: p2pB}
+	signalErrors := make(chan error, 1)
+	forward := func(inbox *directP2PIceInbox, c *webrtc.ICECandidate) {
+		if c == nil {
+			return
 		}
-	})
-	p2pB.OnICECandidate(func(c *webrtc.ICECandidate) {
-		if c != nil {
-			_ = p2pA.AddICECandidate(c.ToJSON())
+		if err := inbox.add(c.ToJSON()); err != nil {
+			select {
+			case signalErrors <- err:
+			default:
+			}
 		}
-	})
-	offer, _ := p2pA.CreateOffer(nil)
-	_ = p2pA.SetLocalDescription(offer)
-	_ = p2pB.SetRemoteDescription(offer)
-	ans, _ := p2pB.CreateAnswer(nil)
-	_ = p2pB.SetLocalDescription(ans)
-	_ = p2pA.SetRemoteDescription(ans)
+	}
+	p2pA.OnICECandidate(func(c *webrtc.ICECandidate) { forward(toB, c) })
+	p2pB.OnICECandidate(func(c *webrtc.ICECandidate) { forward(toA, c) })
+	offer, err := p2pA.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p2pA.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	if err := toB.setRemote(offer); err != nil {
+		t.Fatal(err)
+	}
+	ans, err := p2pB.CreateAnswer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p2pB.SetLocalDescription(ans); err != nil {
+		t.Fatal(err)
+	}
+	if err := toA.setRemote(ans); err != nil {
+		t.Fatal(err)
+	}
 
-	dcOpenCh := make(chan struct{})
-	dcA.OnOpen(func() { close(dcOpenCh) })
 	select {
 	case <-dcOpenCh:
+	case err := <-signalErrors:
+		t.Fatalf("direct P2P ICE signaling: %v", err)
 	case <-time.After(8 * time.Second):
-		t.Fatalf("direct P2P DataChannel('files') failed to open while SFU room was active")
+		t.Fatalf("direct P2P DataChannel('files') failed to open while SFU room was active: A=%s/%s B=%s/%s", p2pA.ConnectionState(), p2pA.ICEConnectionState(), p2pB.ConnectionState(), p2pB.ICEConnectionState())
 	}
-	_ = dcA.SendText("e2ee-p2p-file-chunk-ok")
+	if err := dcA.SendText("e2ee-p2p-file-chunk-ok"); err != nil {
+		t.Fatal(err)
+	}
 
 	// Pump impaired SFU packets + direct P2P audio concurrently.
 	rng := mrand.New(mrand.NewSource(42))
@@ -746,6 +779,11 @@ func TestSFUImpairedNetworkAndConcurrentDirectP2PCall(t *testing.T) {
 		if c.receivedPkts.Load() == 0 {
 			t.Fatalf("SFU peer %s received 0 packets under impaired network + concurrent P2P", c.deviceID)
 		}
+	}
+	select {
+	case err := <-signalErrors:
+		t.Fatalf("direct P2P ICE signaling: %v", err)
+	default:
 	}
 	t.Logf("[SFU + CONCURRENT P2P] sfu_sent_non_dropped=%d p2p_audio_rx=%d p2p_dc=OK", sentNonDropped, p2pAudioRx.Load())
 }
