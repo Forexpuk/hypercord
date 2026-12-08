@@ -212,9 +212,8 @@ func (s *Server) authenticateKey(rawKey string) (*Actor, error) {
 		if err != nil || !bot.Enabled || bot.UserID != u.UserID {
 			return nil, errors.New("bot disabled or missing")
 		}
-		if len(bot.Scopes) > 0 {
-			effectiveScopes = intersectScopes(effectiveScopes, bot.Scopes)
-		}
+		// An empty bot operation grant confers no scopes.
+		effectiveScopes = intersectScopes(effectiveScopes, bot.Scopes)
 		allowedChannels = intersectChannelGrants(allowedChannels, newChannelMap(bot.AllowedChannels))
 		deviceID = "bot-" + bot.BotID
 	}
