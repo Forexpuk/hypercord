@@ -55,7 +55,7 @@ type outboundFrame struct {
 	directRecipient bool
 	voiceMember     *VoiceParticipant
 	voiceSnapshot   *queuedVoiceSnapshot
-	sfuAnswer       *queuedSFUAnswer
+	sfuPeer         *queuedSFUPeer
 }
 
 type Client struct {
@@ -356,9 +356,9 @@ func NewHub(st *store.Store, log *slog.Logger) *Hub {
 		voiceRooms:           make(map[string]map[string]*VoiceParticipant),
 		voiceDeviceRoom:      make(map[string]string),
 	}
-	h.sfu = sfu.NewManager(func(deviceID, eventType string, payload map[string]any) {
+	h.sfu = sfu.NewManagerWithPeerICE(func(deviceID, eventType string, payload map[string]any) {
 		h.SendToDevice(deviceID, eventType, payload)
-	}, log, nil)
+	}, h.queueSFUICE, log, nil)
 	h.sfu.SetOnPeerRemoved(func(roomID, deviceID, reason string) {
 		// Keep voice room state synchronized if SFU evicts a peer after transport failure.
 		if reason == "ice_failed" || reason == "connection_closed" {
@@ -1513,12 +1513,12 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 					continue
 				}
 			}
-			if frame.sfuAnswer != nil {
+			if frame.sfuPeer != nil {
 				if h.store == nil || h.sfu == nil || c.isMCPClient() {
 					continue
 				}
 				allowed, err := h.store.CanSFURecipientReceive(frame.channelID, c.UserID, c.DeviceID, c.sessionTokenHash)
-				if err != nil || !allowed || !h.currentSFUAnswerRecipient(c, frame.sfuAnswer) {
+				if err != nil || !allowed || !h.currentSFUPeerRecipient(c, frame.sfuPeer) {
 					continue
 				}
 			} else if frame.voiceMember != nil {

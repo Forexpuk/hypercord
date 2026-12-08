@@ -2,16 +2,18 @@ package ws
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/pion/webrtc/v4"
 	"hypercord/server/internal/sfu"
 )
 
-// queuedSFUAnswer binds the original SDP response to the Manager's
+// queuedSFUPeer binds a signaling frame to the Manager's
 // admitted peer incarnation. The channel ID is separately captured from the
-// resolved Store channel, not inferred from wire payload.
-type queuedSFUAnswer struct {
+// resolved Store channel or the trusted Manager room, not a wire payload.
+type queuedSFUPeer struct {
 	roomID string
 	ref    sfu.PeerRef
 }
@@ -29,11 +31,32 @@ func (h *Hub) queueSFUAnswer(c *Client, channelID, roomID string, ref sfu.PeerRe
 	if peerCount != nil {
 		payload["peer_count"] = *peerCount
 	}
+	return h.queueSFUPeerEvent(c, channelID, roomID, ref, "sfu.answer", payload)
+}
+
+func (h *Hub) queueSFUICE(roomID, deviceID string, ref sfu.PeerRef, candidate webrtc.ICECandidateInit) {
+	channelID, ok := strings.CutPrefix(roomID, "room_")
+	if !ok || channelID == "" {
+		return
+	}
+	h.mu.RLock()
+	c := h.clients[deviceID]
+	h.mu.RUnlock()
+	if c == nil {
+		return
+	}
+	h.queueSFUPeerEvent(c, channelID, roomID, ref, "sfu.ice", map[string]any{
+		"room_id":   roomID,
+		"candidate": candidate,
+	})
+}
+
+func (h *Hub) queueSFUPeerEvent(c *Client, channelID, roomID string, ref sfu.PeerRef, eventType string, payload map[string]any) bool {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return false
 	}
-	b, err := json.Marshal(Envelope{Type: "sfu.answer", ID: uuid.NewString(), TS: time.Now().Unix(), Payload: raw})
+	b, err := json.Marshal(Envelope{Type: eventType, ID: uuid.NewString(), TS: time.Now().Unix(), Payload: raw})
 	if err != nil {
 		return false
 	}
@@ -45,12 +68,12 @@ func (h *Hub) queueSFUAnswer(c *Client, channelID, roomID string, ref sfu.PeerRe
 	sent, _ := c.trySend(outboundFrame{
 		payload:   b,
 		channelID: channelID,
-		sfuAnswer: &queuedSFUAnswer{roomID: roomID, ref: ref},
+		sfuPeer:   &queuedSFUPeer{roomID: roomID, ref: ref},
 	})
 	return sent
 }
 
-func (h *Hub) currentSFUAnswerRecipient(c *Client, audience *queuedSFUAnswer) bool {
+func (h *Hub) currentSFUPeerRecipient(c *Client, audience *queuedSFUPeer) bool {
 	if !h.sfu.IsCurrentPeer(audience.ref, audience.roomID, c.UserID, c.DeviceID) {
 		return false
 	}

@@ -37,6 +37,9 @@ var (
 // SignalFunc sends an SFU signaling message back to a connected device over WebSocket.
 type SignalFunc func(deviceID, eventType string, payload map[string]any)
 
+// PeerICEFunc carries the producer's exact peer identity outside the wire payload.
+type PeerICEFunc func(roomID, deviceID string, ref PeerRef, candidate webrtc.ICECandidateInit)
+
 // MetricsSnapshot captures live SFU operational telemetry.
 type MetricsSnapshot struct {
 	ActiveRooms      int    `json:"active_rooms"`
@@ -118,6 +121,7 @@ type Manager struct {
 	rooms          map[string]*room
 	byDevice       map[string]string // deviceID -> roomID
 	signal         SignalFunc
+	peerICE        PeerICEFunc
 	onPeerRemoved  func(roomID, deviceID, reason string)
 	log            *slog.Logger
 	ice            []webrtc.ICEServer
@@ -147,6 +151,12 @@ func (m *Manager) SetOnPeerRemoved(fn func(roomID, deviceID, reason string)) {
 }
 
 func NewManager(signal SignalFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
+	return NewManagerWithPeerICE(signal, nil, log, iceServers)
+}
+
+// NewManagerWithPeerICE sets the ICE-specific delivery callback before any peer
+// can be admitted. Existing Manager callers retain the legacy signal contract.
+func NewManagerWithPeerICE(signal SignalFunc, peerICE PeerICEFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -160,6 +170,7 @@ func NewManager(signal SignalFunc, log *slog.Logger, iceServers []webrtc.ICEServ
 		rooms:          make(map[string]*room),
 		byDevice:       make(map[string]string),
 		signal:         signal,
+		peerICE:        peerICE,
 		log:            log,
 		ice:            iceServers,
 		api:            api,
@@ -403,7 +414,7 @@ func (m *Manager) JoinWithLimitRef(roomID, userID, deviceID, offerSDP string, ma
 	}
 
 	pc.OnICECandidate(func(c *webrtc.ICECandidate) {
-		if c == nil || m.signal == nil {
+		if c == nil || (m.signal == nil && m.peerICE == nil) {
 			return
 		}
 		m.log.Debug("sfu ice candidate gathered", "room_id", roomID, "device_id", deviceID, "type", c.Typ.String(), "protocol", c.Protocol.String())
@@ -419,10 +430,7 @@ func (m *Manager) JoinWithLimitRef(roomID, userID, deviceID, offerSDP string, ma
 			return
 		}
 		peer.mu.Unlock()
-		m.signal(deviceID, "sfu.ice", map[string]any{
-			"room_id":   roomID,
-			"candidate": init,
-		})
+		m.emitPeerICE(roomID, peer, init)
 	})
 
 	pc.OnICEConnectionStateChange(func(state webrtc.ICEConnectionState) {
@@ -557,6 +565,17 @@ func (m *Manager) JoinWithLimitRef(roomID, userID, deviceID, offerSDP string, ma
 	return answer.SDP, peerCount, PeerRef{peer: peer}, nil
 }
 
+func (m *Manager) emitPeerICE(roomID string, peer *peerSession, candidate webrtc.ICECandidateInit) {
+	if m.peerICE != nil {
+		m.peerICE(roomID, peer.deviceID, PeerRef{peer: peer}, candidate)
+	} else if m.signal != nil {
+		m.signal(peer.deviceID, "sfu.ice", map[string]any{
+			"room_id":   roomID,
+			"candidate": candidate,
+		})
+	}
+}
+
 func (m *Manager) sendPeerTelemetry(roomID string, peer *peerSession) {
 	if m.signal == nil || peer == nil {
 		return
@@ -675,13 +694,10 @@ func (m *Manager) onJoinAnswerSent(roomID, deviceID string, expected *peerSessio
 	offer := m.prepareOfferLocked(peer)
 	peer.mu.Unlock()
 
+	for _, cand := range buffered {
+		m.emitPeerICE(roomID, peer, cand)
+	}
 	if m.signal != nil {
-		for _, cand := range buffered {
-			m.signal(deviceID, "sfu.ice", map[string]any{
-				"room_id":   roomID,
-				"candidate": cand,
-			})
-		}
 		for _, pt := range addedTracks {
 			m.signal(deviceID, "sfu.track_meta", map[string]any{
 				"room_id":   roomID,

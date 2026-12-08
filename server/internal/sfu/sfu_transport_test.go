@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/pion/webrtc/v4"
 )
@@ -287,4 +288,81 @@ func TestSFURenegotiationAnswerPeerRef(t *testing.T) {
 	checkPending(true, webrtc.SignalingStateStable)
 	mgr.FlushPendingRenegotiationForPeer(roomID, deviceID, fresh)
 	checkPending(false, webrtc.SignalingStateHaveLocalOffer)
+}
+
+func TestSFUPeerICECarriesProducerIncarnation(t *testing.T) {
+	type event struct {
+		roomID, deviceID string
+		ref              PeerRef
+		candidate        webrtc.ICECandidateInit
+	}
+	events := make(chan event, 64)
+	legacy := make(chan struct{}, 64)
+	mgr := NewManagerWithPeerICE(func(deviceID, eventType string, payload map[string]any) {
+		if eventType == "sfu.ice" {
+			legacy <- struct{}{}
+		}
+	}, func(roomID, deviceID string, ref PeerRef, candidate webrtc.ICECandidateInit) {
+		events <- event{roomID, deviceID, ref, candidate}
+	}, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const roomID, userID, deviceID = "room-ice-ref", "u-ice", "d-ice"
+	join := func() PeerRef {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, count, ref, err := mgr.JoinWithLimitRef(roomID, userID, deviceID, makeOfferSDP(t, pc), 2)
+		if err != nil || count != 1 || ref == (PeerRef{}) {
+			t.Fatalf("join count=%d err=%v", count, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		ref.peer.mu.Lock()
+		gatherDone := webrtc.GatheringCompletePromise(ref.peer.pc)
+		ref.peer.mu.Unlock()
+		select {
+		case <-gatherDone:
+		case <-time.After(5 * time.Second):
+			t.Fatal("server gathering did not complete")
+		}
+		return ref
+	}
+	old := join()
+	old.peer.mu.Lock()
+	buffered := append([]webrtc.ICECandidateInit(nil), old.peer.pendingICE...)
+	old.peer.mu.Unlock()
+	if len(buffered) == 0 || len(events) != 0 || len(legacy) != 0 {
+		t.Fatal("real initial candidates not buffered exclusively before answer")
+	}
+	mgr.OnJoinAnswerSentForPeer(roomID, deviceID, old)
+	for _, want := range buffered {
+		select {
+		case got := <-events:
+			if got.ref != old || got.roomID != roomID || got.deviceID != deviceID || got.candidate.Candidate != want.Candidate || !mgr.IsCurrentPeer(got.ref, roomID, userID, deviceID) {
+				t.Fatal("buffered ICE lost original peer identity or candidate")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("buffered candidate not emitted")
+		}
+	}
+	mgr.Leave(roomID, deviceID)
+	fresh := join()
+	if old == fresh || mgr.IsCurrentPeer(old, roomID, userID, deviceID) {
+		t.Fatal("peer replacement retained old authority")
+	}
+	// Model an already captured candidate whose producer finishes after
+	// replacement. The emitter must never resolve it to the new peer.
+	mgr.emitPeerICE(roomID, old.peer, buffered[0])
+	select {
+	case got := <-events:
+		if got.ref != old || mgr.IsCurrentPeer(got.ref, roomID, userID, deviceID) {
+			t.Fatal("late old candidate inherited replacement authority")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("late callback not observed")
+	}
+	if len(legacy) != 0 {
+		t.Fatal("scoped ICE also escaped through the legacy callback")
+	}
 }
