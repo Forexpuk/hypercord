@@ -128,3 +128,35 @@ func (h *Hub) currentSFUPeerRecipient(c *Client, audience *queuedSFUPeer) bool {
 	defer h.mu.RUnlock()
 	return h.clients[c.DeviceID] == c
 }
+
+// Transfer controls concern removed peers and must not require active
+// channel/peer eligibility. Bind them to the admitting principal and
+// suppress them if the device has established another peer.
+func (h *Hub) queueSFUTransferEviction(roomID, deviceID string, ref sfu.PeerRef, payload map[string]any) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	b, err := json.Marshal(Envelope{Type: "sfu.evicted", ID: uuid.NewString(), TS: time.Now().Unix(), Payload: raw})
+	if err != nil {
+		return
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	c := h.clients[deviceID]
+	audience := &queuedSFUPeer{roomID: roomID, ref: ref}
+	if h.sfuTransferEvictionCurrentLocked(c, audience) {
+		c.trySend(outboundFrame{payload: b, directRecipient: true, sfuTransferEviction: audience})
+	}
+}
+
+func (h *Hub) sfuTransferEvictionCurrentLocked(c *Client, audience *queuedSFUPeer) bool {
+	return c != nil && !c.isMCPClient() && h.clients[c.DeviceID] == c && h.sfu != nil &&
+		h.sfu.IsRemovedPeerForSession(audience.ref, audience.roomID, c.UserID, c.DeviceID, c.sessionTokenHash)
+}
+
+func (h *Hub) canDeliverSFUTransferEviction(c *Client, audience *queuedSFUPeer) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.sfuTransferEvictionCurrentLocked(c, audience)
+}

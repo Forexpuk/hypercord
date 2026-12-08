@@ -22,6 +22,7 @@ import (
 	"github.com/pion/rtp"
 	"github.com/pion/stun/v4"
 	"github.com/pion/webrtc/v4"
+	"hypercord/server/internal/sfu"
 	"hypercord/server/internal/store"
 )
 
@@ -2660,7 +2661,20 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 // A same-user eviction is a control for the removed voice incarnation.
 // A paused real writer must not deliver it after an authorized rejoin.
 func TestQueuedVoiceEvictionKeepsReplacement(t *testing.T) {
-	for _, change := range []string{"evicted", "rejoin", "switch", "sfu-only"} {
+	testQueuedTransferEvictionKeepsReplacement(t, false)
+}
+
+func TestQueuedSFUTransferEvictionKeepsReplacement(t *testing.T) {
+	testQueuedTransferEvictionKeepsReplacement(t, true)
+}
+
+func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool) {
+	t.Helper()
+	changes := []string{"evicted", "rejoin", "switch", "sfu-only"}
+	if sfuTransfer {
+		changes = append(changes, "different-session")
+	}
+	for _, change := range changes {
 		t.Run(change, func(t *testing.T) {
 			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
 			t.Cleanup(h.CloseSFU)
@@ -2787,6 +2801,32 @@ func TestQueuedVoiceEvictionKeepsReplacement(t *testing.T) {
 			if !h.sfu.IsCurrentPeerForSession(old, "room_"+room, user, device, hash) {
 				t.Fatal("missing initial peer")
 			}
+			if change == "different-session" {
+				const newer = "evict-replacement"
+				if err := st.CreateSession(newer, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+					t.Fatal(err)
+				}
+				next, closeNext := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+					h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: newer, ValidateMCPLive: func() ([]string, []string, error) {
+						if armed.CompareAndSwap(true, false) {
+							close(entered)
+							select {
+							case <-released:
+							case <-ctx.Done():
+								return nil, nil, ctx.Err()
+							}
+						}
+						return nil, nil, nil
+					}})
+				})
+				defer closeNext()
+				defer release()
+				a = next
+				ping(a, "replacement-ready")
+				if !h.sfu.IsCurrentPeerForSession(old, "room_"+room, user, device, hash) {
+					t.Fatal("old peer lost before eviction")
+				}
+			}
 			armed.Store(true)
 			h.SendToDevice(device, "fixture.before", nil)
 			select {
@@ -2794,17 +2834,35 @@ func TestQueuedVoiceEvictionKeepsReplacement(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("writer barrier not reached")
 			}
-			send(b, "voice.join", "evict-first", map[string]any{"channel_id": room, "media_e2ee": true})
-			ping(b, "eviction-complete")
-			h.mu.RLock()
-			removed, joined := h.voiceDeviceRoom[device], h.voiceDeviceRoom[sibling]
-			h.mu.RUnlock()
-			if removed != "" || joined != room || h.SFUMetrics().ActivePeers != 0 {
-				t.Fatal("initial eviction did not complete")
+			if sfuTransfer {
+				siblingPC := offer(b, room)
+				for {
+					ev := read(b)
+					if ev.Type == "sfu.error" {
+						t.Fatalf("sibling SFU join denied: %s", ev.Payload)
+					}
+					if ev.Type == "sfu.answer" {
+						accept(siblingPC, ev)
+						break
+					}
+				}
+				ref := h.sfu.CaptureDevicePeer(sibling)
+				if h.sfu.CaptureDevicePeer(device) != (sfu.PeerRef{}) || !h.sfu.IsCurrentPeerForSession(ref, "room_"+room, user, sibling, siblingHash) || h.SFUMetrics().ActivePeers != 1 {
+					t.Fatal("SFU transfer did not complete")
+				}
+			} else {
+				send(b, "voice.join", "evict-first", map[string]any{"channel_id": room, "media_e2ee": true})
+				ping(b, "eviction-complete")
+				h.mu.RLock()
+				removed, joined := h.voiceDeviceRoom[device], h.voiceDeviceRoom[sibling]
+				h.mu.RUnlock()
+				if removed != "" || joined != room || h.SFUMetrics().ActivePeers != 0 {
+					t.Fatal("initial eviction did not complete")
+				}
 			}
 			var fresh *webrtc.PeerConnection
 			target := room
-			if change != "evicted" {
+			if change != "evicted" && change != "different-session" {
 				if change == "switch" {
 					target = second
 				}
@@ -2831,13 +2889,17 @@ func TestQueuedVoiceEvictionKeepsReplacement(t *testing.T) {
 			release()
 			send(a, "ping", "after-release", nil)
 			evictions, answers := 0, 0
+			event, roomKey, roomValue := "voice.evicted", "channel_id", room
+			if sfuTransfer {
+				event, roomKey, roomValue = "sfu.evicted", "room_id", "room_"+room
+			}
 			for {
 				ev := read(a)
 				switch ev.Type {
-				case "voice.evicted":
+				case event:
 					evictions++
 					var p map[string]any
-					if err := json.Unmarshal(ev.Payload, &p); err != nil || p["channel_id"] != room || p["reason"] != "connected_elsewhere" {
+					if err := json.Unmarshal(ev.Payload, &p); err != nil || p[roomKey] != roomValue || p["reason"] != "connected_elsewhere" {
 						t.Fatalf("wrong eviction: %s", ev.Payload)
 					}
 				case "sfu.error":
@@ -2857,13 +2919,28 @@ func TestQueuedVoiceEvictionKeepsReplacement(t *testing.T) {
 			if fresh == nil {
 				wantEvictions, wantAnswers = 1, 0
 			}
+			if change == "different-session" {
+				wantEvictions = 0
+			}
 			if evictions != wantEvictions || answers != wantAnswers {
-				t.Errorf("stale voice eviction delivered: evictions=%d want=%d answers=%d want=%d", evictions, wantEvictions, answers, wantAnswers)
+				t.Errorf("stale %s delivered: evictions=%d want=%d answers=%d want=%d", event, evictions, wantEvictions, answers, wantAnswers)
 			}
 			if fresh != nil {
 				ref := h.sfu.CaptureDevicePeer(device)
 				if ref == old || !h.sfu.IsCurrentPeerForSession(ref, "room_"+target, user, device, hash) {
 					t.Fatal("replacement peer lost")
+				}
+				if sfuTransfer {
+					send(a, "sfu.leave", "current-sfu-leave", map[string]any{"room_id": "room_" + target})
+					ping(a, "leave-complete")
+					want := 0
+					if change == "switch" {
+						want = 1
+					}
+					if h.sfu.CaptureDevicePeer(device) != (sfu.PeerRef{}) || h.SFUMetrics().ActivePeers != want {
+						t.Error("current SFU leave removed wrong peer")
+					}
+					return
 				}
 				if change == "rejoin" {
 					// A current room switch must actually close the previous peer.

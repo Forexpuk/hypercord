@@ -85,6 +85,17 @@ func (m *Manager) IsCurrentPeerForSession(ref PeerRef, roomID, userID, deviceID,
 	return ref.peer != nil && m.peerForSignal(roomID, deviceID, &peerSignalAuthority{userID: userID, sessionHash: sessionHash}) == ref.peer
 }
 
+// IsRemovedPeerForSession checks the immutable admitting principal and
+// absence of a currently indexed peer for the device. Callers must supply
+// a ref captured by a successful removal, not a newly negotiated ref.
+func (m *Manager) IsRemovedPeerForSession(ref PeerRef, roomID, userID, deviceID, sessionHash string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p := ref.peer
+	return p != nil && p.roomID == roomID && p.userID == userID && p.deviceID == deviceID &&
+		p.sessionHash == sessionHash && m.byDevice[deviceID] == ""
+}
+
 // TrackRef identifies one published track incarnation, not a reused wire ID.
 // The zero value is invalid. Track and publisher state remain internal.
 type TrackRef struct {
@@ -183,6 +194,7 @@ type Manager struct {
 	peerTrackMeta  PeerTrackMetaFunc
 	peerLeft       PeerLeftFunc
 	onPeerRemoved  func(roomID, deviceID, reason string)
+	peerTransfer   func(roomID, deviceID string, ref PeerRef, payload map[string]any)
 	log            *slog.Logger
 	ice            []webrtc.ICEServer
 	iceProvider    func() []webrtc.ICEServer
@@ -208,6 +220,26 @@ func (m *Manager) SetOnPeerRemoved(fn func(roomID, deviceID, reason string)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.onPeerRemoved = fn
+}
+
+// SetPeerTransferSignaling scopes same-user transfer controls to the
+// removed peer. A nil callback preserves the legacy signaling contract.
+func (m *Manager) SetPeerTransferSignaling(fn func(roomID, deviceID string, ref PeerRef, payload map[string]any)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.peerTransfer = fn
+}
+
+func (m *Manager) emitPeerTransfer(p *peerSession) {
+	payload := map[string]any{"room_id": p.roomID, "reason": "connected_elsewhere"}
+	m.mu.Lock()
+	cb := m.peerTransfer
+	m.mu.Unlock()
+	if cb != nil {
+		cb(p.roomID, p.deviceID, PeerRef{peer: p}, payload)
+	} else if m.signal != nil {
+		m.signal(p.deviceID, "sfu.evicted", payload)
+	}
 }
 
 func NewManager(signal SignalFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
@@ -479,11 +511,8 @@ func (m *Manager) JoinWithLimitRefForSessionGuarded(roomID, userID, deviceID, of
 	}
 	m.RemoveCapturedPeer(PeerRef{peer: prior})
 	for _, p := range others {
-		if m.leaveIfSame(roomID, p.deviceID, p) && m.signal != nil {
-			m.signal(p.deviceID, "sfu.evicted", map[string]any{
-				"room_id": roomID,
-				"reason":  "connected_elsewhere",
-			})
+		if m.leaveIfSame(roomID, p.deviceID, p) {
+			m.emitPeerTransfer(p)
 		}
 	}
 

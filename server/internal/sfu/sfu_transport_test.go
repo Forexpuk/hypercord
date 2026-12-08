@@ -1318,3 +1318,114 @@ func TestSFUConcurrentJoinPreservesPublishedPeer(t *testing.T) {
 		})
 	}
 }
+
+func TestSFUTransferControlCapturesRemovedPeer(t *testing.T) {
+	for _, replace := range []bool{false, true} {
+		name := "removed"
+		if replace {
+			name = "replaced-during-teardown"
+		}
+		t.Run(name, func(t *testing.T) {
+			const room, user, device, hash = "room-transfer-ref", "user-transfer", "device-first", "first-session"
+			type event struct {
+				room, device string
+				ref          PeerRef
+				payload      map[string]any
+			}
+			events := make(chan event, 4)
+			legacy := make(chan string, 4)
+			var afterRemoval func()
+			mgr := NewManagerWithPeerSignaling(func(dev, typ string, payload map[string]any) {
+				if typ == "sfu.evicted" {
+					legacy <- dev
+				}
+			}, nil, nil, nil, nil, func(_ string, _ string, _ PeerRef, payload map[string]any) {
+				if payload["device_id"] == device && afterRemoval != nil {
+					fn := afterRemoval
+					afterRemoval = nil
+					fn()
+				}
+			}, nil, []webrtc.ICEServer{})
+			defer mgr.CloseAll()
+			mgr.SetPeerTransferSignaling(func(r, d string, ref PeerRef, payload map[string]any) {
+				events <- event{r, d, ref, payload}
+			})
+			join := func(u, d, h string) (PeerRef, error) {
+				t.Helper()
+				pc, _, _ := createOffererPC(t, false, false)
+				t.Cleanup(func() { _ = pc.Close() })
+				answer, _, ref, err := mgr.JoinWithLimitRefForSession(room, u, d, makeOfferSDP(t, pc), 4, h)
+				if err != nil {
+					return ref, err
+				}
+				if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+					t.Fatal(err)
+				}
+				mgr.OnJoinAnswerSentForPeer(room, d, ref)
+				return ref, nil
+			}
+			mustJoin := func(u, d, h string) PeerRef {
+				t.Helper()
+				ref, err := join(u, d, h)
+				if err != nil || ref == (PeerRef{}) {
+					t.Fatalf("join %s: %v", d, err)
+				}
+				return ref
+			}
+			old := mustJoin(user, device, hash)
+			observer := mustJoin("observer-user", "observer-device", "observer-session")
+			if mgr.IsRemovedPeerForSession(old, room, user, device, hash) {
+				t.Fatal("active peer authorized as removed")
+			}
+			var fresh PeerRef
+			if replace {
+				afterRemoval = func() {
+					fresh = mustJoin(user, device, hash)
+					if fresh == old {
+						t.Fatal("missing replacement")
+					}
+				}
+			}
+			sibling, err := join(user, "device-sibling", "sibling-session")
+			if replace {
+				if !errors.Is(err, ErrJoinSuperseded) || sibling != (PeerRef{}) {
+					t.Fatalf("conflicting delayed join: %v", err)
+				}
+			} else if err != nil || sibling == (PeerRef{}) {
+				t.Fatalf("genuine transfer failed: %v", err)
+			}
+			select {
+			case ev := <-events:
+				if ev.ref != old || ev.room != room || ev.device != device || len(ev.payload) != 2 || ev.payload["room_id"] != room || ev.payload["reason"] != "connected_elsewhere" {
+					t.Fatalf("wrong transfer event: %v", ev.payload)
+				}
+				if mgr.IsRemovedPeerForSession(ev.ref, room, user, device, hash) == replace {
+					t.Fatal("replacement eligibility mismatch")
+				}
+				for _, args := range [][4]string{{"wrong-room", user, device, hash}, {room, "wrong-user", device, hash}, {room, user, "wrong-device", hash}, {room, user, device, "wrong-hash"}, {room, user, device, ""}} {
+					if mgr.IsRemovedPeerForSession(ev.ref, args[0], args[1], args[2], args[3]) {
+						t.Fatal("mismatched removal authority")
+					}
+				}
+				if mgr.IsRemovedPeerForSession(PeerRef{}, room, user, device, hash) {
+					t.Fatal("zero removal reference authorized")
+				}
+			default:
+				t.Fatal("scoped transfer callback missing")
+			}
+			if len(events) != 0 || len(legacy) != 0 {
+				t.Fatal("duplicate or legacy transfer notification")
+			}
+			if mgr.Metrics().ActivePeers != 2 || !mgr.IsCurrentPeer(observer, room, "observer-user", "observer-device") {
+				t.Fatal("observer lost")
+			}
+			if replace {
+				if !mgr.IsCurrentPeerForSession(fresh, room, user, device, hash) {
+					t.Fatal("replacement lost")
+				}
+			} else if !mgr.IsCurrentPeerForSession(sibling, room, user, "device-sibling", "sibling-session") {
+				t.Fatal("sibling lost")
+			}
+		})
+	}
+}
