@@ -367,7 +367,7 @@ func (s *Server) registerChatTools() {
 
 	s.registerTool(ToolDef{
 		Name:          "chat_delete_message",
-		Description:   "Delete a message (own message, or any message for admin)",
+		Description:   "Delete an accessible own or other-user message according to the acting user's current permissions",
 		RequiredScope: ScopeChatWrite,
 		InputSchema: map[string]any{
 			"type":     "object",
@@ -556,15 +556,19 @@ func (s *Server) registerChatTools() {
 			if ok, err := actor.CanAccessChannel(s.store, channelID); err != nil || !ok {
 				return nil, fmt.Errorf("%w: channel not found or not accessible", errForbidden)
 			}
-			if err := s.store.UpsertChannelRead(channelID, actor.UserID, upToSeq); err != nil {
+			committedSeq, err := s.store.UpsertChannelReadForUser(channelID, actor.UserID, actor.Role, upToSeq)
+			if errors.Is(err, store.ErrReadCursorOutOfRange) {
+				return nil, fmt.Errorf("%w: %v", errInvalidParams, err)
+			}
+			if err != nil {
 				return nil, err
 			}
 			s.broadcastChannelEvent(channelID, "msg.read", map[string]any{
 				"channel_id": channelID,
-				"up_to_seq":  upToSeq,
+				"up_to_seq":  committedSeq,
 				"user_id":    actor.UserID,
 			})
-			return map[string]any{"ok": true, "channel_id": channelID, "up_to_seq": upToSeq}, nil
+			return map[string]any{"ok": true, "channel_id": channelID, "up_to_seq": committedSeq}, nil
 		},
 	})
 

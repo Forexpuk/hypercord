@@ -30,24 +30,26 @@ type Envelope struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
 }
 
-// ClientOptions restricts an MCP/bot WebSocket client to explicit scopes and channels.
+// ClientOptions binds a user connection to its session or restricts an MCP/bot connection.
 type ClientOptions struct {
-	MCPKeyID        string
-	AllowedChannels []string
-	Scopes          []string
+	SessionTokenHash string
+	MCPKeyID         string
+	AllowedChannels  []string
+	Scopes           []string
 }
 
 type Client struct {
-	UserID          string
-	DeviceID        string
-	Role            string
-	IsMobile        bool
-	Active          bool
-	MCPKeyID        string
-	AllowedChannels map[string]struct{}
-	Scopes          map[string]struct{}
-	Conn            *websocket.Conn
-	Send            chan []byte
+	UserID           string
+	DeviceID         string
+	Role             string
+	IsMobile         bool
+	Active           bool
+	MCPKeyID         string
+	AllowedChannels  map[string]struct{}
+	Scopes           map[string]struct{}
+	sessionTokenHash string
+	Conn             *websocket.Conn
+	Send             chan []byte
 
 	sendMu               sync.RWMutex
 	sendClosed           bool
@@ -849,21 +851,26 @@ func (h *Hub) HandleWSWithOptions(w http.ResponseWriter, r *http.Request, userID
 	}
 
 	c := &Client{
-		UserID:          userID,
-		DeviceID:        deviceID,
-		Role:            role,
-		IsMobile:        isMobileUA(r.Header.Get("User-Agent")),
-		Active:          opts.MCPKeyID == "",
-		MCPKeyID:        opts.MCPKeyID,
-		AllowedChannels: allowedChans,
-		Scopes:          scopeSet,
-		Conn:            conn,
-		Send:            make(chan []byte, 64),
+		UserID:           userID,
+		DeviceID:         deviceID,
+		Role:             role,
+		IsMobile:         isMobileUA(r.Header.Get("User-Agent")),
+		Active:           opts.MCPKeyID == "",
+		MCPKeyID:         opts.MCPKeyID,
+		AllowedChannels:  allowedChans,
+		Scopes:           scopeSet,
+		sessionTokenHash: opts.SessionTokenHash,
+		Conn:             conn,
+		Send:             make(chan []byte, 64),
 	}
 	c.lastPong.Store(time.Now().Unix())
 
 	if !h.register(c) {
-		_ = conn.Close(websocket.StatusPolicyViolation, "mcp disabled")
+		reason := "session no longer authorized"
+		if c.isMCPClient() {
+			reason = "mcp disabled"
+		}
+		_ = conn.Close(websocket.StatusPolicyViolation, reason)
 		return
 	}
 	defer h.unregister(c)
@@ -905,6 +912,22 @@ func (h *Hub) hasOtherActiveClient(userID, excludeDeviceID string) bool {
 
 func (h *Hub) register(c *Client) bool {
 	h.mu.Lock()
+	// The production ticket path carries the initiating session hash. Check
+	// it while holding the same lock used to publish/replace the connection
+	// and to select a device for disconnection. Never replace a live client
+	// using authority that was revoked after ticket consumption.
+	// HandleWS is the trusted in-process entry point without a ticket.
+	if c.sessionTokenHash != "" {
+		if h.store == nil {
+			h.mu.Unlock()
+			return false
+		}
+		userID, deviceID, err := h.store.ValidateSession(c.sessionTokenHash, time.Now().Unix())
+		if err != nil || userID != c.UserID || deviceID != c.DeviceID {
+			h.mu.Unlock()
+			return false
+		}
+	}
 	if c.isMCPClient() && h.moduleEnabled != nil && !h.moduleEnabled("builtin.mcp") {
 		h.mu.Unlock()
 		return false
@@ -977,6 +1000,36 @@ func (h *Hub) DisconnectDevice(deviceID string) {
 	c, ok := h.clients[deviceID]
 	h.mu.RUnlock()
 	if ok {
+		_ = c.Conn.Close(websocket.StatusPolicyViolation, "revoked")
+	}
+}
+
+// DisconnectRevokedSessions closes the connection if its session was removed
+// by the committed logout, or if its bound authority is independently known
+// to be invalid (for example, an expired session already purged from SQLite).
+// Select the connection pointer under the Hub lock; a later replacement must
+// not be closed by device ID. A database error alone is not proof of revocation.
+func (h *Hub) DisconnectRevokedSessions(userID, deviceID string, revoked map[string]struct{}) {
+	if len(revoked) == 0 {
+		return
+	}
+	h.mu.RLock()
+	c := h.clients[deviceID]
+	match := c != nil && c.UserID == userID && c.DeviceID == deviceID &&
+		!c.isMCPClient() && c.sessionTokenHash != ""
+	if match {
+		_, match = revoked[c.sessionTokenHash]
+		if !match && h.store != nil {
+			// A previously purged session cannot appear in DELETE RETURNING.
+			// Preserve the old logout behavior for such invalid connections,
+			// while keeping a replacement with valid authority connected.
+			actualUser, actualDevice, err := h.store.ValidateSession(c.sessionTokenHash, time.Now().Unix())
+			match = errors.Is(err, store.ErrNotFound) ||
+				(err == nil && (actualUser != c.UserID || actualDevice != c.DeviceID))
+		}
+	}
+	h.mu.RUnlock()
+	if match {
 		_ = c.Conn.Close(websocket.StatusPolicyViolation, "revoked")
 	}
 }
@@ -1383,14 +1436,26 @@ func (h *Hub) readLoop(ctx context.Context, c *Client) {
 		if env.Type == "wb.cursor" || env.Type == "typing" {
 			// Ephemeral traffic is dropped when over budget, without consuming
 			// the control-message budget or disconnecting the WebSocket.
-			if c.allowEphemeralInbound(time.Now()) {
-				h.handleMessage(c, env)
+			if !c.allowEphemeralInbound(time.Now()) {
+				continue
 			}
-			continue
-		}
-		if !c.allowInbound(time.Now()) {
+		} else if !c.allowInbound(time.Now()) {
 			_ = c.Conn.Close(websocket.StatusPolicyViolation, "message rate limit exceeded")
 			return
+		}
+		// Recheck ticket-bound authority before dispatch, including ephemeral
+		// frames. The post-commit disconnect may not have run yet. MCP and
+		// trusted in-process connections use their existing admission paths.
+		if c.sessionTokenHash != "" {
+			if h.store == nil {
+				_ = c.Conn.Close(websocket.StatusPolicyViolation, "session no longer authorized")
+				return
+			}
+			userID, deviceID, err := h.store.ValidateSession(c.sessionTokenHash, time.Now().Unix())
+			if err != nil || userID != c.UserID || deviceID != c.DeviceID {
+				_ = c.Conn.Close(websocket.StatusPolicyViolation, "session no longer authorized")
+				return
+			}
 		}
 		h.handleMessage(c, env)
 	}
@@ -1475,7 +1540,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 				IsSystem:       true,
 				SystemType:     p.SystemType,
 			}
-			seq, inserted, err = h.store.InsertSystemMessageForUser(c.UserID, liveRole, msg)
+			if c.sessionTokenHash != "" {
+				seq, inserted, err = h.store.InsertSystemMessageForSession(c.UserID, c.sessionTokenHash, msg)
+			} else {
+				seq, inserted, err = h.store.InsertSystemMessageForUser(c.UserID, liveRole, msg)
+			}
 		} else {
 			msg = store.Message{
 				MessageID:      p.MessageID,
@@ -1489,7 +1558,11 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 				HasFile:        p.HasFile,
 				ExpiresAt:      p.ExpiresAt,
 			}
-			seq, inserted, err = h.store.InsertMessageForUser(msg, liveRole)
+			if c.sessionTokenHash != "" {
+				seq, inserted, err = h.store.InsertMessageForSession(msg, c.sessionTokenHash)
+			} else {
+				seq, inserted, err = h.store.InsertMessageForUser(msg, liveRole)
+			}
 		}
 		if err != nil {
 			h.log.Warn("insert message failed", "err", err)
@@ -1497,6 +1570,9 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 				reason := "storage_error"
 				eventType := "msg.uncertain"
 				switch {
+				case errors.Is(err, store.ErrSessionAuthorityDenied):
+					reason = "forbidden"
+					eventType = "msg.rejected"
 				case errors.Is(err, store.ErrConflict):
 					reason = "message_id_conflict"
 					eventType = "msg.rejected"
@@ -1559,7 +1635,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !active || !perms.CanPinMessages {
 			return
 		}
-		if err := h.store.PinMessageForUser(p.MessageID, c.UserID, liveRole, p.Pinned); err != nil {
+		if c.sessionTokenHash != "" {
+			err = h.store.PinMessageForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.Pinned)
+		} else {
+			err = h.store.PinMessageForUser(p.MessageID, c.UserID, liveRole, p.Pinned)
+		}
+		if err != nil {
 			return
 		}
 		h.BroadcastChannelEvent(channelID, "msg.pin", map[string]any{
@@ -1583,7 +1664,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !active {
 			return
 		}
-		activeReact, err := h.store.ToggleReactionForUser(p.MessageID, c.UserID, liveRole, p.Emoji)
+		var activeReact bool
+		if c.sessionTokenHash != "" {
+			activeReact, err = h.store.ToggleReactionForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.Emoji)
+		} else {
+			activeReact, err = h.store.ToggleReactionForUser(p.MessageID, c.UserID, liveRole, p.Emoji)
+		}
 		if err != nil {
 			return
 		}
@@ -1611,7 +1697,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !active {
 			return
 		}
-		if err := h.store.SetTodoCheckForUser(p.MessageID, p.ItemIdx, p.Done, c.UserID, liveRole); err != nil {
+		if c.sessionTokenHash != "" {
+			err = h.store.SetTodoCheckForSession(p.MessageID, p.ItemIdx, p.Done, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash)
+		} else {
+			err = h.store.SetTodoCheckForUser(p.MessageID, p.ItemIdx, p.Done, c.UserID, liveRole)
+		}
+		if err != nil {
 			return
 		}
 		h.BroadcastChannelEvent(channelID, "msg.todo.toggle", map[string]any{
@@ -1639,7 +1730,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !active || !perms.CanEditOwnMessages {
 			return
 		}
-		if err := h.store.EditMessageForUser(p.MessageID, c.UserID, liveRole, p.Ciphertext, p.Nonce, now); err != nil {
+		if c.sessionTokenHash != "" {
+			err = h.store.EditMessageForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.Ciphertext, p.Nonce, now)
+		} else {
+			err = h.store.EditMessageForUser(p.MessageID, c.UserID, liveRole, p.Ciphertext, p.Nonce, now)
+		}
+		if err != nil {
 			return
 		}
 		h.BroadcastChannelEvent(channelID, "msg.edit", map[string]any{
@@ -1664,7 +1760,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !active {
 			return
 		}
-		if err := h.store.DeleteMessageWithPerm(p.MessageID, c.UserID, liveRole, perms.CanDeleteOwnMessages, perms.CanDeleteAnyMessages); err != nil {
+		if c.sessionTokenHash != "" {
+			err = h.store.DeleteMessageForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, perms.CanDeleteOwnMessages, perms.CanDeleteAnyMessages)
+		} else {
+			err = h.store.DeleteMessageWithPerm(p.MessageID, c.UserID, liveRole, perms.CanDeleteOwnMessages, perms.CanDeleteAnyMessages)
+		}
+		if err != nil {
 			return
 		}
 		h.BroadcastChannelEvent(channelID, "msg.delete", map[string]any{
@@ -1696,7 +1797,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !active {
 			return
 		}
-		if err := h.store.UpsertReceiptForUser(p.MessageID, c.UserID, liveRole, deliv, read); err != nil {
+		if c.sessionTokenHash != "" {
+			err = h.store.UpsertReceiptForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, deliv, read)
+		} else {
+			err = h.store.UpsertReceiptForUser(p.MessageID, c.UserID, liveRole, deliv, read)
+		}
+		if err != nil {
 			return
 		}
 		h.BroadcastChannelEvent(channelID, "msg.ack", map[string]any{
@@ -1961,14 +2067,28 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			ChannelID string `json:"channel_id"`
 			UpToSeq   int64  `json:"up_to_seq"`
 		}
-		if err := json.Unmarshal(env.Payload, &p); err == nil && p.UpToSeq > 0 && h.canAccessChannel(c, p.ChannelID) {
-			_ = h.store.UpsertChannelRead(p.ChannelID, c.UserID, p.UpToSeq)
-			h.BroadcastChannelEvent(p.ChannelID, "msg.read", map[string]any{
-				"channel_id": p.ChannelID,
-				"up_to_seq":  p.UpToSeq,
-				"user_id":    c.UserID,
-			}, c.DeviceID)
+		if err := json.Unmarshal(env.Payload, &p); err != nil || p.UpToSeq <= 0 || p.ChannelID == "" || len(p.ChannelID) > 128 || h.store == nil || !c.allowsChannel(p.ChannelID) {
+			return
 		}
+		liveRole, active := h.liveClientRole(c)
+		if !active {
+			return
+		}
+		var committedSeq int64
+		var err error
+		if c.sessionTokenHash != "" {
+			committedSeq, err = h.store.UpsertChannelReadForSession(p.ChannelID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.UpToSeq)
+		} else {
+			committedSeq, err = h.store.UpsertChannelReadForUser(p.ChannelID, c.UserID, liveRole, p.UpToSeq)
+		}
+		if err != nil {
+			return
+		}
+		h.BroadcastChannelEvent(p.ChannelID, "msg.read", map[string]any{
+			"channel_id": p.ChannelID,
+			"up_to_seq":  committedSeq,
+			"user_id":    c.UserID,
+		}, c.DeviceID)
 
 	case "room.key_needed":
 		h.BroadcastAdminEvent("room.key_needed", map[string]any{
