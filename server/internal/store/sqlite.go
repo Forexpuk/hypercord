@@ -2100,7 +2100,7 @@ func (s *Store) toggleReactionForUser(messageID, userID, role, deviceID, session
 }
 
 func (s *Store) SetTodoCheckForUser(messageID string, itemIdx int, done bool, userID, role string) error {
-	return s.setTodoCheckForUser(messageID, itemIdx, done, userID, role, "", "")
+	return s.setTodoCheckForUser(messageID, itemIdx, done, userID, role, "", "", nil)
 }
 
 // SetTodoCheckForSession requires a current bound session for the shared
@@ -2109,11 +2109,17 @@ func (s *Store) SetTodoCheckForSession(messageID string, itemIdx int, done bool,
 	if sessionHash == "" {
 		return ErrSessionAuthorityDenied
 	}
-	return s.setTodoCheckForUser(messageID, itemIdx, done, userID, role, deviceID, sessionHash)
+	return s.setTodoCheckForUser(messageID, itemIdx, done, userID, role, deviceID, sessionHash, nil)
 }
 
-func (s *Store) setTodoCheckForUser(messageID string, itemIdx int, done bool, userID, role, deviceID, sessionHash string) error {
-	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, nil, func(tx *sql.Tx) error {
+// SetTodoCheckForMCPKey binds the shared checklist mutation to the
+// current stored credential and channel ACL within the same transaction.
+func (s *Store) SetTodoCheckForMCPKey(messageID string, itemIdx int, done bool, userID, role string, authority MCPMessageAuthority) error {
+	return s.setTodoCheckForUser(messageID, itemIdx, done, userID, role, "", "", &authority)
+}
+
+func (s *Store) setTodoCheckForUser(messageID string, itemIdx int, done bool, userID, role, deviceID, sessionHash string, mcpAuthority *MCPMessageAuthority) error {
+	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, mcpAuthority, func(tx *sql.Tx) error {
 		_, err := tx.Exec(
 			`INSERT INTO todo_checks (message_id, item_idx, done) VALUES (?, ?, ?)
 			 ON CONFLICT(message_id, item_idx) DO UPDATE SET done = excluded.done`,

@@ -555,7 +555,17 @@ func (s *Server) registerChatTools() {
 			} else if !ok {
 				return nil, fmt.Errorf("%w: channel not accessible", errForbidden)
 			}
-			if err := s.store.SetTodoCheckForUser(messageID, itemIdx, done, actor.UserID, actor.Role); err != nil {
+			if actor.IsBootstrap {
+				err = s.store.SetTodoCheckForUser(messageID, itemIdx, done, actor.UserID, actor.Role)
+			} else {
+				err = s.store.SetTodoCheckForMCPKey(messageID, itemIdx, done, actor.UserID, actor.Role, store.MCPMessageAuthority{
+					KeyID: actor.KeyID, KeyHash: actor.keyHash, BotID: actor.BotID,
+				})
+			}
+			if errors.Is(err, store.ErrMCPAuthorityDenied) {
+				return nil, errForbidden
+			}
+			if err != nil {
 				return nil, err
 			}
 			s.broadcastChannelEvent(channelID, "msg.todo.toggle", map[string]any{
