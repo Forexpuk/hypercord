@@ -16,7 +16,7 @@ const SETTING_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_.-]{0,47}$/;
 const ACTION_NAME_RE = /^[a-zA-Z0-9._-]{1,48}$/;
 const SEMVER_RE =
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const API_VER_RE = /^v?(\d+)\.(\d+)(?:\.(\d+))?$/;
+const API_VER_RE = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?$/;
 
 const MAX_MANIFEST_BYTES = 128 * 1024;
 const MAX_SETTINGS_FIELDS = 64;
@@ -117,9 +117,9 @@ export function validateManifestObject(m) {
   if (typeof m.version !== "string" || !SEMVER_RE.test(m.version)) {
     errors.push(`invalid SemVer version "${String(m.version ?? "")}"`);
   }
-  if (typeof m.api_version !== "string" || !API_VER_RE.test(m.api_version)) {
+  if (typeof m.api_version !== "string" || m.api_version.trim() !== m.api_version || !API_VER_RE.test(m.api_version)) {
     errors.push(`invalid api_version "${String(m.api_version ?? "")}"`);
-  } else if (Number(API_VER_RE.exec(m.api_version)[1]) !== 2) {
+  } else if (API_VER_RE.exec(m.api_version)[1] !== "2") {
     errors.push(`incompatible api_version "${m.api_version}" (HyperCord Core requires 2.x)`);
   }
   if (m.builtin === true) {
