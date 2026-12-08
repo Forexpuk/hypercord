@@ -496,7 +496,17 @@ func (s *Server) registerChatTools() {
 			} else if !ok {
 				return nil, fmt.Errorf("%w: channel not accessible", errForbidden)
 			}
-			active, err := s.store.ToggleReactionForUser(messageID, actor.UserID, actor.Role, emoji)
+			var active bool
+			if actor.IsBootstrap {
+				active, err = s.store.ToggleReactionForUser(messageID, actor.UserID, actor.Role, emoji)
+			} else {
+				active, err = s.store.ToggleReactionForMCPKey(messageID, actor.UserID, actor.Role, store.MCPMessageAuthority{
+					KeyID: actor.KeyID, KeyHash: actor.keyHash, BotID: actor.BotID,
+				}, emoji)
+			}
+			if errors.Is(err, store.ErrMCPAuthorityDenied) {
+				return nil, errForbidden
+			}
 			if err != nil {
 				return nil, err
 			}

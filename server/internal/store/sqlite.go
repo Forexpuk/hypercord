@@ -2055,7 +2055,7 @@ func (s *Store) deleteMessageWithPerm(messageID, requesterUserID, role, deviceID
 }
 
 func (s *Store) ToggleReactionForUser(messageID, userID, role, emoji string) (bool, error) {
-	return s.toggleReactionForUser(messageID, userID, role, "", "", emoji)
+	return s.toggleReactionForUser(messageID, userID, role, "", "", nil, emoji)
 }
 
 // ToggleReactionForSession checks the actor's current session in the same
@@ -2064,11 +2064,17 @@ func (s *Store) ToggleReactionForSession(messageID, userID, role, deviceID, sess
 	if sessionHash == "" {
 		return false, ErrSessionAuthorityDenied
 	}
-	return s.toggleReactionForUser(messageID, userID, role, deviceID, sessionHash, emoji)
+	return s.toggleReactionForUser(messageID, userID, role, deviceID, sessionHash, nil, emoji)
 }
 
-func (s *Store) toggleReactionForUser(messageID, userID, role, deviceID, sessionHash, emoji string) (active bool, err error) {
-	err = s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, nil, func(tx *sql.Tx) error {
+// ToggleReactionForMCPKey binds the actor-scoped reaction toggle to the
+// current stored credential within the message mutation transaction.
+func (s *Store) ToggleReactionForMCPKey(messageID, userID, role string, authority MCPMessageAuthority, emoji string) (bool, error) {
+	return s.toggleReactionForUser(messageID, userID, role, "", "", &authority, emoji)
+}
+
+func (s *Store) toggleReactionForUser(messageID, userID, role, deviceID, sessionHash string, mcpAuthority *MCPMessageAuthority, emoji string) (active bool, err error) {
+	err = s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, mcpAuthority, func(tx *sql.Tx) error {
 		res, err := tx.Exec(`DELETE FROM reactions WHERE message_id = ? AND user_id = ? AND emoji = ?`, messageID, userID, emoji)
 		if err != nil {
 			return err
@@ -2087,7 +2093,7 @@ func (s *Store) toggleReactionForUser(messageID, userID, role, deviceID, session
 		active = true
 		return nil
 	})
-	if sessionHash != "" && err != nil {
+	if (sessionHash != "" || mcpAuthority != nil) && err != nil {
 		return false, err
 	}
 	return active, err
