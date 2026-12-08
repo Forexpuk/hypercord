@@ -43,6 +43,9 @@ type PeerICEFunc func(roomID, deviceID string, ref PeerRef, candidate webrtc.ICE
 // PeerOfferFunc carries the peer incarnation that produced the server offer.
 type PeerOfferFunc func(roomID, deviceID string, ref PeerRef, offer webrtc.SessionDescription)
 
+// PeerTelemetryFunc binds a captured telemetry snapshot to its producing peer.
+type PeerTelemetryFunc func(roomID, deviceID string, ref PeerRef, payload map[string]any)
+
 // MetricsSnapshot captures live SFU operational telemetry.
 type MetricsSnapshot struct {
 	ActiveRooms      int    `json:"active_rooms"`
@@ -126,6 +129,7 @@ type Manager struct {
 	signal         SignalFunc
 	peerICE        PeerICEFunc
 	peerOffer      PeerOfferFunc
+	peerTelemetry  PeerTelemetryFunc
 	onPeerRemoved  func(roomID, deviceID, reason string)
 	log            *slog.Logger
 	ice            []webrtc.ICEServer
@@ -161,11 +165,11 @@ func NewManager(signal SignalFunc, log *slog.Logger, iceServers []webrtc.ICEServ
 // NewManagerWithPeerICE sets the ICE-specific delivery callback before any peer
 // can be admitted. Existing Manager callers retain the legacy signal contract.
 func NewManagerWithPeerICE(signal SignalFunc, peerICE PeerICEFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
-	return NewManagerWithPeerSignaling(signal, peerICE, nil, log, iceServers)
+	return NewManagerWithPeerSignaling(signal, peerICE, nil, nil, log, iceServers)
 }
 
 // NewManagerWithPeerSignaling sets scoped delivery callbacks before admission.
-func NewManagerWithPeerSignaling(signal SignalFunc, peerICE PeerICEFunc, peerOffer PeerOfferFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
+func NewManagerWithPeerSignaling(signal SignalFunc, peerICE PeerICEFunc, peerOffer PeerOfferFunc, peerTelemetry PeerTelemetryFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -181,6 +185,7 @@ func NewManagerWithPeerSignaling(signal SignalFunc, peerICE PeerICEFunc, peerOff
 		signal:         signal,
 		peerICE:        peerICE,
 		peerOffer:      peerOffer,
+		peerTelemetry:  peerTelemetry,
 		log:            log,
 		ice:            iceServers,
 		api:            api,
@@ -602,7 +607,7 @@ func (m *Manager) emitPeerOffer(roomID string, peer *peerSession, offer *webrtc.
 }
 
 func (m *Manager) sendPeerTelemetry(roomID string, peer *peerSession) {
-	if m.signal == nil || peer == nil {
+	if (m.signal == nil && m.peerTelemetry == nil) || peer == nil {
 		return
 	}
 	peer.mu.Lock()
@@ -627,7 +632,7 @@ func (m *Manager) sendPeerTelemetry(roomID string, peer *peerSession) {
 	directMux := m.directMux
 	m.mu.Unlock()
 
-	m.signal(devID, "sfu.telemetry", map[string]any{
+	payload := map[string]any{
 		"room_id":           roomID,
 		"ice_state":         iceState,
 		"conn_state":        connState,
@@ -639,7 +644,12 @@ func (m *Manager) sendPeerTelemetry(roomID string, peer *peerSession) {
 		"senders_count":     sendersCount,
 		"active_peers":      activePeers,
 		"active_tracks":     activeTracks,
-	})
+	}
+	if m.peerTelemetry != nil {
+		m.peerTelemetry(roomID, devID, PeerRef{peer: peer}, payload)
+	} else if m.signal != nil {
+		m.signal(devID, "sfu.telemetry", payload)
+	}
 }
 
 func (m *Manager) peerTelemetryLoop(roomID string, peer *peerSession) {

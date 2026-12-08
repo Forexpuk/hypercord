@@ -381,7 +381,7 @@ func TestSFUPeerOfferCarriesProducerIncarnation(t *testing.T) {
 		}
 	}, nil, func(roomID, deviceID string, ref PeerRef, offer webrtc.SessionDescription) {
 		events <- event{roomID, deviceID, ref, offer}
-	}, nil, []webrtc.ICEServer{})
+	}, nil, nil, []webrtc.ICEServer{})
 	defer mgr.CloseAll()
 	const roomID, userID, deviceID = "room-offer-ref", "u-offer", "d-offer"
 	join := func() (*webrtc.PeerConnection, PeerRef) {
@@ -478,5 +478,81 @@ func TestSFUPeerOfferCarriesProducerIncarnation(t *testing.T) {
 	mgr.emitPeerOffer(roomID, fresh.peer, nil)
 	if len(events) != 0 || len(legacy) != 0 {
 		t.Fatal("nil or scoped offer escaped through a second callback")
+	}
+}
+
+func TestSFUPeerTelemetryCarriesProducerIncarnation(t *testing.T) {
+	type event struct {
+		roomID, deviceID string
+		ref              PeerRef
+		payload          map[string]any
+	}
+	events := make(chan event, 64)
+	legacy := make(chan struct{}, 64)
+	mgr := NewManagerWithPeerSignaling(func(deviceID, eventType string, payload map[string]any) {
+		if eventType == "sfu.telemetry" {
+			legacy <- struct{}{}
+		}
+	}, nil, nil, func(roomID, deviceID string, ref PeerRef, payload map[string]any) {
+		events <- event{roomID, deviceID, ref, payload}
+	}, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const roomID, userID, deviceID = "room-telemetry-ref", "u-telemetry", "d-telemetry"
+	join := func() PeerRef {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, count, ref, err := mgr.JoinWithLimitRef(roomID, userID, deviceID, makeOfferSDP(t, pc), 2)
+		if err != nil || count != 1 || ref == (PeerRef{}) {
+			t.Fatalf("join count=%d err=%v", count, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		return ref
+	}
+	receive := func(ref PeerRef) event {
+		t.Helper()
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case got := <-events:
+				if got.ref != ref {
+					if mgr.IsCurrentPeer(got.ref, roomID, userID, deviceID) {
+						t.Fatal("unexpected telemetry producer retained authority")
+					}
+					continue
+				}
+				if got.roomID != roomID || got.deviceID != deviceID || len(got.payload) != 11 || got.payload["room_id"] != roomID || got.payload["active_peers"] != 1 || got.payload["active_tracks"] != 0 || got.payload["senders_count"] != 0 {
+					t.Fatalf("invalid captured telemetry: %v", got.payload)
+				}
+				if !mgr.IsCurrentPeer(got.ref, roomID, userID, deviceID) {
+					t.Fatal("current telemetry lost producer authority")
+				}
+				return got
+			case <-deadline:
+				t.Fatal("missing telemetry from expected producer")
+				return event{}
+			}
+		}
+	}
+	old := join()
+	mgr.sendPeerTelemetry(roomID, old.peer)
+	if len(events) != 0 || len(legacy) != 0 {
+		t.Fatal("telemetry emitted before initial answer")
+	}
+	mgr.OnJoinAnswerSentForPeer(roomID, deviceID, old)
+	mgr.sendPeerTelemetry(roomID, old.peer)
+	captured := receive(old)
+	mgr.Leave(roomID, deviceID)
+	fresh := join()
+	if old == fresh || mgr.IsCurrentPeer(captured.ref, roomID, userID, deviceID) {
+		t.Fatal("captured telemetry inherited replacement authority")
+	}
+	mgr.OnJoinAnswerSentForPeer(roomID, deviceID, fresh)
+	mgr.sendPeerTelemetry(roomID, fresh.peer)
+	receive(fresh)
+	if len(legacy) != 0 {
+		t.Fatal("scoped telemetry escaped through legacy callback")
 	}
 }

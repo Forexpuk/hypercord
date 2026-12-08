@@ -358,7 +358,7 @@ func NewHub(st *store.Store, log *slog.Logger) *Hub {
 	}
 	h.sfu = sfu.NewManagerWithPeerSignaling(func(deviceID, eventType string, payload map[string]any) {
 		h.SendToDevice(deviceID, eventType, payload)
-	}, h.queueSFUICE, h.queueSFUOffer, log, nil)
+	}, h.queueSFUICE, h.queueSFUOffer, h.queueSFUTelemetry, log, nil)
 	h.sfu.SetOnPeerRemoved(func(roomID, deviceID, reason string) {
 		// Keep voice room state synchronized if SFU evicts a peer after transport failure.
 		if reason == "ice_failed" || reason == "connection_closed" {

@@ -24,6 +24,10 @@ func TestQueuedSFUOfferRecipientAuthority(t *testing.T) {
 	testQueuedSFUPeerEventAuthority(t, "sfu.offer")
 }
 
+func TestQueuedSFUTelemetryRecipientAuthority(t *testing.T) {
+	testQueuedSFUPeerEventAuthority(t, "sfu.telemetry")
+}
+
 func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 	t.Helper()
 	for _, change := range []string{"voice", "text", "acl", "permission", "expiry", "logout", "device", "disabled", "deleted", "dm", "malformed_acl", "storage_error", "leave", "rejoin"} {
@@ -296,6 +300,26 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
 								t.Fatal(err)
 							}
 							send("sfu.answer", map[string]any{"room_id": room, "sdp": answer.SDP})
+							continue
+						}
+						if eventType == "sfu.telemetry" {
+							var p map[string]any
+							if err := json.Unmarshal(ev.Payload, &p); err != nil || len(p) != 11 || p["room_id"] != room || p["active_peers"] != float64(1) || p["active_tracks"] != float64(0) || p["senders_count"] != float64(0) {
+								t.Fatalf("invalid telemetry: %v %v", p, err)
+							}
+							for _, key := range []string{"rx_packets", "rx_bytes", "forwarded_packets"} {
+								if n, ok := p[key].(float64); !ok || n < 0 {
+									t.Fatalf("invalid telemetry counter: %s=%v", key, p[key])
+								}
+							}
+							for _, key := range []string{"ice_state", "conn_state", "selected_pair"} {
+								if _, ok := p[key].(string); !ok {
+									t.Fatalf("invalid telemetry state: %s=%v", key, p[key])
+								}
+							}
+							if _, ok := p["direct_mux"].(bool); !ok {
+								t.Fatal("invalid telemetry direct_mux")
+							}
 							continue
 						}
 						var p struct {

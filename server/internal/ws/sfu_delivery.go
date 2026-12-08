@@ -49,6 +49,10 @@ func (h *Hub) queueSFUOffer(roomID, deviceID string, ref sfu.PeerRef, offer webr
 	})
 }
 
+func (h *Hub) queueSFUTelemetry(roomID, deviceID string, ref sfu.PeerRef, payload map[string]any) {
+	h.queueSFUCallback(roomID, deviceID, ref, "sfu.telemetry", payload)
+}
+
 func (h *Hub) queueSFUCallback(roomID, deviceID string, ref sfu.PeerRef, eventType string, payload map[string]any) {
 	channelID, ok := strings.CutPrefix(roomID, "room_")
 	if !ok || channelID == "" {
