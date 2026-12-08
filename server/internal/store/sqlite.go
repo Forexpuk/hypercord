@@ -1721,6 +1721,16 @@ func (s *Store) GetChannelAllowedUsers(channelID string) ([]string, error) {
 // one snapshot immediately before a queued channel event is sent. Session
 // recipients also require the current device-bound session.
 func (s *Store) CanChannelRecipientReceive(channelID, userID, deviceID, sessionHash string) (bool, error) {
+	return s.canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash, false)
+}
+
+// CanAdminRecipientReceive requires a current active admin and, when bound,
+// its current device session. It does not interpret any channel identifier.
+func (s *Store) CanAdminRecipientReceive(userID, deviceID, sessionHash string) (bool, error) {
+	return s.canQueuedRecipientReceive("", userID, deviceID, sessionHash, true)
+}
+
+func (s *Store) canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash string, adminOnly bool) (bool, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return false, err
@@ -1736,7 +1746,10 @@ func (s *Store) CanChannelRecipientReceive(channelID, userID, deviceID, sessionH
 	if err != nil {
 		return false, err
 	}
-	allowed, err := channelAccessAllowed(tx, channelID, userID, role)
+	allowed := role == "admin"
+	if !adminOnly {
+		allowed, err = channelAccessAllowed(tx, channelID, userID, role)
+	}
 	if err != nil || !allowed {
 		return false, err
 	}

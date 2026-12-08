@@ -51,6 +51,7 @@ type ClientOptions struct {
 type outboundFrame struct {
 	payload   []byte
 	channelID string
+	adminOnly bool
 }
 
 type Client struct {
@@ -1172,7 +1173,7 @@ func (h *Hub) BroadcastAdminEvent(eventType string, payload any, excludeDeviceID
 		if !active || liveRole != "admin" {
 			continue
 		}
-		sent, open := client.trySend(outboundFrame{payload: b})
+		sent, open := client.trySend(outboundFrame{payload: b, adminOnly: true})
 		if !sent && open {
 			h.log.Warn("ws admin send buffer full", "device_id", client.DeviceID, "event", eventType)
 		}
@@ -1478,6 +1479,15 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 			if !c.retainsMCPGrant() {
 				_ = c.Conn.Close(websocket.StatusPolicyViolation, "mcp no longer authorized")
 				return
+			}
+			if frame.adminOnly {
+				if h.store == nil {
+					continue
+				}
+				allowed, err := h.store.CanAdminRecipientReceive(c.UserID, c.DeviceID, c.sessionTokenHash)
+				if err != nil || !allowed {
+					continue
+				}
 			}
 			if frame.channelID != "" {
 				if h.store == nil || !c.allowsChannel(frame.channelID) {

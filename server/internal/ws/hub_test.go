@@ -807,7 +807,7 @@ func TestPendingSignalQueueIsBoundedDeduplicatedAndReclaimsCapacity(t *testing.T
 		case raw := <-client.Send:
 			var env Envelope
 			if err := json.Unmarshal(raw.payload, &env); err != nil || env.Type != "signal" {
-				t.Fatalf("delivered pending signal envelope = %s, err=%v", raw, err)
+				t.Fatalf("delivered pending signal envelope = %s, err=%v", raw.payload, err)
 			}
 		default:
 			t.Fatal("pending signal was not delivered")

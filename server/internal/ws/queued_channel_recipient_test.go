@@ -30,7 +30,7 @@ func TestQueuedChannelFrameKeepsTrustedRoutingMetadata(t *testing.T) {
 		t.Fatalf("queue length=%d", len(c.Send))
 	}
 	marker, frame := <-c.Send, <-c.Send
-	if marker.channelID != "" || frame.channelID != "general" {
+	if marker.channelID != "" || frame.channelID != "general" || marker.adminOnly || frame.adminOnly {
 		t.Fatalf("unexpected routing metadata: marker=%q channel=%q", marker.channelID, frame.channelID)
 	}
 	var env Envelope
@@ -43,5 +43,27 @@ func TestQueuedChannelFrameKeepsTrustedRoutingMetadata(t *testing.T) {
 	var payload map[string]string
 	if err := json.Unmarshal(env.Payload, &payload); err != nil || payload["channel_id"] != "untrusted-payload" || payload["message_id"] != "target" || len(payload) != 2 {
 		t.Fatalf("wire payload changed: %s %v", env.Payload, err)
+	}
+	if err := st.UpdateUserRole("actor", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	hub.BroadcastAdminEvent("room.key_needed", map[string]string{"user_id": "target"}, "")
+	hub.BroadcastEvent("room.key_needed", map[string]string{"user_id": "target"}, "")
+	if len(c.Send) != 2 {
+		t.Fatalf("admin and explicit unscoped queue length=%d", len(c.Send))
+	}
+	admin, unscoped := <-c.Send, <-c.Send
+	if !admin.adminOnly || admin.channelID != "" || unscoped.adminOnly || unscoped.channelID != "" {
+		t.Fatal("administrative audience metadata was lost or inferred from event type")
+	}
+	for _, frame := range []outboundFrame{admin, unscoped} {
+		var env Envelope
+		if err := json.Unmarshal(frame.payload, &env); err != nil || env.Type != "room.key_needed" {
+			t.Fatalf("event: %s %v", frame.payload, err)
+		}
+		var payload map[string]string
+		if err := json.Unmarshal(env.Payload, &payload); err != nil || len(payload) != 1 || payload["user_id"] != "target" {
+			t.Fatalf("wire payload changed: %s %v", env.Payload, err)
+		}
 	}
 }

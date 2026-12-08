@@ -71,72 +71,7 @@ func TestQueuedChannelRecipientAuthority(t *testing.T) {
 				if err := srv.store.CreateChannelWithACL(store.Channel{ChannelID: "queued", Name: "queued", Kind: kind, CreatedBy: peer.UserID, CreatedAt: 1, AllowedUsers: acl}); err != nil {
 					t.Fatal(err)
 				}
-				var armed atomic.Bool
-				arrived, released, registered := make(chan struct{}), make(chan struct{}), make(chan string, 1)
-				var once sync.Once
-				release := func() { once.Do(func() { close(released) }) }
-				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					if r.URL.Path != "/ws" {
-						router.ServeHTTP(w, r)
-						return
-					}
-					u, d, role, opts, ok := srv.authenticateWebSocketRequest(r)
-					if !ok {
-						w.WriteHeader(http.StatusUnauthorized)
-						return
-					}
-					original := opts.ValidateMCPLive
-					// Test-only barrier in the actual writer, while it processes an
-					// earlier unscoped marker. No inbound frame is sent while armed.
-					opts.ValidateMCPLive = func() ([]string, []string, error) {
-						var scopes, channels []string
-						var err error
-						if original != nil {
-							scopes, channels, err = original()
-						}
-						if err == nil && armed.CompareAndSwap(true, false) {
-							close(arrived)
-							select {
-							case <-released:
-							case <-r.Context().Done():
-								return nil, nil, r.Context().Err()
-							}
-						}
-						return scopes, channels, err
-					}
-					registered <- d
-					srv.hub.HandleWSWithOptions(w, r, u, d, role, opts)
-				}))
-				defer ts.Close()
-				defer release()
-				ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-				defer cancel()
-				req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+path, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				req.Header.Set("Authorization", "Bearer "+raw)
-				resp, err := http.DefaultClient.Do(req)
-				if err != nil {
-					t.Fatal(err)
-				}
-				var ticket struct {
-					Ticket string `json:"ticket"`
-				}
-				err = json.NewDecoder(resp.Body).Decode(&ticket)
-				resp.Body.Close()
-				if err != nil || resp.StatusCode != http.StatusCreated || ticket.Ticket == "" {
-					t.Fatalf("ticket status=%d err=%v", resp.StatusCode, err)
-				}
-				conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws?ticket="+ticket.Ticket, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer conn.CloseNow()
-				deviceID := <-registered
-				if err := conn.Write(ctx, websocket.MessageText, []byte(`{"t":"ping","id":"ready"}`)); err != nil {
-					t.Fatal(err)
-				}
+				deviceID, ctx, conn, release := openPausedRecipientSocket(t, srv, router, path, raw)
 				type event struct {
 					Type    string         `json:"t"`
 					ID      string         `json:"id"`
@@ -166,19 +101,6 @@ func TestQueuedChannelRecipientAuthority(t *testing.T) {
 						}
 					}
 					return ev
-				}
-				for {
-					ev := read()
-					if ev.Type == "pong" && ev.ID == "ready" {
-						break
-					}
-				}
-				armed.Store(true)
-				srv.hub.SendToDevice(deviceID, "fixture.before", nil)
-				select {
-				case <-arrived:
-				case <-ctx.Done():
-					t.Fatal("writer barrier not reached")
 				}
 				// Neither payload contains the channel identity. The Hub must
 				// preserve the trusted routing metadata independently of the wire.
@@ -259,4 +181,100 @@ func TestQueuedChannelRecipientAuthority(t *testing.T) {
 			})
 		}
 	}
+}
+
+// openPausedRecipientSocket establishes a real ticket-authenticated socket and
+// pauses the writer before subsequent queued events can reach the transport.
+func openPausedRecipientSocket(t *testing.T, srv *Server, router http.Handler, path, raw string) (string, context.Context, *websocket.Conn, func()) {
+	t.Helper()
+	var armed atomic.Bool
+	arrived, released, registered := make(chan struct{}), make(chan struct{}), make(chan string, 1)
+	var once sync.Once
+	release := func() { once.Do(func() { close(released) }) }
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ws" {
+			router.ServeHTTP(w, r)
+			return
+		}
+		u, d, role, opts, ok := srv.authenticateWebSocketRequest(r)
+		if !ok {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		original := opts.ValidateMCPLive
+		// Test-only barrier in the actual writer, while it processes an
+		// earlier unscoped marker. No inbound frame is sent while armed.
+		opts.ValidateMCPLive = func() ([]string, []string, error) {
+			var scopes, channels []string
+			var err error
+			if original != nil {
+				scopes, channels, err = original()
+			}
+			if err == nil && armed.CompareAndSwap(true, false) {
+				close(arrived)
+				select {
+				case <-released:
+				case <-r.Context().Done():
+					return nil, nil, r.Context().Err()
+				}
+			}
+			return scopes, channels, err
+		}
+		registered <- d
+		srv.hub.HandleWSWithOptions(w, r, u, d, role, opts)
+	}))
+	t.Cleanup(ts.Close)
+	t.Cleanup(release)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+raw)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	err = json.NewDecoder(resp.Body).Decode(&ticket)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != http.StatusCreated || ticket.Ticket == "" {
+		t.Fatalf("ticket status=%d err=%v", resp.StatusCode, err)
+	}
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws?ticket="+ticket.Ticket, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	deviceID := <-registered
+	if err := conn.Write(ctx, websocket.MessageText, []byte(`{"t":"ping","id":"ready"}`)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		_, raw, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ev struct {
+			Type string `json:"t"`
+			ID   string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &ev); err != nil {
+			t.Fatal(err)
+		}
+		if ev.Type == "pong" && ev.ID == "ready" {
+			break
+		}
+	}
+	armed.Store(true)
+	srv.hub.SendToDevice(deviceID, "fixture.before", nil)
+	select {
+	case <-arrived:
+	case <-ctx.Done():
+		t.Fatal("writer barrier not reached")
+	}
+	return deviceID, ctx, conn, release
 }
