@@ -1180,7 +1180,13 @@ func (m *Manager) HandleAnswerForSession(roomID, userID, deviceID, sessionHash, 
 }
 
 func (m *Manager) handleAnswer(roomID, deviceID, answerSDP string, authority *peerSignalAuthority) error {
-	peer := m.peerForSignal(roomID, deviceID, authority)
+	return m.HandleCapturedAnswer(PeerRef{peer: m.peerForSignal(roomID, deviceID, authority)}, answerSDP)
+}
+
+// HandleCapturedAnswer applies SDP only to the exact captured peer and
+// emits any follow-up offer for that same incarnation.
+func (m *Manager) HandleCapturedAnswer(ref PeerRef, answerSDP string) error {
+	peer := ref.peer
 	if peer == nil {
 		return ErrPeerMissing
 	}
@@ -1199,7 +1205,7 @@ func (m *Manager) handleAnswer(roomID, deviceID, answerSDP string, authority *pe
 	}
 	peer.mu.Unlock()
 
-	m.emitPeerOffer(roomID, peer, nextOffer)
+	m.emitPeerOffer(peer.roomID, peer, nextOffer)
 	return err
 }
 

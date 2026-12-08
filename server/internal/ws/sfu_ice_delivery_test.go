@@ -867,7 +867,16 @@ func TestSFUInboundJoinCommitAuthority(t *testing.T) {
 }
 
 func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
-	for _, change := range []string{"valid", "permission", "same-session", "different-session", "revoked-original"} {
+	testSFUInboundAnswer(t, []string{"valid", "permission", "same-session", "different-session", "revoked-original"})
+}
+
+func TestSFUAnswerRequiresCurrentSocket(t *testing.T) {
+	testSFUInboundAnswer(t, []string{"stale-same-session", "stale-different-session"})
+}
+
+func testSFUInboundAnswer(t *testing.T, changes []string) {
+	t.Helper()
+	for _, change := range changes {
 		t.Run(change, func(t *testing.T) {
 			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
 			t.Cleanup(h.CloseSFU)
@@ -882,10 +891,60 @@ func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			startSFUOfferPublisher(t, ctx, h, admin, room)
+			stale := strings.HasPrefix(change, "stale-")
+			entered, release, oldDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			registered := make(chan *Client, 1)
+			var armed atomic.Bool
+			var once sync.Once
+			resume := func() { once.Do(func() { close(release) }) }
 			conn, closeConn := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
-				h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: session})
+				if !stale {
+					h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: session})
+					return
+				}
+				// Only the read loop uses this validation barrier. Observe
+				// actual queued SDP before dispatch, without a writer racing it.
+				defer close(oldDone)
+				socket, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					registered <- nil
+					return
+				}
+				c := &Client{UserID: user, DeviceID: device, Role: "member", sessionTokenHash: session, Conn: socket, Send: make(chan outboundFrame, 64),
+					validateMCPLive: func() ([]string, []string, error) {
+						if armed.CompareAndSwap(true, false) {
+							close(entered)
+							select {
+							case <-release:
+							case <-ctx.Done():
+								return nil, nil, ctx.Err()
+							}
+						}
+						return nil, nil, nil
+					},
+				}
+				if !h.register(c, nil) {
+					registered <- nil
+					_ = socket.CloseNow()
+					return
+				}
+				defer h.unregister(c)
+				registered <- c
+				h.readLoop(r.Context(), c)
 			})
 			defer closeConn()
+			defer resume()
+			var originalClient *Client
+			if stale {
+				select {
+				case originalClient = <-registered:
+					if originalClient == nil {
+						t.Fatal("old registration failed")
+					}
+				case <-ctx.Done():
+					t.Fatal("registration timed out")
+				}
+			}
 			send := func(typ, id string, payload any) {
 				t.Helper()
 				p, err := json.Marshal(payload)
@@ -902,9 +961,23 @@ func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
 			}
 			read := func() Envelope {
 				t.Helper()
-				_, raw, err := conn.Read(ctx)
-				if err != nil {
-					t.Fatal(err)
+				var raw []byte
+				if originalClient != nil {
+					select {
+					case frame, ok := <-originalClient.Send:
+						if !ok {
+							t.Fatal("original queue closed")
+						}
+						raw = frame.payload
+					case <-ctx.Done():
+						t.Fatal("original queue timed out")
+					}
+				} else {
+					_, data, err := conn.Read(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					raw = data
 				}
 				var ev Envelope
 				if err := json.Unmarshal(raw, &ev); err != nil {
@@ -968,7 +1041,16 @@ func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
 				}
 				break
 			}
-			if change == "same-session" || change == "different-session" || change == "revoked-original" {
+			if stale {
+				armed.Store(true)
+				send("sfu.answer", "in-flight", map[string]any{"room_id": room, "sdp": answer.SDP})
+				select {
+				case <-entered:
+				case <-ctx.Done():
+					t.Fatal("old answer did not enter barrier")
+				}
+			}
+			if stale || change == "same-session" || change == "different-session" || change == "revoked-original" {
 				old := conn
 				drained := make(chan struct{})
 				go func() {
@@ -980,7 +1062,7 @@ func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
 					}
 				}()
 				hash := session
-				if change != "same-session" {
+				if change != "same-session" && change != "stale-same-session" {
 					hash = "answer-replacement-session"
 					if err := st.CreateSession(hash, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
 						t.Fatal(err)
@@ -996,6 +1078,7 @@ func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
 				})
 				defer closeFresh()
 				conn = fresh
+				originalClient = nil
 				send("ping", "replacement-ready", nil)
 				for ev := read(); ev.Type != "pong" || ev.ID != "replacement-ready"; ev = read() {
 				}
@@ -1003,6 +1086,33 @@ func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
 				case <-drained:
 				case <-ctx.Done():
 					t.Fatal("original socket did not close")
+				}
+				if stale {
+					ref := h.sfu.CaptureDevicePeer(device)
+					if !h.sfu.IsCurrentPeerForSession(ref, room, user, device, session) {
+						t.Fatal("original admitted peer not retained")
+					}
+					select {
+					case <-oldDone:
+						t.Fatal("old dispatch did not remain paused")
+					default:
+					}
+					resume()
+					select {
+					case <-oldDone:
+					case <-ctx.Done():
+						t.Fatal("old dispatch did not complete")
+					}
+					if h.SFUMetrics().ActivePeers != 2 || !h.sfu.IsCurrentPeerForSession(ref, room, user, device, session) {
+						t.Fatal("unexpected peer replacement or eviction")
+					}
+					// The pending answer must remain applicable exactly once.
+					// The existing current/reconnect controls exercise the
+					// authorized WebSocket path using identical negotiation.
+					if err := h.sfu.HandleAnswer(room, device, answer.SDP); err != nil {
+						t.Errorf("stale socket consumed pending answer: %v", err)
+					}
+					return
 				}
 			}
 			if change == "permission" {

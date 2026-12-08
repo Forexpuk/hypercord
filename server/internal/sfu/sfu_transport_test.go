@@ -1138,3 +1138,74 @@ func TestSFUCapturedICEDoesNotSelectReplacement(t *testing.T) {
 		t.Fatalf("valid candidate failed: %v", err)
 	}
 }
+
+func TestSFUCapturedAnswerDoesNotSelectReplacement(t *testing.T) {
+	mgr := NewManager(nil, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const room, user, device, hash = "room-captured-answer", "user-ref", "device-ref", "session-ref"
+	join := func() (*webrtc.PeerConnection, PeerRef) {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, count, ref, err := mgr.JoinWithLimitRefForSession(room, user, device, makeOfferSDP(t, pc), 2, hash)
+		if err != nil || count != 1 || ref == (PeerRef{}) {
+			t.Fatalf("join count=%d err=%v", count, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnJoinAnswerSentForPeer(room, device, ref)
+		return pc, ref
+	}
+	_, old := join()
+	captured := mgr.CapturePeerForSession(room, user, device, hash)
+	if captured != old {
+		t.Fatal("capture did not select old peer")
+	}
+	client, fresh := join()
+	if fresh == old {
+		t.Fatal("join did not replace peer")
+	}
+	// Create a real pending server offer on the replacement peer.
+	offer := func() webrtc.SessionDescription {
+		fresh.peer.mu.Lock()
+		defer fresh.peer.mu.Unlock()
+		o, err := fresh.peer.pc.CreateOffer(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := fresh.peer.pc.SetLocalDescription(o); err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}()
+	if err := client.SetRemoteDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	answer, err := client.CreateAnswer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetLocalDescription(answer); err != nil {
+		t.Fatal(err)
+	}
+	state := func() webrtc.SignalingState {
+		fresh.peer.mu.Lock()
+		defer fresh.peer.mu.Unlock()
+		return fresh.peer.pc.SignalingState()
+	}
+	for _, ref := range []PeerRef{{}, captured, mgr.CapturePeerForSession(room, user, device, "wrong-hash")} {
+		if err := mgr.HandleCapturedAnswer(ref, answer.SDP); !errors.Is(err, ErrPeerMissing) {
+			t.Fatalf("stale or empty reference accepted: %v", err)
+		}
+		if state() != webrtc.SignalingStateHaveLocalOffer {
+			t.Fatal("stale answer consumed replacement offer")
+		}
+	}
+	if err := mgr.HandleCapturedAnswer(mgr.CapturePeerForSession(room, user, device, hash), answer.SDP); err != nil {
+		t.Fatalf("valid answer failed: %v", err)
+	}
+	if state() != webrtc.SignalingStateStable || !mgr.IsCurrentPeer(fresh, room, user, device) {
+		t.Fatal("valid answer did not complete replacement negotiation")
+	}
+}
