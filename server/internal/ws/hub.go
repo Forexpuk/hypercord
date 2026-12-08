@@ -49,12 +49,13 @@ type ClientOptions struct {
 // outboundFrame keeps trusted routing metadata separate from the wire envelope.
 // All frames share one bounded FIFO, including unscoped control responses.
 type outboundFrame struct {
-	payload         []byte
-	channelID       string
-	adminOnly       bool
-	directRecipient bool
-	voiceMember     *VoiceParticipant
-	voiceSnapshot   *queuedVoiceSnapshot
+	payload          []byte
+	channelID        string
+	adminOnly        bool
+	directRecipient  bool
+	voiceMember      *VoiceParticipant
+	voiceSnapshot    *queuedVoiceSnapshot
+	sfuInitialAnswer *queuedSFUInitialAnswer
 }
 
 type Client struct {
@@ -1512,7 +1513,15 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 					continue
 				}
 			}
-			if frame.voiceMember != nil {
+			if frame.sfuInitialAnswer != nil {
+				if h.store == nil || h.sfu == nil || c.isMCPClient() {
+					continue
+				}
+				allowed, err := h.store.CanSFURecipientReceive(frame.channelID, c.UserID, c.DeviceID, c.sessionTokenHash)
+				if err != nil || !allowed || !h.currentSFUInitialAnswerRecipient(c, frame.sfuInitialAnswer) {
+					continue
+				}
+			} else if frame.voiceMember != nil {
 				if h.store == nil || c.isMCPClient() {
 					continue
 				}
@@ -2372,7 +2381,7 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			})
 			return
 		}
-		answerSDP, peerCount, err := h.sfu.JoinWithLimit(p.RoomID, c.UserID, c.DeviceID, p.SDP, ch.MaxParticipants)
+		answerSDP, peerCount, ref, err := h.sfu.JoinWithLimitRef(p.RoomID, c.UserID, c.DeviceID, p.SDP, ch.MaxParticipants)
 		if err != nil {
 			h.log.Warn("sfu join failed", "room_id", p.RoomID, "device_id", c.DeviceID, "err", err)
 			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
@@ -2381,14 +2390,10 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			})
 			return
 		}
-		h.SendToDevice(c.DeviceID, "sfu.answer", map[string]any{
-			"room_id":    p.RoomID,
-			"sdp":        answerSDP,
-			"type":       "answer",
-			"peer_count": peerCount,
-		})
-		// Flush buffered ICE candidates and send follow-up renegotiation offer strictly AFTER sfu.answer.
-		h.sfu.OnJoinAnswerSent(p.RoomID, c.DeviceID)
+		if h.queueSFUInitialAnswer(c, ch.ChannelID, p.RoomID, ref, answerSDP, peerCount) {
+			// Flush only the admitted peer after its answer was queued.
+			h.sfu.OnJoinAnswerSentForPeer(p.RoomID, c.DeviceID, ref)
+		}
 
 	case "sfu.offer":
 		if c.isMCPClient() || h.sfu == nil {

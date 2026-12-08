@@ -180,3 +180,52 @@ func TestSFUJoinEvictsPriorDeviceOfSameUser(t *testing.T) {
 		t.Fatalf("expected dev-1 connected_elsewhere eviction signal, got %+v", evicted)
 	}
 }
+
+func TestSFUInitialAnswerPeerRef(t *testing.T) {
+	mgr := NewManager(nil, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const roomID, userID, deviceID = "room-ref", "user-ref", "device-ref"
+	join := func() PeerRef {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, count, ref, err := mgr.JoinWithLimitRef(roomID, userID, deviceID, makeOfferSDP(t, pc), 2)
+		if err != nil || count != 1 || ref.peer == nil {
+			t.Fatalf("join count=%d err=%v", count, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		return ref
+	}
+	old := join()
+	if !mgr.IsCurrentPeer(old, roomID, userID, deviceID) ||
+		mgr.IsCurrentPeer(PeerRef{}, roomID, userID, deviceID) ||
+		mgr.IsCurrentPeer(old, "other-room", userID, deviceID) ||
+		mgr.IsCurrentPeer(old, roomID, "other-user", deviceID) ||
+		mgr.IsCurrentPeer(old, roomID, userID, "other-device") {
+		t.Fatal("incorrect peer incarnation scope")
+	}
+	mgr.Leave(roomID, deviceID)
+	if mgr.IsCurrentPeer(old, roomID, userID, deviceID) {
+		t.Fatal("departed incarnation still current")
+	}
+	fresh := join()
+	if mgr.IsCurrentPeer(old, roomID, userID, deviceID) || !mgr.IsCurrentPeer(fresh, roomID, userID, deviceID) {
+		t.Fatal("same room and device reused old authority")
+	}
+	checkBuffered := func(want bool) {
+		t.Helper()
+		fresh.peer.mu.Lock()
+		defer fresh.peer.mu.Unlock()
+		if fresh.peer.iceBuffered != want {
+			t.Fatalf("replacement iceBuffered=%v want=%v", fresh.peer.iceBuffered, want)
+		}
+	}
+	checkBuffered(true)
+	mgr.OnJoinAnswerSentForPeer(roomID, deviceID, old)
+	mgr.OnJoinAnswerSentForPeer(roomID, deviceID, PeerRef{})
+	checkBuffered(true)
+	mgr.OnJoinAnswerSentForPeer(roomID, deviceID, fresh)
+	checkBuffered(false)
+}

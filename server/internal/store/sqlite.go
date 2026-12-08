@@ -1796,6 +1796,12 @@ func (s *Store) FilterVoiceSnapshotChannels(channelIDs []string, userID, deviceI
 	return visible, nil
 }
 
+// CanSFURecipientReceive preserves non-DM SFU room eligibility while checking
+// the current active recipient/session, voice permission and channel ACL.
+func (s *Store) CanSFURecipientReceive(channelID, userID, deviceID, sessionHash string) (bool, error) {
+	return s.canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash, queuedSFURecipient)
+}
+
 type queuedRecipientAudience uint8
 
 const (
@@ -1803,6 +1809,7 @@ const (
 	queuedAdminRecipient
 	queuedDirectRecipient
 	queuedVoiceRecipient
+	queuedSFURecipient
 )
 
 func (s *Store) canQueuedRecipientReceive(channelID, userID, deviceID, sessionHash string, audience queuedRecipientAudience) (bool, error) {
@@ -1829,10 +1836,12 @@ func (s *Store) canQueuedRecipientReceive(channelID, userID, deviceID, sessionHa
 		allowed = role == "admin"
 	case queuedDirectRecipient:
 		allowed = true // The addressed recipient passed the identity check above.
-	case queuedVoiceRecipient:
+	case queuedVoiceRecipient, queuedSFURecipient:
 		var kind, permissions string
 		err = tx.QueryRow("SELECT kind FROM channels WHERE channel_id = ?", channelID).Scan(&kind)
-		if err != nil || kind != "voice" {
+		if err != nil ||
+			(audience == queuedVoiceRecipient && kind != "voice") ||
+			(audience == queuedSFURecipient && normalizeChannelKind(kind) == "dm") {
 			return false, err
 		}
 		err = tx.QueryRow("SELECT permissions_json FROM users WHERE user_id = ?", userID).Scan(&permissions)

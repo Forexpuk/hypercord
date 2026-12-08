@@ -47,6 +47,22 @@ type MetricsSnapshot struct {
 	PLIsForwarded    uint64 `json:"plis_forwarded"`
 }
 
+// PeerRef identifies the exact peer incarnation admitted by the Manager.
+// The zero value is invalid. No peer state is exposed to the caller.
+type PeerRef struct {
+	peer *peerSession
+}
+
+// IsCurrentPeer checks the captured incarnation, not merely a reused room
+// or device ID. It does not hold a lock across the caller's delivery.
+func (m *Manager) IsCurrentPeer(ref PeerRef, roomID, userID, deviceID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rm := m.rooms[roomID]
+	return ref.peer != nil && rm != nil && m.byDevice[deviceID] == roomID &&
+		rm.peers[deviceID] == ref.peer && ref.peer.userID == userID
+}
+
 type peerSession struct {
 	userID             string
 	deviceID           string
@@ -332,8 +348,14 @@ func (m *Manager) Join(roomID, userID, deviceID, offerSDP string) (string, int, 
 // Callers must send sfu.answer to the client and then invoke OnJoinAnswerSent so trickle ICE
 // candidates and follow-up renegotiation offers for existing room tracks arrive strictly after sfu.answer.
 func (m *Manager) JoinWithLimit(roomID, userID, deviceID, offerSDP string, maxPeers int) (string, int, error) {
+	answer, count, _, err := m.JoinWithLimitRef(roomID, userID, deviceID, offerSDP, maxPeers)
+	return answer, count, err
+}
+
+// JoinWithLimitRef returns the peer incarnation associated with the answer.
+func (m *Manager) JoinWithLimitRef(roomID, userID, deviceID, offerSDP string, maxPeers int) (string, int, PeerRef, error) {
 	if !validRoomID(roomID) || deviceID == "" || offerSDP == "" {
-		return "", 0, ErrInvalidRoom
+		return "", 0, PeerRef{}, ErrInvalidRoom
 	}
 	if maxPeers <= 0 || maxPeers > MaxParticipantsPerRoom {
 		maxPeers = MaxParticipantsPerRoom
@@ -354,18 +376,18 @@ func (m *Manager) JoinWithLimit(roomID, userID, deviceID, offerSDP string, maxPe
 		}
 		if len(rm.peers) >= limit {
 			m.mu.Unlock()
-			return "", 0, ErrRoomFull
+			return "", 0, PeerRef{}, ErrRoomFull
 		}
 	} else if len(m.rooms) >= MaxRooms {
 		m.mu.Unlock()
-		return "", 0, ErrTooManyRoom
+		return "", 0, PeerRef{}, ErrTooManyRoom
 	}
 	m.mu.Unlock()
 
 	ice := m.resolveICEServers()
 	pc, err := m.newPeerConnection(ice)
 	if err != nil {
-		return "", 0, err
+		return "", 0, PeerRef{}, err
 	}
 
 	peer := &peerSession{
@@ -473,7 +495,7 @@ func (m *Manager) JoinWithLimit(roomID, userID, deviceID, offerSDP string, maxPe
 		peer.pc = nil
 		peer.mu.Unlock()
 		_ = pc.Close()
-		return "", 0, err
+		return "", 0, PeerRef{}, err
 	}
 	answer, err := pc.CreateAnswer(nil)
 	if err != nil {
@@ -481,14 +503,14 @@ func (m *Manager) JoinWithLimit(roomID, userID, deviceID, offerSDP string, maxPe
 		peer.pc = nil
 		peer.mu.Unlock()
 		_ = pc.Close()
-		return "", 0, err
+		return "", 0, PeerRef{}, err
 	}
 	if err := pc.SetLocalDescription(answer); err != nil {
 		peer.closed = true
 		peer.pc = nil
 		peer.mu.Unlock()
 		_ = pc.Close()
-		return "", 0, err
+		return "", 0, PeerRef{}, err
 	}
 	peer.mu.Unlock()
 
@@ -502,7 +524,7 @@ func (m *Manager) JoinWithLimit(roomID, userID, deviceID, offerSDP string, maxPe
 			peer.pc = nil
 			peer.mu.Unlock()
 			_ = pc.Close()
-			return "", 0, ErrTooManyRoom
+			return "", 0, PeerRef{}, ErrTooManyRoom
 		}
 		rm = &room{
 			id:       roomID,
@@ -523,7 +545,7 @@ func (m *Manager) JoinWithLimit(roomID, userID, deviceID, offerSDP string, maxPe
 		peer.pc = nil
 		peer.mu.Unlock()
 		_ = pc.Close()
-		return "", 0, ErrRoomFull
+		return "", 0, PeerRef{}, ErrRoomFull
 	}
 	rm.peers[deviceID] = peer
 	m.byDevice[deviceID] = roomID
@@ -532,7 +554,7 @@ func (m *Manager) JoinWithLimit(roomID, userID, deviceID, offerSDP string, maxPe
 
 	go m.peerTelemetryLoop(roomID, peer)
 
-	return answer.SDP, peerCount, nil
+	return answer.SDP, peerCount, PeerRef{peer: peer}, nil
 }
 
 func (m *Manager) sendPeerTelemetry(roomID string, peer *peerSession) {
@@ -592,12 +614,26 @@ func (m *Manager) peerTelemetryLoop(roomID string, peer *peerSession) {
 // OnJoinAnswerSent flushes any buffered server ICE candidates and triggers a single
 // renegotiation offer containing all currently active tracks from other room participants.
 func (m *Manager) OnJoinAnswerSent(roomID, deviceID string) {
+	m.onJoinAnswerSent(roomID, deviceID, nil)
+}
+
+// OnJoinAnswerSentForPeer never flushes the buffers of a replacement peer.
+func (m *Manager) OnJoinAnswerSentForPeer(roomID, deviceID string, ref PeerRef) {
+	if ref.peer != nil {
+		m.onJoinAnswerSent(roomID, deviceID, ref.peer)
+	}
+}
+
+func (m *Manager) onJoinAnswerSent(roomID, deviceID string, expected *peerSession) {
 	m.mu.Lock()
 	rm, ok := m.rooms[roomID]
 	var peer *peerSession
 	var existingTracks []*publishedTrack
 	if ok {
 		peer = rm.peers[deviceID]
+		if expected != nil && (peer != expected || m.byDevice[deviceID] != roomID) {
+			peer = nil
+		}
 		if peer != nil {
 			existingTracks = make([]*publishedTrack, 0, len(rm.tracks))
 			for _, pt := range rm.tracks {
