@@ -424,7 +424,7 @@ func (s *Server) authenticateWebSocketRequest(r *http.Request) (string, string, 
 	if err != nil || user.Disabled {
 		return "", "", "", ws.ClientOptions{}, false
 	}
-	return userID, deviceID, user.Role, ws.ClientOptions{}, true
+	return userID, deviceID, user.Role, ws.ClientOptions{SessionTokenHash: ticket.SessionTokenHash}, true
 }
 
 func (s *Server) authenticateToken(token string) (string, string, string, bool) {
