@@ -312,7 +312,7 @@ func (s *Server) registerChatTools() {
 			},
 		},
 		Handler: func(ctx context.Context, actor *Actor, args map[string]any) (any, error) {
-			return s.sendMessageAs(actor, actor.UserID, actor.DeviceID, actor.Role, args)
+			return s.sendMessageAs(actor, actor, actor.UserID, actor.DeviceID, actor.Role, args)
 		},
 	})
 
@@ -636,7 +636,7 @@ func (s *Server) resolveChannelArg(args map[string]any, defaultChannel string) (
 	return ref, nil
 }
 
-func (s *Server) sendMessageAs(actor *Actor, senderUserID, defaultDeviceID, senderRole string, args map[string]any) (any, error) {
+func (s *Server) sendMessageAs(initiator, actor *Actor, senderUserID, defaultDeviceID, senderRole string, args map[string]any) (any, error) {
 	channelID, err := s.resolveChannelArg(args, "general")
 	if err != nil {
 		return nil, err
@@ -721,10 +721,14 @@ func (s *Server) sendMessageAs(actor *Actor, senderUserID, defaultDeviceID, send
 	}
 	var seq int64
 	var inserted bool
-	if !actor.IsBootstrap && actor.BotID == "" {
-		// Personal-key sends must revalidate the credential in the write
-		// transaction. Bot delegation and bootstrap have separate policies.
-		seq, inserted, err = s.store.InsertMessageForMCPUserKey(msg, senderRole, actor.KeyID, actor.keyHash)
+	if !initiator.IsBootstrap && actor.BotID != "" {
+		seq, inserted, err = s.store.InsertMessageForMCPBotKey(msg, store.MCPBotSendAuthority{
+			KeyID: initiator.KeyID, KeyHash: initiator.keyHash,
+			InitiatorUserID: initiator.UserID, InitiatorRole: initiator.Role,
+			InitiatorBotID: initiator.BotID, TargetBotID: actor.BotID,
+		})
+	} else if !initiator.IsBootstrap {
+		seq, inserted, err = s.store.InsertMessageForMCPUserKey(msg, senderRole, initiator.KeyID, initiator.keyHash)
 	} else {
 		seq, inserted, err = s.store.InsertMessageForUser(msg, senderRole)
 	}
