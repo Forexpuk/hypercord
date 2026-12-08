@@ -507,6 +507,11 @@ func (s *Server) revokeLogoutTickets(userID, deviceID string, revoked map[string
 	s.auth.RevokeWebSocketTicketsForSessions(userID, deviceID, revoked)
 }
 
+func (s *Server) applyLogoutEffects(userID, deviceID string, revoked map[string]struct{}) {
+	s.revokeLogoutTickets(userID, deviceID, revoked)
+	s.hub.DisconnectRevokedSessions(userID, deviceID, revoked)
+}
+
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	deviceID, _ := r.Context().Value(ctxDeviceID).(string)
@@ -533,8 +538,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, "session already revoked")
 		return
 	}
-	s.revokeLogoutTickets(userID, deviceID, revoked)
-	s.hub.DisconnectDevice(deviceID)
+	s.applyLogoutEffects(userID, deviceID, revoked)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

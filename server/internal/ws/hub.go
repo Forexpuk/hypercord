@@ -1004,6 +1004,36 @@ func (h *Hub) DisconnectDevice(deviceID string) {
 	}
 }
 
+// DisconnectRevokedSessions closes the connection if its session was removed
+// by the committed logout, or if its bound authority is independently known
+// to be invalid (for example, an expired session already purged from SQLite).
+// Select the connection pointer under the Hub lock; a later replacement must
+// not be closed by device ID. A database error alone is not proof of revocation.
+func (h *Hub) DisconnectRevokedSessions(userID, deviceID string, revoked map[string]struct{}) {
+	if len(revoked) == 0 {
+		return
+	}
+	h.mu.RLock()
+	c := h.clients[deviceID]
+	match := c != nil && c.UserID == userID && c.DeviceID == deviceID &&
+		!c.isMCPClient() && c.sessionTokenHash != ""
+	if match {
+		_, match = revoked[c.sessionTokenHash]
+		if !match && h.store != nil {
+			// A previously purged session cannot appear in DELETE RETURNING.
+			// Preserve the old logout behavior for such invalid connections,
+			// while keeping a replacement with valid authority connected.
+			actualUser, actualDevice, err := h.store.ValidateSession(c.sessionTokenHash, time.Now().Unix())
+			match = errors.Is(err, store.ErrNotFound) ||
+				(err == nil && (actualUser != c.UserID || actualDevice != c.DeviceID))
+		}
+	}
+	h.mu.RUnlock()
+	if match {
+		_ = c.Conn.Close(websocket.StatusPolicyViolation, "revoked")
+	}
+}
+
 // DisconnectAllMCPClients closes every live WebSocket session authenticated via an MCP/bot key.
 func (h *Hub) DisconnectAllMCPClients() {
 	h.mu.Lock()
