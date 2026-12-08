@@ -122,7 +122,7 @@ export function ServerMonitorModal({
       >
         <div className="flex items-center justify-between">
           <h3 className="text-base font-bold text-white">Мониторинг сервера и связи</h3>
-          <button onClick={onClose} className="text-zinc-400 hover:text-white">
+          <button type="button" aria-label="Закрыть мониторинг" onClick={onClose} className="text-zinc-400 hover:text-white">
             <X className="h-4 w-4" />
           </button>
         </div>

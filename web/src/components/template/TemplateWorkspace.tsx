@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import {
   dayKeyFromUnix,
@@ -29,6 +29,9 @@ import type {
 import type { P2PTransferState } from "@/hooks/useP2PFileTransfer";
 import type { IncomingFileP2PConsent } from "@/lib/p2p-signal-guard";
 import { useResizableLayout } from "@/hooks/useResizableLayout";
+import type {WidgetActivationConsent, WidgetActivationHost} from "@/modules/widget-activation";
+import {useSignedWidgetHost} from "./useSignedWidgetHost";
+import {ManagedShellWidget} from "./ManagedShellWidget";
 import {
   type EmitEventAck,
   type EmitEventOptions,
@@ -258,6 +261,9 @@ export interface TemplateWorkspaceProps {
   onSetModuleEnabled: (moduleId: string, enabled: boolean) => Promise<unknown>;
   onInstallModule: (manifest: ModuleManifest) => Promise<unknown>;
   onInstallLocalModule?: (manifest: ModuleManifest) => Promise<unknown>;
+  onInstallSignedWidget?: import("./SignedWidgetInstaller").SignedWidgetInstall;
+  onActivateSignedWidget?: (consent:WidgetActivationConsent,host:WidgetActivationHost)=>Promise<void>;
+  onRevokeSignedWidget?: (id:string)=>void;
   onUpdateModule?: (moduleId: string, manifest: ModuleManifest) => Promise<unknown>;
   onUninstallModule: (moduleId: string) => Promise<unknown>;
   onUpdateModuleSettings: (moduleId: string, settings: Record<string, unknown>) => Promise<unknown>;
@@ -426,6 +432,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     onSetModuleEnabled,
     onInstallModule,
     onInstallLocalModule,
+    onInstallSignedWidget,
+    onActivateSignedWidget,
+    onRevokeSignedWidget,
     onUpdateModule,
     onUninstallModule,
     onUpdateModuleSettings,
@@ -532,6 +541,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const [voiceDialogRoom, setVoiceDialogRoom] = useState<Channel | null>(null);
   const [createChannelMode, setCreateChannelMode] = useState<"text" | "voice" | null>(null);
   const [activeCustomModule, setActiveCustomModule] = useState<ModuleState | null>(null);
+  const [signedDetail,setSignedDetail]=useState<{id:string;bindingId:string}|null>(null);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const ctxMenuRef = useRef<HTMLDivElement | null>(null);
@@ -901,6 +911,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     () => members.find((m) => m.user_id === session.userId) || null,
     [members, session.userId],
   );
+  const signedHostAllowed=(session.role==="admin" || selfMember?.permissions?.can_install_client_plugins===true) &&
+    registryState==="ready" && !localRegistryIssue;
+  const getSignedHost=useSignedWidgetHost(session.userId,session.token,signedHostAllowed,
+    (mod,bindingId)=>{setNavOpenMobile(false);setPluginsOpen(false);setSignedDetail({id:mod.module_id,bindingId});});
+  const activateSignedWidget=useCallback(async(consent:WidgetActivationConsent)=>{
+    if(!onActivateSignedWidget)throw new Error("Активация недоступна");
+    await onActivateSignedWidget(consent,getSignedHost());
+  },[onActivateSignedWidget,getSignedHost]);
   const textChannels = useMemo(
     () => channels.filter((c) => !c.kind || c.kind === "text"),
     [channels],
@@ -1071,6 +1089,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     () => moduleContributions.flatMap((c) => c.widgets || []).filter(w => w.slot === "rail-footer"),
     [moduleContributions],
   );
+  const managedWidgets = useMemo(()=>moduleContributions.flatMap(c=>c.managedWidget?[c.managedWidget]:[]),[moduleContributions]);
+  const signedDetailWidget=managedWidgets.find(w=>w.moduleId===signedDetail?.id && w.session.identity.bindingId===signedDetail.bindingId);
+  const emptyDetailSubscribe=useCallback(()=>()=>{},[]);
+  const emptyDetailSnapshot=useCallback(()=>0,[]);
+  useSyncExternalStore(signedDetailWidget?.session.subscribe ?? emptyDetailSubscribe,
+    signedDetailWidget?.session.getSnapshot ?? emptyDetailSnapshot,emptyDetailSnapshot);
+  const signedDetailMod=signedDetailWidget?.session.canOpen()?modules.find(m=>m.module_id===signedDetailWidget.moduleId):undefined;
+  useEffect(()=>{if(signedDetail&&!signedDetailMod)setSignedDetail(null);},[signedDetail,signedDetailMod]);
   const declarativeWidgets = useMemo(
     () => moduleContributions.flatMap(c => c.declarativeWidget ? [c.declarativeWidget] : []),
     [moduleContributions],
@@ -1898,6 +1924,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           </div>
 
           <div className="rail-footer">
+            {managedWidgets.map(w=><ManagedShellWidget key={w.session.identity.bindingId} {...w} snapshot={widgetSnapshot}/>)}
             {declarativeWidgets.filter(w => !effectivePinnedIds.includes(w.descriptor.moduleId)).map(w => (
               <button
                 key={w.descriptor.moduleId}
@@ -2301,6 +2328,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           </nav>
 
           <div className="mobile-account">
+            {managedWidgets.map(w=><ManagedShellWidget key={w.session.identity.bindingId} {...w} snapshot={widgetSnapshot} mobile/>)}
             <button
               type="button"
               data-open-palette=""
@@ -3851,11 +3879,29 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         onSetModuleEnabled={onSetModuleEnabled}
         onInstallModule={onInstallModule}
         onInstallLocalModule={onInstallLocalModule}
+        onInstallSignedWidget={onInstallSignedWidget}
+        onActivateSignedWidget={onActivateSignedWidget ? activateSignedWidget : undefined}
+        onRevokeSignedWidget={onRevokeSignedWidget}
+        signedActiveIds={managedWidgets.map(w=>w.moduleId)}
+        signedWidgetAccountId={session.role === "admin" || selfMember?.permissions?.can_install_client_plugins === true
+          ? session.userId : undefined}
         onUpdateModule={onUpdateModule}
         onUninstallModule={onUninstallModule}
         onUpdateModuleSettings={onUpdateModuleSettings}
       />
 
+      <StudioDialog id="signed-widget-details" open={Boolean(signedDetailMod)} onClose={()=>setSignedDetail(null)}
+        labelledBy="signed-widget-details-title">
+        {signedDetailMod && <section className="modal">
+          <header className="modal-head"><h3 id="signed-widget-details-title">{signedDetailMod.manifest.name}</h3>
+            <button type="button" className="x" aria-label="Закрыть сведения" onClick={()=>setSignedDetail(null)}><TIcon id="studio-x"/></button>
+          </header>
+          <div className="modal-body">
+            <p>{signedDetailMod.module_id} · v{signedDetailMod.version}</p>
+            <p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{signedDetailMod.manifest.entrypoints.client?.declarative_markdown || signedDetailMod.manifest.description}</p>
+          </div>
+        </section>}
+      </StudioDialog>
       <CustomModuleDialog
         mod={activeCustomModule}
         onClose={() => setActiveCustomModule(null)}

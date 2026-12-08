@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
+import { createHmac, createHash, generateKeyPairSync } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import net from "node:net";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createDriverRequest } from "./webdriver-request.mjs";
 
 const base = new URL(process.env.HC_TEST_URL);
@@ -88,6 +89,141 @@ function totp(secret, offset = 0) {
 }
 const api = (path, token) => fetch(new URL(path,base),{headers:token?{authorization:"Bearer "+token}:{},signal:AbortSignal.timeout(5000)});
 const checks=[];
+const widgetId="community.tamagotchi";
+const widgetLabel="Тамагочи";
+const widgetCard='[data-catalog-plugin="'+widgetId+'"]';
+const widgetButton='.rail-footer [data-managed-widget="'+widgetId+'"]';
+const installer='[data-testid="signed-widget-installer"]';
+const activation='[data-testid="signed-widget-activation"]';
+const webOut=fileURLToPath(new URL("../../out/",import.meta.url));
+async function buildSnapshot(dir=webOut,prefix="") {
+  const files=[];
+  for(const entry of (await readdir(dir,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))){
+    const path=join(dir,entry.name), relative=prefix+entry.name;
+    if(entry.isDirectory()) files.push(...await buildSnapshot(path,relative+"/"));
+    else {
+      assert.ok(entry.isFile(),"unexpected non-file in static export");
+      const bytes=await readFile(path);
+      files.push([relative,bytes.length,createHash("sha256").update(bytes).digest("hex")]);
+    }
+  }
+  return files;
+}
+async function liveSignedWidgetFlow(){
+  const before=await buildSnapshot();
+  assert.ok(before.some(([name])=>name==="index.html"),"static export not found");
+  // The actual web export is already built and served. Build and sign a
+  // separate package now, outside the served tree, with a fresh test key.
+  const builder=process.env.HC_TEST_WIDGET_PACKAGE_MODULE ||
+    fileURLToPath(new URL("../../../plugins/packages/tamagotchi/package.mjs",import.meta.url));
+  const {buildSignedTamagotchiPackage}=await import(pathToFileURL(builder).href);
+  const {publicKey,privateKey}=generateKeyPairSync("ed25519");
+  const pin=Buffer.from(publicKey.export({format:"jwk"}).x,"base64url").toString("hex");
+  const raw=buildSignedTamagotchiPackage(privateKey);
+  const pkg=join(profileRoot,"signed-widget.json");
+  await writeFile(pkg,raw,{mode:0o600});
+  const review=installer+' [data-testid="signed-widget-review"]';
+  const activationReview=activation+' [data-testid="signed-widget-activation-review"]';
+  const state=()=>evaluate("const user=JSON.parse(localStorage.getItem('hc_web_session')||'null'); return JSON.parse(localStorage.getItem('hc_local_client_plugins_v1:'+user?.userId)||'[]').find(m=>m.module_id===arguments[0])||null",[widgetId]);
+  const openCatalog=async()=>{
+    await click('[aria-label="Плагины и модули"]');
+    await wait("catalog open",()=>evaluate("return document.querySelector('#plugins-dialog')?.open===true"));
+  };
+  const closeCatalog=async()=>{
+    await click('#plugins-dialog [aria-label="Закрыть плагины"]');
+    await wait("catalog closed",()=>evaluate("return document.querySelector('#plugins-dialog')?.open===false"));
+  };
+  const activate=async()=>{
+    await click(widgetCard+' [aria-label="Запустить '+widgetLabel+'"]');
+    await type(activation+' input:not([type="checkbox"])',pin);
+    await clickText("Проверить ключ и права");
+    await find(activationReview);
+    await click(activationReview+' input[type="checkbox"]:nth-of-type(1)');
+    // The second checkbox is inside its own label; use the two distinct labels.
+    await click(activationReview+' label.choice:nth-of-type(2) input');
+    await clickText("Запустить на 5 минут");
+    await wait("approved widget in actual Shell",()=>evaluate("return Boolean(document.querySelector(arguments[0]+' svg'))",[widgetButton]));
+  };
+  // No compiled pet or externally installed widget before explicit install.
+  const monitor='.rail-footer [data-testid="legacy-monitor-button"]';
+  const monitorModal='[data-testid="server-monitor-modal"]';
+  const openMonitor=async()=>{
+    const rect=await evaluate("const b=document.querySelector(arguments[0])?.getBoundingClientRect();return b?[b.width,b.height]:null",[monitor]);
+    assert.deepEqual(rect,[36,36],"legacy monitoring control geometry");
+    await click(monitor);
+    await find(monitorModal+' [data-testid="monitor-ram-usage"]');
+    await click(monitorModal+' button[aria-label="Закрыть мониторинг"]');
+    await wait("monitor closed",()=>evaluate("return !document.querySelector(arguments[0])",[monitorModal]));
+  };
+  assert.equal(await evaluate("return Boolean(document.querySelector('[data-testid=tamagotchi-pet]'))"),false);
+  assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false);
+  // Inspect production export, not just an inactive DOM branch.
+  for(const [name] of before.filter(([name])=>name.endsWith(".js"))){
+    const text=await readFile(join(webOut,name),"utf8");
+    assert.ok(!text.includes("tamagotchi-pet")&&!text.includes("M10 13 C10 5.5, 30 5.5, 30 13 Z"),
+      "compiled legacy pet drawing present in "+name);
+  }
+  await openMonitor();
+  checks.push("compiled pet absent; existing monitor accessible before installation");
+  const install=async()=>{
+    await clickText("Установить подписанный пакет");
+    await type(installer+' input[type="file"]',pkg);
+    await type(installer+' input:not([type="file"]):not([type="checkbox"])',pin);
+    await clickText("Проверить подпись");
+    await find(review);
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.textContent.includes(arguments[1])",[review,widgetId]),true);
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false);
+    assert.equal(await state(),null);
+    await click(review+' input[type="checkbox"]');
+    await clickText("Установить отключённым");
+    await wait("signed row persisted disabled",async()=>{
+    const row=await state();
+    return row?.widget_package?.envelope===raw && row.enabled===false;
+    });
+    await find(widgetCard);
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false);
+  };
+  await openCatalog();
+  await install();
+  const firstGeneration=(await state()).widget_package.generation;
+  await activate();
+  await closeCatalog();
+  await click(widgetButton);
+  await wait("bound information dialog",()=>evaluate("return document.querySelector('#signed-widget-details')?.open && document.querySelector('#signed-widget-details')?.textContent.includes(arguments[0])",[widgetId]));
+  assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[monitorModal]),false,
+    "signed own-module action opened the legacy monitor");
+  await click('#signed-widget-details [aria-label="Закрыть сведения"]');
+  checks.push("built app installs and activates independently signed widget");
+  await openCatalog();
+  await click(widgetCard+' [aria-label="Отозвать разрешения '+widgetLabel+'"]');
+  await wait("revoked widget absent",()=>evaluate("return !document.querySelector(arguments[0])",[widgetButton]));
+  await activate();
+  await closeCatalog();
+  await command("/refresh","POST",{});
+  await find('[aria-label="Мой профиль"]');
+  await wait("signed installation restored",async()=>Boolean((await state())?.widget_package?.envelope===raw));
+  assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"reload restored volatile grant");
+  await openCatalog();
+  await find(widgetCard);
+  await activate();
+  await closeCatalog();
+  checks.push("built app revocation and reload require fresh approval");
+  // Removal must not remove the independently owned legacy monitor.
+  await openCatalog();
+  await click(widgetCard+' [aria-label="Удалить '+widgetLabel+'"]');
+  await wait("signed package removed",async()=>!(await state())&&await evaluate("return !document.querySelector(arguments[0])",[widgetButton]));
+  await closeCatalog();
+  await openMonitor();
+  await openCatalog();
+  await install();
+  assert.notEqual((await state()).widget_package.generation,firstGeneration,"reinstall reused generation");
+  await activate();
+  await closeCatalog();
+  checks.push("signed pet removal and reinstall preserve separate monitor and require fresh approval");
+  const after=await buildSnapshot();
+  assert.deepEqual(after,before,"static web export changed during independent package install");
+  checks.push("all "+before.length+" static export files unchanged by signed package installation");
+}
 try {
   await wait("WebDriver startup",async()=>{
     if(spawnError || exited()) throw new Error("geckodriver failed to start");
@@ -138,9 +274,11 @@ try {
   await command("/refresh","POST",{});
   await wait("decrypted history after reload",()=>evaluate("return document.querySelector('#messages')?.innerText.includes(arguments[0]) || false",[text]));
   checks.push("reload restores history");
+  await liveSignedWidgetFlow();
   await click('[aria-label="Мой профиль"]');
   await clickText("Выйти");
   await find(".hc-auth-card");
+  assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"signed widget retained after logout");
   await wait("revoked session",async()=>(await api("/api/users/me/permissions",token)).status===401);
   assert.equal(await evaluate("return localStorage.getItem('hc_web_session') === null"),true,"session persistence not cleared");
   await command("/refresh","POST",{});

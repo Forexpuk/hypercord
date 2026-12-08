@@ -16,6 +16,7 @@
     "web/src/components/AdminMcpKeysTab.tsx": "mcp",
     "web/src/lib/mcp-admin.ts": "mcp",
     "web/src/components/TamagotchiPet.tsx": "tamagotchi",
+    "web/e2e/reference/tamagotchi/": "tamagotchi",
     "web/src/components/ServerMonitorModal.tsx": "server-monitor",
     "web/src/components/AdminBotsTab.tsx": "mcp"
   },

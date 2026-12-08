@@ -20,11 +20,20 @@ export interface WidgetPresentationSession {
   approve(operation: Operation, facts: readonly PresentationFactName[], ttlMs: number): boolean;
   revoke(operation: Operation): void;
   select(facts: PresentationFacts): WidgetPresentationSelection | null;
+  canSelect(): boolean;
   canOpen(): boolean;
   open(): boolean;
   getSnapshot(): number;
   subscribe: Subscribe;
   dispose(): void;
+}
+// Renderers may select and dispatch only. Grant issuance and disposal remain
+// with the trusted runtime, not the UI contribution.
+export type WidgetPresentationView = Pick<WidgetPresentationSession,
+  "identity" | "select" | "canSelect" | "canOpen" | "open" | "getSnapshot" | "subscribe">;
+export function presentationView(session: WidgetPresentationSession): WidgetPresentationView {
+  const {identity,select,canSelect,canOpen,open,getSnapshot,subscribe}=session;
+  return Object.freeze({identity,select,canSelect,canOpen,open,getSnapshot,subscribe});
 }
 interface SessionHost {
   bind(policy: WidgetPresentationPolicy): Promise<WidgetPresentationBinding>;
@@ -153,6 +162,10 @@ export async function createWidgetPresentationSession(host: SessionHost): Promis
       const before = revision;
       const selected = bound.select(facts);
       return revision === before && liveGrant("select-frame") ? selected : null;
+    },
+    canSelect(): boolean {
+      const request = requestFor("select-frame");
+      return Boolean(request && authorize(request));
     },
     canOpen(): boolean {
       const request = requestFor("open-own-module");

@@ -111,8 +111,11 @@ html[data-layout="tabs"] .messages{padding-top:17px}
  font-weight:650;color:#8c8c96;vertical-align:middle;user-select:none;
 }
 .entry-head .receipt[data-read=true]{color:#7eb8e7}
-.rail-footer .tamagotchi-rail-btn{width:36px;height:36px;padding:0;display:grid;place-items:center;border-radius:10px}
-.rail-footer .tamagotchi-rail-btn.is-update{box-shadow:inset 0 0 0 1.5px rgba(250,204,21,.75);background:rgba(250,204,21,.1)}
+.legacy-monitor-button{position:relative}
+.legacy-monitor-button[data-monitor-state=dead]{color:#a1a1aa}
+.legacy-monitor-button[data-monitor-state=hot]{color:#ef4444}
+.legacy-monitor-button[data-monitor-update=true]{box-shadow:inset 0 0 0 1.5px rgba(250,204,21,.75);background:rgba(250,204,21,.1)}
+.legacy-monitor-update{position:absolute;top:2px;right:2px;width:8px;height:8px;border-radius:999px;background:#facc15;box-sizing:border-box;border:1.5px solid #16161a;pointer-events:none}
 .entry-head .mine-indicator{font-size:10px;color:#a3b8d2}.entry-body{min-width:0;font-size:14px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
 .entry-body .react{margin-top:5px}
 .entry-avatar,.avatar-letter{width:32px;height:32px;display:grid;place-items:center;object-fit:cover;border-radius:50%;font-size:13px;font-weight:650;color:#fff}
@@ -1782,3 +1785,22 @@ dialog.studio-window[data-layout-resizing] .settings-content{
  color:#b4b4bc;font-size:15px;line-height:1;flex:none;
 }
 .composer-attachment-remove:hover{background:#35353c;color:#fff}
+
+/* Signed package review stays within the existing graphite dialog. */
+dialog.studio-window .signed-widget-installer{min-width:0;overflow-wrap:anywhere;font-size:12px}
+dialog.studio-window .signed-widget-installer p{margin:5px 0 8px}
+dialog.studio-window .signed-widget-installer input[type=file]{min-width:0;max-width:100%}
+dialog.studio-window .signed-widget-installer .actions{flex-wrap:wrap;justify-content:flex-end;margin-top:8px}
+dialog.studio-window .signed-widget-installer .choice{align-items:flex-start}
+dialog.studio-window .signed-widget-installer .choice input{flex:none}
+
+/* Host-rendered data widgets use the existing rail button geometry. */
+.rail-footer .managed-widget-button{width:36px;height:36px;padding:0;display:grid;place-items:center;border-radius:10px;position:relative}
+.managed-widget-button .managed-widget-drawing{position:relative;display:grid;place-items:center;flex:none;width:26px;height:28px}
+.rail-footer .managed-widget-button svg,.mobile-account .managed-widget-button svg{width:26px;height:28px;stroke:initial}
+.rail-footer .managed-widget-button[data-widget-badge=true]{box-shadow:inset 0 0 0 1.5px rgba(250,204,21,.75);background:rgba(250,204,21,.1)}
+.managed-widget-button .managed-widget-badge{box-sizing:border-box;position:absolute;top:-2px;right:-3px;width:8px;height:8px;border-radius:999px;background:#facc15;border:1.5px solid #16161a;pointer-events:none}
+@keyframes managed-widget-bounce{0%,100%{transform:translateY(0)}50%{transform:translateY(-4px)}}
+@media(prefers-reduced-motion:no-preference){
+ .managed-widget-button[data-widget-motion=bounce] svg{animation:managed-widget-bounce 1.8s ease-in-out infinite}
+}

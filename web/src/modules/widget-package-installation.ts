@@ -14,6 +14,7 @@ export interface WidgetPackageInstallRequest {
   readonly identity: VerifiedWidgetPackageIdentity;
   readonly generation: string;
   readonly previousVersion: string | null;
+  readonly previousGeneration: string | null;
 }
 export type WidgetPackageInstallPolicy = (request: WidgetPackageInstallRequest) => boolean;
 const versionPattern = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;

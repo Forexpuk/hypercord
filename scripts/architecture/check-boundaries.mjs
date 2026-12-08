@@ -26,11 +26,6 @@ export function owner(p) {
   return 'other';
 }
 export function violation(source, target) {
-  // Narrow, explicit transitional product assembly edge. Do not expand this
-  // into a general Core-to-module exemption. Independent extraction must retire it.
-  const widgetAssembly = 'web/src/composition/official-widgets.tsx';
-  if (target === widgetAssembly) return source !== 'web/src/app/page.tsx';
-  if (source === widgetAssembly && target === 'web/src/components/TamagotchiPet.tsx') return false;
   const a = owner(source), b = owner(target);
   return (a === 'core' && b.startsWith('module:')) ||
     (a.startsWith('module:') && (b === 'core' || (b.startsWith('module:') && a !== b))) ||
@@ -113,5 +108,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const edge of added) console.error(`NEW forbidden dependency: ${edge}`);
     for (const edge of stale) console.error(`Remove obsolete exception: ${edge}`);
     process.exitCode = 1;
-  } else if (!process.exitCode) console.log(`Architecture import guard: ${actual.length} existing legacy exceptions, zero new or stale edges; one explicitly scoped transitional widget assembly edge allowed.`);
+  } else if (!process.exitCode) console.log(`Architecture import guard: ${actual.length} existing legacy exceptions, zero new or stale edges.`);
 }
