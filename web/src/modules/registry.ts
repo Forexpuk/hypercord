@@ -22,6 +22,7 @@ import {
   type ScopedModuleStorage,
 } from "./contracts";
 import { ModuleEventBus } from "./event-bus";
+import { describeDeclarativeWidget } from "./declarative-widget";
 import {
   buildLocalDefaultSettings,
   MAX_LOCAL_CLIENT_PLUGINS,
@@ -737,6 +738,10 @@ export class ModuleRuntimeController {
         ...(contribution.callActions ? { callActions: contribution.callActions.map((action) => ({
           ...action, onRun: guard(action.onRun),
         })) } : {}),
+        ...(contribution.declarativeWidget ? { declarativeWidget: {
+          descriptor: contribution.declarativeWidget.descriptor,
+          onOpen: guard(contribution.declarativeWidget.onOpen),
+        } } : {}),
         ...(contribution.widgets ? { widgets: contribution.widgets.map((widget) => {
           const onOpen = guard(widget.onOpen);
           return {
@@ -757,10 +762,12 @@ export class ModuleRuntimeController {
           out.push(protect(contrib));
           continue;
         }
+        const descriptor = !adapter ? describeDeclarativeWidget(mod) : undefined;
+        if (descriptor) contrib.declarativeWidget = { descriptor, onOpen: openFn };
         if (mod.manifest.permissions?.includes("ui:rail")) {
           contrib.rail = {
             moduleId: mod.module_id,
-            icon: mod.manifest.icon || "puzzle",
+            icon: descriptor?.icon || mod.manifest.icon || "puzzle",
             label: mod.manifest.name,
             viewTitle: mod.manifest.entrypoints.client?.title || mod.manifest.name,
             onOpen: openFn,
@@ -773,7 +780,7 @@ export class ModuleRuntimeController {
               moduleId: mod.module_id,
               title: mod.manifest.name,
               detail: mod.manifest.description || `Модуль (${mod.kind})`,
-              icon: mod.manifest.icon || "puzzle",
+              icon: descriptor?.icon || mod.manifest.icon || "puzzle",
               keys: `модуль плагин ${mod.module_id} ${mod.manifest.name}`,
               onRun: openFn,
             },
