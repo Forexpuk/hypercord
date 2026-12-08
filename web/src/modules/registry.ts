@@ -23,6 +23,7 @@ import {
 } from "./contracts";
 import { ModuleEventBus } from "./event-bus";
 import { describeDeclarativeWidget } from "./declarative-widget";
+import { bindPresentationForHost, type WidgetPresentationBinding, type WidgetPresentationPolicy } from "./widget-presentation-capability";
 import {
   buildLocalDefaultSettings,
   MAX_LOCAL_CLIENT_PLUGINS,
@@ -836,6 +837,34 @@ export class ModuleRuntimeController {
       }
     }
     return out;
+  }
+
+  // Experimental trusted-host entrypoint. Deliberately not exposed through
+  // ScopedCoreAPI, a manifest field, the hook or an untrusted message channel.
+  async bindWidgetPresentation(
+    moduleId: string, raw: string, authorize: WidgetPresentationPolicy,
+    openOwnModule: (mod: ModuleState) => void,
+  ): Promise<WidgetPresentationBinding> {
+    const mod = this.modules.find(m => m.module_id === moduleId);
+    const accountId = this.userId;
+    const token = this.token;
+    const revision = this.contributionRevision;
+    const manifest = mod?.manifest;
+    const version = mod?.version;
+    if (!mod || !accountId || !token || !manifest || !version ||
+        typeof authorize !== "function" || typeof openOwnModule !== "function") {
+      throw new Error("Widget presentation binding unavailable");
+    }
+    const isCurrent = () => !this.disposed && this.token === token && this.userId === accountId &&
+      this.contributionRevision === revision && this.modules.includes(mod) &&
+      this.isModuleEnabled(moduleId) && mod.module_id === moduleId && mod.installed_by === accountId &&
+      mod.version === version && mod.manifest === manifest && manifest.version === version &&
+      !this.adapters.some(a => a.id === moduleId) && Boolean(describeDeclarativeWidget(mod));
+    return bindPresentationForHost(raw, {
+      accountId, moduleId, moduleVersion: version, isCurrent,
+      canReadTelemetry: () => Boolean(mod.manifest.permissions?.includes("telemetry:read")),
+      authorize, openOwnModule: () => openOwnModule(mod),
+    });
   }
 
   getScopedAPI(moduleId: string): ScopedCoreAPI {
