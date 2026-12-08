@@ -2471,11 +2471,10 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		var p struct {
 			RoomID string `json:"room_id"`
 		}
-		if err := json.Unmarshal(env.Payload, &p); err == nil && p.RoomID != "" {
-			h.sfu.Leave(p.RoomID, c.DeviceID)
-		} else {
-			h.sfu.RemoveDevice(c.DeviceID)
+		if err := json.Unmarshal(env.Payload, &p); err != nil {
+			p.RoomID = ""
 		}
+		h.sfu.LeaveForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash)
 
 	default:
 		h.dispatchModuleWSEvent(c, env.Type, env.Payload)

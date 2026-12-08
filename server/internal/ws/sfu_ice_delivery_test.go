@@ -1035,8 +1035,12 @@ func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
 // when it uses the original admitting session. A different valid session
 // must establish its own peer, not mutate the existing peer via an offer.
 func TestSFUInboundOfferSessionReconnect(t *testing.T) {
-	for _, change := range []string{"same-session", "different-session", "revoked-original"} {
-		t.Run(change, func(t *testing.T) {
+	for _, tc := range []struct{ change, mode string }{
+		{"same-session", "room"}, {"different-session", "room"}, {"revoked-original", "room"},
+		{"same-session", "fallback"}, {"different-session", "fallback"}, {"revoked-original", "fallback"},
+	} {
+		change := tc.change
+		t.Run(change+"/"+tc.mode, func(t *testing.T) {
 			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
 			t.Cleanup(h.CloseSFU)
 			h.SetSFUICEServers([]webrtc.ICEServer{})
@@ -1240,12 +1244,34 @@ func TestSFUInboundOfferSessionReconnect(t *testing.T) {
 				}
 			}
 			restart(pc, change == "same-session")
+			leave := func(wantPeers int) {
+				t.Helper()
+				payload := map[string]any{}
+				if tc.mode == "room" {
+					payload["room_id"] = room
+				}
+				send(conn, "sfu.leave", "leave", payload)
+				send(conn, "ping", "leave-complete", nil)
+				for ev := read(conn); ev.Type != "pong" || ev.ID != "leave-complete"; ev = read(conn) {
+				}
+				if got := h.SFUMetrics().ActivePeers; got != wantPeers {
+					t.Errorf("leave crossed session binding: peers=%d want=%d", got, wantPeers)
+				}
+			}
 			if change != "same-session" {
+				leave(1)
 				fresh := newPC()
 				join(conn, fresh)
 				restart(fresh, true)
 				departure(true)
 			}
+			// A user who lost voice permission must still be able to
+			// relinquish their own peer; leave does not grant room access.
+			if _, err := st.UpdateUserPermissions(user, map[string]bool{"can_use_voice": false}); err != nil {
+				t.Fatal(err)
+			}
+			leave(0)
+			leave(0)
 		})
 	}
 }

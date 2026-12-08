@@ -842,6 +842,12 @@ func (m *Manager) HandleOfferRefForSession(roomID, userID, deviceID, sessionHash
 // one registry lookup. Callers operate on this captured pointer only.
 func (m *Manager) peerForSignal(roomID, deviceID string, authority *peerSignalAuthority) *peerSession {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.peerForSignalLocked(roomID, deviceID, authority)
+}
+
+// peerForSignalLocked requires m.mu.
+func (m *Manager) peerForSignalLocked(roomID, deviceID string, authority *peerSignalAuthority) *peerSession {
 	rm, ok := m.rooms[roomID]
 	var peer *peerSession
 	if ok && m.byDevice[deviceID] == roomID {
@@ -851,7 +857,6 @@ func (m *Manager) peerForSignal(roomID, deviceID string, authority *peerSignalAu
 		(peer.userID != authority.userID || peer.sessionHash != authority.sessionHash) {
 		peer = nil
 	}
-	m.mu.Unlock()
 	return peer
 }
 
@@ -1216,6 +1221,21 @@ func (m *Manager) addICECandidate(roomID, deviceID string, cand webrtc.ICECandid
 // Leave removes a device from a specific SFU room and notifies remaining peers.
 func (m *Manager) Leave(roomID, deviceID string) {
 	m.leaveIfSame(roomID, deviceID, nil)
+}
+
+// LeaveForSession relinquishes only the peer admitted by the caller's
+// credential. An empty room selects its current room for legacy clients.
+// Room access is deliberately not required to relinquish an existing peer.
+func (m *Manager) LeaveForSession(roomID, userID, deviceID, sessionHash string) {
+	m.mu.Lock()
+	if roomID == "" {
+		roomID = m.byDevice[deviceID]
+	}
+	peer := m.peerForSignalLocked(roomID, deviceID, &peerSignalAuthority{userID: userID, sessionHash: sessionHash})
+	m.mu.Unlock()
+	if peer != nil {
+		m.leaveIfSame(roomID, deviceID, peer)
+	}
 }
 
 func (m *Manager) evictTransportFailure(roomID, deviceID string, expected *peerSession, reason string) {
