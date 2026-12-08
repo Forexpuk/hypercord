@@ -118,7 +118,7 @@ func (h *Hub) canDeliverSFUPeerFrame(c *Client, frame outboundFrame) bool {
 }
 
 func (h *Hub) currentSFUPeerRecipient(c *Client, audience *queuedSFUPeer) bool {
-	if !h.sfu.IsCurrentPeer(audience.ref, audience.roomID, c.UserID, c.DeviceID) {
+	if !h.sfu.IsCurrentPeerForSession(audience.ref, audience.roomID, c.UserID, c.DeviceID, c.sessionTokenHash) {
 		return false
 	}
 	if audience.track != nil && !h.sfu.IsCurrentTrack(*audience.track, audience.roomID) {

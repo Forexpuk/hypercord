@@ -78,6 +78,12 @@ func (m *Manager) IsCurrentPeer(ref PeerRef, roomID, userID, deviceID string) bo
 		rm.peers[deviceID] == ref.peer && ref.peer.userID == userID
 }
 
+// IsCurrentPeerForSession additionally binds delivery to the immutable
+// admitting credential of the captured peer. An empty hash is not a wildcard.
+func (m *Manager) IsCurrentPeerForSession(ref PeerRef, roomID, userID, deviceID, sessionHash string) bool {
+	return ref.peer != nil && m.peerForSignal(roomID, deviceID, &peerSignalAuthority{userID: userID, sessionHash: sessionHash}) == ref.peer
+}
+
 // TrackRef identifies one published track incarnation, not a reused wire ID.
 // The zero value is invalid. Track and publisher state remain internal.
 type TrackRef struct {

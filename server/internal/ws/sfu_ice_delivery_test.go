@@ -1037,7 +1037,7 @@ func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
 func TestSFUInboundOfferSessionReconnect(t *testing.T) {
 	for _, change := range []string{"same-session", "different-session", "revoked-original"} {
 		t.Run(change, func(t *testing.T) {
-			h, st, _, user, _ := setupHubWithUsersAndChannels(t)
+			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
 			t.Cleanup(h.CloseSFU)
 			h.SetSFUICEServers([]webrtc.ICEServer{})
 			const room, device, original, replacement = "room_general", "dev-bob", "offer-original", "offer-replacement"
@@ -1173,6 +1173,44 @@ func TestSFUInboundOfferSessionReconnect(t *testing.T) {
 			if h.SFUMetrics().ActivePeers != 1 {
 				t.Fatal("replacement socket unexpectedly evicted peer")
 			}
+			// Cause a real Manager departure after the replacement socket
+			// is registered. An ordered marker observes the actual writer
+			// decision, not a synthetic event or a timer.
+			departure := func(want bool) {
+				t.Helper()
+				source := newPC()
+				answer, count, ref, err := h.sfu.JoinWithLimitRef(room, admin, "dev-admin", makeOffer(source, false), 10)
+				if err != nil || count != 2 {
+					t.Fatalf("source join count=%d err=%v", count, err)
+				}
+				if err := source.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+					t.Fatal(err)
+				}
+				h.sfu.OnJoinAnswerSentForPeer(room, "dev-admin", ref)
+				h.sfu.Leave(room, "dev-admin")
+				h.SendToDevice(device, "fixture.departure-complete", nil)
+				seen := 0
+				for {
+					ev := read(conn)
+					if ev.Type == "fixture.departure-complete" {
+						break
+					}
+					if ev.Type == "sfu.peer_left" {
+						seen++
+						var p map[string]any
+						if err := json.Unmarshal(ev.Payload, &p); err != nil || len(p) != 4 || p["room_id"] != room || p["user_id"] != admin || p["device_id"] != "dev-admin" || p["peer_count"] != float64(1) {
+							t.Fatal("invalid departure event")
+						}
+					}
+				}
+				if (seen == 1) != want || (!want && seen != 0) {
+					t.Errorf("outbound departure crossed session binding: seen=%d want=%v", seen, want)
+				}
+				if h.SFUMetrics().ActivePeers != 1 {
+					t.Fatal("unexpected recipient eviction")
+				}
+			}
+			departure(change == "same-session")
 			restart := func(pc *webrtc.PeerConnection, want bool) {
 				t.Helper()
 				send(conn, "sfu.offer", "restart", map[string]any{"room_id": room, "sdp": makeOffer(pc, true)})
@@ -1206,6 +1244,7 @@ func TestSFUInboundOfferSessionReconnect(t *testing.T) {
 				fresh := newPC()
 				join(conn, fresh)
 				restart(fresh, true)
+				departure(true)
 			}
 		})
 	}
