@@ -1429,3 +1429,84 @@ func TestSFUTransferControlCapturesRemovedPeer(t *testing.T) {
 		})
 	}
 }
+
+func TestSFUTransportFailureCapturesRemovedPeer(t *testing.T) {
+	for _, reason := range []string{"ice_failed", "connection_closed"} {
+		t.Run(reason, func(t *testing.T) {
+			const room, user, device, hash = "room-failure-ref", "user-failure", "device-failure", "failure-session"
+			legacy := make(chan string, 8)
+			type event struct {
+				room, device, reason string
+				ref                  PeerRef
+			}
+			events := make(chan event, 4)
+			var afterRemoval func()
+			mgr := NewManagerWithPeerSignaling(func(dev, typ string, payload map[string]any) {
+				if typ == "sfu.rejoin_required" {
+					legacy <- typ
+				}
+			}, nil, nil, nil, nil, func(_ string, _ string, _ PeerRef, payload map[string]any) {
+				if payload["device_id"] == device && afterRemoval != nil {
+					fn := afterRemoval
+					afterRemoval = nil
+					fn()
+				}
+			}, nil, []webrtc.ICEServer{})
+			defer mgr.CloseAll()
+			mgr.SetOnPeerRemoved(func(string, string, string) { legacy <- "legacy cleanup" })
+			mgr.SetPeerFailureSignaling(func(r, d string, ref PeerRef, why string) {
+				events <- event{r, d, why, ref}
+			})
+			join := func(u, d, h string) PeerRef {
+				t.Helper()
+				pc, _, _ := createOffererPC(t, false, false)
+				t.Cleanup(func() { _ = pc.Close() })
+				answer, _, ref, err := mgr.JoinWithLimitRefForSession(room, u, d, makeOfferSDP(t, pc), 4, h)
+				if err != nil || ref == (PeerRef{}) {
+					t.Fatalf("join %s: %v", d, err)
+				}
+				if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+					t.Fatal(err)
+				}
+				mgr.OnJoinAnswerSentForPeer(room, d, ref)
+				return ref
+			}
+			observer := join("observer", "observer-device", "observer-session")
+			old := join(user, device, hash)
+			var fresh PeerRef
+			afterRemoval = func() { fresh = join(user, device, hash) }
+			mgr.evictTransportFailure(room, device, old.peer, reason)
+			select {
+			case ev := <-events:
+				if ev.ref != old || ev.room != room || ev.device != device || ev.reason != reason {
+					t.Fatalf("wrong failure callback: %+v", ev)
+				}
+				if mgr.IsRemovedPeerForSession(ev.ref, room, user, device, hash) {
+					t.Fatal("stale failure acquired replacement authority")
+				}
+			default:
+				t.Fatal("failure callback missing")
+			}
+			mgr.evictTransportFailure(room, device, old.peer, reason)
+			mgr.evictTransportFailure(room, device, nil, reason)
+			if len(legacy) != 0 || len(events) != 0 {
+				t.Fatal("duplicate/legacy failure callback")
+			}
+			if fresh == old || !mgr.IsCurrentPeerForSession(fresh, room, user, device, hash) || !mgr.IsCurrentPeer(observer, room, "observer", "observer-device") {
+				t.Fatal("failure removed successor or observer")
+			}
+			mgr.evictTransportFailure(room, device, fresh.peer, reason)
+			select {
+			case ev := <-events:
+				if ev.ref != fresh || ev.reason != reason || !mgr.IsRemovedPeerForSession(ev.ref, room, user, device, hash) {
+					t.Fatal("genuine failure lacks removed authority")
+				}
+			default:
+				t.Fatal("genuine failure callback missing")
+			}
+			if len(legacy) != 0 || len(events) != 0 {
+				t.Fatal("duplicate genuine failure callback")
+			}
+		})
+	}
+}

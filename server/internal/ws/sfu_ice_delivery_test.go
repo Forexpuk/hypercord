@@ -3048,3 +3048,377 @@ func testQueuedTransferEvictionKeepsReplacement(t *testing.T, sfuTransfer bool) 
 		})
 	}
 }
+
+// Lose an actual established Pion transport without closing its signaling
+// WebSocket. The paused writer exposes recovery delivery after re-admission.
+func TestSFUTransportFailureRecoveryAuthority(t *testing.T) {
+	for _, change := range []string{"genuine", "rejoin", "other-room", "late-callback", "different-session"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
+			t.Cleanup(h.CloseSFU)
+			h.SetSFUICEServers([]webrtc.ICEServer{})
+			const room, other, device, hash = "voice-failed", "voice-unrelated", "dev-bob", "failure-session"
+			now := time.Now().Unix()
+			for _, id := range []string{room, other} {
+				if err := st.CreateChannelWithACL(store.Channel{ChannelID: id, Name: id, Kind: "voice", CreatedBy: admin, CreatedAt: now, AllowedUsers: []string{user, admin}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := st.CreateSession(hash, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
+			defer cancel()
+			var armed atomic.Bool
+			var once sync.Once
+			entered, released := make(chan struct{}), make(chan struct{})
+			release := func() { once.Do(func() { close(released) }) }
+			conn, closeConn := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+				h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: hash, ValidateMCPLive: func() ([]string, []string, error) {
+					if armed.CompareAndSwap(true, false) {
+						close(entered)
+						select {
+						case <-released:
+						case <-ctx.Done():
+							return nil, nil, ctx.Err()
+						}
+					}
+					return nil, nil, nil
+				}})
+			})
+			defer closeConn()
+			defer release()
+			send := func(typ, id string, payload any) {
+				t.Helper()
+				p, err := json.Marshal(payload)
+				if err != nil {
+					t.Fatal(err)
+				}
+				wire, err := json.Marshal(Envelope{Type: typ, ID: id, Payload: p})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := conn.Write(ctx, websocket.MessageText, wire); err != nil {
+					t.Fatal(err)
+				}
+			}
+			read := func() Envelope {
+				t.Helper()
+				_, wire, err := conn.Read(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var ev Envelope
+				if err := json.Unmarshal(wire, &ev); err != nil {
+					t.Fatal(err)
+				}
+				return ev
+			}
+			ping := func(id string) {
+				t.Helper()
+				send("ping", id, nil)
+				for ev := read(); ev.Type != "pong" || ev.ID != id; ev = read() {
+				}
+			}
+			offer := func() *webrtc.PeerConnection {
+				t.Helper()
+				pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = pc.Close() })
+				if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+					t.Fatal(err)
+				}
+				o, err := pc.CreateOffer(nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				gathered := webrtc.GatheringCompletePromise(pc)
+				if err := pc.SetLocalDescription(o); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-gathered:
+				case <-ctx.Done():
+					t.Fatal("client gathering did not complete")
+				}
+				send("sfu.join", "join-sfu", map[string]any{"room_id": "room_" + room, "sdp": pc.LocalDescription().SDP})
+				return pc
+			}
+			apply := func(pc *webrtc.PeerConnection, ev Envelope) {
+				t.Helper()
+				switch ev.Type {
+				case "sfu.error":
+					t.Fatalf("SFU rejected join: %s", ev.Payload)
+				case "sfu.answer":
+					var p struct {
+						SDP string `json:"sdp"`
+					}
+					if err := json.Unmarshal(ev.Payload, &p); err != nil {
+						t.Fatal(err)
+					}
+					if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: p.SDP}); err != nil {
+						t.Fatal(err)
+					}
+				case "sfu.ice":
+					var p struct {
+						Candidate webrtc.ICECandidateInit `json:"candidate"`
+					}
+					if err := json.Unmarshal(ev.Payload, &p); err != nil {
+						t.Fatal(err)
+					}
+					if err := pc.AddICECandidate(p.Candidate); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			ping("ready")
+			rosterRoom := room
+			if change == "other-room" {
+				rosterRoom = other
+			}
+			send("voice.join", "voice-join", map[string]any{"channel_id": rosterRoom, "media_e2ee": true})
+			pc := offer()
+			for {
+				ev := read()
+				apply(pc, ev)
+				if ev.Type == "sfu.telemetry" {
+					var p map[string]any
+					if err := json.Unmarshal(ev.Payload, &p); err != nil {
+						t.Fatal(err)
+					}
+					if p["conn_state"] == "connected" {
+						break
+					}
+				}
+			}
+			old := h.sfu.CaptureDevicePeer(device)
+			if !h.sfu.IsCurrentPeerForSession(old, "room_"+room, user, device, hash) {
+				t.Fatal("missing connected peer")
+			}
+			ping("connected")
+			if change == "late-callback" || change == "different-session" {
+				// Pause the actual Manager callback after removal but before
+				// the Hub can inspect its roster or queue a recovery event.
+				captured := make(chan sfu.PeerRef, 1)
+				done := make(chan struct{})
+				resume := make(chan struct{})
+				var releaseOnce sync.Once
+				resumeCallback := func() { releaseOnce.Do(func() { close(resume) }) }
+				defer resumeCallback()
+				var first atomic.Bool
+				h.sfu.SetPeerFailureSignaling(func(r, d string, ref sfu.PeerRef, reason string) {
+					if first.CompareAndSwap(false, true) {
+						captured <- ref
+						select {
+						case <-resume:
+						case <-ctx.Done():
+						}
+						h.handleSFUTransportFailure(r, d, ref, reason)
+						close(done)
+						return
+					}
+					h.handleSFUTransportFailure(r, d, ref, reason)
+				})
+				if err := pc.Close(); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case ref := <-captured:
+					if ref != old {
+						t.Fatal("failure captured wrong peer")
+					}
+				case <-ctx.Done():
+					t.Fatal("failure callback not reached")
+				}
+				if h.sfu.CaptureDevicePeer(device) != (sfu.PeerRef{}) {
+					t.Fatal("callback before removal")
+				}
+				if change == "different-session" {
+					const newer = "failure-replacement"
+					if err := st.CreateSession(newer, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+						t.Fatal(err)
+					}
+					next, closeNext := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+						h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: newer})
+					})
+					defer closeNext()
+					conn = next
+					ping("replacement-socket-ready")
+					h.mu.RLock()
+					current := h.clients[device]
+					h.mu.RUnlock()
+					if current == nil || current.sessionTokenHash != newer {
+						t.Fatal("replacement credential not registered")
+					}
+				}
+				send("voice.leave", "old-roster-leave", map[string]any{"channel_id": room})
+				send("voice.join", "fresh-roster", map[string]any{"channel_id": room, "muted": true, "media_e2ee": true})
+				ping("fresh-roster-ready")
+				var ref sfu.PeerRef
+				if change == "late-callback" {
+					fresh := offer()
+					for {
+						ev := read()
+						apply(fresh, ev)
+						if ev.Type == "sfu.answer" {
+							break
+						}
+					}
+					ref = h.sfu.CaptureDevicePeer(device)
+					if ref == old || !h.sfu.IsCurrentPeerForSession(ref, "room_"+room, user, device, hash) {
+						t.Fatal("fresh peer missing before callback")
+					}
+				}
+				resumeCallback()
+				select {
+				case <-done:
+				case <-ctx.Done():
+					t.Fatal("callback did not complete")
+				}
+				// Callback completion orders the recovery queue before pong.
+				send("ping", "callback-complete", nil)
+				for {
+					ev := read()
+					if ev.Type == "sfu.rejoin_required" {
+						t.Error("delayed failure control reached replacement")
+					}
+					if ev.Type == "pong" && ev.ID == "callback-complete" {
+						break
+					}
+				}
+				h.mu.RLock()
+				roster := h.voiceDeviceRoom[device]
+				p := h.voiceRooms[room][device]
+				preserved := p != nil && p.UserID == user && p.Muted && p.MediaE2EE
+				h.mu.RUnlock()
+				if roster != room || !preserved {
+					t.Error("delayed callback removed replacement roster")
+				}
+				if h.sfu.CaptureDevicePeer(device) != ref {
+					t.Fatal("delayed callback changed replacement peer")
+				}
+				return
+			}
+			h.mu.RLock()
+			c := h.clients[device]
+			h.mu.RUnlock()
+			if c == nil {
+				t.Fatal("socket missing")
+			}
+			armed.Store(true)
+			h.SendToDevice(device, "fixture.before", nil)
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("writer barrier missing")
+			}
+			// This closes the actual remote ICE/DTLS leg. The server must
+			// independently observe the loss and invoke its normal callback.
+			if err := pc.Close(); err != nil {
+				t.Fatal(err)
+			}
+			tick := time.NewTicker(10 * time.Millisecond)
+			defer tick.Stop()
+			var recoveryID string
+			for recoveryID == "" {
+				h.mu.Lock()
+				var held []outboundFrame
+				for len(c.Send) > 0 {
+					frame := <-c.Send
+					held = append(held, frame)
+					var ev Envelope
+					if err := json.Unmarshal(frame.payload, &ev); err != nil {
+						h.mu.Unlock()
+						t.Fatal(err)
+					}
+					if ev.Type == "sfu.rejoin_required" {
+						recoveryID = ev.ID
+					}
+				}
+				for _, frame := range held {
+					c.Send <- frame
+				}
+				h.mu.Unlock()
+				if recoveryID != "" {
+					break
+				}
+				select {
+				case <-tick.C:
+				case <-ctx.Done():
+					t.Fatal("real transport failure did not queue recovery")
+				}
+			}
+			if h.sfu.CaptureDevicePeer(device) != (sfu.PeerRef{}) {
+				t.Fatal("failed peer not removed")
+			}
+			h.mu.RLock()
+			roster := h.voiceDeviceRoom[device]
+			h.mu.RUnlock()
+			wantRoster := ""
+			if change == "other-room" {
+				wantRoster = other
+			}
+			if roster != wantRoster {
+				t.Errorf("transport failure removed wrong roster: got=%q want=%q", roster, wantRoster)
+			}
+			var fresh *webrtc.PeerConnection
+			if change == "rejoin" {
+				send("voice.join", "voice-rejoin", map[string]any{"channel_id": room, "media_e2ee": true})
+				fresh = offer()
+				for {
+					ref := h.sfu.CaptureDevicePeer(device)
+					if ref != old && h.sfu.IsCurrentPeerForSession(ref, "room_"+room, user, device, hash) {
+						break
+					}
+					select {
+					case <-tick.C:
+					case <-ctx.Done():
+						t.Fatal("replacement peer not published")
+					}
+				}
+			}
+			release()
+			send("ping", "after-recovery", nil)
+			recoveries, answers := 0, 0
+			for {
+				ev := read()
+				if ev.Type == "sfu.rejoin_required" {
+					recoveries++
+					var p map[string]any
+					if err := json.Unmarshal(ev.Payload, &p); err != nil || ev.ID != recoveryID || p["room_id"] != "room_"+room || (p["reason"] != "ice_failed" && p["reason"] != "connection_closed") {
+						t.Fatalf("wrong recovery control: %s", ev.Payload)
+					}
+				}
+				if ev.Type == "sfu.answer" {
+					answers++
+					if fresh == nil {
+						t.Fatal("unexpected SDP answer")
+					}
+					apply(fresh, ev)
+				}
+				if ev.Type == "pong" && ev.ID == "after-recovery" {
+					break
+				}
+			}
+			wantRecovery, wantAnswers := 1, 0
+			if fresh != nil {
+				wantRecovery, wantAnswers = 0, 1
+			}
+			if recoveries != wantRecovery || answers != wantAnswers {
+				t.Errorf("stale recovery delivered: recoveries=%d want=%d answers=%d want=%d", recoveries, wantRecovery, answers, wantAnswers)
+			}
+			if fresh != nil {
+				ref := h.sfu.CaptureDevicePeer(device)
+				h.mu.RLock()
+				roster = h.voiceDeviceRoom[device]
+				h.mu.RUnlock()
+				if ref == old || !h.sfu.IsCurrentPeerForSession(ref, "room_"+room, user, device, hash) || roster != room {
+					t.Fatal("replacement state lost")
+				}
+			}
+		})
+	}
+}

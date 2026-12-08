@@ -195,6 +195,7 @@ type Manager struct {
 	peerLeft       PeerLeftFunc
 	onPeerRemoved  func(roomID, deviceID, reason string)
 	peerTransfer   func(roomID, deviceID string, ref PeerRef, payload map[string]any)
+	peerFailure    func(roomID, deviceID string, ref PeerRef, reason string)
 	log            *slog.Logger
 	ice            []webrtc.ICEServer
 	iceProvider    func() []webrtc.ICEServer
@@ -220,6 +221,15 @@ func (m *Manager) SetOnPeerRemoved(fn func(roomID, deviceID, reason string)) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.onPeerRemoved = fn
+}
+
+// SetPeerFailureSignaling delivers transport-failure cleanup and recovery
+// together, with the exact removed peer. A configured callback replaces
+// both legacy failure notifications; it runs outside Manager locks.
+func (m *Manager) SetPeerFailureSignaling(fn func(roomID, deviceID string, ref PeerRef, reason string)) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.peerFailure = fn
 }
 
 // SetPeerTransferSignaling scopes same-user transfer controls to the
@@ -1350,12 +1360,17 @@ func (m *Manager) CapturePeerForSession(roomID, userID, deviceID, sessionHash st
 }
 
 func (m *Manager) evictTransportFailure(roomID, deviceID string, expected *peerSession, reason string) {
-	if !m.leaveIfSame(roomID, deviceID, expected) {
+	if expected == nil || !m.leaveIfSame(roomID, deviceID, expected) {
 		return
 	}
 	m.mu.Lock()
+	scoped := m.peerFailure
 	cb := m.onPeerRemoved
 	m.mu.Unlock()
+	if scoped != nil {
+		scoped(roomID, deviceID, PeerRef{peer: expected}, reason)
+		return
+	}
 	if cb != nil {
 		cb(roomID, deviceID, reason)
 	}

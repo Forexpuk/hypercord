@@ -129,34 +129,70 @@ func (h *Hub) currentSFUPeerRecipient(c *Client, audience *queuedSFUPeer) bool {
 	return h.clients[c.DeviceID] == c
 }
 
-// Transfer controls concern removed peers and must not require active
-// channel/peer eligibility. Bind them to the admitting principal and
-// suppress them if the device has established another peer.
+// Removed-peer controls must not require active channel/peer eligibility.
+// Bind them to the admitting principal and suppress them after replacement.
 func (h *Hub) queueSFUTransferEviction(roomID, deviceID string, ref sfu.PeerRef, payload map[string]any) {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return
-	}
-	b, err := json.Marshal(Envelope{Type: "sfu.evicted", ID: uuid.NewString(), TS: time.Now().Unix(), Payload: raw})
-	if err != nil {
-		return
-	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	c := h.clients[deviceID]
 	audience := &queuedSFUPeer{roomID: roomID, ref: ref}
-	if h.sfuTransferEvictionCurrentLocked(c, audience) {
-		c.trySend(outboundFrame{payload: b, directRecipient: true, sfuTransferEviction: audience})
+	if h.sfuRemovedPeerCurrentLocked(c, audience) {
+		h.queueSFURemovedPeerControlLocked(c, audience, "sfu.evicted", payload)
 	}
 }
 
-func (h *Hub) sfuTransferEvictionCurrentLocked(c *Client, audience *queuedSFUPeer) bool {
+// The callback runs after Manager removal. Serialize roster cleanup
+// against guarded successor publication, then recheck before enqueue.
+func (h *Hub) handleSFUTransportFailure(roomID, deviceID string, ref sfu.PeerRef, reason string) {
+	if reason != "ice_failed" && reason != "connection_closed" {
+		return
+	}
+	h.mu.Lock()
+	c := h.clients[deviceID]
+	audience := &queuedSFUPeer{roomID: roomID, ref: ref}
+	if !h.sfuRemovedPeerCurrentLocked(c, audience) {
+		h.mu.Unlock()
+		return
+	}
+	var removed string
+	if channelID, ok := strings.CutPrefix(roomID, "room_"); ok && channelID != "" && h.voiceDeviceRoom[deviceID] == channelID {
+		if p := h.voiceRooms[channelID][deviceID]; p != nil && p.UserID == c.UserID {
+			removed = h.removeDeviceFromVoiceLocked(deviceID)
+		}
+	}
+	h.mu.Unlock()
+	if removed != "" {
+		h.broadcastVoiceRoomUpdate(removed)
+	}
+	// Preserve the original roster update before recovery ordering, but
+	// never retarget the control to a socket published during the broadcast.
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.sfuRemovedPeerCurrentLocked(c, audience) {
+		h.queueSFURemovedPeerControlLocked(c, audience, "sfu.rejoin_required", map[string]any{"room_id": roomID, "reason": reason})
+	}
+}
+
+// Caller holds h.mu and has validated the captured recipient.
+func (h *Hub) queueSFURemovedPeerControlLocked(c *Client, audience *queuedSFUPeer, eventType string, payload map[string]any) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	b, err := json.Marshal(Envelope{Type: eventType, ID: uuid.NewString(), TS: time.Now().Unix(), Payload: raw})
+	if err != nil {
+		return
+	}
+	c.trySend(outboundFrame{payload: b, directRecipient: true, sfuRemovedPeer: audience})
+}
+
+func (h *Hub) sfuRemovedPeerCurrentLocked(c *Client, audience *queuedSFUPeer) bool {
 	return c != nil && !c.isMCPClient() && h.clients[c.DeviceID] == c && h.sfu != nil &&
 		h.sfu.IsRemovedPeerForSession(audience.ref, audience.roomID, c.UserID, c.DeviceID, c.sessionTokenHash)
 }
 
-func (h *Hub) canDeliverSFUTransferEviction(c *Client, audience *queuedSFUPeer) bool {
+func (h *Hub) canDeliverSFURemovedPeer(c *Client, audience *queuedSFUPeer) bool {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	return h.sfuTransferEvictionCurrentLocked(c, audience)
+	return h.sfuRemovedPeerCurrentLocked(c, audience)
 }

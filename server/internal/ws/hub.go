@@ -56,7 +56,7 @@ type outboundFrame struct {
 	voiceKey              *queuedVoiceKey
 	voiceSnapshot         *queuedVoiceSnapshot
 	voiceTransferEviction bool
-	sfuTransferEviction   *queuedSFUPeer
+	sfuRemovedPeer        *queuedSFUPeer
 	sfuPeer               *queuedSFUPeer
 }
 
@@ -362,12 +362,7 @@ func NewHub(st *store.Store, log *slog.Logger) *Hub {
 		h.SendToDevice(deviceID, eventType, payload)
 	}, h.queueSFUICE, h.queueSFUOffer, h.queueSFUTelemetry, h.queueSFUTrackMeta, h.queueSFUPeerLeft, log, nil)
 	h.sfu.SetPeerTransferSignaling(h.queueSFUTransferEviction)
-	h.sfu.SetOnPeerRemoved(func(roomID, deviceID, reason string) {
-		// Keep voice room state synchronized if SFU evicts a peer after transport failure.
-		if reason == "ice_failed" || reason == "connection_closed" {
-			h.removeDeviceFromVoice(deviceID)
-		}
-	})
+	h.sfu.SetPeerFailureSignaling(h.handleSFUTransportFailure)
 	return h
 }
 
@@ -1544,7 +1539,7 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 					continue
 				}
 			}
-			if frame.sfuTransferEviction != nil && !h.canDeliverSFUTransferEviction(c, frame.sfuTransferEviction) {
+			if frame.sfuRemovedPeer != nil && !h.canDeliverSFURemovedPeer(c, frame.sfuRemovedPeer) {
 				continue
 			}
 			if frame.voiceTransferEviction && !h.canDeliverVoiceTransferEviction(c) {
