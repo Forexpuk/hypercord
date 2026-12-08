@@ -452,7 +452,7 @@ func TestSFUPeerOfferCarriesProducerIncarnation(t *testing.T) {
 	apply(initial)
 	apply(receive(old))
 	// Actual sender removal generates its own renegotiation offer.
-	mgr.removePublishedTrack(roomID, first.ID())
+	mgr.removePublishedTrack(roomID, first)
 	apply(receive(old))
 	// Exercise the pending flush with a real stable peer.
 	old.peer.mu.Lock()

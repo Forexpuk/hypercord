@@ -991,7 +991,7 @@ func (m *Manager) handleRemoteTrack(roomID string, publisher *peerSession, remot
 		m.forwardedBytes.Add(uint64(n))
 	}
 
-	m.removePublishedTrack(roomID, trackID)
+	m.removePublishedTrack(roomID, localTrack)
 }
 
 // prepareOfferLocked creates and sets a local SDP offer if renegotiation is needed and the peer is stable.
@@ -1051,14 +1051,22 @@ func (m *Manager) attachPublishedTrackAndRenegotiate(roomID string, sub *peerSes
 	m.emitPeerOffer(roomID, sub, offer)
 }
 
-func (m *Manager) removePublishedTrack(roomID, trackID string) {
+// removePublishedTrack removes only the captured forwarding track. An old
+// reader or departure may finish after a replacement reuses the wire ID.
+func (m *Manager) removePublishedTrack(roomID string, track *webrtc.TrackLocalStaticRTP) {
+	if track == nil {
+		return
+	}
+	trackID := track.ID()
 	m.mu.Lock()
 	rm, ok := m.rooms[roomID]
 	if !ok {
 		m.mu.Unlock()
 		return
 	}
-	delete(rm.tracks, trackID)
+	if pt := rm.tracks[trackID]; pt != nil && pt.track == track {
+		delete(rm.tracks, trackID)
+	}
 	peers := make([]*peerSession, 0, len(rm.peers))
 	for _, p := range rm.peers {
 		peers = append(peers, p)
@@ -1068,7 +1076,7 @@ func (m *Manager) removePublishedTrack(roomID, trackID string) {
 	for _, p := range peers {
 		p.mu.Lock()
 		var offer *webrtc.SessionDescription
-		if sender, exists := p.senders[trackID]; exists && !p.closed && p.pc != nil {
+		if sender, exists := p.senders[trackID]; exists && !p.closed && p.pc != nil && sender.Track() == track {
 			_ = p.pc.RemoveTrack(sender)
 			delete(p.senders, trackID)
 			p.needsRenegotiation = true
@@ -1171,10 +1179,10 @@ func (m *Manager) leaveIfSame(roomID, deviceID string, expected *peerSession) bo
 	if m.byDevice[deviceID] == roomID {
 		delete(m.byDevice, deviceID)
 	}
-	var ownedTracks []string
+	var ownedTracks []*webrtc.TrackLocalStaticRTP
 	for tid, pt := range rm.tracks {
 		if pt.ownerDeviceID == deviceID {
-			ownedTracks = append(ownedTracks, tid)
+			ownedTracks = append(ownedTracks, pt.track)
 			delete(rm.tracks, tid)
 		}
 	}
@@ -1202,8 +1210,8 @@ func (m *Manager) leaveIfSame(roomID, deviceID string, expected *peerSession) bo
 		_ = pc.Close()
 	}
 
-	for _, tid := range ownedTracks {
-		m.removePublishedTrack(roomID, tid)
+	for _, track := range ownedTracks {
+		m.removePublishedTrack(roomID, track)
 	}
 	if m.peerLeft != nil || m.signal != nil {
 		for _, recipient := range remaining {
