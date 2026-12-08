@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -382,4 +384,73 @@ func TestAuthorizeSFURoomSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("malformed-acl", "voice", "actor", "device", "active", false, 0)
+}
+
+func TestWithSFURoomAuthorityReservesStoreConnection(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	const user, device, hash, channel = "actor", "device", "active", "voice"
+	if err := st.CreateUserAndDevice(User{UserID: user, Username: user, Role: "member", KdfSalt: "fixture", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32), EncKeyBundle: "fixture", CreatedAt: 1}, Device{DeviceID: device, UserID: user, CreatedAt: 1, LastSeenAt: 1}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession(hash, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateChannelWithACL(Channel{ChannelID: channel, Name: channel, Kind: "voice", MaxParticipants: 4, CreatedBy: user, CreatedAt: 1, AllowedUsers: []string{user}}); err != nil {
+		t.Fatal(err)
+	}
+	entered, writerDone := make(chan struct{}), make(chan error, 1)
+	go func() {
+		<-entered
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		_, err := st.DB.ExecContext(ctx, "DELETE FROM sessions WHERE token_hash=?", hash)
+		writerDone <- err
+	}()
+	calls := 0
+	ok, err := st.WithSFURoomAuthority(channel, user, device, hash, func(ch Channel) bool {
+		calls++
+		if ch.ChannelID != channel || ch.MaxParticipants != 4 {
+			t.Error("wrong admission parameters")
+		}
+		close(entered)
+		select {
+		case err := <-writerDone:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("writer interleaved with publication: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("writer did not finish")
+		}
+		return true
+	})
+	if err != nil || !ok || calls != 1 {
+		t.Fatalf("authorized callback count=%d allowed=%v err=%v", calls, ok, err)
+	}
+	// Connection must be released, including when a callback rejects.
+	ok, err = st.WithSFURoomAuthority(channel, user, device, hash, func(Channel) bool { calls++; return false })
+	if err != nil || ok || calls != 2 {
+		t.Fatalf("callback rejection count=%d allowed=%v err=%v", calls, ok, err)
+	}
+	if _, err := st.DB.Exec("DELETE FROM sessions WHERE token_hash=?", hash); err != nil {
+		t.Fatal(err)
+	}
+	never := func(Channel) bool { t.Error("unauthorized callback ran"); return true }
+	if ok, err := st.WithSFURoomAuthority(channel, user, device, hash, never); ok || err == nil {
+		t.Fatalf("revoked session allowed=%v err=%v", ok, err)
+	}
+	if ok, err := st.WithSFURoomAuthority(channel, user, device, "", nil); ok || err == nil {
+		t.Fatalf("nil callback allowed=%v err=%v", ok, err)
+	}
+	st.DB.SetMaxOpenConns(2)
+	if ok, err := st.WithSFURoomAuthority(channel, user, device, "", never); ok || err == nil {
+		t.Fatalf("unsupported pool allowed=%v err=%v", ok, err)
+	}
+	st.DB.SetMaxOpenConns(1)
+	if ok, err := st.WithSFURoomAuthority(channel, user, device, "", func(Channel) bool { return true }); !ok || err != nil {
+		t.Fatalf("trusted callback allowed=%v err=%v", ok, err)
+	}
 }

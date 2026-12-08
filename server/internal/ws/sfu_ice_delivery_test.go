@@ -787,7 +787,20 @@ func TestSFUInboundOfferPermissionTransport(t *testing.T) {
 // Dispatch after the read-loop check, modeling a committed revocation in
 // that interval. Observe actual admission, not merely the outbound answer.
 func TestSFUInboundJoinCommitAuthority(t *testing.T) {
-	for _, change := range []string{"valid", "permission", "acl", "expiry", "logout", "device", "disabled", "binding", "dm", "deleted", "malformed_acl", "storage_error"} {
+	testSFUInboundJoinAuthority(t, false)
+}
+
+func TestSFUJoinPublicationAuthority(t *testing.T) {
+	testSFUInboundJoinAuthority(t, true)
+}
+
+func testSFUInboundJoinAuthority(t *testing.T, pending bool) {
+	t.Helper()
+	changes := []string{"valid", "permission", "acl", "expiry", "logout", "device", "disabled", "binding", "dm", "deleted", "malformed_acl", "storage_error"}
+	if pending {
+		changes = append(changes, "limit")
+	}
+	for _, change := range changes {
 		t.Run(change, func(t *testing.T) {
 			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
 			t.Cleanup(h.CloseSFU)
@@ -800,10 +813,12 @@ func TestSFUInboundJoinCommitAuthority(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := &Client{UserID: user, DeviceID: device, Role: "member", sessionTokenHash: session, Send: make(chan outboundFrame, 64)}
-			h.mu.Lock()
-			h.clients[device] = c
-			h.mu.Unlock()
-			defer h.unregister(c)
+			if !pending {
+				h.mu.Lock()
+				h.clients[device] = c
+				h.mu.Unlock()
+				defer h.unregister(c)
+			}
 			pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
 			if err != nil {
 				t.Fatal(err)
@@ -819,37 +834,137 @@ func TestSFUInboundJoinCommitAuthority(t *testing.T) {
 			if err := pc.SetLocalDescription(offer); err != nil {
 				t.Fatal(err)
 			}
-			switch change {
-			case "permission":
-				_, err = st.UpdateUserPermissions(user, map[string]bool{"can_use_voice": false})
-			case "acl":
-				err = st.UpdateChannel(channel, channel, []string{admin})
-			case "expiry":
-				_, err = st.DB.Exec("UPDATE sessions SET expires_at=1 WHERE token_hash=?", session)
-			case "logout":
-				_, err = st.DB.Exec("DELETE FROM sessions WHERE token_hash=?", session)
-			case "device":
-				err = st.RevokeDevice(user, device)
-			case "disabled":
-				err = st.DisableUser(user)
-			case "binding":
-				_, err = st.DB.Exec("UPDATE sessions SET user_id=?,device_id='dev-admin' WHERE token_hash=?", admin, session)
-			case "dm":
-				_, err = st.DB.Exec("UPDATE channels SET kind='dm' WHERE channel_id=?", channel)
-			case "deleted":
-				err = st.DeleteChannel(channel)
-			case "malformed_acl":
-				_, err = st.DB.Exec("UPDATE channels SET allowed_users='not-json' WHERE channel_id=?", channel)
-			case "storage_error":
-				_, err = st.DB.Exec("ALTER TABLE channels RENAME TO unavailable_channels")
-			}
-			if err != nil {
-				t.Fatal(err)
+			mutate := func() {
+				t.Helper()
+				var err error
+				switch change {
+				case "permission":
+					_, err = st.UpdateUserPermissions(user, map[string]bool{"can_use_voice": false})
+				case "acl":
+					err = st.UpdateChannel(channel, channel, []string{admin})
+				case "expiry":
+					_, err = st.DB.Exec("UPDATE sessions SET expires_at=1 WHERE token_hash=?", session)
+				case "logout":
+					_, err = st.DB.Exec("DELETE FROM sessions WHERE token_hash=?", session)
+				case "device":
+					err = st.RevokeDevice(user, device)
+				case "disabled":
+					err = st.DisableUser(user)
+				case "binding":
+					_, err = st.DB.Exec("UPDATE sessions SET user_id=?,device_id='dev-admin' WHERE token_hash=?", admin, session)
+				case "dm":
+					_, err = st.DB.Exec("UPDATE channels SET kind='dm' WHERE channel_id=?", channel)
+				case "deleted":
+					err = st.DeleteChannel(channel)
+				case "malformed_acl":
+					_, err = st.DB.Exec("UPDATE channels SET allowed_users='not-json' WHERE channel_id=?", channel)
+				case "storage_error":
+					_, err = st.DB.Exec("ALTER TABLE channels RENAME TO unavailable_channels")
+				case "limit":
+					_, err = st.DB.Exec("UPDATE channels SET max_participants=3 WHERE channel_id=?", channel)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 			raw, err := json.Marshal(map[string]any{"room_id": room, "sdp": offer.SDP})
 			if err != nil {
 				t.Fatal(err)
 			}
+			if pending {
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				entered, release, registered := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
+				var once sync.Once
+				resume := func() { once.Do(func() { close(release) }) }
+				h.sfu.SetICEServersProvider(func() []webrtc.ICEServer {
+					close(entered)
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
+					return nil
+				})
+				conn, closeConn := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+					socket, err := websocket.Accept(w, r, nil)
+					if err != nil {
+						registered <- false
+						return
+					}
+					c.Conn = socket
+					if !h.register(c, nil) {
+						registered <- false
+						_ = socket.CloseNow()
+						return
+					}
+					defer h.unregister(c)
+					registered <- true
+					// Observe the actual read loop and outbound queue.
+					// No writer can hide an incorrectly admitted peer.
+					h.readLoop(r.Context(), c)
+				})
+				defer closeConn()
+				defer resume()
+				select {
+				case ok := <-registered:
+					if !ok {
+						t.Fatal("registration failed")
+					}
+				case <-ctx.Done():
+					t.Fatal("registration timed out")
+				}
+				wire, err := json.Marshal(Envelope{Type: "sfu.join", Payload: raw})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := conn.Write(ctx, websocket.MessageText, wire); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-entered:
+				case <-ctx.Done():
+					t.Fatal("join did not reach provider")
+				}
+				mutate()
+				resume()
+				for {
+					select {
+					case frame, ok := <-c.Send:
+						if !ok {
+							t.Fatal("outbound queue closed")
+						}
+						var ev Envelope
+						if err := json.Unmarshal(frame.payload, &ev); err != nil {
+							t.Fatal(err)
+						}
+						if ev.Type != "sfu.answer" && ev.Type != "sfu.error" {
+							continue
+						}
+						want := change == "valid"
+						peers := h.SFUMetrics().ActivePeers
+						if want {
+							if ev.Type != "sfu.answer" || peers != 1 {
+								t.Fatalf("valid publication rejected: peers=%d type=%s", peers, ev.Type)
+							}
+							var p struct {
+								SDP string `json:"sdp"`
+							}
+							if err := json.Unmarshal(ev.Payload, &p); err != nil {
+								t.Fatal(err)
+							}
+							if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: p.SDP}); err != nil {
+								t.Fatal(err)
+							}
+						} else if ev.Type != "sfu.error" || peers != 0 {
+							t.Errorf("revoked publication admitted: peers=%d type=%s", peers, ev.Type)
+						}
+						return
+					case <-ctx.Done():
+						t.Fatal("join response timed out")
+					}
+				}
+			}
+			mutate()
 			h.handleMessage(c, Envelope{Type: "sfu.join", Payload: raw})
 			want := change == "valid"
 			answers := 0

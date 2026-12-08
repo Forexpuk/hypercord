@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -1836,6 +1837,10 @@ func (s *Store) AuthorizeSFURoom(channelID, userID, deviceID, sessionHash string
 		return Channel{}, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	return authorizeSFURoomTx(tx, channelID, userID, deviceID, sessionHash)
+}
+
+func authorizeSFURoomTx(tx *sql.Tx, channelID, userID, deviceID, sessionHash string) (Channel, bool, error) {
 	allowed, err := canQueuedRecipientReceiveTx(tx, channelID, userID, deviceID, sessionHash, queuedSFURecipient)
 	if err != nil || !allowed {
 		return Channel{}, false, err
@@ -1848,6 +1853,34 @@ func (s *Store) AuthorizeSFURoom(channelID, userID, deviceID, sessionHash string
 		return Channel{}, false, err
 	}
 	return ch, true, nil
+}
+
+// WithSFURoomAuthority reserves this Store's sole database connection across
+// authorization and a short in-memory registry operation. Commit the read
+// transaction before invoking fn so a failed commit cannot publish a peer.
+// Other operations through this Store cannot interleave; this is not a lock
+// against external database writers. fn must not access the Store, perform
+// network I/O or invoke external callbacks, and must complete synchronously.
+func (s *Store) WithSFURoomAuthority(channelID, userID, deviceID, sessionHash string, fn func(Channel) bool) (bool, error) {
+	if fn == nil || s.DB.Stats().MaxOpenConnections != 1 {
+		return false, ErrSessionAuthorityDenied
+	}
+	ctx := context.Background()
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Close()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	ch, allowed, err := authorizeSFURoomTx(tx, channelID, userID, deviceID, sessionHash)
+	if err != nil || !allowed {
+		return false, err
+	}
+	return fn(ch), nil
 }
 
 // SFUPrincipal contains server-captured identity and session binding.

@@ -2394,8 +2394,17 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			if h.clients[c.DeviceID] != c {
 				return false
 			}
-			fn()
-			return true
+			// Hold the Store's sole connection across the registry mutation.
+			// The guarded closure performs no SDP work or external callbacks.
+			allowed, err := h.store.WithSFURoomAuthority(ch.ChannelID, c.UserID, c.DeviceID, c.sessionTokenHash, func(current store.Channel) bool {
+				// Retry admission if its negotiated participant cap changed.
+				if current.MaxParticipants != ch.MaxParticipants {
+					return false
+				}
+				fn()
+				return true
+			})
+			return err == nil && allowed
 		}
 		answerSDP, peerCount, ref, err := h.sfu.JoinWithLimitRefForSessionGuarded(p.RoomID, c.UserID, c.DeviceID, p.SDP, ch.MaxParticipants, c.sessionTokenHash, guard)
 		if err != nil {
