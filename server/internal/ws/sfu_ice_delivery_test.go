@@ -2115,9 +2115,14 @@ func TestSFUICERequiresCurrentSocket(t *testing.T) {
 	testSFUMutationRequiresCurrentSocket(t, []string{"ice"})
 }
 
+func TestSFUJoinRequiresCurrentSocket(t *testing.T) {
+	testSFUMutationRequiresCurrentSocket(t, []string{"join", "join-pending"})
+}
+
 func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 	t.Helper()
 	for _, mode := range modes {
+		joining := mode == "join" || mode == "join-pending"
 		for _, change := range []string{"current", "same-session", "different-session"} {
 			t.Run(mode+"/"+change, func(t *testing.T) {
 				h, st, _, user, _ := setupHubWithUsersAndChannels(t)
@@ -2197,7 +2202,7 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 					}
 					c := &Client{UserID: user, DeviceID: device, Role: "member", sessionTokenHash: original, Conn: conn, Send: make(chan outboundFrame, 64),
 						validateMCPLive: func() ([]string, []string, error) {
-							if armed.CompareAndSwap(true, false) {
+							if mode != "join-pending" && armed.CompareAndSwap(true, false) {
 								close(entered)
 								select {
 								case <-release:
@@ -2303,12 +2308,33 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 						payload = map[string]any{"room_id": room, "candidate": webrtc.ICECandidateInit{Candidate: fmt.Sprintf("candidate:1 1 udp 2130706431 127.0.0.1 %d typ host", probe.LocalAddr().(*net.UDPAddr).Port)}}
 					}
 				}
+				if joining {
+					event = "sfu.join"
+					var joinSDP string
+					pc, joinSDP = newOffer()
+					payload = map[string]any{"room_id": room, "sdp": joinSDP}
+				}
+				if mode == "join-pending" {
+					// The production provider is called outside the Manager
+					// lock, after previous-peer cleanup and capacity checks,
+					// but before creating and publishing the new peer.
+					h.sfu.SetICEServersProvider(func() []webrtc.ICEServer {
+						if armed.CompareAndSwap(true, false) {
+							close(entered)
+							select {
+							case <-release:
+							case <-ctx.Done():
+							}
+						}
+						return nil
+					})
+				}
 				armed.Store(true)
 				send(old, event, "in-flight", payload)
 				select {
 				case <-entered:
 				case <-ctx.Done():
-					t.Fatal("old leave did not enter barrier")
+					t.Fatal("old operation did not enter barrier")
 				}
 				if change == "current" {
 					resume()
@@ -2326,7 +2352,7 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 							if err := json.Unmarshal(frame.payload, &ev); err != nil {
 								t.Fatal(err)
 							}
-							if mode == "offer" && ev.Type == "sfu.answer" {
+							if (mode == "offer" || joining) && ev.Type == "sfu.answer" {
 								accept(pc, ev)
 								answered = true
 							}
@@ -2334,6 +2360,11 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 								if mode == "offer" {
 									if !answered || !observed(3*time.Second) {
 										t.Fatal("current offer did not answer and probe")
+									}
+								} else if joining {
+									ref := h.sfu.CaptureDevicePeer(device)
+									if !answered || ref == oldRef || h.SFUMetrics().ActivePeers != 1 || !h.sfu.IsCurrentPeerForSession(ref, room, user, device, original) {
+										t.Fatal("current join did not replace peer and return answer")
 									}
 								} else if mode == "ice" {
 									if !observed(3 * time.Second) {
@@ -2408,6 +2439,37 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 				}
 				if h.SFUMetrics().ActivePeers != 1 || !h.sfu.IsCurrentPeerForSession(ref, room, user, device, hash) {
 					t.Error("stale socket removed replacement SFU peer")
+				}
+				if joining {
+					send(fresh, "ping", "after-old-join", nil)
+					for {
+						ev := read(fresh)
+						if ev.Type == "sfu.error" || ev.Type == "sfu.rejoin_required" || ev.Type == "sfu.answer" {
+							t.Errorf("stale join emitted response to replacement: %s", ev.Type)
+						}
+						if ev.Type == "pong" && ev.ID == "after-old-join" {
+							break
+						}
+					}
+					// Verify a legitimate rejoin can still replace the peer
+					// after the stale operation has finished.
+					nextPC, nextSDP := newOffer()
+					send(fresh, "sfu.join", "current-join", map[string]any{"room_id": room, "sdp": nextSDP})
+					for {
+						ev := read(fresh)
+						if ev.Type == "sfu.error" {
+							t.Fatalf("current join denied: %s", ev.Payload)
+						}
+						if ev.Type == "sfu.answer" {
+							accept(nextPC, ev)
+							break
+						}
+					}
+					next := h.sfu.CaptureDevicePeer(device)
+					if next == ref || !h.sfu.IsCurrentPeerForSession(next, room, user, device, hash) || h.SFUMetrics().ActivePeers != 1 {
+						t.Error("current join did not establish new peer")
+					}
+					return
 				}
 				if mode == "offer" {
 					send(fresh, "ping", "after-old-offer", nil)

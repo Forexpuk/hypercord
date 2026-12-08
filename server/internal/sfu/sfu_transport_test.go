@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1207,5 +1208,108 @@ func TestSFUCapturedAnswerDoesNotSelectReplacement(t *testing.T) {
 	}
 	if state() != webrtc.SignalingStateStable || !mgr.IsCurrentPeer(fresh, room, user, device) {
 		t.Fatal("valid answer did not complete replacement negotiation")
+	}
+}
+
+func TestSFUConcurrentJoinPreservesPublishedPeer(t *testing.T) {
+	for _, tc := range []struct {
+		name, room, user, device string
+		conflict                 bool
+	}{
+		{"same-device", "room-first", "user-first", "device-first", true},
+		{"cross-room", "room-second", "user-first", "device-first", true},
+		{"same-user", "room-first", "user-first", "device-second", true},
+		{"independent", "room-first", "user-second", "device-second", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr := NewManager(nil, nil, []webrtc.ICEServer{})
+			defer mgr.CloseAll()
+			pc1, _, _ := createOffererPC(t, false, false)
+			defer pc1.Close()
+			pc2, _, _ := createOffererPC(t, false, false)
+			defer pc2.Close()
+			sdp1, sdp2 := makeOfferSDP(t, pc1), makeOfferSDP(t, pc2)
+			entered, release := make(chan struct{}), make(chan struct{})
+			var armed atomic.Bool
+			var once sync.Once
+			resume := func() { once.Do(func() { close(release) }) }
+			defer resume()
+			armed.Store(true)
+			mgr.SetICEServersProvider(func() []webrtc.ICEServer {
+				if armed.CompareAndSwap(true, false) {
+					close(entered)
+					<-release
+				}
+				return nil
+			})
+			type result struct {
+				answer string
+				count  int
+				ref    PeerRef
+				err    error
+			}
+			done := make(chan result, 1)
+			go func() {
+				a, n, r, e := mgr.JoinWithLimitRefForSession("room-first", "user-first", "device-first", sdp1, 4, "first")
+				done <- result{a, n, r, e}
+			}()
+			select {
+			case <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("first join did not reach provider")
+			}
+			answer, count, fresh, err := mgr.JoinWithLimitRefForSession(tc.room, tc.user, tc.device, sdp2, 4, "second")
+			if err != nil || count != 1 {
+				t.Fatalf("second join count=%d err=%v", count, err)
+			}
+			if err := pc2.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+				t.Fatal(err)
+			}
+			mgr.OnJoinAnswerSentForPeer(tc.room, tc.device, fresh)
+			resume()
+			var first result
+			select {
+			case first = <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("first join did not complete")
+			}
+			// On the unchanged implementation an overwritten peer can be
+			// orphaned. Close any returned PCs even if the registry lost them.
+			defer func() {
+				for _, ref := range []PeerRef{first.ref, fresh} {
+					if ref.peer == nil {
+						continue
+					}
+					ref.peer.mu.Lock()
+					pc := ref.peer.pc
+					ref.peer.closeDoneLocked()
+					ref.peer.mu.Unlock()
+					if pc != nil {
+						_ = pc.Close()
+					}
+				}
+			}()
+			if tc.conflict {
+				if first.err == nil || first.ref != (PeerRef{}) || first.answer != "" || first.count != 0 {
+					t.Error("conflicting delayed join published a peer")
+				}
+				if mgr.Metrics().ActivePeers != 1 {
+					t.Error("conflicting delayed join left duplicate peers")
+				}
+			} else {
+				if first.err != nil || first.count != 2 || first.ref == (PeerRef{}) {
+					t.Fatalf("independent join failed: count=%d err=%v", first.count, first.err)
+				}
+				if err := pc1.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: first.answer}); err != nil {
+					t.Fatal(err)
+				}
+				if !mgr.IsCurrentPeerForSession(first.ref, "room-first", "user-first", "device-first", "first") || mgr.Metrics().ActivePeers != 2 {
+					t.Error("independent peers not retained")
+				}
+			}
+			if !mgr.IsCurrentPeerForSession(fresh, tc.room, tc.user, tc.device, "second") {
+				t.Error("delayed join displaced published peer")
+			}
+		})
 	}
 }

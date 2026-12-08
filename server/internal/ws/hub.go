@@ -2363,8 +2363,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if c.isMCPClient() || h.sfu == nil {
 			return
 		}
+		reply := func(payload map[string]any) {
+			raw, _ := json.Marshal(payload)
+			h.sendRaw(c, Envelope{Type: "sfu.error", ID: uuid.NewString(), TS: time.Now().Unix(), Payload: raw})
+		}
 		if _, perms, active := h.liveClientAccess(c); !active || !perms.CanUseVoice {
-			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
+			reply(map[string]any{
 				"error": "voice permission revoked",
 			})
 			return
@@ -2378,16 +2382,25 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		}
 		ch, ok := h.resolveSFUChannel(c, p.RoomID)
 		if !ok {
-			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
+			reply(map[string]any{
 				"room_id": p.RoomID,
 				"error":   "channel access denied",
 			})
 			return
 		}
-		answerSDP, peerCount, ref, err := h.sfu.JoinWithLimitRefForSession(p.RoomID, c.UserID, c.DeviceID, p.SDP, ch.MaxParticipants, c.sessionTokenHash)
+		guard := func(fn func()) bool {
+			h.mu.RLock()
+			defer h.mu.RUnlock()
+			if h.clients[c.DeviceID] != c {
+				return false
+			}
+			fn()
+			return true
+		}
+		answerSDP, peerCount, ref, err := h.sfu.JoinWithLimitRefForSessionGuarded(p.RoomID, c.UserID, c.DeviceID, p.SDP, ch.MaxParticipants, c.sessionTokenHash, guard)
 		if err != nil {
 			h.log.Warn("sfu join failed", "room_id", p.RoomID, "device_id", c.DeviceID, "err", err)
-			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
+			reply(map[string]any{
 				"room_id": p.RoomID,
 				"error":   err.Error(),
 			})

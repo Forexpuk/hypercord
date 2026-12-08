@@ -28,10 +28,11 @@ const (
 )
 
 var (
-	ErrRoomFull    = errors.New("sfu room participant limit reached")
-	ErrTooManyRoom = errors.New("sfu maximum rooms reached")
-	ErrPeerMissing = errors.New("sfu peer not found in room")
-	ErrInvalidRoom = errors.New("invalid sfu room id")
+	ErrRoomFull       = errors.New("sfu room participant limit reached")
+	ErrTooManyRoom    = errors.New("sfu maximum rooms reached")
+	ErrPeerMissing    = errors.New("sfu peer not found in room")
+	ErrInvalidRoom    = errors.New("invalid sfu room id")
+	ErrJoinSuperseded = errors.New("sfu join superseded")
 )
 
 // SignalFunc sends an SFU signaling message back to a connected device over WebSocket.
@@ -439,6 +440,18 @@ func (m *Manager) JoinWithLimitRef(roomID, userID, deviceID, offerSDP string, ma
 // JoinWithLimitRefForSession captures the admitting credential before any
 // publication is possible. Empty hash preserves trusted in-process callers.
 func (m *Manager) JoinWithLimitRefForSession(roomID, userID, deviceID, offerSDP string, maxPeers int, sessionHash string) (string, int, PeerRef, error) {
+	return m.JoinWithLimitRefForSessionGuarded(roomID, userID, deviceID, offerSDP, maxPeers, sessionHash, nil)
+}
+
+// JoinWithLimitRefForSessionGuarded lets the caller authorize registry
+// snapshots and publication under its own current-connection lock.
+// A non-nil guard must run the supplied closure synchronously exactly once
+// while authorized and return true, or return false without running it.
+// No teardown, SDP work or external callbacks run inside the closure.
+func (m *Manager) JoinWithLimitRefForSessionGuarded(roomID, userID, deviceID, offerSDP string, maxPeers int, sessionHash string, guard func(func()) bool) (string, int, PeerRef, error) {
+	if guard == nil {
+		guard = func(fn func()) bool { fn(); return true }
+	}
 	if !validRoomID(roomID) || deviceID == "" || offerSDP == "" {
 		return "", 0, PeerRef{}, ErrInvalidRoom
 	}
@@ -446,10 +459,32 @@ func (m *Manager) JoinWithLimitRefForSession(roomID, userID, deviceID, offerSDP 
 		maxPeers = MaxParticipantsPerRoom
 	}
 
-	// Clean up any prior room session for this device, and evict any other device of the same user in this room.
-	m.RemoveDevice(deviceID)
-	if userID != "" {
-		m.RemoveUserInRoomExcept(roomID, userID, deviceID)
+	// Capture prior peers while the initiating connection is current.
+	// Exact-reference teardown outside both locks cannot select a successor.
+	var prior *peerSession
+	var others []*peerSession
+	if !guard(func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		prior = m.peerForSignalLocked(m.byDevice[deviceID], deviceID, nil)
+		if rm := m.rooms[roomID]; rm != nil && userID != "" {
+			for devID, p := range rm.peers {
+				if devID != deviceID && p.userID == userID {
+					others = append(others, p)
+				}
+			}
+		}
+	}) {
+		return "", 0, PeerRef{}, ErrJoinSuperseded
+	}
+	m.RemoveCapturedPeer(PeerRef{peer: prior})
+	for _, p := range others {
+		if m.leaveIfSame(roomID, p.deviceID, p) && m.signal != nil {
+			m.signal(p.deviceID, "sfu.evicted", map[string]any{
+				"room_id": roomID,
+				"reason":  "connected_elsewhere",
+			})
+		}
 	}
 
 	// Pre-check room & participant capacity BEFORE allocating WebRTC resources.
@@ -597,43 +632,66 @@ func (m *Manager) JoinWithLimitRefForSession(roomID, userID, deviceID, offerSDP 
 	}
 	peer.mu.Unlock()
 
-	m.mu.Lock()
-	rm, exists := m.rooms[roomID]
-	if !exists {
-		if len(m.rooms) >= MaxRooms {
-			m.mu.Unlock()
-			peer.mu.Lock()
-			peer.closed = true
-			peer.pc = nil
-			peer.mu.Unlock()
-			_ = pc.Close()
-			return "", 0, PeerRef{}, ErrTooManyRoom
+	// Recheck the caller and registry at publication, after negotiation.
+	// Never overwrite a peer installed by a concurrent join.
+	var peerCount int
+	var publishErr error
+	if !guard(func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if _, exists := m.byDevice[deviceID]; exists {
+			publishErr = ErrJoinSuperseded
+			return
 		}
-		rm = &room{
-			id:       roomID,
-			maxPeers: maxPeers,
-			peers:    make(map[string]*peerSession),
-			tracks:   make(map[string]*publishedTrack),
+		rm := m.rooms[roomID]
+		if rm != nil {
+			for _, p := range rm.peers {
+				if userID != "" && p.userID == userID {
+					publishErr = ErrJoinSuperseded
+					return
+				}
+			}
+			limit := rm.maxPeers
+			if limit <= 0 || limit > MaxParticipantsPerRoom {
+				limit = maxPeers
+			}
+			if len(rm.peers) >= limit {
+				publishErr = ErrRoomFull
+				return
+			}
+		} else {
+			if len(m.rooms) >= MaxRooms {
+				publishErr = ErrTooManyRoom
+				return
+			}
+			rm = &room{
+				id:       roomID,
+				maxPeers: maxPeers,
+				peers:    make(map[string]*peerSession),
+				tracks:   make(map[string]*publishedTrack),
+			}
+			m.rooms[roomID] = rm
 		}
-		m.rooms[roomID] = rm
+		rm.peers[deviceID] = peer
+		m.byDevice[deviceID] = roomID
+		peerCount = len(rm.peers)
+	}) {
+		publishErr = ErrJoinSuperseded
 	}
-	limit := rm.maxPeers
-	if limit <= 0 || limit > MaxParticipantsPerRoom {
-		limit = maxPeers
-	}
-	if len(rm.peers) >= limit {
-		m.mu.Unlock()
+	if publishErr != nil {
 		peer.mu.Lock()
 		peer.closed = true
+		peer.closeDoneLocked()
+		if peer.failTimer != nil {
+			peer.failTimer.Stop()
+			peer.failTimer = nil
+		}
 		peer.pc = nil
+		peer.pendingICE = nil
 		peer.mu.Unlock()
 		_ = pc.Close()
-		return "", 0, PeerRef{}, ErrRoomFull
+		return "", 0, PeerRef{}, publishErr
 	}
-	rm.peers[deviceID] = peer
-	m.byDevice[deviceID] = roomID
-	peerCount := len(rm.peers)
-	m.mu.Unlock()
 
 	go m.peerTelemetryLoop(roomID, peer)
 
