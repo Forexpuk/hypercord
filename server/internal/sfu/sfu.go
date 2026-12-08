@@ -1215,7 +1215,13 @@ func (m *Manager) AddICECandidateForSession(roomID, userID, deviceID, sessionHas
 }
 
 func (m *Manager) addICECandidate(roomID, deviceID string, cand webrtc.ICECandidateInit, authority *peerSignalAuthority) error {
-	peer := m.peerForSignal(roomID, deviceID, authority)
+	return m.AddCapturedICECandidate(PeerRef{peer: m.peerForSignal(roomID, deviceID, authority)}, cand)
+}
+
+// AddCapturedICECandidate applies trickle ICE to the exact captured peer,
+// without selecting a successor by device ID.
+func (m *Manager) AddCapturedICECandidate(ref PeerRef, cand webrtc.ICECandidateInit) error {
+	peer := ref.peer
 	if peer == nil {
 		return ErrPeerMissing
 	}

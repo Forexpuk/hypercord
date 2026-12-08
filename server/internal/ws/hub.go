@@ -2479,7 +2479,14 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !h.canAccessSFURoom(c, p.RoomID) {
 			return
 		}
-		_ = h.sfu.AddICECandidateForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash, p.Candidate)
+		h.mu.RLock()
+		if h.clients[c.DeviceID] != c {
+			h.mu.RUnlock()
+			return
+		}
+		ref := h.sfu.CapturePeerForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash)
+		h.mu.RUnlock()
+		_ = h.sfu.AddCapturedICECandidate(ref, p.Candidate)
 
 	case "sfu.leave":
 		if c.isMCPClient() || h.sfu == nil {

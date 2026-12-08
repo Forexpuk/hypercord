@@ -1097,3 +1097,44 @@ func TestSFUCapturedOfferDoesNotRenegotiateReplacement(t *testing.T) {
 		t.Fatal("valid offer did not change remote SDP")
 	}
 }
+
+func TestSFUCapturedICEDoesNotSelectReplacement(t *testing.T) {
+	mgr := NewManager(nil, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const room, user, device, hash = "room-captured-ice", "user-ref", "device-ref", "session-ref"
+	join := func() PeerRef {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, count, ref, err := mgr.JoinWithLimitRefForSession(room, user, device, makeOfferSDP(t, pc), 2, hash)
+		if err != nil || count != 1 || ref == (PeerRef{}) {
+			t.Fatalf("join count=%d err=%v", count, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnJoinAnswerSentForPeer(room, device, ref)
+		return ref
+	}
+	old := join()
+	captured := mgr.CapturePeerForSession(room, user, device, hash)
+	if captured != old {
+		t.Fatal("capture did not select old peer")
+	}
+	fresh := join()
+	if fresh == old {
+		t.Fatal("join did not replace peer")
+	}
+	candidate := webrtc.ICECandidateInit{Candidate: "candidate:1 1 udp 2130706431 127.0.0.1 9 typ host"}
+	for _, ref := range []PeerRef{{}, captured, mgr.CapturePeerForSession(room, user, device, "wrong-hash")} {
+		if err := mgr.AddCapturedICECandidate(ref, candidate); !errors.Is(err, ErrPeerMissing) {
+			t.Fatalf("stale or empty reference accepted: %v", err)
+		}
+		if !mgr.IsCurrentPeer(fresh, room, user, device) {
+			t.Fatal("candidate changed current peer identity")
+		}
+	}
+	if err := mgr.AddCapturedICECandidate(mgr.CapturePeerForSession(room, user, device, hash), candidate); err != nil {
+		t.Fatalf("valid candidate failed: %v", err)
+	}
+}

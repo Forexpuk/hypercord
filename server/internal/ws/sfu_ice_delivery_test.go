@@ -2001,6 +2001,10 @@ func TestSFUOfferRequiresCurrentSocket(t *testing.T) {
 	testSFUMutationRequiresCurrentSocket(t, []string{"offer"})
 }
 
+func TestSFUICERequiresCurrentSocket(t *testing.T) {
+	testSFUMutationRequiresCurrentSocket(t, []string{"ice"})
+}
+
 func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 	t.Helper()
 	for _, mode := range modes {
@@ -2009,7 +2013,7 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 				h, st, _, user, _ := setupHubWithUsersAndChannels(t)
 				t.Cleanup(h.CloseSFU)
 				h.SetSFUICEServers([]webrtc.ICEServer{})
-				if mode == "offer" {
+				if mode == "offer" || mode == "ice" {
 					var se webrtc.SettingEngine
 					se.SetIncludeLoopbackCandidate(true)
 					se.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
@@ -2176,14 +2180,18 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 						t.Fatal(err)
 					}
 				}
-				if mode == "offer" {
-					event = "sfu.offer"
+				if mode == "offer" || mode == "ice" {
+					event = "sfu." + mode
 					probe, err = net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 					if err != nil {
 						t.Fatal(err)
 					}
 					defer probe.Close()
-					payload = restart(pc)
+					if mode == "offer" {
+						payload = restart(pc)
+					} else {
+						payload = map[string]any{"room_id": room, "candidate": webrtc.ICECandidateInit{Candidate: fmt.Sprintf("candidate:1 1 udp 2130706431 127.0.0.1 %d typ host", probe.LocalAddr().(*net.UDPAddr).Port)}}
+					}
 				}
 				armed.Store(true)
 				send(old, event, "in-flight", payload)
@@ -2216,6 +2224,10 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 								if mode == "offer" {
 									if !answered || !observed(3*time.Second) {
 										t.Fatal("current offer did not answer and probe")
+									}
+								} else if mode == "ice" {
+									if !observed(3 * time.Second) {
+										t.Fatal("current ICE did not trigger binding request")
 									}
 								} else if h.SFUMetrics().ActivePeers != 0 {
 									t.Error("current leave retained peer")
@@ -2316,6 +2328,27 @@ func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
 					}
 					if !observed(3 * time.Second) {
 						t.Fatal("current offer did not trigger ICE probe")
+					}
+					return
+				}
+				if mode == "ice" {
+					if observed(time.Second) {
+						t.Error("stale ICE triggered binding request")
+					}
+					// Use a separate probe for the positive control: a delayed
+					// packet to the stale probe cannot satisfy this assertion.
+					currentProbe, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer currentProbe.Close()
+					probe = currentProbe
+					send(fresh, event, "current-ice", map[string]any{"room_id": room, "candidate": webrtc.ICECandidateInit{Candidate: fmt.Sprintf("candidate:2 1 udp 2130706431 127.0.0.1 %d typ host", probe.LocalAddr().(*net.UDPAddr).Port)}})
+					send(fresh, "ping", "after-current-ice", nil)
+					for ev := read(fresh); ev.Type != "pong" || ev.ID != "after-current-ice"; ev = read(fresh) {
+					}
+					if !observed(3 * time.Second) {
+						t.Fatal("replacement current ICE did not trigger binding request")
 					}
 					return
 				}
