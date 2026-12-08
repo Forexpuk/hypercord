@@ -67,6 +67,7 @@ function App() {
 
     window.runClientFlowsE2E = async () => {
       const checks: string[] = [];
+      checks.push(...await runModuleContributionFlow());
 
       // 1. Typing indicator bar renders active typers and hides when cleared
       stateRef.current.setTypingNames(["alice"]);
@@ -127,8 +128,6 @@ function App() {
         throw new Error("hc_client_settings should be preserved");
       }
       checks.push("logout-cache-storage-wipe");
-
-      checks.push(...await runModuleContributionFlow());
 
       return { ok: true, checks };
     };
