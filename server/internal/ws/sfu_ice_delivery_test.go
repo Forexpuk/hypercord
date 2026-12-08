@@ -861,7 +861,7 @@ func TestSFUInboundJoinCommitAuthority(t *testing.T) {
 }
 
 func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
-	for _, change := range []string{"valid", "permission"} {
+	for _, change := range []string{"valid", "permission", "same-session", "different-session", "revoked-original"} {
 		t.Run(change, func(t *testing.T) {
 			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
 			t.Cleanup(h.CloseSFU)
@@ -962,6 +962,43 @@ func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
 				}
 				break
 			}
+			if change == "same-session" || change == "different-session" || change == "revoked-original" {
+				old := conn
+				drained := make(chan struct{})
+				go func() {
+					defer close(drained)
+					for {
+						if _, _, err := old.Read(ctx); err != nil {
+							return
+						}
+					}
+				}()
+				hash := session
+				if change != "same-session" {
+					hash = "answer-replacement-session"
+					if err := st.CreateSession(hash, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if change == "revoked-original" {
+					if _, err := st.DB.Exec("DELETE FROM sessions WHERE token_hash=?", session); err != nil {
+						t.Fatal(err)
+					}
+				}
+				fresh, closeFresh := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+					h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: hash})
+				})
+				defer closeFresh()
+				conn = fresh
+				send("ping", "replacement-ready", nil)
+				for ev := read(); ev.Type != "pong" || ev.ID != "replacement-ready"; ev = read() {
+				}
+				select {
+				case <-drained:
+				case <-ctx.Done():
+					t.Fatal("original socket did not close")
+				}
+			}
 			if change == "permission" {
 				if _, err := st.UpdateUserPermissions(user, map[string]bool{"can_use_voice": false}); err != nil {
 					t.Fatal(err)
@@ -983,8 +1020,9 @@ func TestSFUInboundAnswerPermissionTransport(t *testing.T) {
 				}
 			}
 			err = h.sfu.HandleAnswer(room, device, answer.SDP)
-			if (err == nil) != (change == "permission") {
-				t.Errorf("inbound answer already consumed=%v want=%v err=%v", err != nil, change == "valid", err)
+			wantConsumed := change == "valid" || change == "same-session"
+			if (err != nil) != wantConsumed {
+				t.Errorf("inbound answer already consumed=%v want=%v err=%v", err != nil, wantConsumed, err)
 			}
 		})
 	}

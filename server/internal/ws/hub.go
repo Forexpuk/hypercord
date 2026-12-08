@@ -2446,7 +2446,7 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !h.canAccessSFURoom(c, p.RoomID) {
 			return
 		}
-		_ = h.sfu.HandleAnswer(p.RoomID, c.DeviceID, p.SDP)
+		_ = h.sfu.HandleAnswerForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash, p.SDP)
 
 	case "sfu.ice":
 		if c.isMCPClient() || h.sfu == nil {

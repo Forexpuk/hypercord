@@ -832,10 +832,9 @@ func (m *Manager) HandleOfferRefForSession(roomID, userID, deviceID, sessionHash
 	return m.handleOfferRef(roomID, deviceID, offerSDP, &peerSignalAuthority{userID: userID, sessionHash: sessionHash})
 }
 
-func (m *Manager) handleOfferRef(roomID, deviceID, offerSDP string, authority *peerSignalAuthority) (string, PeerRef, error) {
-	if offerSDP == "" {
-		return "", PeerRef{}, ErrInvalidRoom
-	}
+// peerForSignal resolves the exact peer and its admitting credential in
+// one registry lookup. Callers operate on this captured pointer only.
+func (m *Manager) peerForSignal(roomID, deviceID string, authority *peerSignalAuthority) *peerSession {
 	m.mu.Lock()
 	rm, ok := m.rooms[roomID]
 	var peer *peerSession
@@ -847,6 +846,14 @@ func (m *Manager) handleOfferRef(roomID, deviceID, offerSDP string, authority *p
 		peer = nil
 	}
 	m.mu.Unlock()
+	return peer
+}
+
+func (m *Manager) handleOfferRef(roomID, deviceID, offerSDP string, authority *peerSignalAuthority) (string, PeerRef, error) {
+	if offerSDP == "" {
+		return "", PeerRef{}, ErrInvalidRoom
+	}
+	peer := m.peerForSignal(roomID, deviceID, authority)
 	if peer == nil {
 		return "", PeerRef{}, ErrPeerMissing
 	}
@@ -1143,13 +1150,17 @@ func (m *Manager) removePublishedTrack(roomID string, track *webrtc.TrackLocalSt
 // HandleAnswer applies a subscriber's SDP answer after server-initiated renegotiation
 // and immediately dispatches any queued follow-up renegotiation offer.
 func (m *Manager) HandleAnswer(roomID, deviceID, answerSDP string) error {
-	m.mu.Lock()
-	rm, ok := m.rooms[roomID]
-	var peer *peerSession
-	if ok {
-		peer = rm.peers[deviceID]
-	}
-	m.mu.Unlock()
+	return m.handleAnswer(roomID, deviceID, answerSDP, nil)
+}
+
+// HandleAnswerForSession accepts an answer only for the peer admitted by
+// this user and session. Trusted Manager-only callers use HandleAnswer.
+func (m *Manager) HandleAnswerForSession(roomID, userID, deviceID, sessionHash, answerSDP string) error {
+	return m.handleAnswer(roomID, deviceID, answerSDP, &peerSignalAuthority{userID: userID, sessionHash: sessionHash})
+}
+
+func (m *Manager) handleAnswer(roomID, deviceID, answerSDP string, authority *peerSignalAuthority) error {
+	peer := m.peerForSignal(roomID, deviceID, authority)
 	if peer == nil {
 		return ErrPeerMissing
 	}
