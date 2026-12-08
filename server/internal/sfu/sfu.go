@@ -613,25 +613,7 @@ func (m *Manager) JoinWithLimitRefForSessionGuarded(roomID, userID, deviceID, of
 	})
 
 	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
-		m.log.Info("sfu peer connection state", "room_id", roomID, "device_id", deviceID, "state", state.String())
-		peer.mu.Lock()
-		peer.connState = state.String()
-		switch state {
-		case webrtc.PeerConnectionStateConnected, webrtc.PeerConnectionStateConnecting:
-			if peer.failTimer != nil {
-				peer.failTimer.Stop()
-				peer.failTimer = nil
-			}
-		case webrtc.PeerConnectionStateFailed:
-			// Give client ICE restart a bounded grace window before evicting so sfu.offer restart succeeds cleanly.
-			m.armTransportFailureLocked(peer, iceFailEvictionGrace)
-		case webrtc.PeerConnectionStateClosed:
-			peer.mu.Unlock()
-			go m.evictTransportFailure(roomID, deviceID, peer, "connection_closed")
-			return
-		}
-		peer.mu.Unlock()
-		m.sendPeerTelemetry(roomID, peer)
+		m.handlePeerConnectionState(peer, pc, state)
 	})
 
 	pc.OnTrack(func(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
@@ -1354,6 +1336,35 @@ func (m *Manager) CapturePeerForSession(roomID, userID, deviceID, sessionHash st
 		roomID = m.byDevice[deviceID]
 	}
 	return PeerRef{peer: m.peerForSignalLocked(roomID, deviceID, &peerSignalAuthority{userID: userID, sessionHash: sessionHash})}
+}
+
+func (m *Manager) handlePeerConnectionState(peer *peerSession, pc *webrtc.PeerConnection, state webrtc.PeerConnectionState) {
+	roomID, deviceID := peer.roomID, peer.deviceID
+	peer.mu.Lock()
+	// Pion dispatches callbacks asynchronously. An older notification must
+	// not overwrite current state or cancel/arm a different failure timer.
+	if peer.closed || peer.pc != pc || pc.ConnectionState() != state {
+		peer.mu.Unlock()
+		return
+	}
+	peer.connState = state.String()
+	m.log.Info("sfu peer connection state", "room_id", roomID, "device_id", deviceID, "state", state.String())
+	switch state {
+	case webrtc.PeerConnectionStateConnected, webrtc.PeerConnectionStateConnecting:
+		if peer.failTimer != nil {
+			peer.failTimer.Stop()
+			peer.failTimer = nil
+		}
+	case webrtc.PeerConnectionStateFailed:
+		// Give client ICE restart a bounded grace window before evicting so sfu.offer restart succeeds cleanly.
+		m.armTransportFailureLocked(peer, iceFailEvictionGrace)
+	case webrtc.PeerConnectionStateClosed:
+		peer.mu.Unlock()
+		go m.evictTransportFailure(roomID, deviceID, peer, "connection_closed")
+		return
+	}
+	peer.mu.Unlock()
+	m.sendPeerTelemetry(roomID, peer)
 }
 
 // Caller holds peer.mu.

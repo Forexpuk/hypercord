@@ -245,6 +245,18 @@ func TestSFUFailureTimerNetworkLifecycle(t *testing.T) {
 				return generation
 			}
 			generation := waitFailure()
+			// Pion dispatches connection-state callbacks in separate goroutines.
+			// Deliver an older Connected notification while the real PC is Failed.
+			if scenario == "unrecovered_peer_expires" {
+				mgr.handlePeerConnectionState(ref.peer, serverPC, webrtc.PeerConnectionStateConnected)
+				ref.peer.mu.Lock()
+				current := ref.peer.connState == webrtc.PeerConnectionStateFailed.String() &&
+					ref.peer.failTimer != nil && ref.peer.failGeneration == generation
+				ref.peer.mu.Unlock()
+				if !current {
+					t.Fatal("stale Connected callback cancelled a live failure timer")
+				}
+			}
 			expectExpiry := func() {
 				t.Helper()
 				select {
@@ -278,6 +290,21 @@ func TestSFUFailureTimerNetworkLifecycle(t *testing.T) {
 			ref.peer.mu.Unlock()
 			if pending {
 				t.Fatal("recovered peer retained failed timer")
+			}
+			if scenario == "recover_same_peer" {
+				// Replay older notifications only after the real ICE restart completed.
+				for _, stale := range []webrtc.PeerConnectionState{
+					webrtc.PeerConnectionStateConnecting,
+					webrtc.PeerConnectionStateFailed,
+				} {
+					mgr.handlePeerConnectionState(ref.peer, serverPC, stale)
+					ref.peer.mu.Lock()
+					current := ref.peer.connState == webrtc.PeerConnectionStateConnected.String() && ref.peer.failTimer == nil
+					ref.peer.mu.Unlock()
+					if !current {
+						t.Errorf("stale %s callback overwrote connected state or armed a timer", stale)
+					}
+				}
 			}
 			if scenario == "second_failure_ignores_retired_timer" {
 				pass.Store(false)
