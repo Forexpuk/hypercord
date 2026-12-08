@@ -31,6 +31,9 @@ const normalizedSignedManifest = JSON.stringify({
 });
 await writeFile(resolve(distRoot, "signed-widget-fixture.json"),
   signWidgetPackage(normalizedSignedManifest, presentation.stdout.toString("utf8"), privateKey));
+await writeFile(resolve(distRoot, "signed-widget-update-fixture.json"),
+  signWidgetPackage(JSON.stringify({...JSON.parse(normalizedSignedManifest), version: "1.0.1"}),
+    presentation.stdout.toString("utf8"), privateKey));
 await writeFile(resolve(distRoot, "signed-widget-test-trust.json"),
   JSON.stringify({pinnedPublicKey: Buffer.from(publicKey.export({format:"jwk"}).x,"base64url").toString("hex")}));
 

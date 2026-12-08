@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { WidgetPackageInstallation } from "./widget-package-installation";
 import type { UnifiedSettingsTab } from "@/lib/app-types";
 
 export const CORE_API_VERSION = "2.0";
@@ -175,6 +176,8 @@ export interface ModuleState {
   manifest: ModuleManifest;
   settings: Record<string, unknown>;
   secret_keys?: string[];
+  /** Experimental signed local data-only widget installation. */
+  widget_package?: WidgetPackageInstallation;
   installed_by?: string;
   installed_at?: number;
   updated_at?: number;
