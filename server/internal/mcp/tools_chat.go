@@ -205,21 +205,33 @@ func (s *Server) registerChatTools() {
 
 			var msgs []store.Message
 			var hasMore bool
-			if hasAfter && afterSeq >= 0 && beforeSeq == 0 {
-				msgs, hasMore, err = s.store.ListMessagesAfterChannelForUser(channelID, actor.UserID, actor.Role, afterSeq, limit)
-				if err != nil {
-					return nil, err
+			var readStates map[string]int64
+			forward := hasAfter && afterSeq >= 0 && beforeSeq == 0
+			if !actor.IsBootstrap {
+				seq := beforeSeq
+				if forward {
+					seq = afterSeq
 				}
+				msgs, hasMore, readStates, err = s.store.ListMessageHistoryForMCPKey(channelID, actor.UserID, actor.Role, store.MCPMessageAuthority{
+					KeyID: actor.KeyID, KeyHash: actor.keyHash, BotID: actor.BotID,
+				}, seq, limit, forward)
+				if errors.Is(err, store.ErrMCPAuthorityDenied) || errors.Is(err, store.ErrChannelAccessDenied) {
+					return nil, errForbidden
+				}
+			} else if forward {
+				msgs, hasMore, err = s.store.ListMessagesAfterChannelForUser(channelID, actor.UserID, actor.Role, afterSeq, limit)
 			} else {
 				msgs, hasMore, err = s.store.ListMessagesBeforeForUser(channelID, actor.UserID, actor.Role, beforeSeq, limit)
-				if err != nil {
-					return nil, err
-				}
+			}
+			if err != nil {
+				return nil, err
 			}
 			if msgs == nil {
 				msgs = []store.Message{}
 			}
-			readStates, _ := s.store.ListChannelReads(channelID)
+			if actor.IsBootstrap {
+				readStates, _ = s.store.ListChannelReads(channelID)
+			}
 			if readStates == nil {
 				readStates = map[string]int64{}
 			}
