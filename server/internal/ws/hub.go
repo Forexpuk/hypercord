@@ -1797,7 +1797,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !active {
 			return
 		}
-		if err := h.store.UpsertReceiptForUser(p.MessageID, c.UserID, liveRole, deliv, read); err != nil {
+		if c.sessionTokenHash != "" {
+			err = h.store.UpsertReceiptForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, deliv, read)
+		} else {
+			err = h.store.UpsertReceiptForUser(p.MessageID, c.UserID, liveRole, deliv, read)
+		}
+		if err != nil {
 			return
 		}
 		h.BroadcastChannelEvent(channelID, "msg.ack", map[string]any{
@@ -2062,14 +2067,28 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			ChannelID string `json:"channel_id"`
 			UpToSeq   int64  `json:"up_to_seq"`
 		}
-		if err := json.Unmarshal(env.Payload, &p); err == nil && p.UpToSeq > 0 && h.canAccessChannel(c, p.ChannelID) {
-			_ = h.store.UpsertChannelRead(p.ChannelID, c.UserID, p.UpToSeq)
-			h.BroadcastChannelEvent(p.ChannelID, "msg.read", map[string]any{
-				"channel_id": p.ChannelID,
-				"up_to_seq":  p.UpToSeq,
-				"user_id":    c.UserID,
-			}, c.DeviceID)
+		if err := json.Unmarshal(env.Payload, &p); err != nil || p.UpToSeq <= 0 || p.ChannelID == "" || len(p.ChannelID) > 128 || h.store == nil || !c.allowsChannel(p.ChannelID) {
+			return
 		}
+		liveRole, active := h.liveClientRole(c)
+		if !active {
+			return
+		}
+		var committedSeq int64
+		var err error
+		if c.sessionTokenHash != "" {
+			committedSeq, err = h.store.UpsertChannelReadForSession(p.ChannelID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.UpToSeq)
+		} else {
+			committedSeq, err = h.store.UpsertChannelReadForUser(p.ChannelID, c.UserID, liveRole, p.UpToSeq)
+		}
+		if err != nil {
+			return
+		}
+		h.BroadcastChannelEvent(p.ChannelID, "msg.read", map[string]any{
+			"channel_id": p.ChannelID,
+			"up_to_seq":  committedSeq,
+			"user_id":    c.UserID,
+		}, c.DeviceID)
 
 	case "room.key_needed":
 		h.BroadcastAdminEvent("room.key_needed", map[string]any{

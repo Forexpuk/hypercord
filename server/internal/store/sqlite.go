@@ -2010,7 +2010,18 @@ func (s *Store) setTodoCheckForUser(messageID string, itemIdx int, done bool, us
 }
 
 func (s *Store) UpsertReceiptForUser(messageID, userID, role string, deliveredAt, readAt *int64) error {
-	return s.withMessageChannelAccess(messageID, userID, role, func(tx *sql.Tx) error {
+	return s.upsertReceiptForUser(messageID, userID, role, "", "", deliveredAt, readAt)
+}
+
+func (s *Store) UpsertReceiptForSession(messageID, userID, role, deviceID, sessionHash string, deliveredAt, readAt *int64) error {
+	if sessionHash == "" {
+		return ErrSessionAuthorityDenied
+	}
+	return s.upsertReceiptForUser(messageID, userID, role, deviceID, sessionHash, deliveredAt, readAt)
+}
+
+func (s *Store) upsertReceiptForUser(messageID, userID, role, deviceID, sessionHash string, deliveredAt, readAt *int64) error {
+	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, func(tx *sql.Tx) error {
 		_, err := tx.Exec(
 			`INSERT INTO receipts (message_id, user_id, delivered_at, read_at)
 			 VALUES (?, ?, ?, ?)
@@ -3100,19 +3111,71 @@ func (s *Store) GetUserPresenceStatus(userID string) string {
 	return st
 }
 
-func (s *Store) UpsertChannelRead(channelID, userID string, upToSeq int64) error {
-	if channelID == "" || userID == "" || upToSeq <= 0 {
-		return nil
+// UpsertChannelReadForUser validates the current non-session actor and
+// channel ACL and returns the committed, monotonic cursor.
+func (s *Store) UpsertChannelReadForUser(channelID, userID, role string, upToSeq int64) (int64, error) {
+	return s.upsertChannelRead(channelID, userID, role, "", "", upToSeq)
+}
+
+func (s *Store) UpsertChannelReadForSession(channelID, userID, role, deviceID, sessionHash string, upToSeq int64) (int64, error) {
+	if sessionHash == "" {
+		return 0, ErrSessionAuthorityDenied
 	}
-	_, err := s.DB.Exec(
+	return s.upsertChannelRead(channelID, userID, role, deviceID, sessionHash, upToSeq)
+}
+
+func (s *Store) upsertChannelRead(channelID, userID, role, deviceID, sessionHash string, upToSeq int64) (int64, error) {
+	if channelID == "" || userID == "" || upToSeq <= 0 {
+		return 0, ErrChannelAccessDenied
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var currentRole string
+	var expiresAt int64
+	if sessionHash != "" {
+		currentRole, expiresAt, err = sessionMessageAuthority(tx, sessionHash, userID, deviceID)
+	} else {
+		err = tx.QueryRow(`SELECT role FROM users WHERE user_id = ? AND disabled = 0`, userID).Scan(&currentRole)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrChannelAccessDenied
+		}
+	}
+	if err != nil {
+		return 0, err
+	}
+	if currentRole != role {
+		return 0, ErrChannelAccessDenied
+	}
+	allowed, err := channelAccessAllowed(tx, channelID, userID, currentRole)
+	if err != nil {
+		return 0, err
+	}
+	if !allowed {
+		return 0, ErrChannelAccessDenied
+	}
+	var committedSeq int64
+	err = tx.QueryRow(
 		`INSERT INTO channel_reads (channel_id, user_id, up_to_seq, updated_at)
 		 VALUES (?, ?, ?, ?)
 		 ON CONFLICT(channel_id, user_id) DO UPDATE SET
 		   up_to_seq = CASE WHEN excluded.up_to_seq > channel_reads.up_to_seq THEN excluded.up_to_seq ELSE channel_reads.up_to_seq END,
-		   updated_at = excluded.updated_at`,
+		   updated_at = excluded.updated_at
+		 RETURNING up_to_seq`,
 		channelID, userID, upToSeq, time.Now().Unix(),
-	)
-	return err
+	).Scan(&committedSeq)
+	if err != nil {
+		return 0, err
+	}
+	if sessionHash != "" && expiresAt <= time.Now().Unix() {
+		return 0, ErrSessionAuthorityDenied
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return committedSeq, nil
 }
 
 func (s *Store) ListChannelReads(channelID string) (map[string]int64, error) {
