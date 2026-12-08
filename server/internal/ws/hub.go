@@ -1745,7 +1745,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !active {
 			return
 		}
-		if err := h.store.DeleteMessageWithPerm(p.MessageID, c.UserID, liveRole, perms.CanDeleteOwnMessages, perms.CanDeleteAnyMessages); err != nil {
+		if c.sessionTokenHash != "" {
+			err = h.store.DeleteMessageForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, perms.CanDeleteOwnMessages, perms.CanDeleteAnyMessages)
+		} else {
+			err = h.store.DeleteMessageWithPerm(p.MessageID, c.UserID, liveRole, perms.CanDeleteOwnMessages, perms.CanDeleteAnyMessages)
+		}
+		if err != nil {
 			return
 		}
 		h.BroadcastChannelEvent(channelID, "msg.delete", map[string]any{

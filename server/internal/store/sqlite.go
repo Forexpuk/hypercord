@@ -1857,10 +1857,23 @@ func (s *Store) DeleteMessageForUser(messageID, requesterUserID, role string) er
 }
 
 func (s *Store) DeleteMessageWithPerm(messageID, requesterUserID, role string, canDeleteOwn, canDeleteAny bool) error {
+	return s.deleteMessageWithPerm(messageID, requesterUserID, role, "", "", canDeleteOwn, canDeleteAny)
+}
+
+// DeleteMessageForSession requires a current bound session in addition to
+// the existing owner/other permission snapshot and persisted channel policy.
+func (s *Store) DeleteMessageForSession(messageID, requesterUserID, role, deviceID, sessionHash string, canDeleteOwn, canDeleteAny bool) error {
+	if sessionHash == "" {
+		return ErrSessionAuthorityDenied
+	}
+	return s.deleteMessageWithPerm(messageID, requesterUserID, role, deviceID, sessionHash, canDeleteOwn, canDeleteAny)
+}
+
+func (s *Store) deleteMessageWithPerm(messageID, requesterUserID, role, deviceID, sessionHash string, canDeleteOwn, canDeleteAny bool) error {
 	if !canDeleteOwn && !canDeleteAny {
 		return ErrChannelAccessDenied
 	}
-	return s.withMessageChannelAccess(messageID, requesterUserID, role, func(tx *sql.Tx) error {
+	return s.withMessageMutationAuthority(messageID, requesterUserID, role, deviceID, sessionHash, func(tx *sql.Tx) error {
 		var currentRole, permissionsJSON string
 		var disabled int
 		err := tx.QueryRow(`SELECT role, permissions_json, disabled FROM users WHERE user_id = ?`, requesterUserID).Scan(&currentRole, &permissionsJSON, &disabled)
