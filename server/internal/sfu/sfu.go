@@ -864,7 +864,16 @@ func (m *Manager) handleOfferRef(roomID, deviceID, offerSDP string, authority *p
 	if offerSDP == "" {
 		return "", PeerRef{}, ErrInvalidRoom
 	}
-	peer := m.peerForSignal(roomID, deviceID, authority)
+	return m.HandleCapturedOffer(PeerRef{peer: m.peerForSignal(roomID, deviceID, authority)}, offerSDP)
+}
+
+// HandleCapturedOffer renegotiates only the peer captured by the caller.
+// A zero or closed reference cannot select a replacement peer.
+func (m *Manager) HandleCapturedOffer(ref PeerRef, offerSDP string) (string, PeerRef, error) {
+	if offerSDP == "" {
+		return "", PeerRef{}, ErrInvalidRoom
+	}
+	peer := ref.peer
 	if peer == nil {
 		return "", PeerRef{}, ErrPeerMissing
 	}

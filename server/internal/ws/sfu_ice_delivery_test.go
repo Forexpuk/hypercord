@@ -1994,12 +1994,28 @@ func testVoiceMutationRequiresCurrentSocket(t *testing.T, event string, fallback
 // A frame already read by the old socket must not remove the replacement
 // peer, even if both sockets authenticate the same persisted session.
 func TestSFULeaveRequiresCurrentSocket(t *testing.T) {
-	for _, mode := range []string{"explicit", "fallback"} {
+	testSFUMutationRequiresCurrentSocket(t, []string{"explicit", "fallback"})
+}
+
+func TestSFUOfferRequiresCurrentSocket(t *testing.T) {
+	testSFUMutationRequiresCurrentSocket(t, []string{"offer"})
+}
+
+func testSFUMutationRequiresCurrentSocket(t *testing.T, modes []string) {
+	t.Helper()
+	for _, mode := range modes {
 		for _, change := range []string{"current", "same-session", "different-session"} {
 			t.Run(mode+"/"+change, func(t *testing.T) {
 				h, st, _, user, _ := setupHubWithUsersAndChannels(t)
 				t.Cleanup(h.CloseSFU)
 				h.SetSFUICEServers([]webrtc.ICEServer{})
+				if mode == "offer" {
+					var se webrtc.SettingEngine
+					se.SetIncludeLoopbackCandidate(true)
+					se.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
+					se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+					h.sfu.SetWebRTCAPI(webrtc.NewAPI(webrtc.WithSettingEngine(se)))
+				}
 				const room, device, original, replacement = "room_general", "dev-bob", "leave-old", "leave-new"
 				for _, hash := range []string{original, replacement} {
 					if err := st.CreateSession(hash, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
@@ -2111,8 +2127,66 @@ func TestSFULeaveRequiresCurrentSocket(t *testing.T) {
 				if mode == "explicit" {
 					payload["room_id"] = room
 				}
+				event := "sfu.leave"
+				var probe *net.UDPConn
+				restart := func(pc *webrtc.PeerConnection) map[string]any {
+					t.Helper()
+					o, err := pc.CreateOffer(&webrtc.OfferOptions{ICERestart: true})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := pc.SetLocalDescription(o); err != nil {
+						t.Fatal(err)
+					}
+					if strings.Contains(o.SDP, "a=candidate:") {
+						t.Fatal("unexpected candidate")
+					}
+					candidate := fmt.Sprintf("a=candidate:1 1 udp 2130706431 127.0.0.1 %d typ host\r\n", probe.LocalAddr().(*net.UDPAddr).Port)
+					return map[string]any{"room_id": room, "sdp": o.SDP + candidate}
+				}
+				observed := func(window time.Duration) bool {
+					t.Helper()
+					if err := probe.SetReadDeadline(time.Now().Add(window)); err != nil {
+						t.Fatal(err)
+					}
+					buf := make([]byte, 2048)
+					n, _, err := probe.ReadFromUDP(buf)
+					if err != nil {
+						var ne net.Error
+						if errors.As(err, &ne) && ne.Timeout() {
+							return false
+						}
+						t.Fatal(err)
+					}
+					msg := &stun.Message{Raw: append([]byte(nil), buf[:n]...)}
+					if err := msg.Decode(); err != nil || msg.Type != stun.BindingRequest {
+						t.Fatalf("unexpected probe packet: %v", err)
+					}
+					return true
+				}
+				accept := func(pc *webrtc.PeerConnection, ev Envelope) {
+					t.Helper()
+					var p struct {
+						SDP string `json:"sdp"`
+					}
+					if err := json.Unmarshal(ev.Payload, &p); err != nil {
+						t.Fatal(err)
+					}
+					if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: p.SDP}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if mode == "offer" {
+					event = "sfu.offer"
+					probe, err = net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer probe.Close()
+					payload = restart(pc)
+				}
 				armed.Store(true)
-				send(old, "sfu.leave", "in-flight", payload)
+				send(old, event, "in-flight", payload)
 				select {
 				case <-entered:
 				case <-ctx.Done():
@@ -2121,6 +2195,7 @@ func TestSFULeaveRequiresCurrentSocket(t *testing.T) {
 				if change == "current" {
 					resume()
 					send(old, "ping", "after-leave", nil)
+					answered := false
 					// The custom original handler has no writer. Observe its
 					// actual read-loop completion before checking the registry.
 					for {
@@ -2133,8 +2208,16 @@ func TestSFULeaveRequiresCurrentSocket(t *testing.T) {
 							if err := json.Unmarshal(frame.payload, &ev); err != nil {
 								t.Fatal(err)
 							}
+							if mode == "offer" && ev.Type == "sfu.answer" {
+								accept(pc, ev)
+								answered = true
+							}
 							if ev.Type == "pong" && ev.ID == "after-leave" {
-								if h.SFUMetrics().ActivePeers != 0 {
+								if mode == "offer" {
+									if !answered || !observed(3*time.Second) {
+										t.Fatal("current offer did not answer and probe")
+									}
+								} else if h.SFUMetrics().ActivePeers != 0 {
 									t.Error("current leave retained peer")
 								}
 								return
@@ -2203,6 +2286,38 @@ func TestSFULeaveRequiresCurrentSocket(t *testing.T) {
 				}
 				if h.SFUMetrics().ActivePeers != 1 || !h.sfu.IsCurrentPeerForSession(ref, room, user, device, hash) {
 					t.Error("stale socket removed replacement SFU peer")
+				}
+				if mode == "offer" {
+					send(fresh, "ping", "after-old-offer", nil)
+					for {
+						ev := read(fresh)
+						if ev.Type == "sfu.error" || ev.Type == "sfu.rejoin_required" || ev.Type == "sfu.answer" {
+							t.Errorf("stale socket emitted SFU offer response: %s", ev.Type)
+						}
+						if ev.Type == "pong" && ev.ID == "after-old-offer" {
+							break
+						}
+					}
+					if observed(time.Second) {
+						t.Error("stale offer triggered ICE binding request")
+					}
+					// A fresh authorized restart on the exact replacement
+					// peer must reach the same private UDP probe.
+					send(fresh, event, "current-offer", restart(freshPC))
+					for {
+						ev := read(fresh)
+						if ev.Type == "sfu.error" || ev.Type == "sfu.rejoin_required" {
+							t.Fatalf("current offer denied: %s", ev.Payload)
+						}
+						if ev.Type == "sfu.answer" {
+							accept(freshPC, ev)
+							break
+						}
+					}
+					if !observed(3 * time.Second) {
+						t.Fatal("current offer did not trigger ICE probe")
+					}
+					return
 				}
 				send(fresh, "sfu.leave", "current-leave", payload)
 				send(fresh, "ping", "after-current-leave", nil)

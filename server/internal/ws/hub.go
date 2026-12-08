@@ -2409,24 +2409,37 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if err := json.Unmarshal(env.Payload, &p); err != nil || p.RoomID == "" || p.SDP == "" {
 			return
 		}
+		// Replies belong to the initiating socket, not its device successor.
+		reply := func(eventType string, payload map[string]any) {
+			raw, _ := json.Marshal(payload)
+			h.sendRaw(c, Envelope{Type: eventType, ID: uuid.NewString(), TS: time.Now().Unix(), Payload: raw})
+		}
 		ch, ok := h.resolveSFUChannel(c, p.RoomID)
 		if !ok {
-			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
+			reply("sfu.error", map[string]any{
 				"room_id": p.RoomID,
 				"error":   "channel access denied",
 			})
 			return
 		}
-		answerSDP, ref, err := h.sfu.HandleOfferRefForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash, p.SDP)
+		h.mu.RLock()
+		if h.clients[c.DeviceID] != c {
+			h.mu.RUnlock()
+			return
+		}
+		captured := h.sfu.CapturePeerForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash)
+		h.mu.RUnlock()
+		// SDP operations may trigger callbacks; do not hold the Hub lock.
+		answerSDP, ref, err := h.sfu.HandleCapturedOffer(captured, p.SDP)
 		if err != nil {
 			if errors.Is(err, sfu.ErrPeerMissing) {
-				h.SendToDevice(c.DeviceID, "sfu.rejoin_required", map[string]any{
+				reply("sfu.rejoin_required", map[string]any{
 					"room_id": p.RoomID,
 					"reason":  "peer_missing",
 				})
 				return
 			}
-			h.SendToDevice(c.DeviceID, "sfu.error", map[string]any{
+			reply("sfu.error", map[string]any{
 				"room_id": p.RoomID,
 				"error":   err.Error(),
 			})

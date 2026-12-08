@@ -1026,3 +1026,74 @@ func TestSFUCapturePeerForSessionDefersExactTeardown(t *testing.T) {
 		t.Fatal("valid fallback did not remove peer")
 	}
 }
+
+func TestSFUCapturedOfferDoesNotRenegotiateReplacement(t *testing.T) {
+	mgr := NewManager(nil, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const room, user, device, hash = "room-captured-offer", "user-ref", "device-ref", "session-ref"
+	join := func() (*webrtc.PeerConnection, PeerRef) {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, count, ref, err := mgr.JoinWithLimitRefForSession(room, user, device, makeOfferSDP(t, pc), 2, hash)
+		if err != nil || count != 1 || ref == (PeerRef{}) {
+			t.Fatalf("join count=%d err=%v", count, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnJoinAnswerSentForPeer(room, device, ref)
+		return pc, ref
+	}
+	restart := func(pc *webrtc.PeerConnection) string {
+		t.Helper()
+		offer, err := pc.CreateOffer(&webrtc.OfferOptions{ICERestart: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pc.SetLocalDescription(offer); err != nil {
+			t.Fatal(err)
+		}
+		return offer.SDP
+	}
+	oldPC, old := join()
+	oldSDP := restart(oldPC)
+	captured := mgr.CapturePeerForSession(room, user, device, hash)
+	if captured != old {
+		t.Fatal("capture did not select old peer")
+	}
+	freshPC, fresh := join()
+	if fresh == old {
+		t.Fatal("join did not replace peer")
+	}
+	remoteSDP := func() string {
+		t.Helper()
+		fresh.peer.mu.Lock()
+		defer fresh.peer.mu.Unlock()
+		if fresh.peer.pc == nil || fresh.peer.pc.RemoteDescription() == nil {
+			t.Fatal("missing replacement remote SDP")
+		}
+		return fresh.peer.pc.RemoteDescription().SDP
+	}
+	before := remoteSDP()
+	for _, ref := range []PeerRef{{}, captured, mgr.CapturePeerForSession(room, user, device, "wrong-hash")} {
+		answer, got, err := mgr.HandleCapturedOffer(ref, oldSDP)
+		if answer != "" || got != (PeerRef{}) || !errors.Is(err, ErrPeerMissing) {
+			t.Fatalf("stale or empty reference accepted: %v", err)
+		}
+		if remoteSDP() != before {
+			t.Fatal("stale offer changed replacement remote SDP")
+		}
+	}
+	freshSDP := restart(freshPC)
+	answer, got, err := mgr.HandleCapturedOffer(mgr.CapturePeerForSession(room, user, device, hash), freshSDP)
+	if err != nil || got != fresh || !mgr.IsCurrentPeer(got, room, user, device) {
+		t.Fatalf("valid captured offer failed: %v", err)
+	}
+	if err := freshPC.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+		t.Fatal(err)
+	}
+	if remoteSDP() == before {
+		t.Fatal("valid offer did not change remote SDP")
+	}
+}
