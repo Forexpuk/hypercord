@@ -38,12 +38,12 @@ func TestLogoutTicketRevocationScope(t *testing.T) {
 	if last, ok := m.wsTicketIssuedAt["d"]; !ok || last.sessionTokenHash != "new" || !last.at.Equal(now) {
 		t.Fatal("replacement issuance state removed")
 	}
-	if _, _, err := m.NewWebSocketTicket("u", "d", "member", "new"); !errors.Is(err, ErrWSTicketRateLimited) {
+	if _, _, err := m.NewWebSocketTicket("u", "d", "member", "new", func() error { return nil }); !errors.Is(err, ErrWSTicketRateLimited) {
 		t.Fatalf("replacement rate limit cleared: %v", err)
 	}
 	m.wsTicketIssuedAt["d"] = wsTicketIssuance{at: now, userID: "u", sessionTokenHash: "old"}
 	m.RevokeWebSocketTicketsForSessions("u", "d", revoked)
-	if _, _, err := m.NewWebSocketTicket("u", "d", "member", "next"); err != nil {
+	if _, _, err := m.NewWebSocketTicket("u", "d", "member", "next", func() error { return nil }); err != nil {
 		t.Fatalf("revoked issuance state not cleared: %v", err)
 	}
 }

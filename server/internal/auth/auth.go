@@ -43,10 +43,11 @@ const (
 )
 
 var (
-	ErrChallengeCapacity   = errors.New("challenge capacity reached")
-	ErrCaptchaCapacity     = errors.New("captcha challenge capacity reached")
-	ErrWSTicketCapacity    = errors.New("websocket ticket capacity reached")
-	ErrWSTicketRateLimited = errors.New("websocket ticket rate limit exceeded")
+	ErrChallengeCapacity    = errors.New("challenge capacity reached")
+	ErrCaptchaCapacity      = errors.New("captcha challenge capacity reached")
+	ErrWSTicketCapacity     = errors.New("websocket ticket capacity reached")
+	ErrWSTicketRateLimited  = errors.New("websocket ticket rate limit exceeded")
+	ErrWSTicketUnauthorized = errors.New("websocket ticket authority invalid")
 )
 
 type Challenge struct {
@@ -518,13 +519,20 @@ func (m *Manager) NewChallenge(username, deviceID string) (Challenge, error) {
 	return ch, nil
 }
 
-func (m *Manager) NewWebSocketTicket(userID, deviceID, role, sessionTokenHash string) (string, time.Time, error) {
+// NewWebSocketTicket validates user authority under the ticket manager lock
+// before publishing the ticket or its rate state. The callback must not
+// reenter Manager. Logout commits its store transaction before taking this
+// lock to purge tickets, so a late issuance cannot escape that purge.
+func (m *Manager) NewWebSocketTicket(userID, deviceID, role, sessionTokenHash string, validate func() error) (string, time.Time, error) {
+	if validate == nil || sessionTokenHash == "" {
+		return "", time.Time{}, ErrWSTicketUnauthorized
+	}
 	return m.newWebSocketTicket(WebSocketTicket{
 		UserID:           userID,
 		DeviceID:         deviceID,
 		Role:             role,
 		SessionTokenHash: sessionTokenHash,
-	})
+	}, validate)
 }
 
 func (m *Manager) NewMCPWebSocketTicket(userID, deviceID, role, mcpKeyID string, scopes, allowedChannels []string) (string, time.Time, error) {
@@ -535,19 +543,24 @@ func (m *Manager) NewMCPWebSocketTicket(userID, deviceID, role, mcpKeyID string,
 		MCPKeyID:        mcpKeyID,
 		Scopes:          append([]string(nil), scopes...),
 		AllowedChannels: append([]string(nil), allowedChannels...),
-	})
+	}, nil)
 }
 
-func (m *Manager) newWebSocketTicket(value WebSocketTicket) (string, time.Time, error) {
+func (m *Manager) newWebSocketTicket(value WebSocketTicket, validate func() error) (string, time.Time, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return "", time.Time{}, err
 	}
 	ticket := base64.RawURLEncoding.EncodeToString(b)
-	now := time.Now()
-	value.ExpiresAt = now.Add(WebSocketTicketTTL)
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if validate != nil {
+		if err := validate(); err != nil {
+			return "", time.Time{}, err
+		}
+	}
+	now := time.Now()
+	value.ExpiresAt = now.Add(WebSocketTicketTTL)
 	m.pruneLocked(now)
 	deviceID := value.DeviceID
 	if last, ok := m.wsTicketIssuedAt[deviceID]; ok && now.Sub(last.at) < wsTicketDeviceInterval {

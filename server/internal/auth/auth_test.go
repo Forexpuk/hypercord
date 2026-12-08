@@ -94,7 +94,7 @@ func TestFailureRateLimitIsBoundedAndGlobal(t *testing.T) {
 
 func TestWebSocketTicketsAreSingleUseAndExpire(t *testing.T) {
 	manager := NewManager()
-	ticket, expiresAt, err := manager.NewWebSocketTicket("user-1", "device-1", "member", "session-hash")
+	ticket, expiresAt, err := manager.NewWebSocketTicket("user-1", "device-1", "member", "session-hash", func() error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestWebSocketTicketsAreSingleUseAndExpire(t *testing.T) {
 		t.Fatal("websocket ticket was accepted more than once")
 	}
 
-	expired, _, err := manager.NewWebSocketTicket("user-2", "device-2", "member", "hash-2")
+	expired, _, err := manager.NewWebSocketTicket("user-2", "device-2", "member", "hash-2", func() error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,13 +123,13 @@ func TestWebSocketTicketsAreSingleUseAndExpire(t *testing.T) {
 
 func TestWebSocketTicketIssueIsRateLimitedPerDevice(t *testing.T) {
 	manager := NewManager()
-	if _, _, err := manager.NewWebSocketTicket("user-1", "device-1", "member", "hash-1"); err != nil {
+	if _, _, err := manager.NewWebSocketTicket("user-1", "device-1", "member", "hash-1", func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := manager.NewWebSocketTicket("user-1", "device-1", "member", "hash-1"); !errors.Is(err, ErrWSTicketRateLimited) {
+	if _, _, err := manager.NewWebSocketTicket("user-1", "device-1", "member", "hash-1", func() error { return nil }); !errors.Is(err, ErrWSTicketRateLimited) {
 		t.Fatalf("second ticket for same device error = %v, want rate limit", err)
 	}
-	if _, _, err := manager.NewWebSocketTicket("user-1", "device-2", "member", "hash-2"); err != nil {
+	if _, _, err := manager.NewWebSocketTicket("user-1", "device-2", "member", "hash-2", func() error { return nil }); err != nil {
 		t.Fatalf("one device's ticket rate limit affected another device: %v", err)
 	}
 }
@@ -140,7 +140,7 @@ func TestWebSocketTicketCapacityIsBounded(t *testing.T) {
 	for i := 0; i < maxOutstandingWSTickets; i++ {
 		manager.webSocketTickets[fmt.Sprintf("ticket-%d", i)] = WebSocketTicket{ExpiresAt: now.Add(time.Minute)}
 	}
-	if _, _, err := manager.NewWebSocketTicket("user", "device", "member", "hash"); !errors.Is(err, ErrWSTicketCapacity) {
+	if _, _, err := manager.NewWebSocketTicket("user", "device", "member", "hash", func() error { return nil }); !errors.Is(err, ErrWSTicketCapacity) {
 		t.Fatalf("capacity error = %v, want ErrWSTicketCapacity", err)
 	}
 }
