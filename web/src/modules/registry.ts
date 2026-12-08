@@ -331,6 +331,7 @@ export interface ModuleRuntimeSnapshot {
   localDisabledIds: string[];
   registryState: ModuleRegistryState;
   registryError: string | null;
+  localRegistryIssue: string | null;
   loading: boolean;
   moduleErrors: Record<string, string>;
   adapterStates: Record<string, AdapterLifecycleState>;
@@ -462,6 +463,14 @@ export class ModuleRuntimeController {
     this.localModules = this.localPluginSnapshot?.modules ?? [];
   }
 
+  async reloadLocalPlugins(): Promise<void> {
+    if (this.disposed || !this.token || !this.userId || this.registryState !== "ready") return;
+    this.restoreLocalPlugins();
+    this.recomputeModules();
+    this.notify();
+    await this.syncAdapters();
+  }
+
   private commitLocalPlugins(next: ModuleState[]): void {
     const snapshot = this.localPluginSnapshot;
     if (this.disposed || !this.token || !this.userId || !snapshot?.complete || typeof window === "undefined") {
@@ -503,6 +512,9 @@ export class ModuleRuntimeController {
       localDisabledIds: Array.from(this.localDisabledIds),
       registryState: this.registryState,
       registryError: this.registryError,
+      localRegistryIssue: this.token && this.localPluginSnapshot && !this.localPluginSnapshot.complete
+        ? "Локальный реестр содержит несовместимые записи или недоступен. Изменения заблокированы; исходные данные сохранены."
+        : null,
       loading: this.loading,
       moduleErrors: { ...this.moduleErrors },
       adapterStates,
@@ -977,6 +989,7 @@ export function useModules({ token, userId = null, apiFetch, adapters = [] }: Us
   }, [ctrl]);
 
   const refreshModules = useCallback((tok?: string) => ctrl.refreshModules(tok), [ctrl]);
+  const reloadLocalPlugins = useCallback(() => ctrl.reloadLocalPlugins(), [ctrl]);
   const getModuleAvailability = useCallback(
     (moduleId: string) => ctrl.getModuleAvailability(moduleId),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1030,6 +1043,8 @@ export function useModules({ token, userId = null, apiFetch, adapters = [] }: Us
     localDisabledIds: snapshot.localDisabledIds,
     registryState: snapshot.registryState,
     registryError: snapshot.registryError,
+    localRegistryIssue: snapshot.localRegistryIssue,
+    reloadLocalPlugins,
     loading: snapshot.loading,
     moduleErrors: snapshot.moduleErrors,
     adapterStates: snapshot.adapterStates,
