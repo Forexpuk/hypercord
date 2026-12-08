@@ -20,6 +20,8 @@ import {
 import { TemplateAvatar, memberDisplayName } from "./TemplateAvatar";
 import { TIcon } from "./TemplateIcons";
 import { SignedWidgetInstaller, type SignedWidgetInstall } from "./SignedWidgetInstaller";
+import { SignedWidgetActivation } from "./SignedWidgetActivation";
+import type { WidgetActivationConsent } from "@/modules/widget-activation";
 
 export interface TemplateUIPrefs {
   layout: "team" | "focus" | "tabs";
@@ -549,6 +551,9 @@ export function PluginsDialog({
   onInstallLocalModule,
   onInstallSignedWidget,
   signedWidgetAccountId,
+  onActivateSignedWidget,
+  onRevokeSignedWidget,
+  signedActiveIds = [],
   onUpdateModule,
   onUninstallModule,
   onUpdateModuleSettings,
@@ -573,6 +578,9 @@ export function PluginsDialog({
   onInstallLocalModule?: (manifest: ModuleManifest) => Promise<unknown>;
   onInstallSignedWidget?: SignedWidgetInstall;
   signedWidgetAccountId?: string;
+  onActivateSignedWidget?: (consent:WidgetActivationConsent)=>Promise<void>;
+  onRevokeSignedWidget?: (id:string)=>void;
+  signedActiveIds?: string[];
   onUpdateModule?: (moduleId: string, manifest: ModuleManifest) => Promise<unknown>;
   onUninstallModule: (moduleId: string) => Promise<unknown>;
   onUpdateModuleSettings: (moduleId: string, settings: Record<string, unknown>) => Promise<unknown>;
@@ -581,6 +589,7 @@ export function PluginsDialog({
   const [tab, setTab] = useState<"public" | "personal">("public");
   const [showInstallForm, setShowInstallForm] = useState(false);
   const [installScope, setInstallScope] = useState<"server" | "local">(isAdmin ? "server" : "local");
+  const [activationId,setActivationId]=useState<string|null>(null);
   const [signedTarget, setSignedTarget] = useState<string | null>(null);
   const [updatingMod, setUpdatingMod] = useState<ModuleState | null>(null);
   const [updateRawJson, setUpdateRawJson] = useState("");
@@ -603,7 +612,11 @@ export function PluginsDialog({
 
   const canInstallAny = isAdmin || (canInstallClientPlugins && Boolean(onInstallLocalModule));
   const canInstallSigned = Boolean(onInstallSignedWidget && signedWidgetAccountId && canInstallClientPlugins && registryState === "ready" && !localRegistryIssue);
+  const canActivateSigned = Boolean(onActivateSignedWidget && signedWidgetAccountId && canInstallClientPlugins &&
+    registryState==="ready" && !localRegistryIssue);
+  const activatingMod = modules.find(m=>m.module_id===activationId && m.widget_package);
   useEffect(() => { if (!canInstallSigned) setSignedTarget(null); }, [canInstallSigned]);
+  useEffect(() => { if (!canActivateSigned || !activatingMod) setActivationId(null); }, [canActivateSigned,activatingMod]);
   const effectiveInstallScope: "server" | "local" = isAdmin ? installScope : "local";
   const hasSoundpadInstalled = modules.some((m) => m.module_id === PLUGIN_MODULE_IDS.SOUNDPAD);
 
@@ -612,6 +625,7 @@ export function PluginsDialog({
     setFeedback("");
     setShowInstallForm(false);
     setSignedTarget(null);
+    setActivationId(null);
     setUpdatingMod(null);
     setTimeout(() => searchInputRef.current?.focus({ preventScroll: true }), 25);
   }, [open]);
@@ -728,8 +742,8 @@ export function PluginsDialog({
     const effectiveEnabled = serverEnabled && !locallyDisabled;
     const isPinned = pinnedIds.includes(m.module_id);
     const canPin = !m.widget_package && canPinModuleToRail(m) && effectiveEnabled;
-    const canLocalToggle = Boolean(onSetModuleLocallyDisabled && serverEnabled && m.kind !== "server");
-    const statusNote = m.widget_package ? "Подписанный пакет · разрешения на работу отдельно" : !serverEnabled
+    const canLocalToggle = Boolean(onSetModuleLocallyDisabled && (serverEnabled || (m.widget_package && locallyDisabled)) && m.kind !== "server");
+    const statusNote = m.widget_package ? (signedActiveIds.includes(m.module_id) ? "Подписанный пакет · сеанс активен" : "Подписанный пакет · нет активного разрешения") : !serverEnabled
       ? isLocalPlugin
         ? "Отключён локально"
         : "Отключён администратором"
@@ -748,7 +762,10 @@ export function PluginsDialog({
           className="item"
           aria-pressed={isPinned}
           onClick={() => {
-            if (m.widget_package) setFeedback("Подписанный пакет сохранён. Управляемый запуск пока недоступен.");
+            if (m.widget_package) {
+              if (canActivateSigned) {setActivationId(m.module_id);setSignedTarget(null);setShowInstallForm(false);setUpdatingMod(null);}
+              else setFeedback("Активация подписанного пакета недоступна.");
+            }
             else if (effectiveEnabled) onOpenModule(m);
             else if (!serverEnabled) setFeedback(`Модуль «${m.manifest.name}» отключён`);
             else setFeedback(`Модуль «${m.manifest.name}» скрыт на этом устройстве`);
@@ -840,6 +857,18 @@ export function PluginsDialog({
             )}
           </div>
           <div className="catalog-icons">
+            {m.widget_package && canActivateSigned && !signedActiveIds.includes(m.module_id) && (
+              <button type="button" className="catalog-icon-btn" aria-label={`Запустить ${m.manifest.name}`}
+                title="Выдать временные разрешения" onClick={()=>{setActivationId(m.module_id);setSignedTarget(null);setShowInstallForm(false);setUpdatingMod(null);}}>
+                <TIcon id="activity"/>
+              </button>
+            )}
+            {m.widget_package && signedActiveIds.includes(m.module_id) && onRevokeSignedWidget && (
+              <button type="button" className="catalog-icon-btn" aria-label={`Отозвать разрешения ${m.manifest.name}`}
+                title="Отозвать разрешения" onClick={()=>{onRevokeSignedWidget(m.module_id);setActivationId(null);}}>
+                <TIcon id="studio-x"/>
+              </button>
+            )}
             {canPin && (
               <button
                 type="button"
@@ -875,6 +904,7 @@ export function PluginsDialog({
                 title="Обновить пакет модуля"
                 onClick={() => {
                   setShowInstallForm(false);
+                  setActivationId(null);
                   if (m.widget_package) {setSignedTarget(m.module_id);setUpdatingMod(null);setFeedback("");return;}
                   setSignedTarget(null);
                   setUpdatingMod(m);
@@ -938,6 +968,7 @@ export function PluginsDialog({
                 onClick={() => {
                   setUpdatingMod(null);
                   setSignedTarget(null);
+                  setActivationId(null);
                   setShowInstallForm((v) => !v);
                 }}
               >
@@ -986,8 +1017,13 @@ export function PluginsDialog({
 
           {canInstallSigned && signedTarget === null && (
             <button type="button" className="secondary" onClick={()=>{
-              setShowInstallForm(false);setUpdatingMod(null);setSignedTarget("");setFeedback("");
+              setShowInstallForm(false);setUpdatingMod(null);setActivationId(null);setSignedTarget("");setFeedback("");
             }}>Установить подписанный пакет</button>
+          )}
+          {canActivateSigned && activatingMod && (
+            <SignedWidgetActivation key={signedWidgetAccountId+":"+activatingMod.widget_package!.generation}
+              mod={activatingMod} accountId={signedWidgetAccountId!} activate={onActivateSignedWidget!}
+              onClose={()=>setActivationId(null)}/>
           )}
           {canInstallSigned && signedTarget !== null && (
             <SignedWidgetInstaller key={signedWidgetAccountId+":"+signedTarget}

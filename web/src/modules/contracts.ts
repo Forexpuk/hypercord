@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { WidgetPresentationView } from "./widget-presentation-session";
 import type { WidgetPackageInstallation } from "./widget-package-installation";
 import type { UnifiedSettingsTab } from "@/lib/app-types";
 
@@ -339,6 +340,8 @@ export interface ModuleContributions {
   messageActions?: ModuleMessageActionContribution[];
   callActions?: ModuleCallActionContribution[];
   widgets?: ModuleWidgetContribution[];
+  // Trusted host projection of an explicitly approved signed data package.
+  managedWidget?: {moduleId:string; label:string; session:WidgetPresentationView};
   declarativeWidget?: ModuleDeclarativeWidgetContribution;
   open?: () => void;
 }

@@ -24,7 +24,8 @@ import {
 import { ModuleEventBus } from "./event-bus";
 import { describeDeclarativeWidget } from "./declarative-widget";
 import { bindPresentationForHost, type WidgetPresentationBinding, type WidgetPresentationPolicy } from "./widget-presentation-capability";
-import { createWidgetPresentationSession, type WidgetPresentationOwner, type WidgetPresentationSession } from "./widget-presentation-session";
+import { createWidgetPresentationSession, presentationView, MAX_WIDGET_APPROVAL_MS, type WidgetPresentationOwner, type WidgetPresentationSession } from "./widget-presentation-session";
+import { reviewWidgetActivation, matchesWidgetActivation, type WidgetActivationConsent, type WidgetActivationHost } from "./widget-activation";
 import { verifyWidgetPackage, type VerifiedWidgetPackageIdentity } from "./widget-package-verification";
 import { restoreWidgetInstallation, validateWidgetInstallManifest, isNewerWidgetVersion,
   type WidgetPackageInstallation, type WidgetPackageInstallPolicy } from "./widget-package-installation";
@@ -381,6 +382,8 @@ export class ModuleRuntimeController {
   private listeners = new Set<() => void>();
   private contributionRevision = 0;
   private widgetSessions = new Map<string, {dispose(): void}>();
+  private managedProjections = new Map<string, WidgetPresentationSession>();
+  private pendingWidgetActivations = new Map<string,{cancelled:boolean}>();
   private activeAdapters = new Map<string, ClientModuleAdapter>();
   private pendingDeactivations = new Map<string, number>();
 
@@ -747,6 +750,7 @@ export class ModuleRuntimeController {
     this.disposed = true;
     for (const session of [...this.widgetSessions.values()]) session.dispose();
     this.widgetSessions.clear();
+    this.managedProjections.clear();
     await Promise.all(this.adapters.map((a) => this.deactivateAdapter(a)));
     this.listeners.clear();
   }
@@ -771,7 +775,13 @@ export class ModuleRuntimeController {
     const adapterMap = new Map(this.adapters.map((a) => [a.id, a]));
     const out: ModuleContributions[] = [];
     for (const mod of this.modules) {
-      if (!mod.enabled || mod.status !== "active" || this.localDisabledIds.has(mod.module_id) || mod.widget_package) continue;
+      if (!mod.enabled || mod.status !== "active" || this.localDisabledIds.has(mod.module_id)) continue;
+      if (mod.widget_package) {
+        const session = this.managedProjections.get(mod.module_id);
+        if (session?.canSelect()) out.push({moduleId:mod.module_id,
+          managedWidget:{moduleId:mod.module_id,label:mod.manifest.name,session:presentationView(session)}});
+        continue;
+      }
       const adapter = adapterMap.get(mod.module_id);
       if (adapter && (this.lifecycle.get(adapter.id) !== "active" || this.activeAdapters.get(adapter.id) !== adapter)) continue;
 
@@ -976,6 +986,77 @@ export class ModuleRuntimeController {
         authorize(request, verified.identity, installation?.generation ?? null) === true,
       subscribe,
     }, openOwnModule, verified.manifest, installation);
+  }
+
+  // Trusted composition entrypoint for explicit user consent, not an SDK action.
+  async activateInstalledWidget(consent: WidgetActivationConsent, host: WidgetActivationHost): Promise<void> {
+    const id = consent.identity.moduleId, token = this.token, accountId = this.userId;
+    const reservation={cancelled:false};
+    const allowed = () => host.isAllowed() === true && !reservation.cancelled && !this.disposed && !!token && this.token === token &&
+      this.userId === accountId && accountId === consent.accountId &&
+      this.registryState === "ready";
+    const matching = () => {
+      if(!allowed()) throw new Error("Widget activation unavailable");
+      const mod = this.modules.find(m=>m.module_id===id);
+      if (!mod || !matchesWidgetActivation(consent,reviewWidgetActivation(mod,consent.pin,consent.accountId)) ||
+          this.localDisabledIds.has(id) || this.adapters.some(a=>a.id===id)) throw new Error("Widget activation unavailable");
+      return mod;
+    };
+    if (this.pendingWidgetActivations.has(id) || typeof consent.allowOpen !== "boolean") throw new Error("Widget activation unavailable");
+    this.pendingWidgetActivations.set(id,reservation);
+    let session: WidgetPresentationSession | undefined;
+    try {
+      matching();
+      this.retireManagedProjection(id);
+      const mod = matching();
+      // Enabling alone does not project any signed widget or grant resources.
+      if (!mod.enabled) await this.setModuleEnabled(id,true);
+      const current = matching();
+      const installation = current.widget_package!;
+      session = await this.createVerifiedWidgetPresentation(id,installation.envelope,consent.pin,{
+        authorize: (request,identity,generation) => allowed() && generation===consent.generation &&
+          identity.packageSha256===consent.identity.packageSha256 &&
+          identity.publisherKeySha256===consent.identity.publisherKeySha256 &&
+          request.accountId===consent.accountId &&
+          (request.operation==="select-frame" ?
+            request.facts.length===consent.facts.length && request.facts.every((f,i)=>f===consent.facts[i]) :
+            consent.allowOpen),
+        subscribe: host.subscribe,
+      }, mod=>{
+        if(session && this.managedProjections.get(id)===session) host.openOwnModule(mod,session.identity.bindingId);
+      });
+      if (!allowed() || !session.approve("select-frame",consent.facts,MAX_WIDGET_APPROVAL_MS) ||
+          (consent.allowOpen && !session.approve("open-own-module",[],MAX_WIDGET_APPROVAL_MS)) || !session.canSelect()) {
+        throw new Error("Widget activation denied");
+      }
+      const active=session;
+      this.managedProjections.set(id,active);
+      // Expiry, owner notification and runtime invalidation retire the projection.
+      active.subscribe(()=>{
+        if(this.managedProjections.get(id)!==active || active.canSelect()) return;
+        this.managedProjections.delete(id);
+        active.dispose();
+        this.notify();
+      });
+      this.notify();
+    } catch (error) {
+      session?.dispose();
+      throw error;
+    } finally {this.pendingWidgetActivations.delete(id);}
+  }
+
+  revokeInstalledWidget(id: string): void {
+    const pending=this.pendingWidgetActivations.get(id);
+    if(pending) pending.cancelled=true;
+    this.retireManagedProjection(id);
+  }
+
+  private retireManagedProjection(id: string): void {
+    const session=this.managedProjections.get(id);
+    if (!session) return;
+    this.managedProjections.delete(id);
+    session.dispose();
+    this.notify();
   }
 
   getScopedAPI(moduleId: string): ScopedCoreAPI {
@@ -1287,7 +1368,7 @@ export function useModules({ token, userId = null, apiFetch, adapters = [] }: Us
   const resolveContributions = useCallback(
     (ctx: ModuleContributionContext) => ctrl.resolveContributions(ctx),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ctrl, snapshot.modules, snapshot.registryState, snapshot.localDisabledIds, snapshot.adapterStates],
+    [ctrl, snapshot],
   );
   const installModule = useCallback((manifest: ModuleManifest) => ctrl.installModule(manifest), [ctrl]);
   const installLocalClientModule = useCallback(
@@ -1297,6 +1378,9 @@ export function useModules({ token, userId = null, apiFetch, adapters = [] }: Us
   const installSignedWidgetPackage = useCallback(
     (raw: string, pin: string, authorize: WidgetPackageInstallPolicy) => ctrl.installSignedWidgetPackage(raw, pin, authorize), [ctrl],
   );
+  const activateInstalledWidget = useCallback((consent:WidgetActivationConsent, host:WidgetActivationHost) =>
+    ctrl.activateInstalledWidget(consent,host),[ctrl]);
+  const revokeInstalledWidget = useCallback((id:string)=>ctrl.revokeInstalledWidget(id),[ctrl]);
   const updateModule = useCallback(
     (moduleId: string, manifest: ModuleManifest) => ctrl.updateModule(moduleId, manifest),
     [ctrl],
@@ -1336,6 +1420,8 @@ export function useModules({ token, userId = null, apiFetch, adapters = [] }: Us
     installModule,
     installLocalClientModule,
     installSignedWidgetPackage,
+    activateInstalledWidget,
+    revokeInstalledWidget,
     updateModule,
     setModuleEnabled,
     updateModuleSettings,
