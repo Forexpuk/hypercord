@@ -140,6 +140,21 @@ try {
   checks.push("reload restores history");
   await click('[aria-label="Мой профиль"]');
   await clickText("Выйти");
+  await wait("logout request reached real server gate", async () =>
+    (await api("/__test/logout/pending")).status === 204);
+  try {
+    await wait("local logout before server response", () => evaluate(
+      "return !!document.querySelector('.hc-auth-card') && !document.querySelector('#messages') && localStorage.getItem('hc_web_session') === null"
+    ), 3000);
+    assert.equal((await api("/api/users/me/permissions", token)).status, 200,
+      "server revocation unexpectedly preceded the gate");
+    checks.push("local logout precedes remote revocation");
+  } finally {
+    const released = await fetch(new URL("/__test/logout/release", base), {
+      method: "POST", signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(released.status, 204, "test logout gate release failed");
+  }
   await find(".hc-auth-card");
   await wait("revoked session",async()=>(await api("/api/users/me/permissions",token)).status===401);
   assert.equal(await evaluate("return localStorage.getItem('hc_web_session') === null"),true,"session persistence not cleared");

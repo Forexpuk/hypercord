@@ -34,6 +34,8 @@ const mimeTypes = {
 };
 const heldResponses = new Map();
 const keyLifecycle = { keys: 0, bundles: 0 };
+const logoutLifecycle = { count: 0, authorization: "" };
+let disconnectLogout = false;
 function json(response, status, value) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
   response.end(JSON.stringify(value));
@@ -47,6 +49,33 @@ function holdResponse(id, response) {
 const staticServer = createServer(async (request, response) => {
   try {
     const requestUrl = new URL(request.url ?? "/", "http://127.0.0.1");
+    if (requestUrl.pathname === "/api/auth/logout" && request.method === "POST") {
+      logoutLifecycle.count++;
+      logoutLifecycle.authorization = request.headers.authorization || "";
+      // Firefox may replay a request whose connection was lost before
+      // headers. Keep the final transport-failure fixture disconnected.
+      if (disconnectLogout) { response.destroy(); return; }
+      holdResponse("logout-lifecycle", response);
+      return;
+    }
+    if (requestUrl.pathname === "/__fixture/logout/state" && request.method === "GET") {
+      json(response, 200, { ...logoutLifecycle, pending: heldResponses.has("logout-lifecycle") });
+      return;
+    }
+    const logoutRelease = /^\/__fixture\/logout\/release\/(200|401|503|disconnect)$/.exec(requestUrl.pathname);
+    if (logoutRelease && request.method === "POST") {
+      const held = heldResponses.get("logout-lifecycle");
+      if (!held) { response.writeHead(409).end(); return; }
+      heldResponses.delete("logout-lifecycle");
+      if (logoutRelease[1] === "disconnect") {
+        disconnectLogout = true;
+        held.destroy();
+      } else {
+        json(held, Number(logoutRelease[1]), {});
+      }
+      response.writeHead(204).end();
+      return;
+    }
     // Dedicated synthetic endpoints for exercising the real auth hook.
     if (requestUrl.pathname === "/api/room/keys" && request.method === "GET") {
       keyLifecycle.keys++;

@@ -169,6 +169,24 @@ export function useAuthSession({
     currentRoomKeyRef.current = currentRoomKey;
   }, [currentRoomKey]);
 
+  const handleLogout = useCallback(async () => {
+    const token = sessionRef.current?.token;
+    if (!token) return;
+    // End local authority before any network wait. The remote revoke must
+    // use only the captured credential and never mutate a later session.
+    currentRoomKeyRef.current = null;
+    persistSession(null);
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch {
+      // A transport failure cannot reopen the locally closed session.
+      // Server revocation is best effort, not a local logout precondition.
+    }
+  }, [persistSession]);
+
   const apiFetch = useCallback(
     async (path: string, opts: RequestInit = {}, tok?: string) => {
       const token = tok ?? sessionRef.current?.token;
@@ -609,5 +627,6 @@ export function useAuthSession({
     handleLogin,
     handlePasskeyLogin,
     handleSavePqcSeed,
+    handleLogout,
   };
 }

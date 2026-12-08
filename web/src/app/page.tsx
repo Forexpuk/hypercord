@@ -477,13 +477,6 @@ export default function HyperCordPage() {
     [auth, chat],
   );
 
-  const handleLogout = useCallback(async () => {
-    try {
-      await auth.apiFetch("/api/auth/logout", { method: "POST" });
-    } catch {}
-    auth.persistSession(null);
-  }, [auth]);
-
   const handleUpdateClientSettings = useCallback(
     (next: ClientSettings) => {
       const prev = clientSettingsRef.current;
@@ -684,7 +677,7 @@ export default function HyperCordPage() {
         clientSettings={clientSettings}
         onUpdateClientSettings={handleUpdateClientSettings}
         onSaveProfile={handleSaveProfile}
-        onLogout={() => void handleLogout()}
+        onLogout={() => void auth.handleLogout()}
         onOpenFullSettings={() => {}}
         onOpenFilesDrawer={() => {}}
         onOpenWhiteboard={() => {

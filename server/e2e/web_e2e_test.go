@@ -35,7 +35,7 @@ func strconvFormatInt(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
 
-func startE2EServer(t *testing.T) (*httptest.Server, string) {
+func startE2EServer(t *testing.T, wrappers ...func(http.Handler) http.Handler) (*httptest.Server, string) {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(dir)
@@ -60,7 +60,11 @@ func startE2EServer(t *testing.T) (*httptest.Server, string) {
 	am := auth.NewManager()
 	hub := ws.NewHub(st, log)
 	srv := api.NewServer(cfg, st, am, hub, log)
-	ts := httptest.NewServer(srv.Routes())
+	var handler http.Handler = srv.Routes()
+	for _, wrap := range wrappers {
+		handler = wrap(handler)
+	}
+	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
 	return ts, webDir
 }

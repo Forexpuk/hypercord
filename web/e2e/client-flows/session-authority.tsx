@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useAuthSession } from "../../src/hooks/useAuthSession";
 import type { SessionData } from "../../src/lib/app-types";
 import { runSessionKeyLifecycle } from "./session-key-lifecycle";
+import { runSessionLogout } from "./session-logout";
 
 function fixtureSession(id: string): SessionData {
   return {
@@ -107,6 +108,7 @@ export function SessionAuthorityFixture({ register }: {
       requireCase(cleanups.current === before + 1, "current 401 cleanup count");
       checks.push("current-401-clears-session");
       checks.push(...await runSessionKeyLifecycle(() => authRef.current, activate, until));
+      checks.push(...await runSessionLogout(() => authRef.current, activate, until, () => cleanups.current, a, b));
       return checks;
     });
   }, [register]);
