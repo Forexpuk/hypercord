@@ -9,6 +9,7 @@ const factTypes = {
   connected: "boolean", latencyMs: "number", idleSeconds: "number", loadHigh: "boolean",
   hasServerVersion: "boolean", updateAvailable: "boolean",
 } as const;
+export type PresentationFactName = keyof typeof factTypes;
 export type PresentationFacts = {
   [K in keyof typeof factTypes]: typeof factTypes[K] extends "boolean" ? boolean : number;
 };
@@ -186,6 +187,14 @@ export function parseWidgetPresentation(raw: string): WidgetPresentation {
     axes: Object.freeze(axes), frames: Object.freeze(frames)});
   validated.add(result);
   return result;
+}
+export function requiredPresentationFacts(presentation: WidgetPresentation): readonly PresentationFactName[] {
+  if (!validated.has(presentation)) invalid();
+  return Object.freeze(Array.from(new Set(presentation.axes.flatMap(a =>
+    a.rules.flatMap(r => r.any.flatMap(clause => clause.map(term => term.fact)))))).sort());
+}
+export function ownsWidgetFrame(presentation: WidgetPresentation, frame: DrawingFrame): boolean {
+  return validated.has(presentation) && presentation.frames.includes(frame);
 }
 export function selectWidgetFrame(presentation: WidgetPresentation, facts: PresentationFacts): DrawingFrame {
   if (!validated.has(presentation)) invalid();
