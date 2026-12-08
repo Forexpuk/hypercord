@@ -36,6 +36,8 @@ type ClientOptions struct {
 	MCPKeyID         string
 	AllowedChannels  []string // nil: unrestricted; non-nil empty: deny all.
 	Scopes           []string
+	// MCPAuthority is the stored credential binding for transactional writes.
+	MCPAuthority store.MCPMessageAuthority `json:"-"`
 	// ValidateMCPRegistration rechecks the redeemed credential and returns
 	// narrowed grants before publishing the connection. Must not reenter Hub.
 	ValidateMCPRegistration func() (scopes, allowedChannels []string, err error)
@@ -55,6 +57,7 @@ type Client struct {
 	Scopes           map[string]struct{}
 	sessionTokenHash string
 	validateMCPLive  func() (scopes, allowedChannels []string, err error)
+	mcpAuthority     store.MCPMessageAuthority
 	Conn             *websocket.Conn
 	Send             chan []byte
 
@@ -868,6 +871,7 @@ func (h *Hub) HandleWSWithOptions(w http.ResponseWriter, r *http.Request, userID
 		Scopes:           scopeSet,
 		sessionTokenHash: opts.SessionTokenHash,
 		validateMCPLive:  opts.ValidateMCPLive,
+		mcpAuthority:     opts.MCPAuthority,
 		Conn:             conn,
 		Send:             make(chan []byte, 64),
 	}
@@ -1625,6 +1629,24 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			}
 			if c.sessionTokenHash != "" {
 				seq, inserted, err = h.store.InsertMessageForSession(msg, c.sessionTokenHash)
+			} else if c.validateMCPLive != nil || c.mcpAuthority.KeyID != "" {
+				a := c.mcpAuthority
+				// Bind the transaction to the admitted role and credential,
+				// not a newer role read outside the transaction.
+				switch {
+				case a.KeyID == "" || a.KeyID != c.MCPKeyID || a.KeyHash == "":
+					err = store.ErrMCPAuthorityDenied
+				case a.BotID != "":
+					seq, inserted, err = h.store.InsertMessageForMCPBotKey(msg, store.MCPBotSendAuthority{
+						KeyID: a.KeyID, KeyHash: a.KeyHash,
+						InitiatorUserID: c.UserID, InitiatorRole: c.Role,
+						InitiatorBotID: a.BotID, TargetBotID: a.BotID,
+					})
+				case c.DeviceID != "mcp-"+a.KeyID:
+					err = store.ErrMCPAuthorityDenied
+				default:
+					seq, inserted, err = h.store.InsertMessageForMCPUserKey(msg, c.Role, a.KeyID, a.KeyHash)
+				}
 			} else {
 				seq, inserted, err = h.store.InsertMessageForUser(msg, liveRole)
 			}
@@ -1635,7 +1657,7 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 				reason := "storage_error"
 				eventType := "msg.uncertain"
 				switch {
-				case errors.Is(err, store.ErrSessionAuthorityDenied):
+				case errors.Is(err, store.ErrSessionAuthorityDenied), errors.Is(err, store.ErrMCPAuthorityDenied):
 					reason = "forbidden"
 					eventType = "msg.rejected"
 				case errors.Is(err, store.ErrConflict):
