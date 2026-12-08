@@ -21,6 +21,7 @@ var (
 	ErrInvalidChannelAccessList = errors.New("invalid channel access list")
 	ErrChannelAccessDenied      = errors.New("channel access denied")
 	ErrSessionAuthorityDenied   = errors.New("session authority denied")
+	ErrMCPAuthorityDenied       = errors.New("mcp credential authority denied")
 	ErrReadCursorOutOfRange     = errors.New("read cursor exceeds channel history")
 	ErrQuotaExceeded            = errors.New("storage quota exceeded")
 	ErrUploadLimitReached       = errors.New("upload count or concurrency limit reached")
@@ -1333,14 +1334,23 @@ func (s *Store) InsertMessageForSession(m Message, sessionHash string) (int64, b
 	if sessionHash == "" {
 		return 0, false, ErrSessionAuthorityDenied
 	}
-	return s.insertMessageForUser(m, "", sessionHash)
+	return s.insertMessageForUser(m, "", sessionHash, "", "")
 }
 
 func (s *Store) InsertMessageForUser(m Message, role string) (int64, bool, error) {
-	return s.insertMessageForUser(m, role, "")
+	return s.insertMessageForUser(m, role, "", "", "")
 }
 
-func (s *Store) insertMessageForUser(m Message, role, sessionHash string) (seq int64, inserted bool, err error) {
+// InsertMessageForMCPUserKey binds a personal MCP credential to the same
+// transaction as channel access, insertion and exact retry resolution.
+func (s *Store) InsertMessageForMCPUserKey(m Message, role, keyID, keyHash string) (int64, bool, error) {
+	if keyID == "" || keyHash == "" {
+		return 0, false, ErrMCPAuthorityDenied
+	}
+	return s.insertMessageForUser(m, role, "", keyID, keyHash)
+}
+
+func (s *Store) insertMessageForUser(m Message, role, sessionHash, keyID, keyHash string) (seq int64, inserted bool, err error) {
 	if m.ChannelID == "" {
 		m.ChannelID = "general"
 	}
@@ -1353,6 +1363,13 @@ func (s *Store) insertMessageForUser(m Message, role, sessionHash string) (seq i
 	var expiresAt int64
 	if sessionHash != "" {
 		role, expiresAt, err = sessionMessageAuthority(tx, sessionHash, m.SenderUserID, m.SenderDeviceID)
+		if err != nil {
+			return 0, false, err
+		}
+	}
+	var keyExpiry *int64
+	if keyID != "" {
+		keyExpiry, err = mcpUserSendAuthority(tx, m, role, keyID, keyHash)
 		if err != nil {
 			return 0, false, err
 		}
@@ -1371,10 +1388,13 @@ func (s *Store) insertMessageForUser(m Message, role, sessionHash string) (seq i
 	if sessionHash != "" && expiresAt <= time.Now().Unix() {
 		return 0, false, ErrSessionAuthorityDenied
 	}
+	if keyExpiry != nil && *keyExpiry <= time.Now().Unix() {
+		return 0, false, ErrMCPAuthorityDenied
+	}
 	if err := tx.Commit(); err != nil {
-		// A session-bound caller must reauthorize in a fresh transaction
+		// A credential-bound caller must reauthorize in a fresh transaction
 		// before resolving an ambiguous commit through an exact retry.
-		if sessionHash != "" {
+		if sessionHash != "" || keyID != "" {
 			return 0, false, err
 		}
 		existingSeq, found, lookupErr := s.findExactMessageRetry(m)

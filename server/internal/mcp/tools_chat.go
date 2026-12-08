@@ -719,7 +719,18 @@ func (s *Server) sendMessageAs(actor *Actor, senderUserID, defaultDeviceID, send
 		ExpiresAt:      expiresAt,
 		Silent:         silent,
 	}
-	seq, inserted, err := s.store.InsertMessageForUser(msg, senderRole)
+	var seq int64
+	var inserted bool
+	if !actor.IsBootstrap && actor.BotID == "" {
+		// Personal-key sends must revalidate the credential in the write
+		// transaction. Bot delegation and bootstrap have separate policies.
+		seq, inserted, err = s.store.InsertMessageForMCPUserKey(msg, senderRole, actor.KeyID, actor.keyHash)
+	} else {
+		seq, inserted, err = s.store.InsertMessageForUser(msg, senderRole)
+	}
+	if errors.Is(err, store.ErrMCPAuthorityDenied) {
+		return nil, errForbidden
+	}
 	if err != nil {
 		return nil, err
 	}
