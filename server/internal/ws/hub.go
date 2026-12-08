@@ -30,24 +30,26 @@ type Envelope struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
 }
 
-// ClientOptions restricts an MCP/bot WebSocket client to explicit scopes and channels.
+// ClientOptions binds a user connection to its session or restricts an MCP/bot connection.
 type ClientOptions struct {
-	MCPKeyID        string
-	AllowedChannels []string
-	Scopes          []string
+	SessionTokenHash string
+	MCPKeyID         string
+	AllowedChannels  []string
+	Scopes           []string
 }
 
 type Client struct {
-	UserID          string
-	DeviceID        string
-	Role            string
-	IsMobile        bool
-	Active          bool
-	MCPKeyID        string
-	AllowedChannels map[string]struct{}
-	Scopes          map[string]struct{}
-	Conn            *websocket.Conn
-	Send            chan []byte
+	UserID           string
+	DeviceID         string
+	Role             string
+	IsMobile         bool
+	Active           bool
+	MCPKeyID         string
+	AllowedChannels  map[string]struct{}
+	Scopes           map[string]struct{}
+	sessionTokenHash string
+	Conn             *websocket.Conn
+	Send             chan []byte
 
 	sendMu               sync.RWMutex
 	sendClosed           bool
@@ -849,21 +851,26 @@ func (h *Hub) HandleWSWithOptions(w http.ResponseWriter, r *http.Request, userID
 	}
 
 	c := &Client{
-		UserID:          userID,
-		DeviceID:        deviceID,
-		Role:            role,
-		IsMobile:        isMobileUA(r.Header.Get("User-Agent")),
-		Active:          opts.MCPKeyID == "",
-		MCPKeyID:        opts.MCPKeyID,
-		AllowedChannels: allowedChans,
-		Scopes:          scopeSet,
-		Conn:            conn,
-		Send:            make(chan []byte, 64),
+		UserID:           userID,
+		DeviceID:         deviceID,
+		Role:             role,
+		IsMobile:         isMobileUA(r.Header.Get("User-Agent")),
+		Active:           opts.MCPKeyID == "",
+		MCPKeyID:         opts.MCPKeyID,
+		AllowedChannels:  allowedChans,
+		Scopes:           scopeSet,
+		sessionTokenHash: opts.SessionTokenHash,
+		Conn:             conn,
+		Send:             make(chan []byte, 64),
 	}
 	c.lastPong.Store(time.Now().Unix())
 
 	if !h.register(c) {
-		_ = conn.Close(websocket.StatusPolicyViolation, "mcp disabled")
+		reason := "session no longer authorized"
+		if c.isMCPClient() {
+			reason = "mcp disabled"
+		}
+		_ = conn.Close(websocket.StatusPolicyViolation, reason)
 		return
 	}
 	defer h.unregister(c)
@@ -905,6 +912,22 @@ func (h *Hub) hasOtherActiveClient(userID, excludeDeviceID string) bool {
 
 func (h *Hub) register(c *Client) bool {
 	h.mu.Lock()
+	// The production ticket path carries the initiating session hash. Check
+	// it while holding the same lock used to publish/replace the connection
+	// and to select a device for disconnection. Never replace a live client
+	// using authority that was revoked after ticket consumption.
+	// HandleWS is the trusted in-process entry point without a ticket.
+	if c.sessionTokenHash != "" {
+		if h.store == nil {
+			h.mu.Unlock()
+			return false
+		}
+		userID, deviceID, err := h.store.ValidateSession(c.sessionTokenHash, time.Now().Unix())
+		if err != nil || userID != c.UserID || deviceID != c.DeviceID {
+			h.mu.Unlock()
+			return false
+		}
+	}
 	if c.isMCPClient() && h.moduleEnabled != nil && !h.moduleEnabled("builtin.mcp") {
 		h.mu.Unlock()
 		return false
