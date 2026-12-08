@@ -1132,10 +1132,10 @@ func (s *Store) CreateSession(tokenHash, userID, deviceID string, expiresAt int6
 // RevokeDeviceSessionsForSession checks the initiating credential at the
 // mutation boundary. A previously admitted but revoked request cannot revoke
 // a later session of the same device.
-func (s *Store) RevokeDeviceSessionsForSession(tokenHash, userID, deviceID string, now int64) (int64, error) {
+func (s *Store) RevokeDeviceSessionsForSession(tokenHash, userID, deviceID string, now int64) (map[string]struct{}, error) {
 	tx, err := s.DB.Begin()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer tx.Rollback()
 
@@ -1148,23 +1148,35 @@ func (s *Store) RevokeDeviceSessionsForSession(tokenHash, userID, deviceID strin
 		  AND s.expires_at >= ? AND u.disabled = 0 AND d.revoked = 0`,
 		tokenHash, userID, deviceID, now).Scan(&active)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+		return nil, nil
 	}
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	res, err := tx.Exec(`DELETE FROM sessions WHERE user_id = ? AND device_id = ?`, userID, deviceID)
+	rows, err := tx.Query(`DELETE FROM sessions WHERE user_id = ? AND device_id = ? RETURNING token_hash`, userID, deviceID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	count, err := res.RowsAffected()
-	if err != nil {
-		return 0, err
+	revoked := make(map[string]struct{})
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		revoked[hash] = struct{}{}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return nil, err
 	}
-	return count, nil
+	return revoked, nil
 }
 
 func (s *Store) ValidateSession(tokenHash string, now int64) (string, string, error) {

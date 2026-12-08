@@ -52,8 +52,17 @@ func TestRevokeDeviceSessionsForSession(t *testing.T) {
 				}
 			}
 			got, err := st.RevokeDeviceSessionsForSession(tc.token, tc.user, tc.device, now)
-			if got != tc.want || (err != nil) != tc.wantError {
-				t.Fatalf("revoked=%d error=%v; want count=%d error=%v", got, err, tc.want, tc.wantError)
+			if int64(len(got)) != tc.want || (err != nil) != tc.wantError {
+				t.Fatalf("revoked=%d error=%v; want count=%d error=%v", len(got), err, tc.want, tc.wantError)
+			}
+			if tc.want == 2 {
+				for _, hash := range []string{"first", "second"} {
+					if _, ok := got[hash]; !ok {
+						t.Errorf("missing committed hash %s", hash)
+					}
+				}
+			} else if got != nil {
+				t.Fatal("rejected or rolled-back transaction returned a revocation set")
 			}
 			// Inspect persisted rows rather than ValidateSession: a disabled
 			// user or expired credential must not hide an unintended deletion.
