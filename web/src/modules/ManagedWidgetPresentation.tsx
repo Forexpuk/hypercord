@@ -15,11 +15,18 @@ export function ManagedWidgetPresentation({session, facts, label, moduleId, mobi
   useSyncExternalStore(session.subscribe, session.getSnapshot, session.getSnapshot);
   const selection = session.select(facts);
   if (!selection) return null;
-  return <button type="button" aria-label={label} title={label} disabled={!session.canOpen()}
-    className={moduleId && !mobile ? "icon managed-widget-button" : undefined}
+  const {motion,badge}=selection.frame;
+  const title=badge ? label+" · Требует внимания" : label;
+  return <button type="button" aria-label={label} title={title} aria-description={badge ? "Требует внимания" : undefined} disabled={!session.canOpen()}
+    className={moduleId ? (mobile ? "managed-widget-button" : "icon managed-widget-button") : undefined}
+    data-widget-motion={motion}
+    data-widget-badge={badge ? "true" : "false"}
     data-managed-widget={moduleId}
     onClick={() => { session.open(); }}>
-    <WidgetFrameDrawing selection={selection} />
+    <span className="managed-widget-drawing">
+      <WidgetFrameDrawing selection={selection} />
+      {badge && <span className="managed-widget-badge" aria-hidden="true"/>}
+    </span>
     {mobile && <span>{label}</span>}
   </button>;
 }

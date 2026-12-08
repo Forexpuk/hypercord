@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { createHmac } from "node:crypto";
-import { spawn } from "node:child_process";
+import { createHmac, createHash, generateKeyPairSync } from "node:crypto";
+import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import net from "node:net";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, readdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { signWidgetPackage } from "../../../plugins/sdk/sign-widget-package.mjs";
 import { createDriverRequest } from "./webdriver-request.mjs";
 
 const base = new URL(process.env.HC_TEST_URL);
@@ -88,6 +90,108 @@ function totp(secret, offset = 0) {
 }
 const api = (path, token) => fetch(new URL(path,base),{headers:token?{authorization:"Bearer "+token}:{},signal:AbortSignal.timeout(5000)});
 const checks=[];
+const widgetId="community.live-signed-widget";
+const widgetLabel="Live signed widget";
+const widgetCard='[data-catalog-plugin="'+widgetId+'"]';
+const widgetButton='.rail-footer [data-managed-widget="'+widgetId+'"]';
+const installer='[data-testid="signed-widget-installer"]';
+const activation='[data-testid="signed-widget-activation"]';
+const webOut=fileURLToPath(new URL("../../out/",import.meta.url));
+async function buildSnapshot(dir=webOut,prefix="") {
+  const files=[];
+  for(const entry of (await readdir(dir,{withFileTypes:true})).sort((a,b)=>a.name.localeCompare(b.name))){
+    const path=join(dir,entry.name), relative=prefix+entry.name;
+    if(entry.isDirectory()) files.push(...await buildSnapshot(path,relative+"/"));
+    else {
+      assert.ok(entry.isFile(),"unexpected non-file in static export");
+      const bytes=await readFile(path);
+      files.push([relative,bytes.length,createHash("sha256").update(bytes).digest("hex")]);
+    }
+  }
+  return files;
+}
+async function liveSignedWidgetFlow(){
+  const before=await buildSnapshot();
+  assert.ok(before.some(([name])=>name==="index.html"),"static export not found");
+  // The actual web export is already built and served. Build and sign a
+  // separate package now, outside the served tree, with a fresh test key.
+  const builder=process.env.HC_TEST_WIDGET_BUILDER ||
+    fileURLToPath(new URL("../../../plugins/packages/tamagotchi/build.mjs",import.meta.url));
+  const drawing=execFileSync(process.execPath,[builder,"--renderable"],{encoding:"utf8",maxBuffer:128*1024});
+  const manifest=JSON.stringify({
+    id:widgetId,name:widgetLabel,version:"1.0.0",description:"Independent live browser fixture",
+    kind:"client",builtin:false,api_version:"2.0",icon:"puzzle",category:"custom",
+    permissions:["ui:rail","telemetry:read"],
+    entrypoints:{client:{slot:"widget",view_type:"declarative",title:widgetLabel}},
+  });
+  const {publicKey,privateKey}=generateKeyPairSync("ed25519");
+  const pin=Buffer.from(publicKey.export({format:"jwk"}).x,"base64url").toString("hex");
+  const raw=signWidgetPackage(manifest,drawing,privateKey);
+  const pkg=join(profileRoot,"signed-widget.json");
+  await writeFile(pkg,raw,{mode:0o600});
+  const review=installer+' [data-testid="signed-widget-review"]';
+  const activationReview=activation+' [data-testid="signed-widget-activation-review"]';
+  const state=()=>evaluate("const user=JSON.parse(localStorage.getItem('hc_web_session')||'null'); return JSON.parse(localStorage.getItem('hc_local_client_plugins_v1:'+user?.userId)||'[]').find(m=>m.module_id===arguments[0])||null",[widgetId]);
+  const openCatalog=async()=>{
+    await click('[aria-label="Плагины и модули"]');
+    await wait("catalog open",()=>evaluate("return document.querySelector('#plugins-dialog')?.open===true"));
+  };
+  const closeCatalog=async()=>{
+    await click('#plugins-dialog [aria-label="Закрыть плагины"]');
+    await wait("catalog closed",()=>evaluate("return document.querySelector('#plugins-dialog')?.open===false"));
+  };
+  const activate=async()=>{
+    await click(widgetCard+' [aria-label="Запустить '+widgetLabel+'"]');
+    await type(activation+' input:not([type="checkbox"])',pin);
+    await clickText("Проверить ключ и права");
+    await find(activationReview);
+    await click(activationReview+' input[type="checkbox"]:nth-of-type(1)');
+    // The second checkbox is inside its own label; use the two distinct labels.
+    await click(activationReview+' label.choice:nth-of-type(2) input');
+    await clickText("Запустить на 5 минут");
+    await wait("approved widget in actual Shell",()=>evaluate("return Boolean(document.querySelector(arguments[0]+' svg'))",[widgetButton]));
+  };
+  await openCatalog();
+  await clickText("Установить подписанный пакет");
+  await type(installer+' input[type="file"]',pkg);
+  await type(installer+' input:not([type="file"]):not([type="checkbox"])',pin);
+  await clickText("Проверить подпись");
+  await find(review);
+  assert.equal(await evaluate("return document.querySelector(arguments[0])?.textContent.includes(arguments[1])",[review,widgetId]),true);
+  assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false);
+  assert.equal(await state(),null);
+  await click(review+' input[type="checkbox"]');
+  await clickText("Установить отключённым");
+  await wait("signed row persisted disabled",async()=>{
+    const row=await state();
+    return row?.widget_package?.envelope===raw && row.enabled===false;
+  });
+  await find(widgetCard);
+  assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false);
+  await activate();
+  await closeCatalog();
+  await click(widgetButton);
+  await wait("bound information dialog",()=>evaluate("return document.querySelector('#signed-widget-details')?.open && document.querySelector('#signed-widget-details')?.textContent.includes(arguments[0])",[widgetId]));
+  await click('#signed-widget-details [aria-label="Закрыть сведения"]');
+  checks.push("built app installs and activates independently signed widget");
+  await openCatalog();
+  await click(widgetCard+' [aria-label="Отозвать разрешения '+widgetLabel+'"]');
+  await wait("revoked widget absent",()=>evaluate("return !document.querySelector(arguments[0])",[widgetButton]));
+  await activate();
+  await closeCatalog();
+  await command("/refresh","POST",{});
+  await find('[aria-label="Мой профиль"]');
+  await wait("signed installation restored",async()=>Boolean((await state())?.widget_package?.envelope===raw));
+  assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"reload restored volatile grant");
+  await openCatalog();
+  await find(widgetCard);
+  await activate();
+  await closeCatalog();
+  checks.push("built app revocation and reload require fresh approval");
+  const after=await buildSnapshot();
+  assert.deepEqual(after,before,"static web export changed during independent package install");
+  checks.push("all "+before.length+" static export files unchanged by signed package installation");
+}
 try {
   await wait("WebDriver startup",async()=>{
     if(spawnError || exited()) throw new Error("geckodriver failed to start");
@@ -138,9 +242,11 @@ try {
   await command("/refresh","POST",{});
   await wait("decrypted history after reload",()=>evaluate("return document.querySelector('#messages')?.innerText.includes(arguments[0]) || false",[text]));
   checks.push("reload restores history");
+  await liveSignedWidgetFlow();
   await click('[aria-label="Мой профиль"]');
   await clickText("Выйти");
   await find(".hc-auth-card");
+  assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"signed widget retained after logout");
   await wait("revoked session",async()=>(await api("/api/users/me/permissions",token)).status===401);
   assert.equal(await evaluate("return localStorage.getItem('hc_web_session') === null"),true,"session persistence not cleared");
   await command("/refresh","POST",{});
