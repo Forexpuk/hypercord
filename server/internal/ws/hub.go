@@ -1635,7 +1635,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !active || !perms.CanPinMessages {
 			return
 		}
-		if err := h.store.PinMessageForUser(p.MessageID, c.UserID, liveRole, p.Pinned); err != nil {
+		if c.sessionTokenHash != "" {
+			err = h.store.PinMessageForSession(p.MessageID, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash, p.Pinned)
+		} else {
+			err = h.store.PinMessageForUser(p.MessageID, c.UserID, liveRole, p.Pinned)
+		}
+		if err != nil {
 			return
 		}
 		h.BroadcastChannelEvent(channelID, "msg.pin", map[string]any{

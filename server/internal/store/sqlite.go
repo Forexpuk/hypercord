@@ -1783,7 +1783,20 @@ func (s *Store) withMessageMutationAuthority(messageID, userID, role, deviceID, 
 }
 
 func (s *Store) PinMessageForUser(messageID, userID, role string, pinned bool) error {
-	return s.withMessageChannelAccess(messageID, userID, role, func(tx *sql.Tx) error {
+	return s.pinMessageForUser(messageID, userID, role, "", "", pinned)
+}
+
+// PinMessageForSession requires a current bound session for both pin and
+// unpin, in addition to the persisted channel and pin permission checks.
+func (s *Store) PinMessageForSession(messageID, userID, role, deviceID, sessionHash string, pinned bool) error {
+	if sessionHash == "" {
+		return ErrSessionAuthorityDenied
+	}
+	return s.pinMessageForUser(messageID, userID, role, deviceID, sessionHash, pinned)
+}
+
+func (s *Store) pinMessageForUser(messageID, userID, role, deviceID, sessionHash string, pinned bool) error {
+	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, func(tx *sql.Tx) error {
 		// The channel ACL above used the caller's role snapshot. Require that
 		// snapshot to still match the active principal before mutating, and
 		// resolve the pin permission within this same transaction.
