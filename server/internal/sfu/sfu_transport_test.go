@@ -975,3 +975,54 @@ func TestSFUOfferRefForSessionPreservesPeerAuthority(t *testing.T) {
 	checkDenied(fresh, room, user, device, original, sdp)
 	checkAllowed(freshPC, fresh, replacement, sdp)
 }
+
+func TestSFUCapturePeerForSessionDefersExactTeardown(t *testing.T) {
+	mgr := NewManager(nil, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const room, user, device, hash = "room-leave-capture", "user-ref", "device-ref", "session-ref"
+	join := func() PeerRef {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, count, ref, err := mgr.JoinWithLimitRefForSession(room, user, device, makeOfferSDP(t, pc), 2, hash)
+		if err != nil || count != 1 || ref == (PeerRef{}) {
+			t.Fatalf("join count=%d err=%v", count, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnJoinAnswerSentForPeer(room, device, ref)
+		return ref
+	}
+	old := join()
+	for _, args := range [][4]string{{"other-room", user, device, hash}, {room, "other-user", device, hash}, {room, user, "other-device", hash}, {room, user, device, "wrong-hash"}, {room, user, device, ""}} {
+		ref := mgr.CapturePeerForSession(args[0], args[1], args[2], args[3])
+		if ref != (PeerRef{}) {
+			t.Fatal("mismatched authority captured peer")
+		}
+		mgr.RemoveCapturedPeer(ref)
+		if !mgr.IsCurrentPeer(old, room, user, device) {
+			t.Fatal("zero reference removed peer")
+		}
+	}
+	captured := mgr.CapturePeerForSession(room, user, device, hash)
+	if captured != old || mgr.CapturePeerForSession("", user, device, hash) != old {
+		t.Fatal("valid capture failed")
+	}
+	fresh := join()
+	if fresh == old {
+		t.Fatal("replacement did not create new peer")
+	}
+	mgr.RemoveCapturedPeer(captured)
+	if !mgr.IsCurrentPeer(fresh, room, user, device) {
+		t.Fatal("delayed removal removed replacement")
+	}
+	mgr.LeaveForSession("", user, device, "wrong-hash")
+	if !mgr.IsCurrentPeer(fresh, room, user, device) {
+		t.Fatal("wrong session removed replacement")
+	}
+	mgr.LeaveForSession("", user, device, hash)
+	if mgr.IsCurrentPeer(fresh, room, user, device) || mgr.CapturePeerForSession("", user, device, hash) != (PeerRef{}) {
+		t.Fatal("valid fallback did not remove peer")
+	}
+}

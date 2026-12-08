@@ -1227,15 +1227,18 @@ func (m *Manager) Leave(roomID, deviceID string) {
 // credential. An empty room selects its current room for legacy clients.
 // Room access is deliberately not required to relinquish an existing peer.
 func (m *Manager) LeaveForSession(roomID, userID, deviceID, sessionHash string) {
+	m.RemoveCapturedPeer(m.CapturePeerForSession(roomID, userID, deviceID, sessionHash))
+}
+
+// CapturePeerForSession selects the exact authorized peer without teardown
+// or callbacks. An empty room selects the current room.
+func (m *Manager) CapturePeerForSession(roomID, userID, deviceID, sessionHash string) PeerRef {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	if roomID == "" {
 		roomID = m.byDevice[deviceID]
 	}
-	peer := m.peerForSignalLocked(roomID, deviceID, &peerSignalAuthority{userID: userID, sessionHash: sessionHash})
-	m.mu.Unlock()
-	if peer != nil {
-		m.leaveIfSame(roomID, deviceID, peer)
-	}
+	return PeerRef{peer: m.peerForSignalLocked(roomID, deviceID, &peerSignalAuthority{userID: userID, sessionHash: sessionHash})}
 }
 
 func (m *Manager) evictTransportFailure(roomID, deviceID string, expected *peerSession, reason string) {

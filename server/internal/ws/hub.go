@@ -2478,7 +2478,16 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if err := json.Unmarshal(env.Payload, &p); err != nil {
 			p.RoomID = ""
 		}
-		h.sfu.LeaveForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash)
+		// Select the peer while this exact socket is still current.
+		// Teardown can invoke callbacks, so perform it outside the Hub lock.
+		h.mu.RLock()
+		if h.clients[c.DeviceID] != c {
+			h.mu.RUnlock()
+			return
+		}
+		ref := h.sfu.CapturePeerForSession(p.RoomID, c.UserID, c.DeviceID, c.sessionTokenHash)
+		h.mu.RUnlock()
+		h.sfu.RemoveCapturedPeer(ref)
 
 	default:
 		h.dispatchModuleWSEvent(c, env.Type, env.Payload)

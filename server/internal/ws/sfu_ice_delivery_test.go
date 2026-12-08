@@ -1990,3 +1990,228 @@ func testVoiceMutationRequiresCurrentSocket(t *testing.T, event string, fallback
 		})
 	}
 }
+
+// A frame already read by the old socket must not remove the replacement
+// peer, even if both sockets authenticate the same persisted session.
+func TestSFULeaveRequiresCurrentSocket(t *testing.T) {
+	for _, mode := range []string{"explicit", "fallback"} {
+		for _, change := range []string{"current", "same-session", "different-session"} {
+			t.Run(mode+"/"+change, func(t *testing.T) {
+				h, st, _, user, _ := setupHubWithUsersAndChannels(t)
+				t.Cleanup(h.CloseSFU)
+				h.SetSFUICEServers([]webrtc.ICEServer{})
+				const room, device, original, replacement = "room_general", "dev-bob", "leave-old", "leave-new"
+				for _, hash := range []string{original, replacement} {
+					if err := st.CreateSession(hash, user, device, time.Now().Add(time.Hour).Unix()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				send := func(conn *websocket.Conn, typ, id string, payload any) {
+					t.Helper()
+					p, err := json.Marshal(payload)
+					if err != nil {
+						t.Fatal(err)
+					}
+					raw, err := json.Marshal(Envelope{Type: typ, ID: id, Payload: p})
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
+						t.Fatal(err)
+					}
+				}
+				read := func(conn *websocket.Conn) Envelope {
+					t.Helper()
+					_, raw, err := conn.Read(ctx)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var ev Envelope
+					if err := json.Unmarshal(raw, &ev); err != nil {
+						t.Fatal(err)
+					}
+					return ev
+				}
+				newOffer := func() (*webrtc.PeerConnection, string) {
+					t.Helper()
+					pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { _ = pc.Close() })
+					if _, err := pc.AddTransceiverFromKind(webrtc.RTPCodecTypeAudio, webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly}); err != nil {
+						t.Fatal(err)
+					}
+					o, err := pc.CreateOffer(nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := pc.SetLocalDescription(o); err != nil {
+						t.Fatal(err)
+					}
+					return pc, o.SDP
+				}
+				entered, release, oldDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+				registered := make(chan *Client, 1)
+				var armed atomic.Bool
+				var once sync.Once
+				resume := func() { once.Do(func() { close(release) }) }
+				old, closeOld := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+					defer close(oldDone)
+					conn, err := websocket.Accept(w, r, nil)
+					if err != nil {
+						registered <- nil
+						return
+					}
+					c := &Client{UserID: user, DeviceID: device, Role: "member", sessionTokenHash: original, Conn: conn, Send: make(chan outboundFrame, 64),
+						validateMCPLive: func() ([]string, []string, error) {
+							if armed.CompareAndSwap(true, false) {
+								close(entered)
+								select {
+								case <-release:
+								case <-ctx.Done():
+									return nil, nil, ctx.Err()
+								}
+							}
+							return nil, nil, nil
+						},
+					}
+					if !h.register(c, nil) {
+						registered <- nil
+						_ = conn.CloseNow()
+						return
+					}
+					defer h.unregister(c)
+					registered <- c
+					h.readLoop(r.Context(), c)
+				})
+				defer closeOld()
+				defer resume()
+				var c *Client
+				select {
+				case c = <-registered:
+					if c == nil {
+						t.Fatal("old registration failed")
+					}
+				case <-ctx.Done():
+					t.Fatal("old registration timed out")
+				}
+				pc, sdp := newOffer()
+				answer, count, oldRef, err := h.sfu.JoinWithLimitRefForSession(room, user, device, sdp, 2, original)
+				if err != nil || count != 1 {
+					t.Fatalf("old join: count=%d err=%v", count, err)
+				}
+				if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+					t.Fatal(err)
+				}
+				h.sfu.OnJoinAnswerSentForPeer(room, device, oldRef)
+				payload := map[string]any{}
+				if mode == "explicit" {
+					payload["room_id"] = room
+				}
+				armed.Store(true)
+				send(old, "sfu.leave", "in-flight", payload)
+				select {
+				case <-entered:
+				case <-ctx.Done():
+					t.Fatal("old leave did not enter barrier")
+				}
+				if change == "current" {
+					resume()
+					send(old, "ping", "after-leave", nil)
+					// The custom original handler has no writer. Observe its
+					// actual read-loop completion before checking the registry.
+					for {
+						select {
+						case frame, ok := <-c.Send:
+							if !ok {
+								t.Fatal("old send queue closed")
+							}
+							var ev Envelope
+							if err := json.Unmarshal(frame.payload, &ev); err != nil {
+								t.Fatal(err)
+							}
+							if ev.Type == "pong" && ev.ID == "after-leave" {
+								if h.SFUMetrics().ActivePeers != 0 {
+									t.Error("current leave retained peer")
+								}
+								return
+							}
+						case <-ctx.Done():
+							t.Fatal("current leave did not complete")
+						}
+					}
+				}
+				drained := make(chan struct{})
+				go func() {
+					defer close(drained)
+					for {
+						if _, _, err := old.Read(ctx); err != nil {
+							return
+						}
+					}
+				}()
+				hash := original
+				if change == "different-session" {
+					hash = replacement
+				}
+				fresh, closeFresh := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+					h.HandleWSWithOptions(w, r, user, device, "member", ClientOptions{SessionTokenHash: hash})
+				})
+				defer closeFresh()
+				freshPC, freshSDP := newOffer()
+				send(fresh, "sfu.join", "fresh-join", map[string]any{"room_id": room, "sdp": freshSDP})
+				for {
+					ev := read(fresh)
+					if ev.Type == "sfu.error" {
+						t.Fatalf("replacement join denied: %s", ev.Payload)
+					}
+					if ev.Type == "sfu.answer" {
+						var p struct {
+							SDP string `json:"sdp"`
+						}
+						if err := json.Unmarshal(ev.Payload, &p); err != nil {
+							t.Fatal(err)
+						}
+						if err := freshPC.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: p.SDP}); err != nil {
+							t.Fatal(err)
+						}
+						break
+					}
+				}
+				select {
+				case <-drained:
+				case <-ctx.Done():
+					t.Fatal("old close not observed")
+				}
+				select {
+				case <-oldDone:
+					t.Fatal("old dispatch did not remain paused")
+				default:
+				}
+				ref := h.sfu.CaptureDevicePeer(device)
+				if h.sfu.IsCurrentPeer(oldRef, room, user, device) || !h.sfu.IsCurrentPeerForSession(ref, room, user, device, hash) {
+					t.Fatal("replacement peer not installed")
+				}
+				resume()
+				select {
+				case <-oldDone:
+				case <-ctx.Done():
+					t.Fatal("old dispatch did not finish")
+				}
+				if h.SFUMetrics().ActivePeers != 1 || !h.sfu.IsCurrentPeerForSession(ref, room, user, device, hash) {
+					t.Error("stale socket removed replacement SFU peer")
+				}
+				send(fresh, "sfu.leave", "current-leave", payload)
+				send(fresh, "ping", "after-current-leave", nil)
+				for ev := read(fresh); ev.Type != "pong" || ev.ID != "after-current-leave"; ev = read(fresh) {
+				}
+				if h.SFUMetrics().ActivePeers != 0 {
+					t.Error("replacement current leave retained peer")
+				}
+			})
+		}
+	}
+}
