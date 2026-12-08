@@ -48,7 +48,7 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
   function Fixture() {
     const [connected, setConnected] = useState(true);
     updateConnection = setConnected;
-    const m = useModules({token: "synthetic-widget-session", apiFetch, adapters});
+    const m = useModules({token: "synthetic-widget-session", userId: "synthetic-widget-projection-user", apiFetch, adapters});
     runtime = m;
     return <TemplateWorkspace {...props} wsConnected={connected}
       modules={m.modules} registryState={m.registryState} registryError={m.registryError}
@@ -90,7 +90,7 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     await waitFor(() => Boolean(widget() && mobile()), "restored widget");
     widget()!.click();
     if (Number(opens) !== 3) throw new Error("Restored widget did not dispatch");
-    // The existing fixture has no user ID, so this install is in memory only.
+    // Install via the normal registry API in the isolated synthetic test profile.
     const id = "community.widget-declarative";
     await runtime!.installLocalClientModule({
       id, name: "Synthetic declarative widget", kind: "client", version: "1.0.0",
@@ -129,7 +129,9 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     await waitFor(() => !dataWidget() && !dataMobile(), "declarative disabled");
     await runtime!.setModuleEnabled(id, true);
     await waitFor(() => Boolean(dataWidget() && dataMobile()), "declarative enabled");
+    await runtime!.uninstallModule(id);
+    await waitFor(() => !dataWidget() && !dataMobile(), "declarative removed");
     return ["module-widget-failed-hidden", "module-widget-desktop-mobile", "module-widget-live-state", "module-widget-disable-reenable", "module-generic-widget",
-      "declarative-widget-install", "declarative-widget-own-view", "declarative-widget-mobile-view", "declarative-widget-pin", "declarative-widget-disable-reenable"];
+      "declarative-widget-install", "declarative-widget-own-view", "declarative-widget-mobile-view", "declarative-widget-pin", "declarative-widget-disable-reenable", "declarative-widget-remove"];
   } finally { root.unmount(); host.remove(); }
 }

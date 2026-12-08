@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ModuleRuntimeController } from "./registry";
 import type { ModuleManifest, ModuleState } from "./contracts";
 
@@ -10,12 +10,30 @@ function manifest(id = "community.widget-dto"): ModuleManifest {
   };
 }
 
+// Per-test memory backing implements the same storage interface used by the
+// existing local admission regression suite; no real browser/profile is read.
+const account = "synthetic-widget-projection-account";
+beforeEach(() => {
+  const data = new Map<string, string>();
+  const storage = {
+    get length() { return data.size; },
+    key: (i: number) => Array.from(data.keys())[i] ?? null,
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => { data.set(key, value); },
+    removeItem: (key: string) => { data.delete(key); },
+  };
+  vi.stubGlobal("window", {localStorage: storage});
+  vi.stubGlobal("localStorage", storage);
+});
+afterEach(() => vi.unstubAllGlobals());
+
 describe("Declarative widget projection", () => {
   it("installs an unknown declarative widget without an adapter and binds only its own view", async () => {
     const ctrl = new ModuleRuntimeController(async () => ({modules: []}), []);
     const open = vi.fn<(mod: ModuleState) => void>();
     const ctx = {isAdmin: false, openCustomModule: open};
     try {
+      ctrl.setUserId(account);
       await ctrl.setToken("fixture");
       const m = manifest();
       expect(ctrl.resolveContributions(ctx)).toEqual([]);
@@ -54,6 +72,7 @@ describe("Declarative widget projection", () => {
     const open = vi.fn<(mod: ModuleState) => void>();
     const ctx = {isAdmin: false, openCustomModule: open};
     try {
+      ctrl.setUserId(account);
       await ctrl.setToken("fixture");
       const m = manifest();
       await ctrl.installLocalClientModule(m);
@@ -77,6 +96,7 @@ describe("Declarative widget projection", () => {
   it("does not grant a widget without ui:rail or an explicit declarative widget slot", async () => {
     const ctrl = new ModuleRuntimeController(async () => ({modules: []}), []);
     try {
+      ctrl.setUserId(account);
       await ctrl.setToken("fixture");
       const noRail = {...manifest("community.widget-no-rail"), permissions: []};
       const modal = {...manifest("community.widget-modal"), entrypoints: {client: {slot: "modal" as const, view_type: "declarative" as const}}};
@@ -97,6 +117,7 @@ describe("Declarative widget projection", () => {
     try {
       await server.setToken("fixture");
       expect(server.resolveContributions({isAdmin: false})[0].declarativeWidget).toBeUndefined();
+      registered.setUserId(account);
       await registered.setToken("fixture");
       await registered.installLocalClientModule(m);
       expect(registered.getSnapshot().adapterStates[m.id]).toBe("failed");
@@ -108,6 +129,7 @@ describe("Declarative widget projection", () => {
     const ctrl = new ModuleRuntimeController(async () => ({modules: []}), []);
     const open = vi.fn<(mod: ModuleState) => void>();
     try {
+      ctrl.setUserId(account);
       await ctrl.setToken("fixture");
       const m = {
         ...manifest(), icon: "unknown-icon",
