@@ -366,3 +366,117 @@ func TestSFUPeerICECarriesProducerIncarnation(t *testing.T) {
 		t.Fatal("scoped ICE also escaped through the legacy callback")
 	}
 }
+
+func TestSFUPeerOfferCarriesProducerIncarnation(t *testing.T) {
+	type event struct {
+		roomID, deviceID string
+		ref              PeerRef
+		offer            webrtc.SessionDescription
+	}
+	events := make(chan event, 16)
+	legacy := make(chan struct{}, 16)
+	mgr := NewManagerWithPeerSignaling(func(deviceID, eventType string, payload map[string]any) {
+		if eventType == "sfu.offer" {
+			legacy <- struct{}{}
+		}
+	}, nil, func(roomID, deviceID string, ref PeerRef, offer webrtc.SessionDescription) {
+		events <- event{roomID, deviceID, ref, offer}
+	}, nil, []webrtc.ICEServer{})
+	defer mgr.CloseAll()
+	const roomID, userID, deviceID = "room-offer-ref", "u-offer", "d-offer"
+	join := func() (*webrtc.PeerConnection, PeerRef) {
+		t.Helper()
+		pc, _, _ := createOffererPC(t, false, false)
+		t.Cleanup(func() { _ = pc.Close() })
+		answer, count, ref, err := mgr.JoinWithLimitRef(roomID, userID, deviceID, makeOfferSDP(t, pc), 2)
+		if err != nil || count != 1 || ref == (PeerRef{}) {
+			t.Fatalf("join count=%d err=%v", count, err)
+		}
+		if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer}); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnJoinAnswerSentForPeer(roomID, deviceID, ref)
+		return pc, ref
+	}
+	pc, old := join()
+	newTrack := func(id string, capability webrtc.RTPCodecCapability) *webrtc.TrackLocalStaticRTP {
+		t.Helper()
+		track, err := webrtc.NewTrackLocalStaticRTP(capability, id, "fixture-stream")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return track
+	}
+	first := newTrack("first", webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2})
+	second := newTrack("second", webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeVP8, ClockRate: 90000})
+	receive := func(ref PeerRef) event {
+		t.Helper()
+		select {
+		case got := <-events:
+			if got.ref != ref || got.roomID != roomID || got.deviceID != deviceID || got.offer.Type != webrtc.SDPTypeOffer || got.offer.SDP == "" {
+				t.Fatal("server offer lost peer incarnation or SDP")
+			}
+			return got
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing server offer")
+			return event{}
+		}
+	}
+	apply := func(got event) {
+		t.Helper()
+		if !mgr.IsCurrentPeer(got.ref, roomID, userID, deviceID) {
+			t.Fatal("current offer not authorized")
+		}
+		if err := pc.SetRemoteDescription(got.offer); err != nil {
+			t.Fatal(err)
+		}
+		answer, err := pc.CreateAnswer(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pc.SetLocalDescription(answer); err != nil {
+			t.Fatal(err)
+		}
+		if err := mgr.HandleAnswer(roomID, deviceID, answer.SDP); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Track attach emits one offer; a second track waits for the real
+	// SDP answer and must then emit a follow-up for the same incarnation.
+	mgr.attachTrackAndRenegotiate(roomID, old.peer, first)
+	initial := receive(old)
+	mgr.attachTrackAndRenegotiate(roomID, old.peer, second)
+	if len(events) != 0 {
+		t.Fatal("second offer emitted before first answer")
+	}
+	apply(initial)
+	apply(receive(old))
+	// Actual sender removal generates its own renegotiation offer.
+	mgr.removePublishedTrack(roomID, first.ID())
+	apply(receive(old))
+	// Exercise the pending flush with a real stable peer.
+	old.peer.mu.Lock()
+	old.peer.needsRenegotiation = true
+	old.peer.mu.Unlock()
+	mgr.FlushPendingRenegotiationForPeer(roomID, deviceID, old)
+	last := receive(old)
+	apply(last)
+	if len(events) != 0 {
+		t.Fatal("unexpected duplicate offers")
+	}
+	mgr.Leave(roomID, deviceID)
+	_, fresh := join()
+	if old == fresh || mgr.IsCurrentPeer(old, roomID, userID, deviceID) {
+		t.Fatal("departed reference retained authority")
+	}
+	// The late emission carries captured SDP and the original producer.
+	mgr.emitPeerOffer(roomID, old.peer, &last.offer)
+	got := receive(old)
+	if mgr.IsCurrentPeer(got.ref, roomID, userID, deviceID) || got.offer.SDP != last.offer.SDP {
+		t.Fatal("late offer inherited replacement authority or changed SDP")
+	}
+	mgr.emitPeerOffer(roomID, fresh.peer, nil)
+	if len(events) != 0 || len(legacy) != 0 {
+		t.Fatal("nil or scoped offer escaped through a second callback")
+	}
+}

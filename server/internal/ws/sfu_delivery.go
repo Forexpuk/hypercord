@@ -35,6 +35,21 @@ func (h *Hub) queueSFUAnswer(c *Client, channelID, roomID string, ref sfu.PeerRe
 }
 
 func (h *Hub) queueSFUICE(roomID, deviceID string, ref sfu.PeerRef, candidate webrtc.ICECandidateInit) {
+	h.queueSFUCallback(roomID, deviceID, ref, "sfu.ice", map[string]any{
+		"room_id":   roomID,
+		"candidate": candidate,
+	})
+}
+
+func (h *Hub) queueSFUOffer(roomID, deviceID string, ref sfu.PeerRef, offer webrtc.SessionDescription) {
+	h.queueSFUCallback(roomID, deviceID, ref, "sfu.offer", map[string]any{
+		"room_id": roomID,
+		"sdp":     offer.SDP,
+		"type":    offer.Type.String(),
+	})
+}
+
+func (h *Hub) queueSFUCallback(roomID, deviceID string, ref sfu.PeerRef, eventType string, payload map[string]any) {
 	channelID, ok := strings.CutPrefix(roomID, "room_")
 	if !ok || channelID == "" {
 		return
@@ -45,10 +60,7 @@ func (h *Hub) queueSFUICE(roomID, deviceID string, ref sfu.PeerRef, candidate we
 	if c == nil {
 		return
 	}
-	h.queueSFUPeerEvent(c, channelID, roomID, ref, "sfu.ice", map[string]any{
-		"room_id":   roomID,
-		"candidate": candidate,
-	})
+	h.queueSFUPeerEvent(c, channelID, roomID, ref, eventType, payload)
 }
 
 func (h *Hub) queueSFUPeerEvent(c *Client, channelID, roomID string, ref sfu.PeerRef, eventType string, payload map[string]any) bool {

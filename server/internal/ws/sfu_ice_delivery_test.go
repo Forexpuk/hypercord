@@ -3,6 +3,7 @@ package ws
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -10,11 +11,21 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/pion/rtp"
 	"github.com/pion/webrtc/v4"
 	"hypercord/server/internal/store"
 )
 
 func TestQueuedSFUICERecipientAuthority(t *testing.T) {
+	testQueuedSFUPeerEventAuthority(t, "sfu.ice")
+}
+
+func TestQueuedSFUOfferRecipientAuthority(t *testing.T) {
+	testQueuedSFUPeerEventAuthority(t, "sfu.offer")
+}
+
+func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string) {
+	t.Helper()
 	for _, change := range []string{"voice", "text", "acl", "permission", "expiry", "logout", "device", "disabled", "deleted", "dm", "malformed_acl", "storage_error", "leave", "rejoin"} {
 		t.Run(change, func(t *testing.T) {
 			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
@@ -33,6 +44,11 @@ func TestQueuedSFUICERecipientAuthority(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
+			publishers := 0
+			if eventType == "sfu.offer" {
+				startSFUOfferPublisher(t, ctx, h, admin, room)
+				publishers = 1
+			}
 			var armed atomic.Bool
 			arrived, released := make(chan struct{}), make(chan struct{})
 			var once sync.Once
@@ -114,11 +130,11 @@ func TestQueuedSFUICERecipientAuthority(t *testing.T) {
 				send("sfu.join", map[string]any{"room_id": room, "sdp": offer.SDP})
 				return pc
 			}
-			// Observe a real candidate from the Manager callback, not a fixture
+			// Observe a real signaling event from the Manager callback, not a fixture
 			// payload. The writer is blocked; restore the entire observed prefix
 			// to the same FIFO before releasing it. Hold the Hub publication
 			// lock while restoring so concurrent producers cannot reorder it.
-			observeICE := func() (string, string) {
+			observeEvent := func() (string, string) {
 				t.Helper()
 				var held []outboundFrame
 				answerID := ""
@@ -133,11 +149,11 @@ func TestQueuedSFUICERecipientAuthority(t *testing.T) {
 						if env.Type == "sfu.answer" {
 							answerID = env.ID
 						}
-						if env.Type != "sfu.ice" {
+						if env.Type != eventType {
 							continue
 						}
 						if answerID == "" || env.ID == "" {
-							t.Fatal("candidate before answer or missing ID")
+							t.Fatal("signaling event before answer or missing ID")
 						}
 						h.mu.Lock()
 						for len(c.Send) > 0 {
@@ -153,14 +169,14 @@ func TestQueuedSFUICERecipientAuthority(t *testing.T) {
 						h.mu.Unlock()
 						return answerID, env.ID
 					case <-ctx.Done():
-						t.Fatal("no real ICE candidate enqueued")
+						t.Fatal("no real scoped signaling event enqueued")
 					}
 				}
 			}
 			pc := join()
-			answerID, iceID := observeICE()
+			answerID, eventID := observeEvent()
 			want := change == "voice" || change == "text"
-			oldICE := map[string]bool{iceID: true}
+			oldEvents := map[string]bool{eventID: true}
 			var err error
 			switch change {
 			case "acl":
@@ -185,11 +201,11 @@ func TestQueuedSFUICERecipientAuthority(t *testing.T) {
 				_, err = st.DB.Exec("ALTER TABLE channels RENAME TO unavailable_channels")
 			case "leave", "rejoin":
 				h.sfu.Leave(room, device)
-				if h.SFUMetrics().ActivePeers != 0 {
+				if h.SFUMetrics().ActivePeers != publishers {
 					t.Fatal("peer not removed")
 				}
 				if change == "rejoin" {
-					// Drain the old prefix temporarily so the observed ICE is
+					// Drain the old prefix temporarily so the observed event is
 					// unambiguously from the fresh real peer; then restore both
 					// prefixes in their original order with writer still paused.
 					h.mu.Lock()
@@ -203,12 +219,12 @@ func TestQueuedSFUICERecipientAuthority(t *testing.T) {
 						if err := json.Unmarshal(queued.payload, &env); err != nil {
 							t.Fatal(err)
 						}
-						if env.Type == "sfu.ice" {
-							oldICE[env.ID] = true
+						if env.Type == eventType {
+							oldEvents[env.ID] = true
 						}
 					}
 					pc = join()
-					answerID, iceID = observeICE()
+					answerID, eventID = observeEvent()
 					h.mu.Lock()
 					for len(c.Send) > 0 {
 						old = append(old, <-c.Send)
@@ -229,16 +245,16 @@ func TestQueuedSFUICERecipientAuthority(t *testing.T) {
 			}
 			h.SendToDevice(device, "fixture.after", nil)
 			release()
-			answerSeen, iceSeen, staleSeen := false, false, false
-			iceCount := 0
+			answerSeen, eventSeen, staleSeen := false, false, false
+			eventCount := 0
 			for {
 				ev := read()
 				if ev.Type == "fixture.after" {
 					break
 				}
-				if ev.Type == "sfu.ice" {
-					iceCount++
-					if change == "rejoin" && oldICE[ev.ID] {
+				if ev.Type == eventType {
+					eventCount++
+					if change == "rejoin" && oldEvents[ev.ID] {
 						staleSeen = true
 					}
 				}
@@ -254,11 +270,33 @@ func TestQueuedSFUICERecipientAuthority(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if ev.ID == iceID {
-					iceSeen = true
+				if ev.ID == eventID {
+					eventSeen = true
 					if want {
 						if !answerSeen {
 							t.Fatal("candidate arrived before surviving answer")
+						}
+						if eventType == "sfu.offer" {
+							var p struct {
+								RoomID string `json:"room_id"`
+								SDP    string `json:"sdp"`
+								Type   string `json:"type"`
+							}
+							if err := json.Unmarshal(ev.Payload, &p); err != nil || p.RoomID != room || p.Type != "offer" || p.SDP == "" {
+								t.Fatalf("invalid server offer: %v", err)
+							}
+							if err := pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: p.SDP}); err != nil {
+								t.Fatal(err)
+							}
+							answer, err := pc.CreateAnswer(nil)
+							if err != nil {
+								t.Fatal(err)
+							}
+							if err := pc.SetLocalDescription(answer); err != nil {
+								t.Fatal(err)
+							}
+							send("sfu.answer", map[string]any{"room_id": room, "sdp": answer.SDP})
+							continue
 						}
 						var p struct {
 							RoomID    string                  `json:"room_id"`
@@ -276,9 +314,115 @@ func TestQueuedSFUICERecipientAuthority(t *testing.T) {
 			if answerSeen != want {
 				t.Errorf("answer delivered=%v want=%v", answerSeen, want)
 			}
-			if iceSeen != want || staleSeen || (!want && iceCount != 0) {
-				t.Errorf("ICE delivery captured=%v stale=%v total=%d want=%v", iceSeen, staleSeen, iceCount, want)
+			if eventSeen != want || staleSeen || (!want && eventCount != 0) {
+				t.Errorf("%s delivery captured=%v stale=%v total=%d want=%v", eventType, eventSeen, staleSeen, eventCount, want)
 			}
 		})
+	}
+}
+
+// Publish a real RTP track before subscriber admission, so the real Manager
+// must generate a server-initiated offer when it attaches that track.
+func startSFUOfferPublisher(t *testing.T, ctx context.Context, h *Hub, admin, room string) {
+	t.Helper()
+	pc, err := webrtc.NewPeerConnection(webrtc.Configuration{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+	track, err := webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, "fixture-audio", "fixture-stream")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pc.AddTrack(track); err != nil {
+		t.Fatal(err)
+	}
+	offer, err := pc.CreateOffer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gathered := webrtc.GatheringCompletePromise(pc)
+	if err := pc.SetLocalDescription(offer); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-gathered:
+	case <-ctx.Done():
+		t.Fatal("publisher gathering did not complete")
+	}
+	conn, closeConn := dialTestWS(t, func(w http.ResponseWriter, r *http.Request) {
+		h.HandleWS(w, r, admin, "dev-admin", "admin")
+	})
+	t.Cleanup(func() { _ = conn.CloseNow(); closeConn() })
+	publisherCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	t.Cleanup(func() { cancel(); <-done })
+	errors := make(chan error, 1)
+	go func() {
+		defer close(done)
+		for {
+			_, raw, err := conn.Read(publisherCtx)
+			if err != nil {
+				errors <- err
+				return
+			}
+			var env Envelope
+			if err := json.Unmarshal(raw, &env); err != nil {
+				errors <- err
+				return
+			}
+			switch env.Type {
+			case "sfu.answer":
+				var p struct {
+					SDP string `json:"sdp"`
+				}
+				if err = json.Unmarshal(env.Payload, &p); err == nil {
+					err = pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: p.SDP})
+				}
+			case "sfu.ice":
+				var p struct {
+					Candidate webrtc.ICECandidateInit `json:"candidate"`
+				}
+				if err = json.Unmarshal(env.Payload, &p); err == nil {
+					err = pc.AddICECandidate(p.Candidate)
+				}
+			case "sfu.error":
+				err = fmt.Errorf("publisher SFU rejected: %s", env.Payload)
+			}
+			if err != nil {
+				errors <- err
+				return
+			}
+		}
+	}()
+	payload, err := json.Marshal(map[string]any{"room_id": room, "sdp": pc.LocalDescription().SDP})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, err := json.Marshal(Envelope{Type: "sfu.join", Payload: payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Write(ctx, websocket.MessageText, wire); err != nil {
+		t.Fatal(err)
+	}
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	var seq uint16
+	for {
+		select {
+		case err := <-errors:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal("publisher track not admitted")
+		case <-ticker.C:
+			seq++
+			if err := track.WriteRTP(&rtp.Packet{Header: rtp.Header{Version: 2, SequenceNumber: seq, Timestamp: uint32(seq) * 960, SSRC: 1}, Payload: []byte{0xf8, 0xff, 0xfe}}); err != nil {
+				t.Fatal(err)
+			}
+			if h.SFUMetrics().ActiveTracks == 1 {
+				return
+			}
+		}
 	}
 }

@@ -40,6 +40,9 @@ type SignalFunc func(deviceID, eventType string, payload map[string]any)
 // PeerICEFunc carries the producer's exact peer identity outside the wire payload.
 type PeerICEFunc func(roomID, deviceID string, ref PeerRef, candidate webrtc.ICECandidateInit)
 
+// PeerOfferFunc carries the peer incarnation that produced the server offer.
+type PeerOfferFunc func(roomID, deviceID string, ref PeerRef, offer webrtc.SessionDescription)
+
 // MetricsSnapshot captures live SFU operational telemetry.
 type MetricsSnapshot struct {
 	ActiveRooms      int    `json:"active_rooms"`
@@ -122,6 +125,7 @@ type Manager struct {
 	byDevice       map[string]string // deviceID -> roomID
 	signal         SignalFunc
 	peerICE        PeerICEFunc
+	peerOffer      PeerOfferFunc
 	onPeerRemoved  func(roomID, deviceID, reason string)
 	log            *slog.Logger
 	ice            []webrtc.ICEServer
@@ -157,6 +161,11 @@ func NewManager(signal SignalFunc, log *slog.Logger, iceServers []webrtc.ICEServ
 // NewManagerWithPeerICE sets the ICE-specific delivery callback before any peer
 // can be admitted. Existing Manager callers retain the legacy signal contract.
 func NewManagerWithPeerICE(signal SignalFunc, peerICE PeerICEFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
+	return NewManagerWithPeerSignaling(signal, peerICE, nil, log, iceServers)
+}
+
+// NewManagerWithPeerSignaling sets scoped delivery callbacks before admission.
+func NewManagerWithPeerSignaling(signal SignalFunc, peerICE PeerICEFunc, peerOffer PeerOfferFunc, log *slog.Logger, iceServers []webrtc.ICEServer) *Manager {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -171,6 +180,7 @@ func NewManagerWithPeerICE(signal SignalFunc, peerICE PeerICEFunc, log *slog.Log
 		byDevice:       make(map[string]string),
 		signal:         signal,
 		peerICE:        peerICE,
+		peerOffer:      peerOffer,
 		log:            log,
 		ice:            iceServers,
 		api:            api,
@@ -576,6 +586,21 @@ func (m *Manager) emitPeerICE(roomID string, peer *peerSession, candidate webrtc
 	}
 }
 
+func (m *Manager) emitPeerOffer(roomID string, peer *peerSession, offer *webrtc.SessionDescription) {
+	if offer == nil {
+		return
+	}
+	if m.peerOffer != nil {
+		m.peerOffer(roomID, peer.deviceID, PeerRef{peer: peer}, *offer)
+	} else if m.signal != nil {
+		m.signal(peer.deviceID, "sfu.offer", map[string]any{
+			"room_id": roomID,
+			"sdp":     offer.SDP,
+			"type":    offer.Type.String(),
+		})
+	}
+}
+
 func (m *Manager) sendPeerTelemetry(roomID string, peer *peerSession) {
 	if m.signal == nil || peer == nil {
 		return
@@ -708,14 +733,8 @@ func (m *Manager) onJoinAnswerSent(roomID, deviceID string, expected *peerSessio
 				"kind":      pt.kind,
 			})
 		}
-		if offer != nil {
-			m.signal(deviceID, "sfu.offer", map[string]any{
-				"room_id": roomID,
-				"sdp":     offer.SDP,
-				"type":    offer.Type.String(),
-			})
-		}
 	}
+	m.emitPeerOffer(roomID, peer, offer)
 }
 
 // HandleOffer processes a client-initiated SDP renegotiation offer (e.g., adding/removing camera,
@@ -805,13 +824,7 @@ func (m *Manager) flushPendingRenegotiation(roomID, deviceID string, expected *p
 	peer.mu.Lock()
 	offer := m.prepareOfferLocked(peer)
 	peer.mu.Unlock()
-	if offer != nil && m.signal != nil {
-		m.signal(deviceID, "sfu.offer", map[string]any{
-			"room_id": roomID,
-			"sdp":     offer.SDP,
-			"type":    offer.Type.String(),
-		})
-	}
+	m.emitPeerOffer(roomID, peer, offer)
 }
 
 func (m *Manager) requestPLI(pt *publishedTrack) {
@@ -994,14 +1007,8 @@ func (m *Manager) attachPublishedTrackAndRenegotiate(roomID string, sub *peerSes
 				"kind":      pt.kind,
 			})
 		}
-		if offer != nil {
-			m.signal(devID, "sfu.offer", map[string]any{
-				"room_id": roomID,
-				"sdp":     offer.SDP,
-				"type":    offer.Type.String(),
-			})
-		}
 	}
+	m.emitPeerOffer(roomID, sub, offer)
 }
 
 func (m *Manager) removePublishedTrack(roomID, trackID string) {
@@ -1027,16 +1034,9 @@ func (m *Manager) removePublishedTrack(roomID, trackID string) {
 			p.needsRenegotiation = true
 			offer = m.prepareOfferLocked(p)
 		}
-		devID := p.deviceID
 		p.mu.Unlock()
 
-		if offer != nil && m.signal != nil {
-			m.signal(devID, "sfu.offer", map[string]any{
-				"room_id": roomID,
-				"sdp":     offer.SDP,
-				"type":    offer.Type.String(),
-			})
-		}
+		m.emitPeerOffer(roomID, p, offer)
 	}
 }
 
@@ -1068,13 +1068,7 @@ func (m *Manager) HandleAnswer(roomID, deviceID, answerSDP string) error {
 	}
 	peer.mu.Unlock()
 
-	if nextOffer != nil && m.signal != nil {
-		m.signal(deviceID, "sfu.offer", map[string]any{
-			"room_id": roomID,
-			"sdp":     nextOffer.SDP,
-			"type":    nextOffer.Type.String(),
-		})
-	}
+	m.emitPeerOffer(roomID, peer, nextOffer)
 	return err
 }
 
