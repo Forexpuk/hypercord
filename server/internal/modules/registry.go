@@ -112,6 +112,9 @@ type ChannelAccessChecker func(channelID, userID, role string) (bool, error)
 type loadedEntry struct {
 	state   ModuleState
 	handler ServerHandler
+	// For legacy monitor only, preserve the original stored document rather
+	// than persisting the normalized runtime projection on unrelated writes.
+	retainedMonitorSettings *string
 }
 
 // Registry manages HyperCord's Core <-> Modules lifecycle, isolation, dependencies, permissions, and events.
@@ -260,13 +263,30 @@ func (r *Registry) Bootstrap(ctx context.Context) error {
 	}
 
 	r.mu.Lock()
+	// An offline identity move is not yet a supported runtime cutover.
+	// Keep both identities unavailable if the reserved target is present;
+	// preserve their persisted data and continue booting unrelated modules.
+	_, monitorTransitionPending := existing[PendingServerMonitorID]
+	if monitorTransitionPending {
+		r.log.Warn("monitor identity transition pending; monitor unavailable")
+		delete(r.entries, BuiltinTamagotchiID)
+		delete(r.entries, PendingServerMonitorID)
+	}
 	// Ensure all built-in modules exist and carry the latest Core manifest while preserving user enabled/settings state.
 	for id, bm := range r.builtins {
+		if monitorTransitionPending && id == BuiltinTamagotchiID {
+			continue
+		}
 		enabled := true
 		settings := defaultSettings(bm.SettingsSchema)
 		installedAt := now
 		installedBy := "system"
+		var retainedMonitorSettings *string
 		if prev, ok := existing[id]; ok {
+			if id == BuiltinTamagotchiID {
+				raw := prev.SettingsJSON
+				retainedMonitorSettings = &raw
+			}
 			enabled = prev.Enabled
 			installedAt = prev.InstalledAt
 			installedBy = prev.InstalledBy
@@ -281,6 +301,9 @@ func (r *Registry) Bootstrap(ctx context.Context) error {
 		}
 		manifestRaw, _ := json.Marshal(bm)
 		settingsRaw, _ := json.Marshal(settings)
+		if retainedMonitorSettings != nil {
+			settingsRaw = []byte(*retainedMonitorSettings)
+		}
 		rec := PersistedModule{
 			ModuleID:     id,
 			Kind:         string(bm.Kind),
@@ -318,7 +341,8 @@ func (r *Registry) Bootstrap(ctx context.Context) error {
 				InstalledAt: installedAt,
 				UpdatedAt:   now,
 			},
-			handler: r.handlers[id],
+			handler:                 r.handlers[id],
+			retainedMonitorSettings: retainedMonitorSettings,
 		}
 	}
 
@@ -414,6 +438,9 @@ func (r *Registry) Bootstrap(ctx context.Context) error {
 
 	// Restore third-party installed modules safely; broken/incompatible manifests are marked "error" without crashing Core.
 	for id, row := range existing {
+		if id == PendingServerMonitorID {
+			continue // reserved migration target is not a third-party module
+		}
 		if _, isBuiltin := r.builtins[id]; isBuiltin {
 			continue
 		}
@@ -913,6 +940,9 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 	now := time.Now().Unix()
 	manifestRaw, _ := json.Marshal(entry.state.Manifest)
 	settingsRaw, _ := json.Marshal(entry.state.Settings)
+	if entry.retainedMonitorSettings != nil {
+		settingsRaw = []byte(*entry.retainedMonitorSettings)
+	}
 	targetRec := PersistedModule{
 		ModuleID:     entry.state.ModuleID,
 		Kind:         string(entry.state.Kind),
@@ -1074,6 +1104,14 @@ func (r *Registry) UpdateSettings(moduleID string, incoming map[string]any, acto
 	now := time.Now().Unix()
 	manifestRaw, _ := json.Marshal(entry.state.Manifest)
 	settingsRaw, _ := json.Marshal(normalized)
+	if entry.retainedMonitorSettings != nil {
+		raw, err := mergeRetainedMonitorSettings(*entry.retainedMonitorSettings, normalized, incoming, entry.state.Manifest.SettingsSchema)
+		if err != nil {
+			r.mu.Unlock()
+			return ModuleState{}, err
+		}
+		settingsRaw = []byte(raw)
+	}
 	rec := PersistedModule{
 		ModuleID:     entry.state.ModuleID,
 		Kind:         string(entry.state.Kind),
@@ -1120,6 +1158,10 @@ func (r *Registry) UpdateSettings(moduleID string, incoming map[string]any, acto
 	}
 
 	entry.state.Settings = normalized
+	if entry.retainedMonitorSettings != nil {
+		raw := string(settingsRaw)
+		entry.retainedMonitorSettings = &raw
+	}
 	entry.state.SecretKeys = nextSecretKeys
 	entry.state.UpdatedAt = now
 	pub := PublicState(entry.state)
