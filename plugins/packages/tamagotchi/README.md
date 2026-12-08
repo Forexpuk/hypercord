@@ -1,27 +1,51 @@
-# Tamagotchi compact presentation prototype
+# Tamagotchi data-only widget package
 
-This is an offline, data-only build candidate, not an installable manifest or a public plugin SDK. Build with Node.js 18+:
+Experimental local signed package for the bounded declarative widget Runtime.
+Node.js 18+ and the sibling public SDK signing helper are sufficient to build
+it. No Core imports, executable module code, network loader or embedded
+publisher trust key.
+
+Build the original offline reference data or the renderable variant:
 
 ```sh
-node build.mjs > widget-presentation.json
+node build.mjs > reference.json
+node build.mjs --renderable > widget-presentation.json
 ```
 
-The build has no dependencies or imports from Core. Its deterministic JSON contains ordered finite selectors and fifteen compact pet drawing frames. It does not contain executable script, URLs, external resources, event handlers, arbitrary action targets, or raw SVG markup. A test-only reference projection compares the generated frame artwork and state flags with the currently shipped compact pet.
+The two existing artifact formats and deterministic drawing bytes are
+unchanged. Neither raw drawing is an installable signed package.
 
-The proposed normalized input facts are connection state, latency, elapsed idle time (zero when no last message is known), aggregate high load, availability of a server version, and update comparison. The host would have to broker and authorize those facts separately. The artifact does not grant access to telemetry, implement a broker, or specify an approved runtime action contract.
+## Build a signed package
 
-The existing scared/noncompact legacy presentation, dynamic tooltip, monitor modal, styles and actual runtime integration are outside this prototype. The current compiled component remains authoritative until the generic renderer, bounded input schema, package identity and migration are separately reviewed and tested. Do not install this JSON as a plugin or enable an arbitrary SVG/HTML renderer to consume it.
+From a checkout containing this package and the sibling SDK, supply your
+own independently managed Ed25519 private key (PEM):
 
-## Experimental renderable variant
+```sh
+node package.mjs /path/to/ed25519-private-key.pem > tamagotchi.widget.json
+```
 
-`node build.mjs --renderable > widget-presentation.json` emits the distinct
-prototype/2 format. The original default output and digest remain unchanged.
-The new format has generic axes and frame keys, and deliberately omits
-package-controlled DOM test attributes. The bounded Web parser validates
-closed shapes and finite selectors and the drawing component accepts only
-parsed, frozen data. Neither is wired into the production Runtime or registry.
-The browser test runner builds and serves this JSON after its test bundle
-has been built, then compares the actual SVG DOM with the compact pet.
-Motion and badge metadata are selected and tested but not rendered by the
-drawing component. Package admission, signatures, telemetry authorization,
-tooltip, actions and full feature migration remain out of scope.
+The caller controls the signing key and its distribution. The builder does
+not generate or enroll trust keys. Obtain the raw 32-byte public key from
+an independently trusted source, encoded as 64 lowercase hex characters.
+Use the Plugin Manager signed installer to select the JSON file, verify the
+key, review the exact package identity and explicitly approve installation.
+Enable the widget through the separate activation review; display and the
+optional own-module information action require explicit temporary approval.
+Do not distribute the private key.
+
+The local package ID is `community.tamagotchi`, version 1.0.0. It requests
+only `ui:rail` and `telemetry:read` for six bounded normalized presentation
+facts. No server entrypoint, arbitrary action or raw host metrics are
+available. The package is distinct from the legacy server
+`builtin.tamagotchi` record. It does not replace or migrate that record,
+its settings or the separately guarded legacy monitoring navigation.
+The monitor remains available from its own control. The signed pet's
+optional click opens its own information dialog only.
+
+The compiled legacy pet artwork is retained only as a frozen test reference
+outside the product source graph. The client cutover candidate no longer
+automatically displays that pet; users must separately install and approve
+the signed widget. Compact drawing, badge, bounce and reduced-motion behavior
+are covered. Noncompact/scared legacy rendering and the old pet's direct
+monitor action are not part of this package profile. No durable publisher
+trust service or production release/signing policy is established.

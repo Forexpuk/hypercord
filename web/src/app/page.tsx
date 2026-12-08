@@ -35,7 +35,7 @@ import { ServerMonitorModal, type TelemetryPoint } from "@/components/ServerMoni
 import { TemplateWorkspace } from "@/components/template/TemplateWorkspace";
 import { BUILTIN_MODULE_IDS, useModules } from "@/modules/registry";
 import { createBuiltinClientAdapters } from "@/modules/builtin-adapters";
-import { createTamagotchiAdapter } from "@/composition/official-widgets";
+import { createLegacyMonitorAdapter } from "@/modules/legacy-monitor-adapter";
 import { useTypingIndicator } from "@/hooks/useTypingIndicator";
 import { useOutboxAndSync } from "@/hooks/useOutboxAndSync";
 import { useAuthSession } from "@/hooks/useAuthSession";
@@ -146,7 +146,7 @@ export default function HyperCordPage() {
       setKanbanInitialDraft(draft);
       setShowKanban(true);
     },
-  }), createTamagotchiAdapter(() => setShowServerMonitor(true))], []);
+  }), createLegacyMonitorAdapter(() => setShowServerMonitor(true))], []);
   const modulesMgr = useModules({
     token: auth.session?.token ?? null,
     userId: auth.session?.userId ?? null,

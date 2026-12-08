@@ -38,7 +38,6 @@
   "web/src/components/SettingsModal.tsx -> web/src/components/AdminBotsTab.tsx",
   "web/src/components/SettingsModal.tsx -> web/src/components/AdminMcpKeysTab.tsx",
   "web/src/components/SettingsModal.tsx -> web/src/lib/mcp-admin.ts",
-  "web/src/components/sidebar/AppSidebar.tsx -> web/src/components/TamagotchiPet.tsx",
   "web/src/components/template/TemplateSettingsDialog.tsx -> web/src/components/AdminBotsTab.tsx",
   "web/src/components/template/TemplateSettingsDialog.tsx -> web/src/components/AdminMcpKeysTab.tsx",
   "web/src/components/template/TemplateSettingsDialog.tsx -> web/src/components/ServerMonitorModal.tsx",

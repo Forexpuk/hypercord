@@ -2,7 +2,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { b64uEncode, randomBytes } from "@/lib/crypto";
-import { TamagotchiPet, compareSemver, isServerVersionNewer } from "./TamagotchiPet";
+import { TamagotchiPet, compareSemver, isServerVersionNewer } from "../../e2e/reference/tamagotchi/TamagotchiPet";
 import { ServerMonitorModal } from "./ServerMonitorModal";
 import { SecurityV2Panel } from "./SecurityV2Panel";
 import { OnboardingView } from "./OnboardingView";

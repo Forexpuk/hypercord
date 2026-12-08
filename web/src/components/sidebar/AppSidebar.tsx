@@ -20,7 +20,7 @@ import type { Member } from "@/lib/chat-types";
 import type { Channel } from "@/lib/app-types";
 import type { SettingsTab } from "@/components/SettingsModal";
 import type { ContextMenuState } from "@/components/chat/MessageContextMenu";
-import { TamagotchiPet } from "@/components/TamagotchiPet";
+import { LegacyMonitorButton } from "@/modules/legacy-monitor-adapter";
 
 export interface AppSidebarProps {
   username: string;
@@ -83,7 +83,6 @@ export const AppSidebar = memo(function AppSidebar({
   members,
   callStatus,
   lastMessageAt,
-  petScared,
   pingMs,
   serverLoadHigh,
   clientVersion,
@@ -449,16 +448,9 @@ export const AppSidebar = memo(function AppSidebar({
                 onDrop={() => onDropSection("tamagotchi")}
                 className="shrink-0 cursor-grab border-t border-zinc-800 p-2 active:cursor-grabbing"
               >
-                <TamagotchiPet
-                  lastMessageAt={lastMessageAt}
-                  scared={petScared}
-                  wsConnected={wsConnected}
-                  pingMs={pingMs}
-                  serverLoadHigh={serverLoadHigh}
-                  clientVersion={clientVersion}
-                  serverVersion={serverVersion}
-                  onClick={onOpenMonitor}
-                />
+                <LegacyMonitorButton compact={false} onOpen={onOpenMonitor}
+                  snapshot={{lastMessageAt,connected:wsConnected,latencyMs:pingMs,loadHigh:serverLoadHigh,
+                    clientVersion:clientVersion??"",serverVersion:serverVersion??""}}/>
               </div>
             );
           })}

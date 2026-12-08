@@ -20,23 +20,23 @@ test('classifies existing and future packages and keeps the SDK independent', ()
   assert(!violation('server/modules/a/main.go','server/pkg/moduleapi/v2'));
   assert(!violation('web/src/features/a/index.ts','plugins/packages/a/client.ts'));
 });
-test('widget assembly is exact and the shared presentation helper remains SDK-owned', () => {
+test('retired pet assembly and reference cannot be imported by Core', () => {
   const assembly = 'web/src/composition/official-widgets.tsx';
   const pet = 'web/src/components/TamagotchiPet.tsx';
+  const reference = 'web/e2e/reference/tamagotchi/TamagotchiPet.tsx';
   const helper = 'web/src/module-sdk/version-display.ts';
   assert.equal(owner(helper), 'sdk');
-  assert(!violation(assembly, pet));
-  assert(!violation('web/src/app/page.tsx', assembly));
-  assert(violation('web/src/components/template/TemplateWorkspace.tsx', pet));
+  assert.equal(owner(reference), 'module:tamagotchi');
+  assert(violation(assembly, pet));
   assert(violation('web/src/app/page.tsx', pet));
+  assert(violation('web/src/app/page.tsx', reference));
+  assert(violation('web/src/components/template/TemplateWorkspace.tsx', pet));
   assert(violation(assembly, 'web/src/components/KanbanBoardModal.tsx'));
-  assert(violation('web/src/components/template/TemplateWorkspace.tsx', assembly));
-  assert(violation('web/src/features/new/entry.ts', assembly));
   assert(violation(helper, 'web/src/lib/crypto.ts'));
-  assert(!violation(pet, helper));
+  assert(!violation(reference, helper));
   assert(!violation('web/src/components/ServerMonitorModal.tsx', helper));
 });
-test('actual scanner permits only the declared widget assembly migration', () => {
+test('actual scanner rejects reintroduced pet assembly and imports of the frozen oracle', () => {
   const repo = mkdtempSync(path.join(tmpdir(), 'hc-widget-boundaries-'));
   const put = (p, value) => {
     const f = path.join(repo, p);
@@ -48,16 +48,18 @@ test('actual scanner permits only the declared widget assembly migration', () =>
     put('web/src/app/page.tsx', "import '@/composition/official-widgets';");
     put('web/src/composition/official-widgets.tsx', "import '@/components/TamagotchiPet'; import '@/components/KanbanBoardModal';");
     put('web/src/components/TamagotchiPet.tsx', "import '@/module-sdk/version-display';");
+    put('web/e2e/reference/tamagotchi/TamagotchiPet.tsx', "export const x = 1;");
     put('web/src/components/KanbanBoardModal.tsx', 'export const x = 1;');
     put('web/src/module-sdk/version-display.ts', "import '@/lib/crypto';");
     put('web/src/lib/crypto.ts', 'export const x = 1;');
-    put('web/src/components/template/TemplateWorkspace.tsx', "import '@/composition/official-widgets'; import '@/components/TamagotchiPet';");
+    put('web/src/components/template/TemplateWorkspace.tsx', "import '../../../e2e/reference/tamagotchi/TamagotchiPet'; import '@/components/TamagotchiPet';");
     assert.deepEqual(scan(repo), [
+      'web/src/components/template/TemplateWorkspace.tsx -> web/e2e/reference/tamagotchi/TamagotchiPet.tsx',
       'web/src/components/template/TemplateWorkspace.tsx -> web/src/components/TamagotchiPet.tsx',
-      'web/src/components/template/TemplateWorkspace.tsx -> web/src/composition/official-widgets.tsx',
       'web/src/composition/official-widgets.tsx -> web/src/components/KanbanBoardModal.tsx',
+      'web/src/composition/official-widgets.tsx -> web/src/components/TamagotchiPet.tsx',
       'web/src/module-sdk/version-display.ts -> web/src/lib/crypto.ts',
-    ]);
+    ].sort());
   } finally { rmSync(repo, {recursive: true, force: true}); }
 });
 test('parser handles multiline imports, re-exports, dynamic and type imports, not comments', () => {
