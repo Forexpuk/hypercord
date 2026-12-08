@@ -11,6 +11,7 @@ import {
   setCachedImageUrl,
 } from "../../src/lib/decrypted-image-cache";
 import { clearSessionClientStorage } from "../../src/lib/session-cleanup";
+import { runLocalManifestRetentionFlow } from "./local-manifest-retention";
 
 declare global {
   interface Window {
@@ -106,6 +107,7 @@ function App() {
       stateRef.current.setCallConnectedAt(Date.now() - 2500);
       await waitFor(() => Boolean(document.querySelector('[data-testid="call-timer"]')), "call timer rendered");
       checks.push("call-duration-timer");
+      checks.push(...await runLocalManifestRetentionFlow());
 
       // 4. Logout clears decrypted image cache and account localStorage keys
       localStorage.setItem("hc_web_session", JSON.stringify({ token: "secret" }));
