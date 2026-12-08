@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { runModuleContributionFlow } from "./module-contributions";
+import { runModuleCatalogRoutingFlow } from "./module-catalog-routing";
 
 import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar";
 import { CallDurationTimer } from "../../src/components/call/CallDurationTimer";
@@ -68,6 +69,7 @@ function App() {
     window.runClientFlowsE2E = async () => {
       const checks: string[] = [];
       checks.push(...await runModuleContributionFlow());
+      checks.push(...await runModuleCatalogRoutingFlow());
 
       // 1. Typing indicator bar renders active typers and hides when cleared
       stateRef.current.setTypingNames(["alice"]);

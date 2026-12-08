@@ -134,7 +134,17 @@ export default function HyperCordPage() {
     onLogoutCleanup: () => logoutCleanupRef.current(),
   });
 
-  const builtinAdapters = useMemo(() => createBuiltinClientAdapters(), []);
+  // Transitional trusted bindings live at the composition root, not in the Shell context.
+  // The runtime guards each contributed action; modal mounting remains gated below.
+  const builtinAdapters = useMemo(() => createBuiltinClientAdapters({
+    openWhiteboard: () => setShowBoard(true),
+    openKanban: () => setShowKanban(true),
+    createKanbanFromMessage: (draft) => {
+      setKanbanFocusTaskId(null);
+      setKanbanInitialDraft(draft);
+      setShowKanban(true);
+    },
+  }), []);
   const modulesMgr = useModules({
     token: auth.session?.token ?? null,
     userId: auth.session?.userId ?? null,
@@ -687,21 +697,9 @@ export default function HyperCordPage() {
         onLogout={() => void handleLogout()}
         onOpenFullSettings={() => {}}
         onOpenFilesDrawer={() => {}}
-        onOpenWhiteboard={() => {
-          if (whiteboardEnabled) setShowBoard(true);
-        }}
-        onOpenKanban={() => {
-          if (kanbanEnabled) setShowKanban(true);
-        }}
         onOpenKanbanTask={(taskId) => {
           if (!kanbanEnabled) return;
           setKanbanFocusTaskId(taskId);
-          setShowKanban(true);
-        }}
-        onCreateKanbanFromMessage={(draft) => {
-          if (!kanbanEnabled) return;
-          setKanbanFocusTaskId(null);
-          setKanbanInitialDraft(draft);
           setShowKanban(true);
         }}
         onSendThreadReply={async (rootMessageId, text) => {

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ModuleRuntimeController } from "./registry";
+import { createBuiltinClientAdapters } from "./builtin-adapters";
+import { BUILTIN_MODULE_IDS } from "./contracts";
 import type { ClientModuleAdapter, ModuleContributions, ModuleState } from "./contracts";
 
 function state(id = "community.lifecycle"): ModuleState {
@@ -252,5 +254,62 @@ describe("Module contribution lifecycle", () => {
       expect(ctrl.resolveContributions(context)).toEqual([]);
       expect(open).toHaveBeenCalledTimes(3);
     } finally { resolve({modules: []}); await ctrl.dispose(); }
+  });
+});
+
+describe("Composition-bound module routing", () => {
+  it("uses the registered Whiteboard and Kanban bindings and denies retired actions", async () => {
+    const whiteboard = state(BUILTIN_MODULE_IDS.WHITEBOARD);
+    const kanban = state(BUILTIN_MODULE_IDS.KANBAN);
+    const openWhiteboard = vi.fn();
+    const openKanban = vi.fn();
+    const createKanbanFromMessage = vi.fn();
+    const ctrl = new ModuleRuntimeController(async () => ({modules: [whiteboard, kanban]}),
+      createBuiltinClientAdapters({openWhiteboard, openKanban, createKanbanFromMessage}));
+    try {
+      await ctrl.setToken("bound-session");
+      const [wb, kb] = ctrl.resolveContributions(ctx);
+      wb.open?.();
+      wb.rail?.onOpen();
+      kb.spotlight?.[0]?.onRun();
+      kb.messageActions?.[0]?.onRun({messageId: "m", previewText: "Task", authorName: "User", channelTitle: "Room"});
+      expect(openWhiteboard).toHaveBeenCalledTimes(2);
+      expect(openKanban).toHaveBeenCalledTimes(1);
+      expect(createKanbanFromMessage).toHaveBeenCalledWith({
+        title: "Task", description: "Из сообщения User (#Room):\n\nTask",
+      });
+      ctrl.setModuleLocallyDisabled(kanban.module_id, true);
+      invoke(kb);
+      expect(openKanban).toHaveBeenCalledTimes(1);
+      expect(createKanbanFromMessage).toHaveBeenCalledTimes(1);
+      ctrl.setModuleLocallyDisabled(kanban.module_id, false);
+      await ctrl.refreshModules();
+      invoke(kb);
+      expect(openKanban).toHaveBeenCalledTimes(1);
+      const current = ctrl.resolveContributions(ctx).find(c => c.moduleId === kanban.module_id);
+      current?.open?.();
+      expect(openKanban).toHaveBeenCalledTimes(2);
+    } finally { await ctrl.dispose(); }
+  });
+
+  it("projects a guarded catalog-only opening for a server module", async () => {
+    const client = state("community.server-catalog");
+    const server: ModuleState = {...client, kind: "server", manifest: {
+      ...client.manifest, kind: "server", permissions: [], entrypoints: {server: {actions: ["status"]}},
+    }};
+    const open = vi.fn();
+    const ctrl = new ModuleRuntimeController(async () => ({modules: [server]}));
+    try {
+      await ctrl.setToken("server-catalog-session");
+      const [contribution] = ctrl.resolveContributions({...ctx, openCustomModule: open});
+      expect(contribution).toBeDefined();
+      expect(contribution.rail).toBeUndefined();
+      expect(contribution.spotlight).toBeUndefined();
+      contribution.open?.();
+      expect(open).toHaveBeenCalledTimes(1);
+      await ctrl.setToken(null);
+      contribution.open?.();
+      expect(open).toHaveBeenCalledTimes(1);
+    } finally { await ctrl.dispose(); }
   });
 });

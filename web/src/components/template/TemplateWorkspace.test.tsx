@@ -241,8 +241,6 @@ describe("v2.0 Template UI, Voice Channels & Modular Plugins", () => {
         onLogout={() => {}}
         onOpenFullSettings={() => {}}
         onOpenFilesDrawer={() => {}}
-        onOpenWhiteboard={() => {}}
-        onOpenKanban={() => {}}
         onOpenTamagotchi={() => {}}
         onOpenMediaPlayer={() => {}}
         onOpenSoundpad={() => {}}

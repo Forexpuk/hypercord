@@ -289,11 +289,8 @@ export interface ModuleContributions {
 
 export interface ModuleContributionContext {
   isAdmin: boolean;
-  openWhiteboard?: () => void;
-  openKanban?: () => void;
   openSoundpad?: () => void;
   openSettingsMcp?: () => void;
-  createKanbanFromMessage?: (draft: { title: string; description: string }) => void;
   openCustomModule?: (mod: ModuleState) => void;
   notify?: (msg: string) => void;
 }

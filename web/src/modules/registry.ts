@@ -738,9 +738,15 @@ export class ModuleRuntimeController {
 
       if (adapter?.getContributions) {
         out.push(protect({ moduleId: mod.module_id, ...adapter.getContributions(mod, ctx) }));
-      } else if (mod.kind !== "server" && !mod.builtin) {
+      } else if (!mod.builtin) {
         const openFn = () => ctx.openCustomModule?.(mod);
         const contrib: ModuleContributions = { moduleId: mod.module_id, open: openFn };
+        // Server-only modules retain catalog access to their declared actions,
+        // but do not acquire a rail or command-palette contribution.
+        if (mod.kind === "server") {
+          out.push(protect(contrib));
+          continue;
+        }
         if (mod.manifest.permissions?.includes("ui:rail")) {
           contrib.rail = {
             moduleId: mod.module_id,

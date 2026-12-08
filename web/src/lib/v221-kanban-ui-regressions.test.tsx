@@ -176,8 +176,6 @@ function renderWorkspace(messages: ChatMessage[], readUpToByPeer: Record<string,
       onLogout={vi.fn()}
       onOpenFullSettings={vi.fn()}
       onOpenFilesDrawer={vi.fn()}
-      onOpenWhiteboard={vi.fn()}
-      onOpenKanban={vi.fn()}
       onOpenTamagotchi={vi.fn()}
       onOpenSoundpad={vi.fn()}
       lastMessageAt={1700000100}
