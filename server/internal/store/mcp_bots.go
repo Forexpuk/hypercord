@@ -160,9 +160,13 @@ func (s *Store) CreateChannelWithACL(c Channel) error {
 
 // GetChannel returns channel metadata by channel_id.
 func (s *Store) GetChannel(channelID string) (Channel, error) {
+	return getChannelWith(s.DB, channelID)
+}
+
+func getChannelWith(queryer messageQueryExecutor, channelID string) (Channel, error) {
 	var c Channel
 	var rawAllowed string
-	err := s.DB.QueryRow(
+	err := queryer.QueryRow(
 		`SELECT channel_id, name, COALESCE(kind, 'text'), COALESCE(max_participants, 10), COALESCE(dm_peer_key, ''), created_by, created_at, allowed_users FROM channels WHERE channel_id = ?`,
 		channelID,
 	).Scan(&c.ChannelID, &c.Name, &c.Kind, &c.MaxParticipants, &c.DMPeerKey, &c.CreatedBy, &c.CreatedAt, &rawAllowed)

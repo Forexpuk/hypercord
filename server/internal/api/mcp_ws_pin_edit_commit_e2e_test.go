@@ -18,9 +18,41 @@ import (
 )
 
 func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
+	testMCPWebSocketMutationCommitAuthority(t, []string{"pin", "unpin", "edit"})
+}
+
+func TestMCPWebSocketDeleteCommitAuthority(t *testing.T) {
+	testMCPWebSocketMutationCommitAuthority(t, []string{"delete-own", "delete-other"})
+}
+
+func TestMCPWebSocketReactionTodoCommitAuthority(t *testing.T) {
+	testMCPWebSocketMutationCommitAuthority(t, []string{"reaction-add", "reaction-remove", "todo-create", "todo-clear"})
+}
+
+func TestMCPWebSocketCursorCommitAuthority(t *testing.T) {
+	testMCPWebSocketMutationCommitAuthority(t, []string{"cursor-create", "cursor-advance", "cursor-stale", "cursor-future", "cursor-zero"})
+}
+
+func testMCPWebSocketMutationCommitAuthority(t *testing.T, operations []string) {
 	for _, mode := range []string{"personal", "bot"} {
-		for _, operation := range []string{"pin", "unpin", "edit"} {
-			for _, change := range []string{"unchanged", "revoked", "expired", "hash", "owner", "scope", "channel", "role", "bot_disabled", "bot_device", "bot_scope", "bot_channel", "storage_error", "foreign", "permission"} {
+		for _, operation := range operations {
+			for _, change := range []string{"unchanged", "revoked", "expired", "hash", "owner", "scope", "channel", "role", "bot_disabled", "bot_device", "bot_scope", "bot_channel", "storage_error", "foreign", "permission", "no_grant"} {
+				deleting := strings.HasPrefix(operation, "delete-")
+				reaction := strings.HasPrefix(operation, "reaction-")
+				todo := strings.HasPrefix(operation, "todo-")
+				cursor := strings.HasPrefix(operation, "cursor-")
+				if (operation == "cursor-future" || operation == "cursor-zero") && change != "unchanged" {
+					continue
+				}
+				if (reaction || todo || cursor) && change == "permission" {
+					continue // No separate granular grant exists for these operations.
+				}
+				if change == "no_grant" && (!deleting || mode != "personal") {
+					continue
+				}
+				if operation == "delete-other" && mode == "bot" && change != "unchanged" {
+					continue
+				}
 				if mode == "personal" && strings.HasPrefix(change, "bot_") {
 					continue
 				}
@@ -52,6 +84,18 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 					actor, err := srv.mcp.AuthenticateKey(raw)
 					if err != nil {
 						t.Fatal(err)
+					}
+					if deleting && mode == "personal" {
+						// Distinct own/other permission grants, including negative controls.
+						own := operation == "delete-own"
+						if change == "no_grant" {
+							own = !own
+						}
+						if _, err := srv.store.UpdateUserPermissions(actor.UserID, map[string]bool{
+							"can_delete_own_messages": own, "can_delete_any_messages": !own,
+						}); err != nil {
+							t.Fatal(err)
+						}
 					}
 					var armed atomic.Bool
 					arrived, released := make(chan struct{}), make(chan struct{})
@@ -164,7 +208,7 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 						t.Fatal(err)
 					}
 					msg := store.Message{MessageID: "commit-message", ChannelID: "general", SenderUserID: actor.UserID, SenderDeviceID: actor.DeviceID, KeyEpoch: 1, Ciphertext: "original", Nonce: "original", CreatedAt: 1}
-					if change == "foreign" {
+					if change == "foreign" || operation == "delete-other" {
 						msg.SenderUserID = peer.UserID
 					}
 					if _, _, err := srv.store.InsertMessageForUser(msg, actor.Role); err != nil {
@@ -173,6 +217,69 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 					if operation == "unpin" {
 						if err := srv.store.PinMessageForUser(msg.MessageID, actor.UserID, actor.Role, true); err != nil {
 							t.Fatal(err)
+						}
+					}
+					// Seed unrelated state to check mutation isolation in both outcomes.
+					if reaction {
+						if active, err := srv.store.ToggleReactionForUser(msg.MessageID, peer.UserID, "admin", "fixture"); err != nil || !active {
+							t.Fatalf("seed peer reaction: active=%v err=%v", active, err)
+						}
+						if operation == "reaction-remove" {
+							if active, err := srv.store.ToggleReactionForUser(msg.MessageID, actor.UserID, actor.Role, "fixture"); err != nil || !active {
+								t.Fatalf("seed actor reaction: active=%v err=%v", active, err)
+							}
+						}
+					}
+					if todo {
+						if err := srv.store.SetTodoCheckForUser(msg.MessageID, 2, true, peer.UserID, "admin"); err != nil {
+							t.Fatal(err)
+						}
+						if operation == "todo-clear" {
+							if err := srv.store.SetTodoCheckForUser(msg.MessageID, 1, true, actor.UserID, actor.Role); err != nil {
+								t.Fatal(err)
+							}
+						}
+					}
+					allowed := change == "unchanged" && operation != "cursor-future" && operation != "cursor-zero"
+					var requestSeq, expectedSeq, peerSeq, initialSeq int64
+					if cursor {
+						first, err := srv.store.GetMessageByID(msg.MessageID)
+						if err != nil {
+							t.Fatal(err)
+						}
+						second := msg
+						second.MessageID += "-next"
+						last, _, err := srv.store.InsertMessageForUser(second, actor.Role)
+						if err != nil || last <= first.Seq {
+							t.Fatalf("seed cursor history: last=%d first=%d err=%v", last, first.Seq, err)
+						}
+						peerSeq = first.Seq
+						if _, err := srv.store.UpsertChannelReadForUser("general", peer.UserID, "admin", peerSeq); err != nil {
+							t.Fatal(err)
+						}
+						requestSeq = last
+						switch operation {
+						case "cursor-advance":
+							initialSeq = first.Seq
+						case "cursor-stale":
+							initialSeq, requestSeq = last, first.Seq
+						case "cursor-future":
+							requestSeq = last + 1
+						case "cursor-zero":
+							requestSeq = 0
+						}
+						if initialSeq != 0 {
+							if _, err := srv.store.UpsertChannelReadForUser("general", actor.UserID, actor.Role, initialSeq); err != nil {
+								t.Fatal(err)
+							}
+							// A stale denied write must not even refresh its timestamp.
+							if _, err := srv.store.DB.Exec("UPDATE channel_reads SET updated_at=1 WHERE channel_id=? AND user_id=?", "general", actor.UserID); err != nil {
+								t.Fatal(err)
+							}
+						}
+						expectedSeq = initialSeq
+						if allowed && requestSeq > expectedSeq {
+							expectedSeq = requestSeq
 						}
 					}
 					before, err := srv.store.GetMessageByID(msg.MessageID)
@@ -184,6 +291,22 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 					if operation == "edit" {
 						eventType = "msg.edit"
 						payload = map[string]any{"message_id": msg.MessageID, "ciphertext": "edited", "nonce": "edited-nonce"}
+					}
+					if deleting {
+						eventType = "msg.delete"
+						payload = map[string]any{"message_id": msg.MessageID}
+					}
+					if reaction {
+						eventType = "msg.react"
+						payload = map[string]any{"message_id": msg.MessageID, "emoji": "fixture"}
+					}
+					if todo {
+						eventType = "msg.todo.toggle"
+						payload = map[string]any{"message_id": msg.MessageID, "item_idx": 1, "done": operation == "todo-create"}
+					}
+					if cursor {
+						eventType = "msg.read"
+						payload = map[string]any{"channel_id": "general", "up_to_seq": requestSeq}
 					}
 					armed.Store(true)
 					write(sender, map[string]any{"t": eventType, "id": "mutation", "payload": payload})
@@ -200,11 +323,16 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 						}
 					}
 					switch change {
-					case "unchanged", "foreign":
+					case "unchanged", "foreign", "no_grant":
 					case "permission":
 						perm := "can_pin_messages"
-						if operation == "edit" {
+						switch operation {
+						case "edit":
 							perm = "can_edit_own_messages"
+						case "delete-own":
+							perm = "can_delete_own_messages"
+						case "delete-other":
+							perm = "can_delete_any_messages"
 						}
 						_, err = srv.store.UpdateUserPermissions(actor.UserID, map[string]bool{perm: false})
 					case "revoked":
@@ -242,7 +370,7 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 					// invalid credentials the subsequent live check closes instead.
 					write(sender, map[string]string{"t": "ping", "id": "after-mutation"})
 					release()
-					valid := change == "unchanged" || change == "foreign" || change == "permission"
+					valid := change == "unchanged" || change == "foreign" || change == "permission" || change == "no_grant"
 					for {
 						ev, e := read(sender)
 						if e != nil {
@@ -250,6 +378,9 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 								t.Fatalf("completion: %v", e)
 							}
 							break
+						}
+						if cursor && ev.Type == "msg.read" {
+							t.Error("cursor echoed to sender")
 						}
 						if ev.Type == "pong" && ev.ID == "after-mutation" {
 							if !valid {
@@ -262,26 +393,105 @@ func TestMCPWebSocketPinEditCommitAuthority(t *testing.T) {
 					if e != nil {
 						t.Fatal(e)
 					}
+					if reaction {
+						wantActor := 0
+						if (operation == "reaction-add" && change == "unchanged") || (operation == "reaction-remove" && change != "unchanged") {
+							wantActor = 1
+						}
+						var actorRows, peerRows, total int
+						if err := srv.store.DB.QueryRow("SELECT COUNT(*) FROM reactions WHERE message_id=? AND user_id=? AND emoji=?", msg.MessageID, actor.UserID, "fixture").Scan(&actorRows); err != nil {
+							t.Fatal(err)
+						}
+						if err := srv.store.DB.QueryRow("SELECT COUNT(*) FROM reactions WHERE message_id=? AND user_id=? AND emoji=?", msg.MessageID, peer.UserID, "fixture").Scan(&peerRows); err != nil {
+							t.Fatal(err)
+						}
+						if err := srv.store.DB.QueryRow("SELECT COUNT(*) FROM reactions WHERE message_id=?", msg.MessageID).Scan(&total); err != nil {
+							t.Fatal(err)
+						}
+						if actorRows != wantActor || peerRows != 1 || total != wantActor+1 {
+							t.Errorf("reaction state actor=%d peer=%d total=%d want actor=%d peer=1 total=%d", actorRows, peerRows, total, wantActor, wantActor+1)
+						}
+					}
+					if todo {
+						wantRows, wantDone := 0, 0
+						if operation == "todo-clear" {
+							wantRows, wantDone = 1, 1
+							if change == "unchanged" {
+								wantDone = 0
+							}
+						} else if change == "unchanged" {
+							wantRows, wantDone = 1, 1
+						}
+						var rows, done, other, total int
+						if err := srv.store.DB.QueryRow("SELECT COUNT(*), COALESCE(SUM(done),0) FROM todo_checks WHERE message_id=? AND item_idx=1", msg.MessageID).Scan(&rows, &done); err != nil {
+							t.Fatal(err)
+						}
+						if err := srv.store.DB.QueryRow("SELECT COUNT(*) FROM todo_checks WHERE message_id=? AND item_idx=2 AND done=1", msg.MessageID).Scan(&other); err != nil {
+							t.Fatal(err)
+						}
+						if err := srv.store.DB.QueryRow("SELECT COUNT(*) FROM todo_checks WHERE message_id=?", msg.MessageID).Scan(&total); err != nil {
+							t.Fatal(err)
+						}
+						if rows != wantRows || done != wantDone || other != 1 || total != wantRows+1 {
+							t.Errorf("checklist state rows=%d done=%d other=%d total=%d want rows=%d done=%d other=1 total=%d", rows, done, other, total, wantRows, wantDone, wantRows+1)
+						}
+					}
+					if cursor {
+						reads, err := srv.store.ListChannelReads("general")
+						if err != nil {
+							t.Fatal(err)
+						}
+						actual, exists := reads[actor.UserID]
+						wantRows := 1
+						if expectedSeq != 0 {
+							wantRows++
+						}
+						if actual != expectedSeq || exists != (expectedSeq != 0) || reads[peer.UserID] != peerSeq || len(reads) != wantRows {
+							t.Errorf("cursor state actor=%d exists=%v peer=%d rows=%d want actor=%d peer=%d rows=%d", actual, exists, reads[peer.UserID], len(reads), expectedSeq, peerSeq, wantRows)
+						}
+						if !allowed && initialSeq != 0 {
+							var updated int64
+							if err := srv.store.DB.QueryRow("SELECT updated_at FROM channel_reads WHERE channel_id=? AND user_id=?", "general", actor.UserID).Scan(&updated); err != nil {
+								t.Fatal(err)
+							}
+							if updated != 1 {
+								t.Errorf("denied cursor timestamp changed: %d", updated)
+							}
+						}
+					}
 					want := 0
-					if change == "unchanged" {
+					if allowed && !(operation == "delete-other" && mode == "bot") {
 						want = 1
-						if operation == "edit" {
+						if deleting {
+							if !after.Deleted || after.Ciphertext != "" || after.Nonce != "" {
+								t.Error("authorized delete missing")
+							}
+						} else if operation == "edit" {
 							if after.Ciphertext != "edited" || after.Nonce != "edited-nonce" || after.EditedAt == nil {
 								t.Error("authorized edit missing")
 							}
-						} else if after.Pinned != (operation == "pin") {
+						} else if !reaction && !todo && !cursor && after.Pinned != (operation == "pin") {
 							t.Error("authorized pin missing")
 						}
 					} else {
-						if after.Pinned != before.Pinned || after.Ciphertext != before.Ciphertext || after.Nonce != before.Nonce || after.EditedAt != nil {
+						if after.Deleted != before.Deleted || after.Pinned != before.Pinned || after.Ciphertext != before.Ciphertext || after.Nonce != before.Nonce || after.EditedAt != nil {
 							t.Error("denied mutation persisted")
 						}
 					}
 					events := barrier(observer, "after")
 					count := 0
 					for _, ev := range events {
-						if ev.Type == eventType && ev.Payload["message_id"] == msg.MessageID {
+						if ev.Type == eventType && (cursor || ev.Payload["message_id"] == msg.MessageID) {
 							count++
+							if cursor && (ev.Payload["channel_id"] != "general" || ev.Payload["user_id"] != actor.UserID || ev.Payload["up_to_seq"] != float64(expectedSeq)) {
+								t.Errorf("wrong committed cursor event: %+v", ev.Payload)
+							}
+							if reaction && (ev.Payload["user_id"] != actor.UserID || ev.Payload["emoji"] != "fixture" || ev.Payload["active"] != (operation == "reaction-add")) {
+								t.Errorf("wrong reaction event: %+v", ev.Payload)
+							}
+							if todo && (ev.Payload["user_id"] != actor.UserID || ev.Payload["item_idx"] != float64(1) || ev.Payload["done"] != (operation == "todo-create")) {
+								t.Errorf("wrong checklist event: %+v", ev.Payload)
+							}
 						}
 					}
 					if count != want {
