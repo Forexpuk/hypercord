@@ -1,3 +1,6 @@
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { PluginsDialog } from "../../src/components/template/TemplateDialogs";
 import { ModuleRuntimeController } from "../../src/modules/registry";
 import type { ModuleManifest } from "../../src/modules/contracts";
 
@@ -8,6 +11,7 @@ export async function runLocalManifestRetentionFlow(): Promise<string[]> {
     id: "community.retention-good", name: "Synthetic fixture", version: "1.0.0",
     kind: "client", api_version: "2.0",
     entrypoints: {client: {slot: "modal", view_type: "declarative"}},
+    settings_schema: [{key: "note", type: "string", label: "Retention note", default: "Original"}],
   };
   const broken = {...good, id: "community.retention-broken", version: "invalid"};
   const row = (m: ModuleManifest) => ({
@@ -40,6 +44,41 @@ export async function runLocalManifestRetentionFlow(): Promise<string[]> {
     await denied(() => partial.uninstallModule(good.id));
     require(localStorage.getItem(key) === original, "Incomplete registry bytes changed");
     require(partial.getSnapshot().modules[0]?.module_id === good.id, "Valid visible package changed");
+    // Exercise the real plugin catalog's settings error path.
+    const host = document.createElement("section");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const noop = () => {};
+    const unused = async () => { throw new Error("Unexpected fixture operation"); };
+    const waitFor = async (check: () => boolean, label: string) => {
+      const end = performance.now() + 5000;
+      while (performance.now() < end) {
+        if (check()) return;
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      }
+      throw new Error("Local plugin catalog fixture timed out: " + label);
+    };
+    try {
+      root.render(React.createElement(PluginsDialog, {
+        open: true, onClose: noop, isAdmin: false, modules: partial.getSnapshot().modules,
+        pinnedIds: [], onTogglePin: noop, onOpenModule: noop,
+        onSetModuleEnabled: unused, onInstallModule: unused, onUninstallModule: unused,
+        onUpdateModuleSettings: (id, settings) => partial.updateModuleSettings(id, settings),
+      }));
+      const settings = () => host.querySelector<HTMLButtonElement>('button[aria-label="Настройки Synthetic fixture"]');
+      await waitFor(() => Boolean(settings()), "settings button");
+      settings()!.click();
+      const note = () => [...host.querySelectorAll("label.field")].find(label =>
+        label.textContent?.includes("Retention note"))?.querySelector("input");
+      await waitFor(() => Boolean(note()), "settings input");
+      const input = note()!;
+      input.focus();
+      input.value = "Unsaved";
+      input.blur();
+      await waitFor(() => Boolean(host.querySelector("#plugin-feedback")?.textContent?.includes("Исходные данные сохранены")), "rejected settings feedback");
+      require(input.value === "Original", "Rejected settings value remained visible");
+      require(localStorage.getItem(key) === original, "Settings rejection changed registry");
+    } finally { root.unmount(); host.remove(); }
     // A separate synthetic clean-state phase, not a recovery procedure.
     localStorage.setItem(key, JSON.stringify([row(good)]));
     const a = await open();
@@ -54,7 +93,7 @@ export async function runLocalManifestRetentionFlow(): Promise<string[]> {
     await a.setModuleEnabled(good.id, false);
     const reopened = await open();
     require(reopened.getSnapshot().modules[0]?.enabled === false, "Healthy mutation was not persisted");
-    return ["local-manifest-incomplete-preserved", "local-manifest-stale-write-rejected", "local-manifest-healthy-relogin"];
+    return ["local-manifest-incomplete-preserved", "local-manifest-settings-rejection-feedback", "local-manifest-stale-write-rejected", "local-manifest-healthy-relogin"];
   } finally {
     for (const ctrl of controllers.reverse()) await ctrl.dispose();
     localStorage.removeItem(key);
