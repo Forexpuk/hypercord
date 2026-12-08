@@ -17,11 +17,15 @@ export async function runClientManifestAdmissionFlow(): Promise<string[]> {
     ...good, id: "community.admission-big", name: "Oversized fixture",
     settings_schema: [{key: "note", label: "Note", type: "string", default: "界".repeat(50000)}],
   };
+  const invalidShape = {
+    ...good, id: "community.admission-shape", name: "Invalid shape fixture",
+    permissions: { "ui:rail": true },
+  } as unknown as ModuleManifest;
   const row = (m: ModuleManifest) => ({
     module_id: m.id, manifest: m, enabled: true, settings: {},
     installed_by: account, installed_at: 1, updated_at: 1,
   });
-  const original = JSON.stringify([row(good), row(bad), row(big)]);
+  const original = JSON.stringify([row(good), row(bad), row(big), row(invalidShape)]);
   const host = document.createElement("section");
   document.body.appendChild(host);
   const root = createRoot(host);
@@ -76,12 +80,17 @@ export async function runClientManifestAdmissionFlow(): Promise<string[]> {
     await waitFor(() => Boolean(runtime?.modules.some(m => m.module_id === newId)), "healthy install");
     require(JSON.parse(localStorage.getItem(key) || "[]").length === 2, "Healthy install not persisted");
     const before = localStorage.getItem(key);
-    for (const invalid of [bad, big]) {
+    for (const invalid of [bad, big, invalidShape]) {
       let rejected = false;
       try { await runtime!.installLocalClientModule(invalid); } catch { rejected = true; }
       require(rejected && localStorage.getItem(key) === before, "Invalid manifest changed healthy state");
     }
-    return ["client-manifest-incompatible-hidden", "client-manifest-readonly-recheck", "client-manifest-admission-rejection"];
+    let invalidUpdateRejected = false;
+    try {
+      await runtime!.updateModule(newId, {...invalidShape, id: newId});
+    } catch { invalidUpdateRejected = true; }
+    require(invalidUpdateRejected && localStorage.getItem(key) === before, "Invalid update changed healthy state");
+    return ["client-manifest-incompatible-hidden", "client-manifest-readonly-recheck", "client-manifest-admission-rejection", "client-manifest-json-shape-retention"];
   } finally {
     root.unmount();
     host.remove();
