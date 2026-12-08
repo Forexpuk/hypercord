@@ -206,6 +206,7 @@ var (
 	settingKeyPattern = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_.-]{0,47}$`)
 	actionNamePattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,48}$`)
 	prereleasePattern = regexp.MustCompile(`^[0-9A-Za-z-]+$`)
+	apiVersionPattern = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$`)
 )
 
 // SemVer represents a parsed MAJOR.MINOR.PATCH[-PRERELEASE] version per SemVer 2.0.0.
@@ -442,11 +443,13 @@ func SatisfiesVersionRange(version, expr string) (bool, error) {
 
 // CheckAPICompatible enforces major-version API compatibility (`2.x`).
 func CheckAPICompatible(apiVersion string) error {
-	sv, err := ParseSemVer(apiVersion)
-	if err != nil {
+	// API compatibility uses the canonical major-only contract, not package
+	// SemVer ordering. Minor and patch are syntax-checked, not machine integers.
+	match := apiVersionPattern.FindStringSubmatch(apiVersion)
+	if match == nil {
 		return fmt.Errorf("%w: invalid api_version %q", ErrIncompatibleAPI, apiVersion)
 	}
-	if sv.Major != CoreAPIMajor {
+	if match[1] != strconv.Itoa(CoreAPIMajor) {
 		return fmt.Errorf("%w: module requires API %s, core provides %s", ErrIncompatibleAPI, apiVersion, CoreAPIVersion)
 	}
 	return nil

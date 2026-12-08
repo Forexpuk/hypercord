@@ -537,6 +537,8 @@ export function PluginsDialog({
   onSetModuleLocallyDisabled,
   registryState = "ready",
   registryError = null,
+  localRegistryIssue = null,
+  onReloadLocalPlugins,
   onRefreshModules,
   pinnedIds,
   onTogglePin,
@@ -557,6 +559,8 @@ export function PluginsDialog({
   onSetModuleLocallyDisabled?: (moduleId: string, disabled: boolean) => void;
   registryState?: ModuleRegistryState;
   registryError?: string | null;
+  localRegistryIssue?: string | null;
+  onReloadLocalPlugins?: () => Promise<void>;
   onRefreshModules?: () => Promise<unknown>;
   pinnedIds: string[];
   onTogglePin: (moduleId: string) => void;
@@ -1174,6 +1178,18 @@ export function PluginsDialog({
           </details>
 
           <div id="plugin-catalog">
+            {localRegistryIssue && (
+              <div role="alert" id="plugins-local-registry-issue" className="studio-options">
+                <p>{localRegistryIssue}</p>
+                {onReloadLocalPlugins && registryState === "ready" && (
+                  <button type="button" className="secondary" onClick={() => {
+                    void onReloadLocalPlugins().catch(() => setFeedback("Не удалось повторно прочитать локальный реестр"));
+                  }}>
+                    Проверить снова
+                  </button>
+                )}
+              </div>
+            )}
             {registryState === "error" && (
               <div
                 id="plugins-registry-error"

@@ -670,6 +670,8 @@ export default function HyperCordPage() {
         onSetModuleLocallyDisabled={modulesMgr.setModuleLocallyDisabled}
         registryState={modulesMgr.registryState}
         registryError={modulesMgr.registryError}
+        localRegistryIssue={modulesMgr.localRegistryIssue}
+        onReloadLocalPlugins={modulesMgr.reloadLocalPlugins}
         onRefreshModules={modulesMgr.refreshModules}
         isModuleEnabled={modulesMgr.isModuleEnabled}
         resolveModuleContributions={modulesMgr.resolveContributions}

@@ -251,6 +251,8 @@ export interface TemplateWorkspaceProps {
   onSetModuleLocallyDisabled?: (moduleId: string, disabled: boolean) => void;
   registryState?: ModuleRegistryState;
   registryError?: string | null;
+  localRegistryIssue?: string | null;
+  onReloadLocalPlugins?: () => Promise<void>;
   onRefreshModules?: () => Promise<unknown>;
   isModuleEnabled: (moduleId: string) => boolean;
   resolveModuleContributions?: (ctx: ModuleContributionContext) => ModuleContributions[];
@@ -422,6 +424,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     onSetModuleLocallyDisabled,
     registryState = "ready",
     registryError = null,
+    localRegistryIssue = null,
+    onReloadLocalPlugins,
     onRefreshModules,
     isModuleEnabled,
     resolveModuleContributions,
@@ -3808,6 +3812,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         onSetModuleLocallyDisabled={onSetModuleLocallyDisabled}
         registryState={registryState}
         registryError={registryError}
+        localRegistryIssue={localRegistryIssue}
+        onReloadLocalPlugins={onReloadLocalPlugins}
         onRefreshModules={onRefreshModules}
         pinnedIds={effectivePinnedIds}
         onTogglePin={togglePinModule}
