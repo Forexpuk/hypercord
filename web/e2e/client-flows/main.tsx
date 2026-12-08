@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { runModuleContributionFlow } from "./module-contributions";
 
 import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar";
 import { CallDurationTimer } from "../../src/components/call/CallDurationTimer";
@@ -126,6 +127,8 @@ function App() {
         throw new Error("hc_client_settings should be preserved");
       }
       checks.push("logout-cache-storage-wipe");
+
+      checks.push(...await runModuleContributionFlow());
 
       return { ok: true, checks };
     };

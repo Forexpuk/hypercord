@@ -359,6 +359,9 @@ export class ModuleRuntimeController {
   private desiredActive = new Map<string, boolean>();
   private queues = new Map<string, Promise<void>>();
   private listeners = new Set<() => void>();
+  private contributionRevision = 0;
+  private activeAdapters = new Map<string, ClientModuleAdapter>();
+  private pendingDeactivations = new Map<string, number>();
 
   constructor(apiFetch: ApiFetchFn, adapters: ClientModuleAdapter[] = []) {
     this.apiFetch = apiFetch;
@@ -449,7 +452,18 @@ export class ModuleRuntimeController {
   }
 
   setAdapters(adapters: ClientModuleAdapter[]): void {
+    if (this.adapters.length === adapters.length && this.adapters.every((adapter, index) => adapter === adapters[index])) {
+      void this.syncAdapters();
+      return;
+    }
+    const previous = this.adapters;
     this.adapters = adapters;
+    this.contributionRevision++;
+    // Retire replaced instances before queuing activation for the same ID.
+    for (const adapter of previous) {
+      if (!adapters.includes(adapter)) void this.deactivateAdapter(adapter);
+    }
+    this.notify();
     void this.syncAdapters();
   }
 
@@ -482,10 +496,12 @@ export class ModuleRuntimeController {
   }
 
   setModuleLocallyDisabled(moduleId: string, disabled: boolean): void {
+    if (this.localDisabledIds.has(moduleId) === disabled) return;
     const next = new Set(this.localDisabledIds);
     if (disabled) next.add(moduleId);
     else next.delete(moduleId);
     this.localDisabledIds = next;
+    this.contributionRevision++;
     writeClientDisabledModules(next);
     this.notify();
     void this.syncAdapters();
@@ -494,6 +510,7 @@ export class ModuleRuntimeController {
   private setAdapterState(id: string, next: AdapterLifecycleState): void {
     if (this.lifecycle.get(id) === next) return;
     this.lifecycle.set(id, next);
+    this.contributionRevision++;
     this.notify();
   }
 
@@ -520,20 +537,33 @@ export class ModuleRuntimeController {
 
   private deactivateAdapter(adapter: ClientModuleAdapter): Promise<void> {
     this.desiredActive.set(adapter.id, false);
+    // Invalidate contribution authority as soon as teardown is requested, not
+    // when an asynchronous cleanup hook eventually returns.
+    if (this.activeAdapters.get(adapter.id) === adapter) {
+      this.activeAdapters.delete(adapter.id);
+      this.contributionRevision++;
+    }
+    this.pendingDeactivations.set(adapter.id, (this.pendingDeactivations.get(adapter.id) ?? 0) + 1);
     return this.enqueue(adapter.id, async () => {
-      const cur = this.lifecycle.get(adapter.id) ?? "idle";
-      if (cur === "idle" || cur === "deactivating") {
-        this.bus.unsubscribeModule(adapter.id);
-        return;
-      }
-      this.setAdapterState(adapter.id, "deactivating");
-      this.bus.unsubscribeModule(adapter.id);
       try {
-        await Promise.resolve(adapter.onDeactivate?.());
-      } catch (err) {
-        this.setModuleError(adapter.id, `onDeactivate: ${err instanceof Error ? err.message : String(err)}`);
+        const cur = this.lifecycle.get(adapter.id) ?? "idle";
+        if (cur === "idle" || cur === "deactivating") {
+          this.bus.unsubscribeModule(adapter.id);
+          return;
+        }
+        this.setAdapterState(adapter.id, "deactivating");
+        this.bus.unsubscribeModule(adapter.id);
+        try {
+          await Promise.resolve(adapter.onDeactivate?.());
+        } catch (err) {
+          this.setModuleError(adapter.id, `onDeactivate: ${err instanceof Error ? err.message : String(err)}`);
+        } finally {
+          this.setAdapterState(adapter.id, "idle");
+        }
       } finally {
-        this.setAdapterState(adapter.id, "idle");
+        const remaining = (this.pendingDeactivations.get(adapter.id) ?? 1) - 1;
+        if (remaining > 0) this.pendingDeactivations.set(adapter.id, remaining);
+        else this.pendingDeactivations.delete(adapter.id);
       }
     });
   }
@@ -556,17 +586,18 @@ export class ModuleRuntimeController {
       this.desiredActive.set(adapter.id, shouldBeActive);
       const cur = this.lifecycle.get(adapter.id) ?? "idle";
 
-      if (shouldBeActive && (cur === "idle" || cur === "failed")) {
+      if (shouldBeActive && (cur === "idle" || cur === "failed" || this.queues.has(adapter.id))) {
         ops.push(
           this.enqueue(adapter.id, async () => {
-            if (this.disposed || !this.desiredActive.get(adapter.id)) return;
+            if (this.disposed || !this.desiredActive.get(adapter.id) || !this.adapters.includes(adapter)) return;
             const live = this.lifecycle.get(adapter.id) ?? "idle";
             if (live === "active" || live === "activating") return;
             this.setAdapterState(adapter.id, "activating");
             const api = this.getScopedAPI(adapter.id);
             try {
               await Promise.resolve(adapter.onActivate?.(api));
-              if (this.disposed || !this.desiredActive.get(adapter.id)) {
+              if (this.disposed || !this.desiredActive.get(adapter.id) || !this.adapters.includes(adapter) ||
+                  this.pendingDeactivations.has(adapter.id)) {
                 this.bus.unsubscribeModule(adapter.id);
                 try {
                   await Promise.resolve(adapter.onDeactivate?.());
@@ -580,6 +611,7 @@ export class ModuleRuntimeController {
                 return;
               }
               this.setModuleError(adapter.id, null);
+              this.activeAdapters.set(adapter.id, adapter);
               this.setAdapterState(adapter.id, "active");
             } catch (err) {
               this.bus.unsubscribeModule(adapter.id);
@@ -603,6 +635,7 @@ export class ModuleRuntimeController {
 
   async setToken(nextToken: string | null): Promise<void> {
     if (this.token === nextToken) return;
+    this.contributionRevision++;
     this.token = nextToken;
     if (!nextToken) {
       this.serverModules = [];
@@ -615,6 +648,8 @@ export class ModuleRuntimeController {
       await Promise.all(this.adapters.map((a) => this.deactivateAdapter(a)));
       return;
     }
+    // Do not project the previous session's contributions while fetching the new registry.
+    this.registryState = "loading";
     await this.refreshModules(nextToken);
   }
 
@@ -672,14 +707,37 @@ export class ModuleRuntimeController {
   }
 
   resolveContributions(ctx: ModuleContributionContext): ModuleContributions[] {
-    if (this.registryState !== "ready") return [];
+    if (this.disposed || !this.token || this.registryState !== "ready") return [];
     const adapterMap = new Map(this.adapters.map((a) => [a.id, a]));
     const out: ModuleContributions[] = [];
     for (const mod of this.modules) {
       if (!mod.enabled || mod.status !== "active" || this.localDisabledIds.has(mod.module_id)) continue;
       const adapter = adapterMap.get(mod.module_id);
+      if (adapter && (this.lifecycle.get(adapter.id) !== "active" || this.activeAdapters.get(adapter.id) !== adapter)) continue;
+
+      // A contribution is a snapshot, not an enduring authorization to dispatch.
+      const revision = this.contributionRevision;
+      const guard = <Args extends unknown[]>(run: (...args: Args) => void) => (...args: Args): void => {
+        if (this.disposed || !this.token || this.contributionRevision !== revision ||
+            !this.modules.includes(mod) || !this.isModuleEnabled(mod.module_id) ||
+            this.adapters.find((item) => item.id === mod.module_id) !== adapter ||
+            (adapter && (this.lifecycle.get(adapter.id) !== "active" || this.activeAdapters.get(adapter.id) !== adapter))) return;
+        run(...args);
+      };
+      const protect = (contribution: ModuleContributions): ModuleContributions => ({
+        ...contribution,
+        ...(contribution.open ? { open: guard(contribution.open) } : {}),
+        ...(contribution.rail ? { rail: { ...contribution.rail, onOpen: guard(contribution.rail.onOpen) } } : {}),
+        ...(contribution.spotlight ? { spotlight: contribution.spotlight.map((action) => ({
+          ...action, onRun: guard(action.onRun),
+        })) } : {}),
+        ...(contribution.messageActions ? { messageActions: contribution.messageActions.map((action) => ({
+          ...action, onRun: guard(action.onRun),
+        })) } : {}),
+      });
+
       if (adapter?.getContributions) {
-        out.push({ moduleId: mod.module_id, ...adapter.getContributions(mod, ctx) });
+        out.push(protect({ moduleId: mod.module_id, ...adapter.getContributions(mod, ctx) }));
       } else if (mod.kind !== "server" && !mod.builtin) {
         const openFn = () => ctx.openCustomModule?.(mod);
         const contrib: ModuleContributions = { moduleId: mod.module_id, open: openFn };
@@ -705,7 +763,7 @@ export class ModuleRuntimeController {
             },
           ];
         }
-        out.push(contrib);
+        out.push(protect(contrib));
       }
     }
     return out;
@@ -970,7 +1028,7 @@ export function useModules({ token, userId = null, apiFetch, adapters = [] }: Us
   const resolveContributions = useCallback(
     (ctx: ModuleContributionContext) => ctrl.resolveContributions(ctx),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [ctrl, snapshot.modules, snapshot.registryState, snapshot.localDisabledIds],
+    [ctrl, snapshot.modules, snapshot.registryState, snapshot.localDisabledIds, snapshot.adapterStates],
   );
   const installModule = useCallback((manifest: ModuleManifest) => ctrl.installModule(manifest), [ctrl]);
   const installLocalClientModule = useCallback(
