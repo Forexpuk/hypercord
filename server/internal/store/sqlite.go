@@ -1986,7 +1986,20 @@ func (s *Store) toggleReactionForUser(messageID, userID, role, deviceID, session
 }
 
 func (s *Store) SetTodoCheckForUser(messageID string, itemIdx int, done bool, userID, role string) error {
-	return s.withMessageChannelAccess(messageID, userID, role, func(tx *sql.Tx) error {
+	return s.setTodoCheckForUser(messageID, itemIdx, done, userID, role, "", "")
+}
+
+// SetTodoCheckForSession requires a current bound session for the shared
+// checklist mutation in addition to the persisted channel ACL.
+func (s *Store) SetTodoCheckForSession(messageID string, itemIdx int, done bool, userID, role, deviceID, sessionHash string) error {
+	if sessionHash == "" {
+		return ErrSessionAuthorityDenied
+	}
+	return s.setTodoCheckForUser(messageID, itemIdx, done, userID, role, deviceID, sessionHash)
+}
+
+func (s *Store) setTodoCheckForUser(messageID string, itemIdx int, done bool, userID, role, deviceID, sessionHash string) error {
+	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, func(tx *sql.Tx) error {
 		_, err := tx.Exec(
 			`INSERT INTO todo_checks (message_id, item_idx, done) VALUES (?, ?, ?)
 			 ON CONFLICT(message_id, item_idx) DO UPDATE SET done = excluded.done`,

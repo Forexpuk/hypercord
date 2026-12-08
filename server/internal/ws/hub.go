@@ -1697,7 +1697,12 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 		if !active {
 			return
 		}
-		if err := h.store.SetTodoCheckForUser(p.MessageID, p.ItemIdx, p.Done, c.UserID, liveRole); err != nil {
+		if c.sessionTokenHash != "" {
+			err = h.store.SetTodoCheckForSession(p.MessageID, p.ItemIdx, p.Done, c.UserID, liveRole, c.DeviceID, c.sessionTokenHash)
+		} else {
+			err = h.store.SetTodoCheckForUser(p.MessageID, p.ItemIdx, p.Done, c.UserID, liveRole)
+		}
+		if err != nil {
 			return
 		}
 		h.BroadcastChannelEvent(channelID, "msg.todo.toggle", map[string]any{
