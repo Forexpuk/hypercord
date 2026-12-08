@@ -1378,13 +1378,13 @@ func (s *Store) insertMessageForUser(m Message, role, sessionHash, keyID, keyHas
 	}
 	var keyExpiry *int64
 	if keyID != "" {
-		keyExpiry, err = mcpUserSendAuthority(tx, m, role, keyID, keyHash)
+		keyExpiry, err = mcpUserChatAuthority(tx, m.SenderUserID, m.SenderDeviceID, m.ChannelID, role, keyID, keyHash)
 		if err != nil {
 			return 0, false, err
 		}
 	}
 	if botAuthority != nil {
-		keyExpiry, err = mcpBotSendAuthority(tx, m, *botAuthority)
+		keyExpiry, err = mcpBotChatAuthority(tx, m.SenderUserID, m.SenderDeviceID, m.ChannelID, *botAuthority)
 		if err != nil {
 			return 0, false, err
 		}
@@ -1816,12 +1816,12 @@ func (s *Store) GetMessageByID(messageID string) (Message, error) {
 // one SQLite transaction. A concurrent ACL update cannot slip between the check
 // and the write and commit an operation using a stale membership snapshot.
 func (s *Store) withMessageChannelAccess(messageID, userID, role string, mutate func(*sql.Tx) error) error {
-	return s.withMessageMutationAuthority(messageID, userID, role, "", "", mutate)
+	return s.withMessageMutationAuthority(messageID, userID, role, "", "", nil, mutate)
 }
 
 // withMessageMutationAuthority checks a bound session before the existing ACL
 // and operation-specific authorization in the same mutation transaction.
-func (s *Store) withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash string, mutate func(*sql.Tx) error) error {
+func (s *Store) withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash string, mcpAuthority *MCPMessageAuthority, mutate func(*sql.Tx) error) error {
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -1847,6 +1847,13 @@ func (s *Store) withMessageMutationAuthority(messageID, userID, role, deviceID, 
 	if err != nil {
 		return err
 	}
+	var keyExpiry *int64
+	if mcpAuthority != nil {
+		keyExpiry, err = mcpMessageMutationAuthority(tx, userID, role, channelID, *mcpAuthority)
+		if err != nil {
+			return err
+		}
+	}
 	allowed, err := channelAccessAllowed(tx, channelID, userID, role)
 	if err != nil {
 		return err
@@ -1859,6 +1866,9 @@ func (s *Store) withMessageMutationAuthority(messageID, userID, role, deviceID, 
 	}
 	if sessionHash != "" && expiresAt <= time.Now().Unix() {
 		return ErrSessionAuthorityDenied
+	}
+	if keyExpiry != nil && *keyExpiry <= time.Now().Unix() {
+		return ErrMCPAuthorityDenied
 	}
 	return tx.Commit()
 }
@@ -1877,7 +1887,7 @@ func (s *Store) PinMessageForSession(messageID, userID, role, deviceID, sessionH
 }
 
 func (s *Store) pinMessageForUser(messageID, userID, role, deviceID, sessionHash string, pinned bool) error {
-	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, func(tx *sql.Tx) error {
+	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, nil, func(tx *sql.Tx) error {
 		// The channel ACL above used the caller's role snapshot. Require that
 		// snapshot to still match the active principal before mutating, and
 		// resolve the pin permission within this same transaction.
@@ -1913,7 +1923,7 @@ func (s *Store) pinMessageForUser(messageID, userID, role, deviceID, sessionHash
 }
 
 func (s *Store) EditMessageForUser(messageID, senderUserID, role, ciphertext, nonce string, editedAt int64) error {
-	return s.editMessageForUser(messageID, senderUserID, role, "", "", ciphertext, nonce, editedAt)
+	return s.editMessageForUser(messageID, senderUserID, role, "", "", nil, ciphertext, nonce, editedAt)
 }
 
 // EditMessageForSession preserves owner-only edits and checks the requesting
@@ -1922,11 +1932,16 @@ func (s *Store) EditMessageForSession(messageID, senderUserID, role, deviceID, s
 	if sessionHash == "" {
 		return ErrSessionAuthorityDenied
 	}
-	return s.editMessageForUser(messageID, senderUserID, role, deviceID, sessionHash, ciphertext, nonce, editedAt)
+	return s.editMessageForUser(messageID, senderUserID, role, deviceID, sessionHash, nil, ciphertext, nonce, editedAt)
 }
 
-func (s *Store) editMessageForUser(messageID, senderUserID, role, deviceID, sessionHash, ciphertext, nonce string, editedAt int64) error {
-	return s.withMessageMutationAuthority(messageID, senderUserID, role, deviceID, sessionHash, func(tx *sql.Tx) error {
+// EditMessageForMCPKey binds the current credential to the owner-only edit.
+func (s *Store) EditMessageForMCPKey(messageID, senderUserID, role string, authority MCPMessageAuthority, ciphertext, nonce string, editedAt int64) error {
+	return s.editMessageForUser(messageID, senderUserID, role, "", "", &authority, ciphertext, nonce, editedAt)
+}
+
+func (s *Store) editMessageForUser(messageID, senderUserID, role, deviceID, sessionHash string, mcpAuthority *MCPMessageAuthority, ciphertext, nonce string, editedAt int64) error {
+	return s.withMessageMutationAuthority(messageID, senderUserID, role, deviceID, sessionHash, mcpAuthority, func(tx *sql.Tx) error {
 		// Reject stale authority and resolve the edit grant in the same
 		// transaction as the channel ACL and owner-bound mutation.
 		var currentRole, permissionsJSON string
@@ -1982,7 +1997,7 @@ func (s *Store) deleteMessageWithPerm(messageID, requesterUserID, role, deviceID
 	if !canDeleteOwn && !canDeleteAny {
 		return ErrChannelAccessDenied
 	}
-	return s.withMessageMutationAuthority(messageID, requesterUserID, role, deviceID, sessionHash, func(tx *sql.Tx) error {
+	return s.withMessageMutationAuthority(messageID, requesterUserID, role, deviceID, sessionHash, nil, func(tx *sql.Tx) error {
 		var currentRole, permissionsJSON string
 		var disabled int
 		err := tx.QueryRow(`SELECT role, permissions_json, disabled FROM users WHERE user_id = ?`, requesterUserID).Scan(&currentRole, &permissionsJSON, &disabled)
@@ -2041,7 +2056,7 @@ func (s *Store) ToggleReactionForSession(messageID, userID, role, deviceID, sess
 }
 
 func (s *Store) toggleReactionForUser(messageID, userID, role, deviceID, sessionHash, emoji string) (active bool, err error) {
-	err = s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, func(tx *sql.Tx) error {
+	err = s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, nil, func(tx *sql.Tx) error {
 		res, err := tx.Exec(`DELETE FROM reactions WHERE message_id = ? AND user_id = ? AND emoji = ?`, messageID, userID, emoji)
 		if err != nil {
 			return err
@@ -2080,7 +2095,7 @@ func (s *Store) SetTodoCheckForSession(messageID string, itemIdx int, done bool,
 }
 
 func (s *Store) setTodoCheckForUser(messageID string, itemIdx int, done bool, userID, role, deviceID, sessionHash string) error {
-	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, func(tx *sql.Tx) error {
+	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, nil, func(tx *sql.Tx) error {
 		_, err := tx.Exec(
 			`INSERT INTO todo_checks (message_id, item_idx, done) VALUES (?, ?, ?)
 			 ON CONFLICT(message_id, item_idx) DO UPDATE SET done = excluded.done`,
@@ -2102,7 +2117,7 @@ func (s *Store) UpsertReceiptForSession(messageID, userID, role, deviceID, sessi
 }
 
 func (s *Store) upsertReceiptForUser(messageID, userID, role, deviceID, sessionHash string, deliveredAt, readAt *int64) error {
-	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, func(tx *sql.Tx) error {
+	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, nil, func(tx *sql.Tx) error {
 		_, err := tx.Exec(
 			`INSERT INTO receipts (message_id, user_id, delivered_at, read_at)
 			 VALUES (?, ?, ?, ?)

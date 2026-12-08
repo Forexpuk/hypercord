@@ -352,7 +352,17 @@ func (s *Server) registerChatTools() {
 				return nil, fmt.Errorf("%w: channel not accessible", errForbidden)
 			}
 			now := time.Now().Unix()
-			if err := s.store.EditMessageForUser(messageID, actor.UserID, actor.Role, ct, nonce, now); err != nil {
+			if actor.IsBootstrap {
+				err = s.store.EditMessageForUser(messageID, actor.UserID, actor.Role, ct, nonce, now)
+			} else {
+				err = s.store.EditMessageForMCPKey(messageID, actor.UserID, actor.Role, store.MCPMessageAuthority{
+					KeyID: actor.KeyID, KeyHash: actor.keyHash, BotID: actor.BotID,
+				}, ct, nonce, now)
+			}
+			if errors.Is(err, store.ErrMCPAuthorityDenied) {
+				return nil, errForbidden
+			}
+			if err != nil {
 				return nil, err
 			}
 			s.broadcastChannelEvent(channelID, "msg.edit", map[string]any{
