@@ -133,7 +133,7 @@ func TestSFUFailureTimerGeneration(t *testing.T) {
 // a packet-filtered virtual network. Only ICE detection timeouts are shortened;
 // the Manager's eight-second eviction grace remains untouched.
 func TestSFUFailureTimerNetworkLifecycle(t *testing.T) {
-	for _, scenario := range []string{"recover_same_peer", "unrecovered_peer_expires", "second_failure_ignores_retired_timer", "recovered_before_callback_expires", "invalid_offer_keeps_timer", "nonrestart_offer_keeps_timer"} {
+	for _, scenario := range []string{"recover_same_peer", "unrecovered_peer_expires", "second_failure_ignores_retired_timer", "recovered_before_callback_expires", "invalid_offer_keeps_timer", "nonrestart_offer_keeps_timer", "recurring_failure_without_aggregate_recovery"} {
 		t.Run(scenario, func(t *testing.T) {
 			router, err := vnet.NewRouter(&vnet.RouterConfig{
 				CIDR: "192.0.2.0/24", LoggerFactory: logging.NewDefaultLoggerFactory(),
@@ -325,7 +325,7 @@ func TestSFUFailureTimerNetworkLifecycle(t *testing.T) {
 				return
 			}
 			pass.Store(true)
-			if scenario == "recovered_before_callback_expires" {
+			if scenario == "recovered_before_callback_expires" || scenario == "recurring_failure_without_aggregate_recovery" {
 				// Isolate the expiry decision from BOTH cancellation paths:
 				// postpone state notifications and exchange genuine restart SDP
 				// directly on the same Pion PC rather than through Manager offer
@@ -353,6 +353,38 @@ func TestSFUFailureTimerNetworkLifecycle(t *testing.T) {
 				ref.peer.mu.Unlock()
 				if !stillArmed {
 					t.Fatal("fixture did not preserve the pending failed-state timer")
+				}
+				if scenario == "recurring_failure_without_aggregate_recovery" {
+					// ICE events are still delivered by Pion in order; only
+					// aggregate PeerConnection notifications are suppressed.
+					pass.Store(false)
+					wait("second actual failure before aggregate notification", 5*time.Second, func() bool {
+						ref.peer.mu.Lock()
+						defer ref.peer.mu.Unlock()
+						return serverPC.ConnectionState() == webrtc.PeerConnectionStateFailed &&
+							ref.peer.iceState == webrtc.ICEConnectionStateFailed.String()
+					})
+					// Deliver an aggregate Failed notification indistinguishable
+					// by enum alone from one belonging to the first failure.
+					mgr.handlePeerConnectionState(ref.peer, serverPC, webrtc.PeerConnectionStateFailed)
+					ref.peer.mu.Lock()
+					next := ref.peer.failGeneration
+					armed := ref.peer.failTimer != nil
+					ref.peer.mu.Unlock()
+					if !armed || next == generation {
+						t.Fatal("second actual ICE failure inherited the first failure deadline")
+					}
+					mgr.evictExpiredTransportFailure(ref.peer, generation)
+					if !mgr.IsCurrentPeerForSession(ref, room, user, device, session) {
+						t.Fatal("first generation evicted second failed peer")
+					}
+					select {
+					case ev := <-events:
+						t.Fatalf("retired generation emitted eviction: %s", ev.reason)
+					default:
+					}
+					expectExpiry()
+					return
 				}
 				// Wait for the real, unmodified eight-second timer to fire.
 				wait("current expiry retirement", iceFailEvictionGrace+5*time.Second, func() bool {

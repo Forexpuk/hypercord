@@ -145,6 +145,8 @@ type peerSession struct {
 	needsRenegotiation bool
 	failTimer          *time.Timer
 	failGeneration     uint64
+	iceFailureEpoch    uint64
+	failICEEpoch       uint64
 	iceState           string
 	connState          string
 	selectedPair       string
@@ -599,7 +601,30 @@ func (m *Manager) JoinWithLimitRefForSessionGuarded(roomID, userID, deviceID, of
 			}
 		}
 		peer.mu.Lock()
+		if peer.closed || peer.pc != pc {
+			peer.mu.Unlock()
+			return
+		}
+		// Pion's ICE notifier delivers transitions in order, before its
+		// asynchronous aggregate PeerConnection notifications. A new ICE
+		// failure must not inherit the deadline of an earlier failure.
+		if state == webrtc.ICEConnectionStateFailed &&
+			peer.iceState != webrtc.ICEConnectionStateFailed.String() {
+			peer.iceFailureEpoch++
+		}
 		peer.iceState = state.String()
+		if state == webrtc.ICEConnectionStateFailed && peer.failTimer != nil &&
+			peer.failICEEpoch != 0 && peer.failICEEpoch != peer.iceFailureEpoch {
+			// Do not extend a deadline for a concurrently failed DTLS
+			// transport. Only a surviving DTLS connection permits ICE retry.
+			if sctp := pc.SCTP(); sctp != nil {
+				if dtls := sctp.Transport(); dtls != nil && dtls.State() == webrtc.DTLSTransportStateConnected {
+					peer.failTimer.Stop()
+					peer.failTimer = nil
+					m.armTransportFailureLocked(peer, iceFailEvictionGrace)
+				}
+			}
+		}
 		if pairStr != "" {
 			peer.selectedPair = pairStr
 		}
@@ -1377,6 +1402,10 @@ func (m *Manager) armTransportFailureLocked(peer *peerSession, grace time.Durati
 		return
 	}
 	peer.failGeneration++
+	peer.failICEEpoch = 0
+	if peer.iceState == webrtc.ICEConnectionStateFailed.String() {
+		peer.failICEEpoch = peer.iceFailureEpoch
+	}
 	generation := peer.failGeneration
 	peer.failTimer = time.AfterFunc(grace, func() {
 		m.evictExpiredTransportFailure(peer, generation)
