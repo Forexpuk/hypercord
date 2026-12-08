@@ -1874,7 +1874,7 @@ func (s *Store) withMessageMutationAuthority(messageID, userID, role, deviceID, 
 }
 
 func (s *Store) PinMessageForUser(messageID, userID, role string, pinned bool) error {
-	return s.pinMessageForUser(messageID, userID, role, "", "", pinned)
+	return s.pinMessageForUser(messageID, userID, role, "", "", nil, pinned)
 }
 
 // PinMessageForSession requires a current bound session for both pin and
@@ -1883,11 +1883,17 @@ func (s *Store) PinMessageForSession(messageID, userID, role, deviceID, sessionH
 	if sessionHash == "" {
 		return ErrSessionAuthorityDenied
 	}
-	return s.pinMessageForUser(messageID, userID, role, deviceID, sessionHash, pinned)
+	return s.pinMessageForUser(messageID, userID, role, deviceID, sessionHash, nil, pinned)
 }
 
-func (s *Store) pinMessageForUser(messageID, userID, role, deviceID, sessionHash string, pinned bool) error {
-	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, nil, func(tx *sql.Tx) error {
+// PinMessageForMCPKey binds both pin directions to the current stored
+// credential and the existing persisted pin permission.
+func (s *Store) PinMessageForMCPKey(messageID, userID, role string, authority MCPMessageAuthority, pinned bool) error {
+	return s.pinMessageForUser(messageID, userID, role, "", "", &authority, pinned)
+}
+
+func (s *Store) pinMessageForUser(messageID, userID, role, deviceID, sessionHash string, mcpAuthority *MCPMessageAuthority, pinned bool) error {
+	return s.withMessageMutationAuthority(messageID, userID, role, deviceID, sessionHash, mcpAuthority, func(tx *sql.Tx) error {
 		// The channel ACL above used the caller's role snapshot. Require that
 		// snapshot to still match the active principal before mutating, and
 		// resolve the pin permission within this same transaction.

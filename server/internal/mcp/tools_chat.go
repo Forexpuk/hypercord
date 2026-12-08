@@ -448,7 +448,17 @@ func (s *Server) registerChatTools() {
 			} else if !ok {
 				return nil, fmt.Errorf("%w: channel not accessible", errForbidden)
 			}
-			if err := s.store.PinMessageForUser(messageID, actor.UserID, actor.Role, pinned); err != nil {
+			if actor.IsBootstrap {
+				err = s.store.PinMessageForUser(messageID, actor.UserID, actor.Role, pinned)
+			} else {
+				err = s.store.PinMessageForMCPKey(messageID, actor.UserID, actor.Role, store.MCPMessageAuthority{
+					KeyID: actor.KeyID, KeyHash: actor.keyHash, BotID: actor.BotID,
+				}, pinned)
+			}
+			if errors.Is(err, store.ErrMCPAuthorityDenied) {
+				return nil, errForbidden
+			}
+			if err != nil {
 				return nil, err
 			}
 			s.broadcastChannelEvent(channelID, "msg.pin", map[string]any{"message_id": messageID, "pinned": pinned})
