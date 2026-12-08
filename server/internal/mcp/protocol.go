@@ -180,7 +180,10 @@ func (s *Server) registerSelfTools() {
 			if allowedChans == nil {
 				allowedChans = []string{}
 			}
-			keys, keyScope, keyProvisioned := s.loadActorRoomKeys(actor)
+			keys, keyScope, keyProvisioned, err := s.loadActorRoomKeys(actor, false)
+			if err != nil {
+				return nil, err
+			}
 			epochs := make([]int, 0, len(keys))
 			latestEpoch := 0
 			for _, rk := range keys {
@@ -241,41 +244,23 @@ func (s *Server) registerSelfTools() {
 	})
 }
 
-func (s *Server) loadActorRoomKeys(actor *Actor) ([]store.RoomKey, string, bool) {
+func (s *Server) loadActorRoomKeys(actor *Actor, requireRead bool) ([]store.RoomKey, string, bool, error) {
 	if actor == nil || s.store == nil {
-		return nil, "none", false
+		return nil, "none", false, errForbidden
 	}
-	if actor.KeyID == "bootstrap" {
-		return nil, "none", false
+	if actor.IsBootstrap {
+		return nil, "none", false, nil
 	}
-	if actor.BotID != "" {
-		bot, err := s.store.GetBot(actor.BotID)
-		if err != nil || !bot.HasClientE2EEKey || len(bot.IdentityPubkey) != 32 {
-			return nil, "none", false
-		}
-		botRooms, err := s.store.GetRoomKeysForUser(actor.UserID)
-		if err != nil || len(botRooms) == 0 {
-			return nil, "none", false
-		}
-		return botRooms, "user", true
+	keys, scope, provisioned, err := s.store.LoadMCPRoomKeys(actor.UserID, actor.Role, store.MCPMessageAuthority{
+		KeyID: actor.KeyID, KeyHash: actor.keyHash, BotID: actor.BotID,
+	}, actor.HasScope(ScopeChatRead), requireRead)
+	if errors.Is(err, store.ErrMCPAuthorityDenied) {
+		return nil, "none", false, errForbidden
 	}
-	if actor.KeyID != "" {
-		k, err := s.store.GetMCPAPIKeyByID(actor.KeyID)
-		if err == nil && len(k.E2EEPubkey) == 32 {
-			// Key has its own client-generated 32-byte X25519 keypair: NEVER fall back to owner's user keys.
-			keyRooms, _ := s.store.GetMCPKeyRoomKeys(actor.KeyID)
-			return keyRooms, "mcp_key", true
-		}
-		// Non-E2EE MCP key has no key-scoped pubkey: never return orphan mcp_key_room_keys
-		// and never claim e2ee_ready=true; still return the human owner's own room_keys for
-		// explicit HYPERCORD_IDENTITY_SEED unsealing in room_keys_list.
-		if u, uErr := s.store.GetUserByID(actor.UserID); uErr == nil && !u.IsBot && len(u.IdentityPubkey) == 32 {
-			if userRooms, err := s.store.GetRoomKeysForUser(actor.UserID); err == nil && len(userRooms) > 0 {
-				return userRooms, "user", false
-			}
-		}
+	if err != nil {
+		return nil, "none", false, err
 	}
-	return nil, "none", false
+	return keys, scope, provisioned, nil
 }
 
 func sortStrings(items []string) {
