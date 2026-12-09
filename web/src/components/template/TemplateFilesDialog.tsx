@@ -10,7 +10,10 @@ import { memberDisplayName } from "./TemplateAvatar";
 import { StudioDialog } from "./TemplateDialogs";
 import { TIcon } from "./TemplateIcons";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
-import { formatCoreMessage } from "@/lib/localization/core-messages";
+import { createCoreMessageLookup, formatCoreMessage, LEGACY_RUSSIAN, type CoreMessageLookup } from "@/lib/localization/core-messages";
+
+// Search retains the original labels independently of the display locale.
+const legacyFileLabels = createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN});
 
 export type FileCategoryFilter = "all" | "image" | "document" | "archive";
 export type FileSortMode = "recent" | "name" | "size";
@@ -66,6 +69,7 @@ export function TemplateFilesDialog({
   onOpenMediaViewer,
 }: TemplateFilesDialogProps) {
   const t = useCoreMessages();
+  const dateLocale = Intl.DateTimeFormat.supportedLocalesOf([t.locale]).length ? t.locale : "en";
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState<FileCategoryFilter>("all");
   const [sortBy, setSortBy] = useState<FileSortMode>("recent");
@@ -82,6 +86,7 @@ export function TemplateFilesDialog({
     imageUrl?: string;
     textSnippet?: string;
     errorText?: string;
+    errorKey?: "dialogs.files.preview.decryptError" | "dialogs.files.preview.error";
   }>({ messageId: "", status: "idle" });
 
   const previewUrlRef = useRef<string | null>(null);
@@ -120,9 +125,9 @@ export function TemplateFilesDialog({
     };
   }, []);
 
-  const channelLabel = (channelId: string): string => {
+  const channelLabel = (channelId: string, lookup: CoreMessageLookup = legacyFileLabels): string => {
     const ch = channels.find((c) => c.channel_id === channelId);
-    if (!ch) return channelId === activeChannelId ? "Текущий чат" : channelId;
+    if (!ch) return channelId === activeChannelId ? lookup("dialogs.files.channel.current") : channelId;
     if (ch.kind === "dm") {
       const candidateIds: string[] = [];
       if (Array.isArray(ch.allowed_users)) candidateIds.push(...ch.allowed_users);
@@ -132,17 +137,17 @@ export function TemplateFilesDialog({
         : undefined;
       const peer = peerId ? members.find((m) => m.user_id === peerId) : undefined;
       if (peer) {
-        return `ЛС · ${memberDisplayName(peer, peer.username || ch.name)}`;
+        return formatCoreMessage(lookup, "dialogs.files.channel.dm", {name: memberDisplayName(peer, peer.username || ch.name)});
       }
       if (ch.name && ch.name.toLowerCase() !== "dm") {
-        return `ЛС · ${ch.name}`;
+        return formatCoreMessage(lookup, "dialogs.files.channel.dm", {name: ch.name});
       }
       const fallbackPeerId = candidateIds.find(Boolean);
       const fallbackPeer = fallbackPeerId ? members.find((m) => m.user_id === fallbackPeerId) : undefined;
       if (fallbackPeer) {
-        return `ЛС · ${memberDisplayName(fallbackPeer, fallbackPeer.username || ch.name)}`;
+        return formatCoreMessage(lookup, "dialogs.files.channel.dm", {name: memberDisplayName(fallbackPeer, fallbackPeer.username || ch.name)});
       }
-      return "ЛС · Личный чат";
+      return formatCoreMessage(lookup, "dialogs.files.channel.dm", {name: lookup("dialogs.files.channel.private")});
     }
     return `# ${ch.name}`;
   };
@@ -222,7 +227,7 @@ export function TemplateFilesDialog({
           setPreviewState({
             messageId: selectedFile.message_id,
             status: "error",
-            errorText: "Не удалось расшифровать файл для предпросмотра.",
+            errorKey: "dialogs.files.preview.decryptError",
           });
           return;
         }
@@ -245,7 +250,7 @@ export function TemplateFilesDialog({
           setPreviewState({
             messageId: selectedFile.message_id,
             status: "error",
-            errorText: err instanceof Error ? err.message : "Ошибка предпросмотра",
+            ...(err instanceof Error ? {errorText: err.message} : {errorKey: "dialogs.files.preview.error" as const}),
           });
         }
       }
@@ -257,7 +262,7 @@ export function TemplateFilesDialog({
   }, [open, selectedFile, allFilesDeleted, deletedBlobIds, onFetchDecryptedFile]);
 
   const selectedAuthor = selectedFile
-    ? memberDisplayName(members.find((u) => u.user_id === selectedFile.sender_user_id), "Участник")
+    ? memberDisplayName(members.find((u) => u.user_id === selectedFile.sender_user_id), t("dialogs.search.member"))
     : "";
   const selectedIsDeleted = selectedFile
     ? allFilesDeleted || Boolean(selectedFile.file_blob_id && deletedBlobIds?.has(selectedFile.file_blob_id))
@@ -276,7 +281,7 @@ export function TemplateFilesDialog({
               <h3 id="files-title">{t("dialogs.files.title")}</h3>
               <p>
                 {channelFilter
-                  ? formatCoreMessage(t, "dialogs.files.description.filtered", {channel: channelLabel(channelFilter)})
+                  ? formatCoreMessage(t, "dialogs.files.description.filtered", {channel: channelLabel(channelFilter, t)})
                   : loadingFiles
                     ? t("dialogs.files.description.loading")
                     : t("dialogs.files.description")}
@@ -336,7 +341,7 @@ export function TemplateFilesDialog({
                 .filter((c) => c.kind !== "voice")
                 .map((c) => (
                   <option key={c.channel_id} value={c.channel_id}>
-                    {channelLabel(c.channel_id)}
+                    {channelLabel(c.channel_id, t)}
                   </option>
                 ))}
             </select>
@@ -348,7 +353,7 @@ export function TemplateFilesDialog({
                 onClick={() => setChannelFilter(null)}
                 title={t("dialogs.files.clearChannel")}
               >
-                {channelLabel(channelFilter)} ×
+                {channelLabel(channelFilter, t)} ×
               </button>
             )}
           </div>
@@ -364,9 +369,9 @@ export function TemplateFilesDialog({
                     const isDel = allFilesDeleted || Boolean(fm.file_blob_id && deletedBlobIds?.has(fm.file_blob_id));
                     const author = memberDisplayName(
                       members.find((u) => u.user_id === fm.sender_user_id),
-                      "Участник",
+                      t("dialogs.search.member"),
                     );
-                    const dateStr = new Date(fm.created_at * 1000).toLocaleDateString("ru-RU", {
+                    const dateStr = new Date(fm.created_at * 1000).toLocaleDateString(dateLocale, {
                       day: "2-digit",
                       month: "short",
                     });
@@ -387,7 +392,7 @@ export function TemplateFilesDialog({
                           <strong>{fm.file_name}</strong>
                           <small>
                             {author} · {dateStr}
-                            {isDel ? " · удалён" : ""}
+                            {isDel ? t("dialogs.files.deletedSuffix") : ""}
                           </small>
                         </span>
                         <span className="metadata">{formatBytes(fm.file_size)}</span>
@@ -398,12 +403,12 @@ export function TemplateFilesDialog({
               </div>
             </section>
 
-            <aside className="sample-file-detail" aria-label="Предпросмотр файла" id="file-detail">
-              <p className="group-caption">ПРЕДПРОСМОТР</p>
+            <aside className="sample-file-detail" aria-label={t("dialogs.files.preview.label")} id="file-detail">
+              <p className="group-caption">{t("dialogs.files.preview.title")}</p>
               {!selectedFile ? (
                 <div className="file-preview-box">
                   <p className="empty" style={{ margin: "auto" }}>
-                    Выберите файл слева или загрузите новое вложение.
+                    {t("dialogs.files.preview.select")}
                   </p>
                 </div>
               ) : (
@@ -412,24 +417,24 @@ export function TemplateFilesDialog({
                   <div className="file-preview-box">
                     {previewState.status === "deleted" && (
                       <p className="empty" style={{ color: "#f3a8aa", margin: "auto" }}>
-                        Файл удалён с сервера и недоступен для скачивания.
+                        {t("dialogs.files.preview.deleted")}
                       </p>
                     )}
                     {previewState.status === "loading" && (
                       <p className="empty" style={{ margin: "auto" }}>
-                        Расшифровка предпросмотра E2EE…
+                        {t("dialogs.files.preview.loading")}
                       </p>
                     )}
                     {previewState.status === "image" && previewState.imageUrl && (
                       <img
                         src={previewState.imageUrl}
-                        alt={selectedFile.file_name || "Изображение"}
+                        alt={selectedFile.file_name || t("dialogs.files.preview.image")}
                         className="file-preview-img"
                         draggable={false}
                         onClick={() =>
                           onOpenMediaViewer?.({
                             url: previewState.imageUrl!,
-                            name: selectedFile.file_name || "Изображение",
+                            name: selectedFile.file_name || legacyFileLabels("dialogs.files.preview.image"),
                           })
                         }
                       />
@@ -442,13 +447,13 @@ export function TemplateFilesDialog({
                         <TIcon id={classifyFileCategory(selectedFile.file_name) === "archive" ? "folder" : "file"} />
                         <strong>{selectedFile.file_name}</strong>
                         <small style={{ color: "var(--sub)", fontSize: "11px" }}>
-                          Предпросмотр недоступен для этого типа файла
+                          {t("dialogs.files.preview.binary")}
                         </small>
                       </div>
                     )}
                     {previewState.status === "error" && (
                       <p className="empty" style={{ color: "#f3a8aa", margin: "auto" }}>
-                        {previewState.errorText || "Ошибка загрузки предпросмотра"}
+                        {previewState.errorText || t(previewState.errorKey || "dialogs.files.preview.loadError")}
                       </p>
                     )}
                   </div>
@@ -459,7 +464,7 @@ export function TemplateFilesDialog({
 
                   <p className="file-meta">
                     {formatBytes(selectedFile.file_size)} · {selectedAuthor} ·{" "}
-                    {new Date(selectedFile.created_at * 1000).toLocaleString("ru-RU", {
+                    {new Date(selectedFile.created_at * 1000).toLocaleString(dateLocale, {
                       day: "2-digit",
                       month: "short",
                       hour: "2-digit",
@@ -476,7 +481,7 @@ export function TemplateFilesDialog({
                         onJumpToMessage(selectedFile);
                       }}
                     >
-                      К сообщению
+                      {t("dialogs.files.jump")}
                     </button>
                     {!selectedIsDeleted && (
                       <button
@@ -487,8 +492,8 @@ export function TemplateFilesDialog({
                         {selectedTransfer &&
                         selectedTransfer.phase !== "done" &&
                         selectedTransfer.phase !== "error"
-                          ? `Скачивание ${selectedTransfer.percent}%`
-                          : "Скачать"}
+                          ? formatCoreMessage(t, "dialogs.files.downloading", {percent: selectedTransfer.percent})
+                          : t("dialogs.files.save")}
                       </button>
                     )}
                   </div>

@@ -3,6 +3,23 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.files.channel.current": "Current chat",
+  "dialogs.files.channel.dm": "DM · {name}",
+  "dialogs.files.channel.private": "Direct chat",
+  "dialogs.files.deletedSuffix": " · deleted",
+  "dialogs.files.preview.label": "File preview",
+  "dialogs.files.preview.title": "PREVIEW",
+  "dialogs.files.preview.select": "Select a file on the left or upload a new attachment.",
+  "dialogs.files.preview.deleted": "File deleted from the server and unavailable for download.",
+  "dialogs.files.preview.loading": "Decrypting E2EE preview…",
+  "dialogs.files.preview.image": "Image",
+  "dialogs.files.preview.binary": "Preview unavailable for this file type",
+  "dialogs.files.preview.decryptError": "Could not decrypt file for preview.",
+  "dialogs.files.preview.error": "Preview error",
+  "dialogs.files.preview.loadError": "Could not load preview",
+  "dialogs.files.jump": "Go to message",
+  "dialogs.files.downloading": "Downloading {percent}%",
+  "dialogs.files.save": "Download",
   "dialogs.files.title": "File manager",
   "dialogs.files.description.filtered": "Filter: {channel} · E2EE attachments",
   "dialogs.files.description.loading": "Loading encrypted attachments from all channels and DMs…",
@@ -339,6 +356,23 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.files.channel.current": "Текущий чат",
+  "dialogs.files.channel.dm": "ЛС · {name}",
+  "dialogs.files.channel.private": "Личный чат",
+  "dialogs.files.deletedSuffix": " · удалён",
+  "dialogs.files.preview.label": "Предпросмотр файла",
+  "dialogs.files.preview.title": "ПРЕДПРОСМОТР",
+  "dialogs.files.preview.select": "Выберите файл слева или загрузите новое вложение.",
+  "dialogs.files.preview.deleted": "Файл удалён с сервера и недоступен для скачивания.",
+  "dialogs.files.preview.loading": "Расшифровка предпросмотра E2EE…",
+  "dialogs.files.preview.image": "Изображение",
+  "dialogs.files.preview.binary": "Предпросмотр недоступен для этого типа файла",
+  "dialogs.files.preview.decryptError": "Не удалось расшифровать файл для предпросмотра.",
+  "dialogs.files.preview.error": "Ошибка предпросмотра",
+  "dialogs.files.preview.loadError": "Ошибка загрузки предпросмотра",
+  "dialogs.files.jump": "К сообщению",
+  "dialogs.files.downloading": "Скачивание {percent}%",
+  "dialogs.files.save": "Скачать",
   "dialogs.files.title": "Менеджер файлов",
   "dialogs.files.description.filtered": "Фильтр: {channel} · зашифрованные вложения E2EE",
   "dialogs.files.description.loading": "Загрузка зашифрованных вложений из всех каналов и ЛС…",
@@ -682,6 +716,8 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "dialogs.files.channel.dm": {name: string};
+  "dialogs.files.downloading": {percent: number};
   "dialogs.files.description.filtered": {channel: string};
   "dialogs.files.count": {count: number};
   "dialogs.gif.fallbackTitle": {number: number};
