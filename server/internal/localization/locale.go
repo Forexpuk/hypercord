@@ -3,7 +3,8 @@ package localization
 import (
 	"regexp"
 	"sort"
-	"strings"
+
+	"golang.org/x/text/language"
 )
 
 // EnglishLocale is the embedded, immutable fallback locale for Core and modules.
@@ -20,16 +21,15 @@ func CanonicalLocale(raw string) (string, bool) {
 	if len(raw) == 0 || len(raw) > 32 || !supportedLocaleShape.MatchString(raw) {
 		return "", false
 	}
-	parts := strings.Split(raw, "-")
-	parts[0] = strings.ToLower(parts[0])
-	for i := 1; i < len(parts); i++ {
-		if len(parts[i]) == 4 {
-			parts[i] = strings.ToUpper(parts[i][:1]) + strings.ToLower(parts[i][1:])
-		} else {
-			parts[i] = strings.ToUpper(parts[i])
-		}
+	tag, err := language.Parse(raw)
+	if err != nil {
+		return "", false
 	}
-	return strings.Join(parts, "-"), true
+	canonical := tag.String()
+	if !supportedLocaleShape.MatchString(canonical) {
+		return "", false
+	}
+	return canonical, true
 }
 
 // LocaleResolution describes the effective Core locale resolved from a verified
