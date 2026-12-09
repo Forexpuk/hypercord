@@ -630,15 +630,9 @@ export function PluginsDialog({
     setTimeout(() => searchInputRef.current?.focus({ preventScroll: true }), 25);
   }, [open]);
 
-  // A3: Hide built-in monitoring navigation from the Plugin Catalog.
-  const visibleModules = useMemo(
-    () => modules.filter((m) => m.module_id !== BUILTIN_MODULE_IDS.TAMAGOTCHI && m.module_id !== BUILTIN_MODULE_IDS.SERVER_MONITOR),
-    [modules],
-  );
-
   const filtered = useMemo(() => {
     const q = search.trim().toLocaleLowerCase("ru");
-    return visibleModules.filter((m) => {
+    return modules.filter((m) => {
       if (tab === "personal" && onlyPinned && !pinnedIds.includes(m.module_id)) return false;
       if (tab === "personal" && !m.enabled && !isAdmin && !m.widget_package) return false;
       if (!q) return true;
@@ -648,7 +642,7 @@ export function PluginsDialog({
         m.module_id.toLocaleLowerCase("ru").includes(q)
       );
     });
-  }, [visibleModules, tab, onlyPinned, pinnedIds, isAdmin, search]);
+  }, [modules, tab, onlyPinned, pinnedIds, isAdmin, search]);
 
   const popularBuiltins = filtered.filter((m) => m.builtin);
   const newThirdParty = filtered.filter((m) => !m.builtin);
@@ -1285,7 +1279,7 @@ export function PluginsDialog({
               </div>
             )}
 
-            {registryState === "loading" && visibleModules.length === 0 && (
+            {registryState === "loading" && modules.length === 0 && (
               <p className="empty">Загрузка реестра модулей…</p>
             )}
 
@@ -1354,7 +1348,7 @@ export function PluginsDialog({
         <footer className="modal-foot">
           <p id="plugin-feedback" role="status" aria-live="polite">
             {feedback ||
-              `Активно плагинов: ${visibleModules.filter((m) => m.enabled && !localDisabledIds.includes(m.module_id)).length} из ${visibleModules.length}`}
+              `Активно плагинов: ${modules.filter((m) => m.enabled && !localDisabledIds.includes(m.module_id)).length} из ${modules.length}`}
           </p>
           <div className="actions">
             <button type="button" className="secondary modal-close-mobile" onClick={onClose}>

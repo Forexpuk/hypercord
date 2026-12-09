@@ -4,6 +4,8 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_CLIENT_SETTINGS, type Channel, type SessionData } from "@/lib/app-types";
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import { BUILTIN_MODULE_IDS, type ModuleState } from "@/modules/contracts";
+import { selectCatalogModules } from "@/modules/catalog-projection";
+import { createLegacyMonitorAdapter } from "@/modules/legacy-monitor-adapter";
 import { clampLayoutSize, computeSideBounds, sanitizeLayoutSizes } from "@/hooks/useResizableLayout";
 import { classifyFileCategory, TemplateFilesDialog } from "./TemplateFilesDialog";
 import { TemplateSettingsDialog } from "./TemplateSettingsDialog";
@@ -397,7 +399,7 @@ describe("PR 3 v14 Resizable UI, Unified Graphite Dialogs & Parity Regressions",
         open={true}
         onClose={() => {}}
         isAdmin={true}
-        modules={MODULES}
+        modules={selectCatalogModules(MODULES, [createLegacyMonitorAdapter(() => {})])}
         pinnedIds={[BUILTIN_MODULE_IDS.WHITEBOARD]}
         onTogglePin={() => {}}
         onOpenModule={() => {}}

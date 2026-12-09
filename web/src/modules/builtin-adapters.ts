@@ -196,7 +196,7 @@ export function createMcpAdapter() {
 
 /**
  * Returns HyperCord's built-in client module adapters registered at the composition root.
- * Note: builtin.tamagotchi is intentionally omitted from client UI surfaces per design.md §9 (A3).
+ * Additional host-only navigation adapters are registered by the composition root.
  */
 export interface BuiltinClientBindings {
   openWhiteboard?: () => void;

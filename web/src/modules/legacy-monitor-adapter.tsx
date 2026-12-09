@@ -33,6 +33,7 @@ export function createLegacyMonitorAdapter(openMonitor:()=>void,
   id:typeof BUILTIN_MODULE_IDS.TAMAGOTCHI|typeof BUILTIN_MODULE_IDS.SERVER_MONITOR=BUILTIN_MODULE_IDS.TAMAGOTCHI):ClientModuleAdapter {
   return {
     id,
+    catalogVisibility: "hidden",
     getContributions(state,ctx){
       const snapshot=ctx.widgetSnapshot;
       if(!snapshot)return {moduleId:state.module_id};
