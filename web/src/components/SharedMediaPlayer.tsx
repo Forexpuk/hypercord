@@ -224,7 +224,7 @@ export function SharedMediaPlayer({
     try {
       return decodeURIComponent(new URL(normalized).pathname.split("/").pop() || "Audio Track");
     } catch {
-      return "Audio Track";
+      return t("mediaPlayer.defaultTrackTitle");
     }
   };
 
