@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { formatCoreMessage } from "@/lib/localization/core-messages";
 import { b64uDecode, b64uEncode, decryptMessage, encryptBundle, randomBytes, sealRoomKey, type UserKeyBundle } from "@/lib/crypto";
 import { getAndroidBridge, requestNotifyPermission, showBrowserNotification, soundManager } from "@/lib/sound";
 import { upsertOrderedChatMessage } from "@/lib/chat-message-order";
@@ -130,6 +132,9 @@ export interface UseWebSocketConnectionParams {
  * Maintains the WebSocket lifecycle, reconnect backoff, keepalive probing, presence/idle tracking, and dispatch.
  */
 export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
+  const t = useCoreMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const {
     session,
     sessionRef,
@@ -604,9 +609,9 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                       if (isMentioned) {
                         const senderObj = membersRef.current.find((u) => u.user_id === m.sender_user_id);
                         const senderLabel = senderObj?.display_name || senderObj?.username || m.sender_user_id;
-                        showBrowserNotification(`Упоминание от ${senderLabel}`, m.text);
+                        showBrowserNotification(formatCoreMessage(tRef.current, "ws.notify.mention", { sender: senderLabel }), m.text);
                       } else {
-                        showBrowserNotification("Новое сообщение в HyperCord", m.text);
+                        showBrowserNotification(tRef.current("ws.notify.newMessage"), m.text);
                       }
                     }
                   }

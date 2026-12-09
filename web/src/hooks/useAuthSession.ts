@@ -20,6 +20,7 @@ import { getAndroidBridge } from "@/lib/sound";
 import { clearDecryptedImageCache } from "@/lib/decrypted-image-cache";
 import { clearSessionClientStorage } from "@/lib/session-cleanup";
 import type { SessionData } from "@/lib/app-types";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
 
 export interface PendingTotpState {
   username: string;
@@ -52,6 +53,9 @@ export function useAuthSession({
   onLogoutCleanup,
 }: UseAuthSessionParams) {
   const [session, setSession] = useState<SessionData | null>(null);
+  const t = useCoreMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [authError, setAuthError] = useState<string | null>(null);
   const [pendingTotp, setPendingTotp] = useState<PendingTotpState | null>(null);
   const [totpResetPrompt, setTotpResetPrompt] = useState<TotpResetPromptState | null>(null);
@@ -263,7 +267,7 @@ export function useAuthSession({
         }
         await new Promise((resolve) => setTimeout(resolve, 2000));
       }
-      throw new Error("Время проверки истекло. Повторите вход.");
+      throw new Error(tRef.current("auth.session.captchaExpired"));
     },
     [apiFetch],
   );
@@ -464,7 +468,7 @@ export function useAuthSession({
   const handleSavePqcSeed = useCallback(
     async (seed64: Uint8Array) => {
       const sess = sessionRef.current;
-      if (!sess) throw new Error("Нет активной сессии для сохранения PQC-ключа.");
+      if (!sess) throw new Error(tRef.current("auth.session.noActiveSessionPqc"));
       const nextBundle: UserKeyBundle = {
         ...sess.bundle,
         mlkem_seed: b64uEncode(seed64),
@@ -490,13 +494,13 @@ export function useAuthSession({
     async (username: string) => {
       setAuthError(null);
       if (typeof window === "undefined" || !window.PublicKeyCredential || !navigator.credentials) {
-        const msg = "WebAuthn / Passkeys не поддерживаются этим браузером.";
+        const msg = tRef.current("auth.session.passkeyUnsupported");
         setAuthError(msg);
         throw new Error(msg);
       }
       try {
         const cleanUser = username.trim();
-        if (!cleanUser) throw new Error("Введите имя пользователя для входа по Passkey.");
+        if (!cleanUser) throw new Error(tRef.current("auth.session.passkeyEnterUsername"));
         const begin = await apiFetch(
           "/api/auth/passkeys/login/begin",
           { method: "POST", body: JSON.stringify({ username: cleanUser }) },
@@ -517,7 +521,7 @@ export function useAuthSession({
             timeout: Number(begin.timeout || 120000),
           },
         })) as PublicKeyCredential | null;
-        if (!assertion) throw new Error("Вход через Passkey отменён.");
+        if (!assertion) throw new Error(tRef.current("auth.session.passkeyCancelled"));
         const resp = assertion.response as AuthenticatorAssertionResponse;
         const deviceId = getTabDeviceId();
         const res = await apiFetch(
@@ -548,7 +552,7 @@ export function useAuthSession({
           bundle,
         });
       } catch (e) {
-        const msg = (e as Error).message || "Не удалось войти по Passkey.";
+        const msg = (e as Error).message || tRef.current("auth.session.passkeyFailed");
         setAuthError(msg);
         throw e;
       }

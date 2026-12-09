@@ -4,7 +4,22 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1011);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1030);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("chat.") || key.startsWith("ws.")).sort()).toEqual([
+      "chat.decryptError",
+      "chat.encryptedEpoch",
+      "chat.fileDisconnected",
+      "chat.fileDownloadError",
+      "chat.fileLargeDownloadHint",
+      "chat.fileNoRoomKey",
+      "chat.fileSendError",
+      "chat.fingerprintNoRoomKey",
+      "chat.noRoomKeyAdminHint",
+      "chat.pollFormatHint",
+      "chat.todoDefaultTitle",
+      "ws.notify.mention",
+      "ws.notify.newMessage",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("app.") || key === "widget.requiresAttention").sort()).toEqual([
       "app.e2eeFingerprint.close",
       "app.e2eeFingerprint.description",
@@ -314,6 +329,12 @@ describe("Embedded Core settings catalog", () => {
       "auth.passkey.title",
       "auth.passkey.unsupportedInfo",
       "auth.passkey.unsupportedTitle",
+      "auth.session.captchaExpired",
+      "auth.session.noActiveSessionPqc",
+      "auth.session.passkeyCancelled",
+      "auth.session.passkeyEnterUsername",
+      "auth.session.passkeyFailed",
+      "auth.session.passkeyUnsupported",
       "auth.setup.label",
       "auth.setup.placeholder",
       "auth.submit.createTotp",

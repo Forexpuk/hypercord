@@ -3,6 +3,25 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "auth.session.captchaExpired": "Verification timed out. Sign in again.",
+  "auth.session.noActiveSessionPqc": "No active session to save the PQC key.",
+  "auth.session.passkeyUnsupported": "WebAuthn / Passkeys are not supported by this browser.",
+  "auth.session.passkeyEnterUsername": "Enter a username to sign in with a Passkey.",
+  "auth.session.passkeyCancelled": "Passkey sign-in was cancelled.",
+  "auth.session.passkeyFailed": "Failed to sign in with a Passkey.",
+  "chat.encryptedEpoch": "[Encrypted: epoch {epoch}]",
+  "chat.decryptError": "[Decryption error]",
+  "chat.fingerprintNoRoomKey": "No room key available to compute fingerprint.",
+  "chat.todoDefaultTitle": "Task list",
+  "chat.pollFormatHint": "Poll format: /poll Question | Option 1 | Option 2",
+  "chat.noRoomKeyAdminHint": "No room key available. If you are an admin, click “Reissue room key” in Settings.",
+  "chat.fileNoRoomKey": "No active room key to send the file.",
+  "chat.fileDisconnected": "Connection to server lost — please try sending again.",
+  "chat.fileSendError": "Failed to send file.",
+  "chat.fileDownloadError": "Download error",
+  "chat.fileLargeDownloadHint": "To download files larger than {mib} MiB, use a browser with streaming writes or a native client.",
+  "ws.notify.mention": "Mention from {sender}",
+  "ws.notify.newMessage": "New message in HyperCord",
   "call.ice.connected.label": "Connected",
   "call.ice.connected.hint": "This is the ICE state of the current peer connection, not an exact media quality score. In group calls, participant connections may vary.",
   "call.ice.checking.label": "Checking connection",
@@ -1023,6 +1042,25 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "auth.session.captchaExpired": "Время проверки истекло. Повторите вход.",
+  "auth.session.noActiveSessionPqc": "Нет активной сессии для сохранения PQC-ключа.",
+  "auth.session.passkeyUnsupported": "WebAuthn / Passkeys не поддерживаются этим браузером.",
+  "auth.session.passkeyEnterUsername": "Введите имя пользователя для входа по Passkey.",
+  "auth.session.passkeyCancelled": "Вход через Passkey отменён.",
+  "auth.session.passkeyFailed": "Не удалось войти по Passkey.",
+  "chat.encryptedEpoch": "[Зашифровано: эпоха {epoch}]",
+  "chat.decryptError": "[Ошибка расшифровки]",
+  "chat.fingerprintNoRoomKey": "Нет ключа комнаты для расчёта отпечатка.",
+  "chat.todoDefaultTitle": "Список задач",
+  "chat.pollFormatHint": "Формат опроса: /poll Вопрос | Вариант 1 | Вариант 2",
+  "chat.noRoomKeyAdminHint": "Нет ключа комнаты. Если вы админ, нажмите «Перевыпустить ключ комнаты» в Настройках.",
+  "chat.fileNoRoomKey": "Нет активного ключа комнаты для отправки файла.",
+  "chat.fileDisconnected": "Соединение с сервером потеряно — повторите отправку.",
+  "chat.fileSendError": "Не удалось отправить файл.",
+  "chat.fileDownloadError": "Ошибка скачивания",
+  "chat.fileLargeDownloadHint": "Для скачивания файлов больше {mib} МиБ используйте браузер с потоковой записью или нативный клиент.",
+  "ws.notify.mention": "Упоминание от {sender}",
+  "ws.notify.newMessage": "Новое сообщение в HyperCord",
   "call.ice.connected.label": "Соединение установлено",
   "call.ice.connected.hint": "Это состояние ICE текущего peer connection, а не точная оценка качества медиа. В групповых звонках соединения участников могут различаться.",
   "call.ice.checking.label": "Проверяем соединение",
@@ -2050,6 +2088,9 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "chat.encryptedEpoch": {epoch: number};
+  "chat.fileLargeDownloadHint": {mib: number};
+  "ws.notify.mention": {sender: string};
   "settings.admin.files.heading": {count: number};
   "settings.admin.users.httpError": {status: number};
   "dialogs.signedWidget.updateFrom": {version: string};
