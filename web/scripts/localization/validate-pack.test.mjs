@@ -1,0 +1,86 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { MAX_PACK_BYTES, validateLanguagePackBuffer } from "./validate-pack.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const EXAMPLE_PACK = path.join(__dirname, "examples", "example-ja.pack.json");
+const CLI_SCRIPT = path.join(__dirname, "validate-pack.mjs");
+
+describe("LOC-08 language-pack validator CLI & library", () => {
+  it("validates the example Japanese language pack and computes deterministic SHA-256", () => {
+    const raw = fs.readFileSync(EXAMPLE_PACK);
+    const res = validateLanguagePackBuffer(raw);
+    expect(res.ok).toBe(true);
+    expect(res.metadata?.locale).toBe("ja");
+    expect(res.metadata?.direction).toBe("ltr");
+    expect(res.translatedKeys).toBe(8);
+    expect(res.contentDigest).toMatch(/^[0-9a-f]{64}$/);
+
+    // Re-running with reordered message keys yields identical canonical digest
+    const parsed = JSON.parse(raw.toString("utf8"));
+    const reversed = Object.fromEntries(Object.entries(parsed.messages).reverse());
+    const res2 = validateLanguagePackBuffer(Buffer.from(JSON.stringify({ ...parsed, messages: reversed })));
+    expect(res2.ok).toBe(true);
+    expect(res2.contentDigest).toBe(res.contentDigest);
+  });
+
+  it("rejects UTF-8 BOM, oversize, duplicate keys, en override, bidi injection, and placeholder mismatch", () => {
+    const base = JSON.parse(fs.readFileSync(EXAMPLE_PACK, "utf8"));
+
+    // UTF-8 BOM
+    const withBom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(JSON.stringify(base))]);
+    expect(validateLanguagePackBuffer(withBom).ok).toBe(false);
+
+    // Oversize
+    const oversize = Buffer.alloc(MAX_PACK_BYTES + 1, 0x20);
+    expect(validateLanguagePackBuffer(oversize).ok).toBe(false);
+
+    // Duplicate JSON key
+    const dupJson = Buffer.from(
+      '{"schema_version":1,"package_id":"org.example.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,"messages":{"a":"1","a":"2"}}',
+    );
+    const dupRes = validateLanguagePackBuffer(dupJson);
+    expect(dupRes.ok).toBe(false);
+    expect(dupRes.errors.some((e) => e.includes("duplicate JSON key"))).toBe(true);
+
+    // Embedded English override
+    const enOverride = Buffer.from(JSON.stringify({ ...base, locale: "en" }));
+    expect(validateLanguagePackBuffer(enOverride).ok).toBe(false);
+
+    // Unknown top-level field
+    const unknownField = Buffer.from(JSON.stringify({ ...base, evil_script: "alert(1)" }));
+    expect(validateLanguagePackBuffer(unknownField).ok).toBe(false);
+
+    // local_origin + publisher conflict
+    const pubConflict = Buffer.from(JSON.stringify({ ...base, local_origin: true, publisher: "Acme" }));
+    expect(validateLanguagePackBuffer(pubConflict).ok).toBe(false);
+
+    // Bidi override injection
+    const bidiPack = Buffer.from(
+      JSON.stringify({ ...base, messages: { "settings.title": "Test \u202E injected" } }),
+    );
+    expect(validateLanguagePackBuffer(bidiPack).ok).toBe(false);
+
+    // Placeholder mismatch against reference
+    const ref = { "greeting.hello": "Hello, {name}!" };
+    const badPlaceholder = Buffer.from(
+      JSON.stringify({ ...base, messages: { "greeting.hello": "こんにちは, {user}!" } }),
+    );
+    const phRes = validateLanguagePackBuffer(badPlaceholder, { reference: ref });
+    expect(phRes.ok).toBe(false);
+    expect(phRes.errors.some((e) => e.includes("placeholder mismatch"))).toBe(true);
+  });
+
+  it("exits 0 on valid pack via CLI and returns structured JSON with --json", () => {
+    const out = execFileSync(process.execPath, [CLI_SCRIPT, EXAMPLE_PACK, "--json"], {
+      encoding: "utf8",
+    });
+    const parsed = JSON.parse(out);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.metadata.locale).toBe("ja");
+    expect(parsed.contentDigest).toMatch(/^[0-9a-f]{64}$/);
+  });
+});

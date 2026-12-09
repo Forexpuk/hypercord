@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "package_id": "org.example.hypercord.ja",
+  "version": "1.0.0",
+  "locale": "ja",
+  "display_name": "日本語",
+  "direction": "ltr",
+  "core_schema_version": 1,
+  "local_origin": true,
+  "messages": {
+    "settings.dialog.title": "設定",
+    "settings.nav.appearance": "外観",
+    "settings.nav.messages": "メッセージ",
+    "settings.nav.notifications": "通知",
+    "settings.nav.media": "通話とメディア E2EE",
+    "settings.nav.security": "セキュリティとデバイス",
+    "settings.messages.title": "メッセージ",
+    "settings.notifications.title": "通知"
+  }
+}
