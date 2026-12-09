@@ -2,7 +2,6 @@ package ws
 
 import (
 	"encoding/json"
-	"math"
 	"strings"
 	"time"
 
@@ -14,163 +13,44 @@ const (
 	wsModuleSoundpadID   = "plugin.soundpad"
 )
 
-// RegisterWhiteboardWSModule binds whiteboard WebSocket events dynamically onto the Hub
-// so Core ws.Hub stays decoupled from whiteboard persistence and event schemas.
+// RegisterWhiteboardWSModule binds the trusted Whiteboard socket adapter.
+// Session, lifecycle, permission, channel policy and delivery stay in Hub.
 func RegisterWhiteboardWSModule(h *Hub) {
 	if h == nil {
 		return
 	}
-	h.RegisterModuleWSHandler(wsModuleWhiteboardID, "board.draw", func(hub *Hub, c *Client, _ string, payload json.RawMessage) {
-		if _, perms, active := hub.liveClientAccess(c); !active || !perms.CanUseWhiteboard {
-			return
-		}
-		var p map[string]any
-		if err := json.Unmarshal(payload, &p); err != nil {
-			return
-		}
-		channelID, _ := p["channel_id"].(string)
-		if !hub.canAccessChannel(c, channelID) {
-			return
-		}
-		p["from_user_id"] = c.UserID
-		hub.BroadcastChannelEvent(channelID, "board.draw", p, c.DeviceID)
-	})
-
-	h.RegisterModuleWSHandler(wsModuleWhiteboardID, "board.clear", func(hub *Hub, c *Client, _ string, payload json.RawMessage) {
-		if _, perms, active := hub.liveClientAccess(c); !active || !perms.CanUseWhiteboard {
-			return
-		}
-		var p map[string]any
-		if err := json.Unmarshal(payload, &p); err != nil || p == nil {
-			return
-		}
-		channelID, _ := p["channel_id"].(string)
-		if !hub.canAccessChannel(c, channelID) {
-			return
-		}
-		p["from_user_id"] = c.UserID
-		hub.BroadcastChannelEvent(channelID, "board.clear", p, "")
-	})
-
-	h.RegisterModuleWSHandler(wsModuleWhiteboardID, "wb.upsert", func(hub *Hub, c *Client, _ string, payload json.RawMessage) {
-		if _, perms, active := hub.liveClientAccess(c); !active || !perms.CanUseWhiteboard {
-			return
-		}
-		var p struct {
-			ID       string          `json:"id"`
-			BoardID  string          `json:"board_id"`
-			Kind     string          `json:"kind"`
-			DataJSON json.RawMessage `json:"data"`
-			Element  json.RawMessage `json:"element"`
-		}
-		if err := json.Unmarshal(payload, &p); err != nil {
-			return
-		}
-		if len(p.DataJSON) == 0 && len(p.Element) > 0 {
-			p.DataJSON = p.Element
-			var inner struct {
-				ID   string `json:"id"`
-				Kind string `json:"kind"`
+	for _, event := range whiteboard.SocketEvents() {
+		h.RegisterModuleWSHandler(wsModuleWhiteboardID, event.Name, func(hub *Hub, c *Client, _ string, payload json.RawMessage) {
+			if event.RequiresPermission {
+				if _, perms, active := hub.liveClientAccess(c); !active || !perms.CanUseWhiteboard {
+					return
+				}
 			}
-			_ = json.Unmarshal(p.Element, &inner)
-			if p.ID == "" {
-				p.ID = inner.ID
+			var ops whiteboard.SocketOperations
+			if event.Persistent {
+				if hub.store == nil {
+					return
+				}
+				ops = hub.store.WhiteboardService()
 			}
-			if p.Kind == "" {
-				p.Kind = inner.Kind
+			delivery, ok := whiteboard.HandleSocketEvent(event.Name, payload, whiteboard.SocketContext{
+				ActorID: c.UserID, Now: time.Now().Unix(),
+				CanAccessChannel: func(channelID string) bool { return hub.canAccessChannel(c, channelID) },
+			}, ops)
+			if !ok {
+				return
 			}
-		}
-		if p.BoardID == "" {
-			p.BoardID = "default"
-		}
-		if len(p.BoardID) > 64 || !validWSID(p.ID) || p.Kind == "" || len(p.DataJSON) == 0 || len(p.DataJSON) > 128*1024 {
-			return
-		}
-		now := time.Now().Unix()
-		el := whiteboard.Element{
-			ID:        p.ID,
-			BoardID:   p.BoardID,
-			Kind:      p.Kind,
-			DataJSON:  string(p.DataJSON),
-			UpdatedBy: c.UserID,
-			UpdatedAt: now,
-		}
-		if hub.store == nil {
-			return
-		}
-		event, err := hub.store.WhiteboardService().Upsert(el)
-		if err != nil {
-			return
-		}
-		hub.BroadcastEvent("wb.upsert", event, c.DeviceID)
-	})
-
-	h.RegisterModuleWSHandler(wsModuleWhiteboardID, "wb.delete", func(hub *Hub, c *Client, _ string, payload json.RawMessage) {
-		if _, perms, active := hub.liveClientAccess(c); !active || !perms.CanUseWhiteboard {
-			return
-		}
-		var p struct {
-			ID      string `json:"id"`
-			BoardID string `json:"board_id"`
-		}
-		if err := json.Unmarshal(payload, &p); err != nil || !validWSID(p.ID) {
-			return
-		}
-		if p.BoardID == "" {
-			p.BoardID = "default"
-		}
-		if hub.store == nil {
-			return
-		}
-		event, err := hub.store.WhiteboardService().Delete(p.ID, p.BoardID, c.UserID)
-		if err != nil {
-			return
-		}
-		hub.BroadcastEvent("wb.delete", event, c.DeviceID)
-	})
-
-	h.RegisterModuleWSHandler(wsModuleWhiteboardID, "wb.clear", func(hub *Hub, c *Client, _ string, payload json.RawMessage) {
-		if _, perms, active := hub.liveClientAccess(c); !active || !perms.CanUseWhiteboard {
-			return
-		}
-		var p struct {
-			BoardID string `json:"board_id"`
-		}
-		if err := json.Unmarshal(payload, &p); err != nil {
-			return
-		}
-		if p.BoardID == "" {
-			p.BoardID = "default"
-		}
-		if hub.store == nil {
-			return
-		}
-		event, err := hub.store.WhiteboardService().Clear(p.BoardID, c.UserID)
-		if err != nil {
-			return
-		}
-		hub.BroadcastEvent("wb.clear", event, "")
-	})
-
-	h.RegisterModuleWSHandler(wsModuleWhiteboardID, "wb.cursor", func(hub *Hub, c *Client, _ string, payload json.RawMessage) {
-		var p struct {
-			BoardID string  `json:"board_id"`
-			X       float64 `json:"x"`
-			Y       float64 `json:"y"`
-		}
-		if err := json.Unmarshal(payload, &p); err != nil || math.IsNaN(p.X) || math.IsNaN(p.Y) {
-			return
-		}
-		if p.BoardID == "" {
-			p.BoardID = "default"
-		}
-		hub.BroadcastEvent("wb.cursor", map[string]any{
-			"board_id": p.BoardID,
-			"user_id":  c.UserID,
-			"x":        p.X,
-			"y":        p.Y,
-		}, c.DeviceID)
-	})
+			exclude := c.DeviceID
+			if delivery.IncludeSender {
+				exclude = ""
+			}
+			if delivery.ChannelID != "" {
+				hub.BroadcastChannelEvent(delivery.ChannelID, event.Name, delivery.Payload, exclude)
+			} else {
+				hub.BroadcastEvent(event.Name, delivery.Payload, exclude)
+			}
+		})
+	}
 }
 
 // RegisterSoundpadWSModule binds Soundpad WebSocket playback triggers onto the Hub

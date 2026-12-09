@@ -85,6 +85,38 @@ func TestWhiteboardDomainHTTPWebSocketParity(t *testing.T) {
 		t.Fatal("wire upsert metadata changed")
 	}
 	checkRows("first")
+	// A non-object frame must not represent a board mutation.
+	sendWSEvent(t, actor, "wb.clear", json.RawMessage("null"))
+	sendWSEvent(t, actor, "ping", nil)
+	readWSEvent(t, actor, "pong", 3*time.Second)
+	checkRows("first")
+	// Clear includes the sender, so a subsequent valid event must be
+	// the next board event seen by the peer.
+	upsert("object-control")
+	ctxObject, cancelObject := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancelObject()
+	for {
+		_, raw, err := peer.Read(ctxObject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var env struct {
+			Type    string         `json:"t"`
+			Payload map[string]any `json:"payload"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Type == "wb.clear" {
+			t.Fatal("non-object frame produced clear event")
+		}
+		if env.Type == "wb.upsert" && env.Payload["id"] == "object-control" {
+			break
+		}
+	}
+	sendWSEvent(t, actor, "wb.delete", map[string]any{"id": "object-control", "board_id": "fixture"})
+	readWSEvent(t, peer, "wb.delete", 3*time.Second)
+	checkRows("first")
 	var response struct {
 		Elements []store.WhiteboardElement `json:"elements"`
 		Boards   []string                  `json:"boards"`
