@@ -3,6 +3,17 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.context.open": "Open",
+  "workspace.context.search": "Search chat",
+  "workspace.context.pins": "Pinned messages",
+  "workspace.context.mute": "Disable notifications",
+  "workspace.context.copyName": "Copy name",
+  "workspace.context.copyDisplayName": "Copy display name",
+  "workspace.context.joinVoice": "Join call",
+  "workspace.context.leaveVoice": "Leave voice channel",
+  "workspace.context.participants": "Participants",
+  "workspace.context.channelNoticeEnabled": "Channel notifications enabled",
+  "workspace.context.channelNoticeDisabled": "Channel notifications disabled",
   "workspace.context.actions": "Actions",
   "workspace.context.reactions": "Reactions",
   "workspace.context.reaction": "Reaction {emoji}",
@@ -480,6 +491,17 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.context.open": "Открыть",
+  "workspace.context.search": "Поиск в переписке",
+  "workspace.context.pins": "Закреплённые сообщения",
+  "workspace.context.mute": "Отключить уведомления",
+  "workspace.context.copyName": "Копировать название",
+  "workspace.context.copyDisplayName": "Копировать имя",
+  "workspace.context.joinVoice": "Присоединиться к звонку",
+  "workspace.context.leaveVoice": "Покинуть голосовой канал",
+  "workspace.context.participants": "Список участников",
+  "workspace.context.channelNoticeEnabled": "Уведомления канала включены",
+  "workspace.context.channelNoticeDisabled": "Уведомления канала отключены",
   "workspace.context.actions": "Действия",
   "workspace.context.reactions": "Реакции",
   "workspace.context.reaction": "Реакция {emoji}",
