@@ -185,6 +185,28 @@ describe("LanguageSettingsPanel (LOC-05)", () => {
     expect(sentPayload.expected_revision).toBe(2);
     expect(sentPayload.replace).toBe(true);
     expect(sentPayload.approve_local_origin).toBe(true);
+
+    // Duplicate keys must survive the client envelope so the server's strict
+    // decoder can reject ambiguous source JSON instead of receiving a collapsed object.
+    const duplicatePack = FAKE_JA_PACK_JSON.replace(
+      '"settings.title":"設定"',
+      '"settings.title":"first","settings.title":"second"',
+    );
+    let duplicateBody = "";
+    const duplicateRes = await adminInstallLanguagePack({
+      origin: "https://chat.example",
+      token: "tok-admin",
+      rawPackJson: duplicatePack,
+      expectedRevision: 3,
+      replace: false,
+      approveLocalOrigin: true,
+      fetchImpl: async (_url, init) => {
+        duplicateBody = String(init?.body ?? "");
+        return new Response(JSON.stringify({ ok: true, revision: 4 }), { status: 201 });
+      },
+    });
+    expect(duplicateRes.ok).toBe(true);
+    expect(duplicateBody).toContain('"settings.title":"first","settings.title":"second"');
   });
 
   it("adminDeleteLanguagePack sends DELETE with expected_revision query parameter", async () => {
