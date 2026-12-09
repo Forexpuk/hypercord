@@ -3,7 +3,20 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(206);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(217);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.palette.")).sort()).toEqual([
+      "dialogs.palette.close",
+      "dialogs.palette.count",
+      "dialogs.palette.empty",
+      "dialogs.palette.hint.close",
+      "dialogs.palette.hint.open",
+      "dialogs.palette.hint.select",
+      "dialogs.palette.noResults",
+      "dialogs.palette.placeholder",
+      "dialogs.palette.query",
+      "dialogs.palette.results",
+      "dialogs.palette.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.search.")).sort()).toEqual([
       "dialogs.search.cancel",
       "dialogs.search.close",
@@ -317,4 +330,12 @@ it("formats search counts with exact placeholders and English fallback", () => {
   expect(formatCoreMessage(ja, "dialogs.search.count", {count: 40})).toBe("40 件");
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"dialogs.search.count": "{other}"}}), "dialogs.search.count", {count: 0})).toBe("Found: 0");
   expect(formatCoreMessage(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN}), "dialogs.search.count", {count: 1})).toBe("Найдено: 1");
+});
+
+
+it("formats palette counts with strict placeholders and English fallback", () => {
+  const ja = createCoreMessageLookup("ja", {ja: {"dialogs.palette.count": "{count} 件"}});
+  expect(formatCoreMessage(ja, "dialogs.palette.count", {count: 18})).toBe("18 件");
+  expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"dialogs.palette.count": "{invalid}"}}), "dialogs.palette.count", {count: 2})).toBe("Found: 2");
+  expect(formatCoreMessage(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN}), "dialogs.palette.count", {count: 1})).toBe("Найдено: 1");
 });
