@@ -741,12 +741,12 @@ export function PluginsDialog({
     const isPinned = pinnedIds.includes(m.module_id);
     const canPin = !m.widget_package && canPinModuleToRail(m) && effectiveEnabled;
     const canLocalToggle = Boolean(onSetModuleLocallyDisabled && (serverEnabled || (m.widget_package && locallyDisabled)) && m.kind !== "server");
-    const statusNote = m.widget_package ? (signedActiveIds.includes(m.module_id) ? "Подписанный пакет · сеанс активен" : "Подписанный пакет · нет активного разрешения") : !serverEnabled
+    const statusNote = m.widget_package ? (signedActiveIds.includes(m.module_id) ? t("dialogs.plugins.card.signedActive") : t("dialogs.plugins.card.signedInactive")) : !serverEnabled
       ? isLocalPlugin
-        ? "Отключён локально"
-        : "Отключён администратором"
+        ? t("dialogs.plugins.card.disabledLocal")
+        : t("dialogs.plugins.card.disabledAdmin")
       : locallyDisabled
-        ? "Скрыт на этом устройстве"
+        ? t("dialogs.plugins.card.hiddenDevice")
         : m.last_error || m.manifest.description || m.module_id;
     return (
       <div
@@ -762,20 +762,20 @@ export function PluginsDialog({
           onClick={() => {
             if (m.widget_package) {
               if (canActivateSigned) {setActivationId(m.module_id);setSignedTarget(null);setShowInstallForm(false);setUpdatingMod(null);}
-              else setFeedback("Активация подписанного пакета недоступна.");
+              else setFeedback(t("dialogs.plugins.card.signedActivationUnavailable"));
             }
             else if (effectiveEnabled) onOpenModule(m);
-            else if (!serverEnabled) setFeedback(`Модуль «${m.manifest.name}» отключён`);
-            else setFeedback(`Модуль «${m.manifest.name}» скрыт на этом устройстве`);
+            else if (!serverEnabled) setFeedback(formatCoreMessage(t, "dialogs.plugins.card.moduleDisabled", { name: m.manifest.name }));
+            else setFeedback(formatCoreMessage(t, "dialogs.plugins.card.moduleHidden", { name: m.manifest.name }));
           }}
           title={
             effectiveEnabled
-              ? `Открыть ${m.manifest.name}`
+              ? formatCoreMessage(t, "dialogs.plugins.card.openModule", { name: m.manifest.name })
               : !serverEnabled
                 ? isLocalPlugin
-                  ? "Отключён"
-                  : "Отключён администратором"
-                : "Скрыт на этом устройстве"
+                  ? t("dialogs.plugins.card.disabledShort")
+                  : t("dialogs.plugins.card.disabledAdmin")
+                : t("dialogs.plugins.card.hiddenDevice")
           }
         >
           <span className="item-icon">
@@ -786,7 +786,7 @@ export function PluginsDialog({
               {m.manifest.name}{" "}
               <span style={{ opacity: 0.58, fontWeight: 400, fontSize: "10.5px" }}>
                 v{m.version} · {m.kind}
-                {isLocalPlugin ? " · личный" : ""}
+                {isLocalPlugin ? ` · ${t("dialogs.plugins.card.personalBadge")}` : ""}
               </span>
             </strong>
             <small>{statusNote}</small>
@@ -803,25 +803,25 @@ export function PluginsDialog({
                 aria-pressed={!locallyDisabled}
                 aria-label={
                   locallyDisabled
-                    ? `Включить ${m.manifest.name} на этом устройстве`
-                    : `Скрыть ${m.manifest.name} на этом устройстве`
+                    ? formatCoreMessage(t, "dialogs.plugins.card.showOnDeviceAria", { name: m.manifest.name })
+                    : formatCoreMessage(t, "dialogs.plugins.card.hideOnDeviceAria", { name: m.manifest.name })
                 }
                 title={
                   locallyDisabled
-                    ? "Скрыто у вас — нажмите, чтобы включить на этом устройстве"
-                    : "Включено у вас — нажмите, чтобы скрыть на этом устройстве"
+                    ? t("dialogs.plugins.card.hiddenTitle")
+                    : t("dialogs.plugins.card.shownTitle")
                 }
                 onClick={() => {
                   onSetModuleLocallyDisabled?.(m.module_id, !locallyDisabled);
                   setFeedback(
                     locallyDisabled
-                      ? `«${m.manifest.name}» снова показан на этом устройстве`
-                      : `«${m.manifest.name}» скрыт на этом устройстве`,
+                      ? formatCoreMessage(t, "dialogs.plugins.card.shownFeedback", { name: m.manifest.name })
+                      : formatCoreMessage(t, "dialogs.plugins.card.hiddenFeedback", { name: m.manifest.name }),
                   );
                 }}
               >
                 <span className="catalog-toggle-dot" aria-hidden="true" />
-                <span>Я</span>
+                <span>{t("dialogs.plugins.card.me")}</span>
               </button>
             )}
             {isAdmin && !isLocalPlugin && (
@@ -831,39 +831,39 @@ export function PluginsDialog({
                 data-testid={`module-server-toggle-${m.module_id}`}
                 disabled={busyId === m.module_id}
                 aria-pressed={m.enabled}
-                aria-label={m.enabled ? `Отключить ${m.manifest.name} на сервере` : `Включить ${m.manifest.name} на сервере`}
+                aria-label={m.enabled ? formatCoreMessage(t, "dialogs.plugins.card.serverDisableAria", { name: m.manifest.name }) : formatCoreMessage(t, "dialogs.plugins.card.serverEnableAria", { name: m.manifest.name })}
                 title={
                   m.enabled
-                    ? "Включён на сервере для всех — нажмите, чтобы отключить"
-                    : "Отключён на сервере для всех — нажмите, чтобы включить"
+                    ? t("dialogs.plugins.card.serverEnabledTitle")
+                    : t("dialogs.plugins.card.serverDisabledTitle")
                 }
                 onClick={async () => {
                   setBusyId(m.module_id);
                   try {
                     await onSetModuleEnabled(m.module_id, !m.enabled);
-                    setFeedback(`${m.manifest.name} (сервер): ${!m.enabled ? "включён" : "отключён"}`);
+                    setFeedback(formatCoreMessage(t, !m.enabled ? "dialogs.plugins.card.serverEnabledFeedback" : "dialogs.plugins.card.serverDisabledFeedback", { name: m.manifest.name }));
                   } catch (err) {
-                    setFeedback(err instanceof Error ? err.message : "Ошибка");
+                    setFeedback(err instanceof Error ? err.message : t("dialogs.plugins.card.error"));
                   } finally {
                     setBusyId(null);
                   }
                 }}
               >
                 <span className="catalog-toggle-dot" aria-hidden="true" />
-                <span>Сервер</span>
+                <span>{t("dialogs.plugins.card.server")}</span>
               </button>
             )}
           </div>
           <div className="catalog-icons">
             {m.widget_package && canActivateSigned && !signedActiveIds.includes(m.module_id) && (
-              <button type="button" className="catalog-icon-btn" aria-label={`Запустить ${m.manifest.name}`}
-                title="Выдать временные разрешения" onClick={()=>{setActivationId(m.module_id);setSignedTarget(null);setShowInstallForm(false);setUpdatingMod(null);}}>
+              <button type="button" className="catalog-icon-btn" aria-label={formatCoreMessage(t, "dialogs.plugins.card.launchAria", { name: m.manifest.name })}
+                title={t("dialogs.plugins.card.grantTitle")} onClick={()=>{setActivationId(m.module_id);setSignedTarget(null);setShowInstallForm(false);setUpdatingMod(null);}}>
                 <TIcon id="activity"/>
               </button>
             )}
             {m.widget_package && signedActiveIds.includes(m.module_id) && onRevokeSignedWidget && (
-              <button type="button" className="catalog-icon-btn" aria-label={`Отозвать разрешения ${m.manifest.name}`}
-                title="Отозвать разрешения" onClick={()=>{onRevokeSignedWidget(m.module_id);setActivationId(null);}}>
+              <button type="button" className="catalog-icon-btn" aria-label={formatCoreMessage(t, "dialogs.plugins.card.revokeAria", { name: m.manifest.name })}
+                title={t("dialogs.plugins.card.revokeTitle")} onClick={()=>{onRevokeSignedWidget(m.module_id);setActivationId(null);}}>
                 <TIcon id="studio-x"/>
               </button>
             )}
@@ -872,11 +872,11 @@ export function PluginsDialog({
                 type="button"
                 className="catalog-icon-btn"
                 aria-pressed={isPinned}
-                aria-label={isPinned ? `Открепить ${m.manifest.name}` : `Закрепить ${m.manifest.name}`}
-                title={isPinned ? "Открепить с панели" : "Закрепить на панели"}
+                aria-label={isPinned ? formatCoreMessage(t, "dialogs.plugins.card.unpinAria", { name: m.manifest.name }) : formatCoreMessage(t, "dialogs.plugins.card.pinAria", { name: m.manifest.name })}
+                title={isPinned ? t("dialogs.plugins.card.unpinTitle") : t("dialogs.plugins.card.pinTitle")}
                 onClick={() => {
                   onTogglePin(m.module_id);
-                  setFeedback(isPinned ? `«${m.manifest.name}» откреплён` : `«${m.manifest.name}» закреплён на панели`);
+                  setFeedback(formatCoreMessage(t, isPinned ? "dialogs.plugins.card.unpinnedFeedback" : "dialogs.plugins.card.pinnedFeedback", { name: m.manifest.name }));
                 }}
               >
                 <TIcon id="pin" />
@@ -886,8 +886,8 @@ export function PluginsDialog({
               <button
                 type="button"
                 className="catalog-icon-btn"
-                aria-label={`Настройки ${m.manifest.name}`}
-                title="Настройки модуля"
+                aria-label={formatCoreMessage(t, "dialogs.plugins.card.settingsAria", { name: m.manifest.name })}
+                title={t("dialogs.plugins.card.settingsTitle")}
                 onClick={() => setSelectedSettingsId((prev) => (prev === m.module_id ? null : m.module_id))}
               >
                 <TIcon id="tune" />
@@ -898,8 +898,8 @@ export function PluginsDialog({
                 type="button"
                 className="catalog-icon-btn"
                 disabled={busyId === m.module_id}
-                aria-label={`Обновить ${m.manifest.name}`}
-                title="Обновить пакет модуля"
+                aria-label={formatCoreMessage(t, "dialogs.plugins.card.updateAria", { name: m.manifest.name })}
+                title={t("dialogs.plugins.card.updateTitle")}
                 onClick={() => {
                   setShowInstallForm(false);
                   setActivationId(null);
@@ -918,15 +918,15 @@ export function PluginsDialog({
                 type="button"
                 className="catalog-icon-btn is-danger"
                 disabled={busyId === m.module_id}
-                aria-label={`Удалить ${m.manifest.name}`}
-                title="Удалить модуль"
+                aria-label={formatCoreMessage(t, "dialogs.plugins.card.deleteAria", { name: m.manifest.name })}
+                title={t("dialogs.plugins.card.deleteTitle")}
                 onClick={async () => {
                   setBusyId(m.module_id);
                   try {
                     await onUninstallModule(m.module_id);
-                    setFeedback(`Модуль «${m.manifest.name}» удалён`);
+                    setFeedback(formatCoreMessage(t, "dialogs.plugins.card.deletedFeedback", { name: m.manifest.name }));
                   } catch (err) {
-                    setFeedback(err instanceof Error ? err.message : "Ошибка удаления");
+                    setFeedback(err instanceof Error ? err.message : t("dialogs.plugins.card.deleteError"));
                   } finally {
                     setBusyId(null);
                   }

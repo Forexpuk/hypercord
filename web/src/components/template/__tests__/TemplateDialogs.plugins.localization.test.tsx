@@ -62,4 +62,66 @@ describe("PluginsDialog shell localization", () => {
     expect(ruHtml).toContain("Реестр модулей недоступен");
     expect(ruHtml).toContain("Активно плагинов: 0 из 0");
   });
+
+  it("localizes module cards while preserving module-supplied names and descriptions", () => {
+    const sampleMod = {
+      module_id: "community.tool",
+      kind: "client" as const,
+      version: "1.0.0",
+      builtin: false,
+      enabled: true,
+      status: "active" as const,
+      install_scope: "local" as const,
+      settings: {},
+      manifest: {
+        id: "community.tool",
+        name: "My Tool {name}",
+        description: "Literal description",
+        version: "1.0.0",
+        kind: "client" as const,
+        api_version: "2.0",
+        permissions: ["ui:rail" as const],
+        entrypoints: { client: { slot: "modal" as const, view_type: "declarative" as const } },
+      },
+    };
+    const cardProps = {
+      open: true,
+      onClose: () => {},
+      isAdmin: true,
+      modules: [sampleMod],
+      onSetModuleLocallyDisabled: () => {},
+      onUpdateModule: async () => {},
+      pinnedIds: [],
+      onTogglePin: () => {},
+      onOpenModule: () => {},
+      onSetModuleEnabled: async () => {},
+      onInstallModule: async () => {},
+      onUninstallModule: async () => {},
+      onUpdateModuleSettings: async () => {},
+    };
+
+    const enHtml = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("en")}>
+        <PluginsDialog {...cardProps} />
+      </CoreMessageProvider>,
+    );
+    expect(enHtml).toContain("My Tool {name}");
+    expect(enHtml).toContain("Literal description");
+    expect(enHtml).toContain('title="Open My Tool {name}"');
+    expect(enHtml).toContain("personal");
+    expect(enHtml).toContain('aria-label="Hide My Tool {name} on this device"');
+    expect(enHtml).toContain('aria-label="Pin My Tool {name}"');
+    expect(enHtml).toContain('aria-label="Update My Tool {name}"');
+    expect(enHtml).toContain('aria-label="Remove My Tool {name}"');
+    expect(enHtml).not.toMatch(/[А-Яа-яЁё]/u);
+
+    const ruHtml = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>
+        <PluginsDialog {...cardProps} />
+      </CoreMessageProvider>,
+    );
+    expect(ruHtml).toContain('title="Открыть My Tool {name}"');
+    expect(ruHtml).toContain("личный");
+    expect(ruHtml).toContain('aria-label="Удалить My Tool {name}"');
+  });
 });

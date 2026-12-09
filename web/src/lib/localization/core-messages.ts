@@ -3,6 +3,50 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.plugins.card.signedActive": "Signed package · session active",
+  "dialogs.plugins.card.signedInactive": "Signed package · no active permission",
+  "dialogs.plugins.card.disabledLocal": "Disabled locally",
+  "dialogs.plugins.card.disabledAdmin": "Disabled by administrator",
+  "dialogs.plugins.card.hiddenDevice": "Hidden on this device",
+  "dialogs.plugins.card.signedActivationUnavailable": "Signed package activation is unavailable.",
+  "dialogs.plugins.card.moduleDisabled": "Module “{name}” is disabled",
+  "dialogs.plugins.card.moduleHidden": "Module “{name}” is hidden on this device",
+  "dialogs.plugins.card.openModule": "Open {name}",
+  "dialogs.plugins.card.disabledShort": "Disabled",
+  "dialogs.plugins.card.personalBadge": "personal",
+  "dialogs.plugins.card.showOnDeviceAria": "Enable {name} on this device",
+  "dialogs.plugins.card.hideOnDeviceAria": "Hide {name} on this device",
+  "dialogs.plugins.card.hiddenTitle": "Hidden for you — click to enable on this device",
+  "dialogs.plugins.card.shownTitle": "Enabled for you — click to hide on this device",
+  "dialogs.plugins.card.shownFeedback": "“{name}” is shown on this device again",
+  "dialogs.plugins.card.hiddenFeedback": "“{name}” is hidden on this device",
+  "dialogs.plugins.card.me": "Me",
+  "dialogs.plugins.card.serverDisableAria": "Disable {name} on server",
+  "dialogs.plugins.card.serverEnableAria": "Enable {name} on server",
+  "dialogs.plugins.card.serverEnabledTitle": "Enabled on server for everyone — click to disable",
+  "dialogs.plugins.card.serverDisabledTitle": "Disabled on server for everyone — click to enable",
+  "dialogs.plugins.card.serverEnabledFeedback": "{name} (server): enabled",
+  "dialogs.plugins.card.serverDisabledFeedback": "{name} (server): disabled",
+  "dialogs.plugins.card.error": "Error",
+  "dialogs.plugins.card.server": "Server",
+  "dialogs.plugins.card.launchAria": "Launch {name}",
+  "dialogs.plugins.card.grantTitle": "Grant temporary permissions",
+  "dialogs.plugins.card.revokeAria": "Revoke permissions for {name}",
+  "dialogs.plugins.card.revokeTitle": "Revoke permissions",
+  "dialogs.plugins.card.unpinAria": "Unpin {name}",
+  "dialogs.plugins.card.pinAria": "Pin {name}",
+  "dialogs.plugins.card.unpinTitle": "Unpin from rail",
+  "dialogs.plugins.card.pinTitle": "Pin to rail",
+  "dialogs.plugins.card.unpinnedFeedback": "“{name}” unpinned",
+  "dialogs.plugins.card.pinnedFeedback": "“{name}” pinned to rail",
+  "dialogs.plugins.card.settingsAria": "Settings for {name}",
+  "dialogs.plugins.card.settingsTitle": "Module settings",
+  "dialogs.plugins.card.updateAria": "Update {name}",
+  "dialogs.plugins.card.updateTitle": "Update module package",
+  "dialogs.plugins.card.deleteAria": "Remove {name}",
+  "dialogs.plugins.card.deleteTitle": "Remove module",
+  "dialogs.plugins.card.deletedFeedback": "Module “{name}” removed",
+  "dialogs.plugins.card.deleteError": "Removal error",
   "dialogs.plugins.title": "Plugins",
   "dialogs.plugins.description": "Add and pin tools for HyperCord (API v{version}).",
   "dialogs.plugins.hideFormAria": "Hide module add form",
@@ -810,6 +854,50 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.plugins.card.signedActive": "Подписанный пакет · сеанс активен",
+  "dialogs.plugins.card.signedInactive": "Подписанный пакет · нет активного разрешения",
+  "dialogs.plugins.card.disabledLocal": "Отключён локально",
+  "dialogs.plugins.card.disabledAdmin": "Отключён администратором",
+  "dialogs.plugins.card.hiddenDevice": "Скрыт на этом устройстве",
+  "dialogs.plugins.card.signedActivationUnavailable": "Активация подписанного пакета недоступна.",
+  "dialogs.plugins.card.moduleDisabled": "Модуль «{name}» отключён",
+  "dialogs.plugins.card.moduleHidden": "Модуль «{name}» скрыт на этом устройстве",
+  "dialogs.plugins.card.openModule": "Открыть {name}",
+  "dialogs.plugins.card.disabledShort": "Отключён",
+  "dialogs.plugins.card.personalBadge": "личный",
+  "dialogs.plugins.card.showOnDeviceAria": "Включить {name} на этом устройстве",
+  "dialogs.plugins.card.hideOnDeviceAria": "Скрыть {name} на этом устройстве",
+  "dialogs.plugins.card.hiddenTitle": "Скрыто у вас — нажмите, чтобы включить на этом устройстве",
+  "dialogs.plugins.card.shownTitle": "Включено у вас — нажмите, чтобы скрыть на этом устройстве",
+  "dialogs.plugins.card.shownFeedback": "«{name}» снова показан на этом устройстве",
+  "dialogs.plugins.card.hiddenFeedback": "«{name}» скрыт на этом устройстве",
+  "dialogs.plugins.card.me": "Я",
+  "dialogs.plugins.card.serverDisableAria": "Отключить {name} на сервере",
+  "dialogs.plugins.card.serverEnableAria": "Включить {name} на сервере",
+  "dialogs.plugins.card.serverEnabledTitle": "Включён на сервере для всех — нажмите, чтобы отключить",
+  "dialogs.plugins.card.serverDisabledTitle": "Отключён на сервере для всех — нажмите, чтобы включить",
+  "dialogs.plugins.card.serverEnabledFeedback": "{name} (сервер): включён",
+  "dialogs.plugins.card.serverDisabledFeedback": "{name} (сервер): отключён",
+  "dialogs.plugins.card.error": "Ошибка",
+  "dialogs.plugins.card.server": "Сервер",
+  "dialogs.plugins.card.launchAria": "Запустить {name}",
+  "dialogs.plugins.card.grantTitle": "Выдать временные разрешения",
+  "dialogs.plugins.card.revokeAria": "Отозвать разрешения {name}",
+  "dialogs.plugins.card.revokeTitle": "Отозвать разрешения",
+  "dialogs.plugins.card.unpinAria": "Открепить {name}",
+  "dialogs.plugins.card.pinAria": "Закрепить {name}",
+  "dialogs.plugins.card.unpinTitle": "Открепить с панели",
+  "dialogs.plugins.card.pinTitle": "Закрепить на панели",
+  "dialogs.plugins.card.unpinnedFeedback": "«{name}» откреплён",
+  "dialogs.plugins.card.pinnedFeedback": "«{name}» закреплён на панели",
+  "dialogs.plugins.card.settingsAria": "Настройки {name}",
+  "dialogs.plugins.card.settingsTitle": "Настройки модуля",
+  "dialogs.plugins.card.updateAria": "Обновить {name}",
+  "dialogs.plugins.card.updateTitle": "Обновить пакет модуля",
+  "dialogs.plugins.card.deleteAria": "Удалить {name}",
+  "dialogs.plugins.card.deleteTitle": "Удалить модуль",
+  "dialogs.plugins.card.deletedFeedback": "Модуль «{name}» удалён",
+  "dialogs.plugins.card.deleteError": "Ошибка удаления",
   "dialogs.plugins.title": "Плагины",
   "dialogs.plugins.description": "Добавляйте и закрепляйте инструменты для HyperCord (API v{version}).",
   "dialogs.plugins.hideFormAria": "Скрыть форму добавления модуля",
@@ -1624,6 +1712,27 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "dialogs.plugins.card.moduleDisabled": {name: string};
+  "dialogs.plugins.card.moduleHidden": {name: string};
+  "dialogs.plugins.card.openModule": {name: string};
+  "dialogs.plugins.card.showOnDeviceAria": {name: string};
+  "dialogs.plugins.card.hideOnDeviceAria": {name: string};
+  "dialogs.plugins.card.shownFeedback": {name: string};
+  "dialogs.plugins.card.hiddenFeedback": {name: string};
+  "dialogs.plugins.card.serverDisableAria": {name: string};
+  "dialogs.plugins.card.serverEnableAria": {name: string};
+  "dialogs.plugins.card.serverEnabledFeedback": {name: string};
+  "dialogs.plugins.card.serverDisabledFeedback": {name: string};
+  "dialogs.plugins.card.launchAria": {name: string};
+  "dialogs.plugins.card.revokeAria": {name: string};
+  "dialogs.plugins.card.unpinAria": {name: string};
+  "dialogs.plugins.card.pinAria": {name: string};
+  "dialogs.plugins.card.unpinnedFeedback": {name: string};
+  "dialogs.plugins.card.pinnedFeedback": {name: string};
+  "dialogs.plugins.card.settingsAria": {name: string};
+  "dialogs.plugins.card.updateAria": {name: string};
+  "dialogs.plugins.card.deleteAria": {name: string};
+  "dialogs.plugins.card.deletedFeedback": {name: string};
   "dialogs.plugins.description": {version: string};
   "dialogs.plugins.settingsHeading": {name: string};
   "dialogs.plugins.activeCount": {active: number; total: number};
