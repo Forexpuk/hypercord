@@ -4,7 +4,33 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1030);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1054);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("p2p.")).sort()).toEqual([
+      "p2p.cancelled",
+      "p2p.cancelledNoData",
+      "p2p.cancelledRoomKeyChanged",
+      "p2p.deliveredSummary",
+      "p2p.error.ackTimeout",
+      "p2p.error.busy",
+      "p2p.error.channelNotOpen",
+      "p2p.error.noRoomKey",
+      "p2p.error.tooLarge",
+      "p2p.notConfirmed",
+      "p2p.receiveStartError",
+      "p2p.receivedAckFailed",
+      "p2p.receivedSummary",
+      "p2p.receivingProgress",
+      "p2p.receivingStart",
+      "p2p.rejectedIntegrity",
+      "p2p.rejectedMalformed",
+      "p2p.rejectedSizeMismatch",
+      "p2p.replayLimitBlocked",
+      "p2p.sendingProgress",
+      "p2p.sendingStart",
+      "p2p.speedPerSec",
+      "p2p.transferError",
+      "p2p.waitingConfirmation",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("chat.") || key.startsWith("ws.")).sort()).toEqual([
       "chat.decryptError",
       "chat.encryptedEpoch",

@@ -3,6 +3,30 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "p2p.cancelledRoomKeyChanged": "P2P transfer cancelled: room key changed",
+  "p2p.cancelledNoData": "P2P cancelled: no data from sender ({name})",
+  "p2p.replayLimitBlocked": "P2P receive blocked: unique transfer ID limit reached for the current room key. Rotate the room key.",
+  "p2p.receivingStart": "P2P receiving: {name} (0%)",
+  "p2p.receiveStartError": "P2P error: failed to start receiving ({message})",
+  "p2p.rejectedSizeMismatch": "P2P rejected: size of file {name} did not match declared size",
+  "p2p.speedPerSec": "{rate}/s",
+  "p2p.receivedSummary": "P2P received: {name} ({size} • {speed})",
+  "p2p.receivedAckFailed": "File {name} received, but confirmation was not delivered to sender",
+  "p2p.cancelled": "P2P transfer cancelled",
+  "p2p.rejectedIntegrity": "P2P rejected: chunk order or integrity check failed",
+  "p2p.receivingProgress": "P2P receiving: {name} ({percent}% • {speed})",
+  "p2p.rejectedMalformed": "P2P rejected: malformed message",
+  "p2p.error.channelNotOpen": "P2P data channel is not open yet. Wait for the call to connect.",
+  "p2p.error.noRoomKey": "No active room key to encrypt the file.",
+  "p2p.error.tooLarge": "P2P transfer is limited to 256 MiB per file.",
+  "p2p.error.busy": "Another P2P transfer is already in progress or awaiting confirmation.",
+  "p2p.waitingConfirmation": "Waiting for peer confirmation: {name}...",
+  "p2p.notConfirmed": "Transfer not confirmed: {name}",
+  "p2p.sendingStart": "P2P sending: {name} (0%)",
+  "p2p.sendingProgress": "P2P sending: {name} ({percent}% • {speed})",
+  "p2p.error.ackTimeout": "Recipient did not confirm transfer completion within 120 seconds.",
+  "p2p.deliveredSummary": "P2P delivered: {name} ({size} • {speed})",
+  "p2p.transferError": "P2P transfer error: {message}",
   "auth.session.captchaExpired": "Verification timed out. Sign in again.",
   "auth.session.noActiveSessionPqc": "No active session to save the PQC key.",
   "auth.session.passkeyUnsupported": "WebAuthn / Passkeys are not supported by this browser.",
@@ -1042,6 +1066,30 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "p2p.cancelledRoomKeyChanged": "P2P передача отменена: ключ комнаты изменился",
+  "p2p.cancelledNoData": "P2P отменён: нет данных от отправителя ({name})",
+  "p2p.replayLimitBlocked": "P2P приём заблокирован: исчерпан лимит уникальных transfer ID для текущего ключа комнаты. Обновите ключ комнаты.",
+  "p2p.receivingStart": "P2P приём: {name} (0%)",
+  "p2p.receiveStartError": "P2P ошибка: не удалось начать приём ({message})",
+  "p2p.rejectedSizeMismatch": "P2P отклонён: размер файла {name} не совпал с объявленным",
+  "p2p.speedPerSec": "{rate}/с",
+  "p2p.receivedSummary": "P2P получен: {name} ({size} • {speed})",
+  "p2p.receivedAckFailed": "Файл {name} получен, но подтверждение отправителю не доставлено",
+  "p2p.cancelled": "P2P передача отменена",
+  "p2p.rejectedIntegrity": "P2P отклонён: нарушен порядок блоков или проверка целостности",
+  "p2p.receivingProgress": "P2P приём: {name} ({percent}% • {speed})",
+  "p2p.rejectedMalformed": "P2P отклонён: некорректное сообщение",
+  "p2p.error.channelNotOpen": "P2P канал данных ещё не открыт. Дождитесь соединения звонка.",
+  "p2p.error.noRoomKey": "Нет действующего ключа комнаты для шифрования файла.",
+  "p2p.error.tooLarge": "P2P передача ограничена 256 МиБ на файл.",
+  "p2p.error.busy": "Другая P2P передача уже выполняется или ожидает подтверждения.",
+  "p2p.waitingConfirmation": "Ожидание подтверждения от собеседника: {name}...",
+  "p2p.notConfirmed": "Передача не подтверждена: {name}",
+  "p2p.sendingStart": "P2P отправка: {name} (0%)",
+  "p2p.sendingProgress": "P2P отправка: {name} ({percent}% • {speed})",
+  "p2p.error.ackTimeout": "Получатель не подтвердил завершение передачи за 120 секунд.",
+  "p2p.deliveredSummary": "P2P доставлен: {name} ({size} • {speed})",
+  "p2p.transferError": "Ошибка P2P передачи: {message}",
   "auth.session.captchaExpired": "Время проверки истекло. Повторите вход.",
   "auth.session.noActiveSessionPqc": "Нет активной сессии для сохранения PQC-ключа.",
   "auth.session.passkeyUnsupported": "WebAuthn / Passkeys не поддерживаются этим браузером.",
@@ -2088,6 +2136,20 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "p2p.cancelledNoData": {name: string};
+  "p2p.receivingStart": {name: string};
+  "p2p.receiveStartError": {message: string};
+  "p2p.rejectedSizeMismatch": {name: string};
+  "p2p.speedPerSec": {rate: string};
+  "p2p.receivedSummary": {name: string; size: string; speed: string};
+  "p2p.receivedAckFailed": {name: string};
+  "p2p.receivingProgress": {name: string; percent: number; speed: string};
+  "p2p.waitingConfirmation": {name: string};
+  "p2p.notConfirmed": {name: string};
+  "p2p.sendingStart": {name: string};
+  "p2p.sendingProgress": {name: string; percent: number; speed: string};
+  "p2p.deliveredSummary": {name: string; size: string; speed: string};
+  "p2p.transferError": {message: string};
   "chat.encryptedEpoch": {epoch: number};
   "chat.fileLargeDownloadHint": {mib: number};
   "ws.notify.mention": {sender: string};
