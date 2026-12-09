@@ -28,6 +28,7 @@ import {
 import { attemptIceRestart } from "@/lib/ice-restart";
 import { getCallConnectionInfo } from "@/lib/call-diagnostics";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { formatCoreMessage } from "@/lib/localization/core-messages";
 import { MediaTrackReplacementError, replaceMediaTrackAcrossPeerConnections } from "@/lib/media-track-replacement";
 import {
   MEDIA_E2EE_PROTOCOL_VERSION,
@@ -383,7 +384,7 @@ export function useCallManager({
     if (!showStreamSettings) return;
     const mediaDevices = navigator.mediaDevices;
     if (!mediaDevices?.enumerateDevices) {
-      setCallDeviceError("Браузер не поддерживает список медиоустройств.");
+      setCallDeviceError(tRef.current("call.mgr.devicesUnsupported"));
       setCallInputDevices([]);
       return;
     }
@@ -402,7 +403,7 @@ export function useCallManager({
           setCallDeviceError(null);
         }
       } catch {
-        if (active) setCallDeviceError("Не удалось прочитать список устройств. Проверьте разрешения браузера.");
+        if (active) setCallDeviceError(tRef.current("call.mgr.devicesReadError"));
       }
     };
 
@@ -965,11 +966,11 @@ export function useCallManager({
   const getE2eeWorker = useCallback(() => {
     if (!mediaE2EEForCallRef.current) return null;
     if (typeof window === "undefined") {
-      throw new Error("Дополнительное шифрование медиапотока недоступно вне браузера.");
+      throw new Error(tRef.current("call.mgr.e2eeOutsideBrowser"));
     }
     const rk = resolveStaticMediaKeyBytes();
     if (!rk || rk.byteLength !== 32) {
-      throw new Error("Нет действующего ключа комнаты для шифрования медиапотока.");
+      throw new Error(tRef.current("call.mgr.e2eeNoRoomKey"));
     }
 
     if (!e2eeWorkerRef.current) {
@@ -1045,7 +1046,7 @@ export function useCallManager({
         mediaE2eeDecodeFrameReadyRef.current = false;
         setMediaE2eeActive(false);
         setCallError(
-          "Дополнительное шифрование медиапотока остановлено. Звонок завершён, чтобы не передавать кадры без защиты.",
+          tRef.current("call.mgr.e2eeStopped"),
         );
         cleanupCall(true);
       };
@@ -1054,7 +1055,7 @@ export function useCallManager({
         mediaE2eeEncodeFrameReadyRef.current = false;
         mediaE2eeDecodeFrameReadyRef.current = false;
         setMediaE2eeActive(false);
-        setCallError("Ошибка рабочего процесса шифрования медиапотока. Звонок завершён.");
+        setCallError(tRef.current("call.mgr.e2eeWorkerError"));
         cleanupCall(true);
       };
       e2eeWorkerRef.current = worker;
@@ -1090,7 +1091,7 @@ export function useCallManager({
 
       try {
         const w = getE2eeWorker();
-        if (!w) throw new Error("Не удалось создать рабочий процесс шифрования медиапотока.");
+        if (!w) throw new Error(tRef.current("call.mgr.e2eeWorkerCreateError"));
         const anyTarget = target as unknown as {
           transform?: unknown;
           createEncodedStreams?: () => { readable: ReadableStream; writable: WritableStream };
@@ -1103,12 +1104,12 @@ export function useCallManager({
           const { readable, writable } = anyTarget.createEncodedStreams();
           w.postMessage({ operation, readable, writable }, [readable, writable] as unknown as Transferable[]);
         } else {
-          throw new Error("Браузер не поддерживает обязательный WebRTC Encoded Transform API. Обновите браузер.");
+          throw new Error(tRef.current("call.mgr.e2eeNoEncodedTransform"));
         }
 
         e2eeAttachedTargetsRef.current.add(target);
       } catch (error) {
-        const message = (error as Error).message || "Не удалось включить шифрование медиапотока.";
+        const message = (error as Error).message || tRef.current("call.mgr.e2eeEnableFailed");
         logger.warn("RTC", "Media E2EE attachment failed closed", message);
         setMediaE2eeActive(false);
         setCallError(message);
@@ -1163,7 +1164,7 @@ export function useCallManager({
       ) {
         setMediaE2eeActive(false);
         setCallError(
-          "Не удалось подтвердить шифрование медиапотока за 30 секунд после установки ICE. Звонок завершён без перехода на незашифрованные кадры.",
+          tRef.current("call.mgr.e2eeConfirmTimeout"),
         );
         cleanupCall(true);
       }
@@ -1177,13 +1178,13 @@ export function useCallManager({
       typeof transceiver.setCodecPreferences !== "function" ||
       typeof RTCRtpSender.getCapabilities !== "function"
     ) {
-      throw new Error("Дополнительное E2EE требует поддержки setCodecPreferences и кодека VP8.");
+      throw new Error(tRef.current("call.mgr.e2eeVp8Required"));
     }
     const codecs = RTCRtpSender.getCapabilities("video")?.codecs;
     const preferences = getMediaE2EEVideoCodecPreferences(codecs);
     if (!preferences.some((codec) => codec.mimeType.toLowerCase() === "video/vp8")) {
       throw new Error(
-        "Браузер не поддерживает VP8, необходимый для дополнительного E2EE. Отключите дополнительное шифрование или обновите браузер.",
+        tRef.current("call.mgr.e2eeVp8Unsupported"),
       );
     }
     transceiver.setCodecPreferences(preferences);
@@ -1223,7 +1224,7 @@ export function useCallManager({
             typeof transceiver.setCodecPreferences === "function" &&
             typeof RTCRtpSender.getCapabilities === "function";
           if (mediaE2EEForCallRef.current) {
-            if (!transceiver) throw new Error("Не найден видеотрансивер для дополнительного E2EE.");
+            if (!transceiver) throw new Error(tRef.current("call.mgr.e2eeNoVideoTransceiver"));
             applyMediaE2EEVideoCodecPreferences(transceiver);
             logger.info("RTC", "Media E2EE v4 locked video codec to VP8 with repair codecs");
           } else if (canSetCodecPreferences) {
@@ -1245,7 +1246,7 @@ export function useCallManager({
         } catch (error) {
           logger.debug("RTC", "Video codec preference was not applied", (error as Error).message);
           if (mediaE2EEForCallRef.current) {
-            setCallError((error as Error).message || "Не удалось согласовать VP8 для дополнительного E2EE.");
+            setCallError((error as Error).message || tRef.current("call.mgr.e2eeVp8NegotiateFailed"));
             cleanupCall(true);
             return;
           }
@@ -1301,11 +1302,11 @@ export function useCallManager({
       const pc = pcRef.current;
       if (!pc) return;
       const needsRestart: string[] = [];
-      if (prev.videoCodec !== next.videoCodec) needsRestart.push("видеокодек");
-      if (prev.audioInputId !== next.audioInputId) needsRestart.push("микрофон");
-      if (prev.videoInputId !== next.videoInputId) needsRestart.push("камера");
-      if (prev.stereoAudio !== next.stereoAudio) needsRestart.push("стерео-режим");
-      if (prev.mediaE2EE !== next.mediaE2EE) needsRestart.push("дополнительное шифрование медиапотока");
+      if (prev.videoCodec !== next.videoCodec) needsRestart.push(tRef.current("call.mgr.restartItem.videoCodec"));
+      if (prev.audioInputId !== next.audioInputId) needsRestart.push(tRef.current("call.mgr.restartItem.microphone"));
+      if (prev.videoInputId !== next.videoInputId) needsRestart.push(tRef.current("call.mgr.restartItem.camera"));
+      if (prev.stereoAudio !== next.stereoAudio) needsRestart.push(tRef.current("call.mgr.restartItem.stereo"));
+      if (prev.mediaE2EE !== next.mediaE2EE) needsRestart.push(tRef.current("call.mgr.restartItem.mediaE2ee"));
 
       for (const s of pc.getSenders()) {
         if (!s.track) continue;
@@ -1342,7 +1343,7 @@ export function useCallManager({
       }
       if (needsRestart.length > 0) {
         setCallError(
-          `Настройка (${needsRestart.join(", ")}) применится после переподключения звонка или перезапуска устройства.`,
+          formatCoreMessage(tRef.current, "call.mgr.restartNotice", { items: needsRestart.join(", ") }),
         );
       }
     },
@@ -1352,7 +1353,7 @@ export function useCallManager({
   const acquireLocalMedia = useCallback(
     async (wantAudio: boolean, wantVideo: boolean): Promise<MediaStream | null> => {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setCallError("Браузер не поддерживает getUserMedia (нужен HTTPS или localhost). Режим только прослушивания.");
+        setCallError(tRef.current("call.mgr.noGetUserMedia"));
         logger.warn("MEDIA", "getUserMedia unsupported in current context");
         return null;
       }
@@ -1453,7 +1454,7 @@ export function useCallManager({
           try {
             const rawAudioOnly = await navigator.mediaDevices.getUserMedia({ audio: audioConstraint, video: false });
             const audioOnly = await finalizeAcquiredStream(rawAudioOnly);
-            setCallError("Камера недоступна — подключено только аудио.");
+            setCallError(tRef.current("call.mgr.cameraUnavailableAudioOnly"));
             setCamOn(false);
             logAcquiredMedia(audioOnly);
             return audioOnly;
@@ -1461,7 +1462,7 @@ export function useCallManager({
             logger.warn("MEDIA", "Audio-only fallback failed", (audioError as Error).message);
           }
         }
-        setCallError("Микрофон/камера недоступны — звонок в режиме прослушивания.");
+        setCallError(tRef.current("call.mgr.devicesUnavailableListenOnly"));
         setMicOn(false);
         setCamOn(false);
         return null;
@@ -1537,7 +1538,7 @@ export function useCallManager({
             };
             setDisconnectedCallPeer(lostPeer);
             cleanupCall(false, { preserveReconnect: true });
-            setCallError("Соединение P2P потеряно после обрыва сети. Нажмите «Переподключиться», чтобы возобновить звонок.");
+            setCallError(tRef.current("call.mgr.p2pLostReconnect"));
           }
           return;
         }
@@ -1728,8 +1729,8 @@ export function useCallManager({
         cleanupCall(true);
         showVoiceNotice(
           wasVoiceRoom
-            ? "Вы вышли из голосовой комнаты для прямого P2P-звонка"
-            : "Предыдущий P2P-звонок завершён; переключение на новый вызов",
+            ? tRef.current("call.mgr.leftVoiceForP2p")
+            : tRef.current("call.mgr.switchedP2pCall"),
         );
       }
 
@@ -1793,7 +1794,7 @@ export function useCallManager({
         }
       } catch (e) {
         cleanupCall(true);
-        setCallError((e as Error).message || "Ошибка принятия звонка");
+        setCallError((e as Error).message || tRef.current("call.mgr.acceptCallError"));
       } finally {
         callBusyRef.current = false;
       }
@@ -1839,7 +1840,7 @@ export function useCallManager({
       void soundManager.unlockAudioContext();
       if (callBusyRef.current) return;
       if (clientSettingsRef.current.mediaE2EE && !supportsWebRTCEncodedTransform()) {
-        setCallError("Media E2EE v4 включено в настройках, но этот браузер не поддерживает WebRTC Encoded Transform.");
+        setCallError(tRef.current("call.mgr.e2eeEnabledUnsupportedBrowser"));
         return;
       }
       if (incomingCallRef.current && incomingCallRef.current.fromUserId === targetUserId) {
@@ -1847,11 +1848,11 @@ export function useCallManager({
         return;
       }
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-        setCallError("Нет соединения с сервером (WebSocket отключён).");
+        setCallError(tRef.current("call.mgr.wsDisconnected"));
         return;
       }
       if (!currentRoomKey) {
-        setCallError("Нет ключа комнаты E2EE для шифрования звонка.");
+        setCallError(tRef.current("call.mgr.noRoomKeyForCall"));
         return;
       }
       // Single Active Call/Voice Rule: placing a new P2P call cleanly exits any active voice room or prior P2P call.
@@ -1860,7 +1861,7 @@ export function useCallManager({
       if (wasVoiceRoom || wasActiveP2P) {
         cleanupCall(true);
         if (wasVoiceRoom) {
-          showVoiceNotice("Вы вышли из голосовой комнаты для прямого P2P-звонка");
+          showVoiceNotice(tRef.current("call.mgr.leftVoiceForP2p"));
         }
       }
       callBusyRef.current = true;
@@ -1917,14 +1918,14 @@ export function useCallManager({
         await pc.setLocalDescription(offer);
         const sent = sendEncryptedSignal({ kind: "call.offer", sdp: offer.sdp, sdpType: offer.type, video });
         if (!sent) {
-          throw new Error("Не удалось отправить сигнал вызова");
+          throw new Error(tRef.current("call.mgr.signalSendFailed"));
         }
         if (clientSettingsRef.current.callSounds) {
           soundManager.startOutgoingRingtone();
         }
       } catch (e) {
         cleanupCall(false);
-        setCallError((e as Error).message || "Ошибка запуска звонка");
+        setCallError((e as Error).message || tRef.current("call.mgr.startCallError"));
       } finally {
         callBusyRef.current = false;
       }
@@ -1986,7 +1987,7 @@ export function useCallManager({
       try {
         localStorage.setItem("hc_client_settings", JSON.stringify(next));
       } catch {
-        setCallError("Устройство выбрано только до закрытия страницы: не удалось сохранить настройку локально.");
+        setCallError(tRef.current("call.mgr.deviceTempOnly"));
       }
     },
     [clientSettingsRef, setCallError, setClientSettings],
@@ -1999,7 +2000,7 @@ export function useCallManager({
       if (currentSettings[settingKey] === deviceId) return;
 
       if (callInputSwitchRef.current[kind]) {
-        setCallError("Подождите завершения текущего переключения устройства.");
+        setCallError(tRef.current("call.mgr.deviceSwitchBusy"));
         return;
       }
 
@@ -2054,7 +2055,7 @@ export function useCallManager({
               });
         replacement = media.getTracks()[0];
         if (!replacement || replacement.kind !== mediaKind) {
-          throw new Error("Устройство не предоставило медиапоток нужного типа.");
+          throw new Error(tRef.current("call.mgr.deviceWrongTrack"));
         }
 
         const referenceTrack =
@@ -2142,20 +2143,20 @@ export function useCallManager({
           cleanupCall(true);
           replacement.stop();
           setCallError(
-            "Не удалось безопасно переключить устройство для всех участников. Звонок завершён; переподключитесь и повторите попытку.",
+            tRef.current("call.mgr.deviceSwitchFatal"),
           );
           return;
         }
 
         replacement?.stop();
-        const deviceName = kind === "audioinput" ? "микрофон" : "камеру";
+        const deviceName = kind === "audioinput" ? tRef.current("call.mgr.deviceSwitchTargetMic") : tRef.current("call.mgr.deviceSwitchTargetCam");
         logger.warn(
           "MEDIA",
           `Could not switch call ${deviceName}`,
           error instanceof Error ? error.message : String(error),
         );
         setCallError(
-          `Не удалось переключить ${deviceName}; текущий медиапоток оставлен без изменений. Проверьте разрешение браузера и доступность устройства.`,
+          formatCoreMessage(tRef.current, "call.mgr.deviceSwitchFailed", { device: deviceName }),
         );
       } finally {
         callInputSwitchRef.current[kind] = false;
@@ -2166,7 +2167,7 @@ export function useCallManager({
 
   const toggleCam = useCallback(async () => {
     if (callInputSwitchRef.current.videoinput) {
-      setCallError("Подождите завершения текущего переключения камеры.");
+      setCallError(tRef.current("call.mgr.cameraSwitchBusy"));
       return;
     }
     const next = !camOn;
@@ -3389,11 +3390,11 @@ export function useCallManager({
         return;
       }
       if (clientSettingsRef.current.mediaE2EE && !supportsWebRTCEncodedTransform()) {
-        setCallError("Media E2EE v4 включено в настройках, но этот браузер не поддерживает WebRTC Encoded Transform.");
+        setCallError(tRef.current("call.mgr.e2eeEnabledUnsupportedBrowser"));
         return;
       }
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-        setCallError("Нет соединения с сервером (WebSocket отключён).");
+        setCallError(tRef.current("call.mgr.wsDisconnected"));
         return;
       }
       // Cleanly leave any prior voice room or active P2P call before joining the new room.
