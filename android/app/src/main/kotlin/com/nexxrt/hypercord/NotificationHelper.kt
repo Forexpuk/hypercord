@@ -22,10 +22,10 @@ object NotificationHelper {
 
         val msgCh = NotificationChannel(
             CHANNEL_MESSAGES,
-            "Сообщения и упоминания",
+            AndroidShellMessages.get("channel.messages.name"),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Уведомления о новых сообщениях и @mention"
+            description = AndroidShellMessages.get("channel.messages.description")
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 180, 90, 180)
         }
@@ -33,10 +33,10 @@ object NotificationHelper {
         val callSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         val callCh = NotificationChannel(
             CHANNEL_CALLS,
-            "Пропущенные звонки",
+            AndroidShellMessages.get("channel.calls.name"),
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Уведомления о попытках звонка, когда приложение закрыто"
+            description = AndroidShellMessages.get("channel.calls.description")
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 300, 150, 300)
             setSound(
