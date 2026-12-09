@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"hypercord/server/internal/store"
+	"hypercord/server/internal/whiteboard"
 )
 
 const (
@@ -87,7 +87,7 @@ func RegisterWhiteboardWSModule(h *Hub) {
 			return
 		}
 		now := time.Now().Unix()
-		el := store.WhiteboardElement{
+		el := whiteboard.Element{
 			ID:        p.ID,
 			BoardID:   p.BoardID,
 			Kind:      p.Kind,
@@ -98,18 +98,11 @@ func RegisterWhiteboardWSModule(h *Hub) {
 		if hub.store == nil {
 			return
 		}
-		if err := hub.store.UpsertWhiteboardElement(el); err != nil {
+		event, err := whiteboard.NewService(hub.store).Upsert(el)
+		if err != nil {
 			return
 		}
-		hub.BroadcastEvent("wb.upsert", map[string]any{
-			"id":         el.ID,
-			"board_id":   el.BoardID,
-			"kind":       el.Kind,
-			"data":       json.RawMessage(el.DataJSON),
-			"element":    json.RawMessage(el.DataJSON),
-			"updated_by": el.UpdatedBy,
-			"updated_at": el.UpdatedAt,
-		}, c.DeviceID)
+		hub.BroadcastEvent("wb.upsert", event, c.DeviceID)
 	})
 
 	h.RegisterModuleWSHandler(wsModuleWhiteboardID, "wb.delete", func(hub *Hub, c *Client, _ string, payload json.RawMessage) {
@@ -126,10 +119,14 @@ func RegisterWhiteboardWSModule(h *Hub) {
 		if p.BoardID == "" {
 			p.BoardID = "default"
 		}
-		if hub.store != nil {
-			_ = hub.store.DeleteWhiteboardElement(p.ID)
+		if hub.store == nil {
+			return
 		}
-		hub.BroadcastEvent("wb.delete", map[string]any{"id": p.ID, "board_id": p.BoardID, "from_user_id": c.UserID}, c.DeviceID)
+		event, err := whiteboard.NewService(hub.store).Delete(p.ID, p.BoardID, c.UserID)
+		if err != nil {
+			return
+		}
+		hub.BroadcastEvent("wb.delete", event, c.DeviceID)
 	})
 
 	h.RegisterModuleWSHandler(wsModuleWhiteboardID, "wb.clear", func(hub *Hub, c *Client, _ string, payload json.RawMessage) {
@@ -139,14 +136,20 @@ func RegisterWhiteboardWSModule(h *Hub) {
 		var p struct {
 			BoardID string `json:"board_id"`
 		}
-		_ = json.Unmarshal(payload, &p)
+		if err := json.Unmarshal(payload, &p); err != nil {
+			return
+		}
 		if p.BoardID == "" {
 			p.BoardID = "default"
 		}
-		if hub.store != nil {
-			_ = hub.store.ClearWhiteboard(p.BoardID)
+		if hub.store == nil {
+			return
 		}
-		hub.BroadcastEvent("wb.clear", map[string]any{"board_id": p.BoardID, "from_user_id": c.UserID}, "")
+		event, err := whiteboard.NewService(hub.store).Clear(p.BoardID, c.UserID)
+		if err != nil {
+			return
+		}
+		hub.BroadcastEvent("wb.clear", event, "")
 	})
 
 	h.RegisterModuleWSHandler(wsModuleWhiteboardID, "wb.cursor", func(hub *Hub, c *Client, _ string, payload json.RawMessage) {

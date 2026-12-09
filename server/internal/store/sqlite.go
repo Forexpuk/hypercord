@@ -14,6 +14,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"hypercord/server/internal/whiteboard"
 )
 
 var (
@@ -3722,14 +3724,11 @@ func (s *Store) DeletePushTokenByFCM(fcmToken string) error {
 	return err
 }
 
-type WhiteboardElement struct {
-	ID        string `json:"id"`
-	BoardID   string `json:"board_id"`
-	Kind      string `json:"kind"`
-	DataJSON  string `json:"data_json"`
-	UpdatedBy string `json:"updated_by"`
-	UpdatedAt int64  `json:"updated_at"`
-}
+// WhiteboardElement is retained for existing trusted storage callers.
+// The domain owns the DTO; the Store implements its repository port.
+type WhiteboardElement = whiteboard.Element
+
+var _ whiteboard.Repository = (*Store)(nil)
 
 func (s *Store) ListWhiteboardBoards() ([]string, error) {
 	rows, err := s.DB.Query(`SELECT DISTINCT board_id FROM whiteboard_elements ORDER BY board_id ASC`)
