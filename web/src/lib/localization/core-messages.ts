@@ -1,8 +1,39 @@
-import { resolveMessage, type MessageCatalog } from "./locale-resolution";
+import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-resolution";
 
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "settings.securityV2.recovery.title": "TOTP recovery codes",
+  "settings.securityV2.recovery.count": "Unused codes: {remaining} of {total}",
+  "settings.securityV2.recovery.help": "One-time sign-in codes if you lose your authenticator phone",
+  "settings.securityV2.recovery.generate": "Generate 8 codes",
+  "settings.securityV2.recovery.warning": "Store these codes safely. They cannot be shown again:",
+  "settings.securityV2.recovery.copy": "Copy",
+  "settings.securityV2.recovery.copied": "Copied",
+  "settings.securityV2.recovery.error": "Unable to generate recovery codes",
+  "settings.securityV2.recovery.http": "Unable to generate recovery codes (HTTP {status})",
+  "settings.securityV2.passkey.title": "Passkeys / WebAuthn (Windows Hello / biometrics)",
+  "settings.securityV2.passkey.name": "Key name (e.g. Windows Hello laptop)",
+  "settings.securityV2.passkey.add": "Add passkey",
+  "settings.securityV2.passkey.details": "Algorithm: {algorithm} • Uses: {count}",
+  "settings.securityV2.passkey.delete": "Delete passkey: {name}",
+  "settings.securityV2.passkey.unsupported": "WebAuthn / passkeys are not supported by this browser.",
+  "settings.securityV2.passkey.cancelled": "Passkey registration cancelled",
+  "settings.securityV2.passkey.noSpki": "The browser did not return an SPKI public key",
+  "settings.securityV2.passkey.added": "Passkey added successfully!",
+  "settings.securityV2.passkey.error": "Unable to add passkey",
+  "settings.securityV2.passkey.http": "Unable to add passkey (HTTP {status})",
+  "settings.securityV2.passkey.deleteHttp": "Unable to delete passkey (HTTP {status})",
+  "settings.securityV2.pqc.title": "Post-quantum protection (FIPS 203 ML-KEM-1024 + AES-256-GCM)",
+  "settings.securityV2.pqc.help": "Hybrid room-key sealing using X25519 + ML-KEM-1024 (protection against Harvest Now, Decrypt Later)",
+  "settings.securityV2.pqc.activate": "Activate PQC",
+  "settings.securityV2.pqc.saved": "Hybrid post-quantum FIPS 203 ML-KEM-1024 key (1568 bytes) registered and saved in encrypted storage.",
+  "settings.securityV2.pqc.registered": "Hybrid post-quantum FIPS 203 ML-KEM-1024 key (1568 bytes) registered.",
+  "settings.securityV2.pqc.error": "Unable to activate PQC",
+  "settings.securityV2.pqc.http": "Unable to activate PQC (HTTP {status})",
+  "settings.securityV2.audit.show": "Security and key rotation audit log (show)",
+  "settings.securityV2.audit.hide": "Security and key rotation audit log (hide)",
+  "settings.securityV2.audit.empty": "No audit entries yet.",
   "settings.security.title": "Security and devices",
   "settings.security.description": "E2EE keys, active sessions, passkeys and recovery codes.",
   "settings.security.roomKey": "Room key (Epoch #{epoch})",
@@ -97,12 +128,43 @@ export const CORE_ENGLISH = Object.freeze({
 });
 
 export type CoreMessageKey = keyof typeof CORE_ENGLISH;
-export type CoreMessageLookup = (key: CoreMessageKey) => string;
+export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly locale: string};
 
 // Transitional compiled compatibility catalog. Not an installed pack, and
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "settings.securityV2.recovery.title": "Резервные коды восстановления TOTP",
+  "settings.securityV2.recovery.count": "Осталось неиспользованных: {remaining} из {total}",
+  "settings.securityV2.recovery.help": "Одноразовые коды для входа при потере телефона с аутентификатором",
+  "settings.securityV2.recovery.generate": "Сгенерировать 8 кодов",
+  "settings.securityV2.recovery.warning": "Сохраните эти коды в надёжном месте — повторно показать их невозможно:",
+  "settings.securityV2.recovery.copy": "Копировать",
+  "settings.securityV2.recovery.copied": "Скопировано",
+  "settings.securityV2.recovery.error": "Не удалось сгенерировать коды",
+  "settings.securityV2.recovery.http": "Не удалось сгенерировать коды (HTTP {status})",
+  "settings.securityV2.passkey.title": "Passkeys / WebAuthn (Windows Hello / Биометрия)",
+  "settings.securityV2.passkey.name": "Название ключа (напр. Ноутбук Windows Hello)",
+  "settings.securityV2.passkey.add": "Добавить Passkey",
+  "settings.securityV2.passkey.details": "Алгоритм: {algorithm} • Использований: {count}",
+  "settings.securityV2.passkey.delete": "Удалить Passkey: {name}",
+  "settings.securityV2.passkey.unsupported": "WebAuthn / Passkeys не поддерживаются этим браузером.",
+  "settings.securityV2.passkey.cancelled": "Регистрация Passkey отменена",
+  "settings.securityV2.passkey.noSpki": "Браузер не вернул публичный ключ SPKI",
+  "settings.securityV2.passkey.added": "Passkey успешно добавлен!",
+  "settings.securityV2.passkey.error": "Не удалось добавить Passkey",
+  "settings.securityV2.passkey.http": "Не удалось добавить Passkey (HTTP {status})",
+  "settings.securityV2.passkey.deleteHttp": "Ошибка удаления Passkey (HTTP {status})",
+  "settings.securityV2.pqc.title": "Постквантовая защита (FIPS 203 ML-KEM-1024 + AES-256-GCM)",
+  "settings.securityV2.pqc.help": "Гибридное запечатывание ключей комнаты X25519 + ML-KEM-1024 (защита от Harvest Now, Decrypt Later)",
+  "settings.securityV2.pqc.activate": "Активировать PQC",
+  "settings.securityV2.pqc.saved": "Гибридный постквантовый ключ FIPS 203 ML-KEM-1024 (1568 Б) зарегистрирован и сохранён в зашифрованном хранилище.",
+  "settings.securityV2.pqc.registered": "Гибридный постквантовый ключ FIPS 203 ML-KEM-1024 (1568 Б) зарегистрирован.",
+  "settings.securityV2.pqc.error": "Не удалось активировать PQC",
+  "settings.securityV2.pqc.http": "Не удалось активировать PQC (HTTP {status})",
+  "settings.securityV2.audit.show": "Журнал аудита безопасности и ротаций ключей (показать)",
+  "settings.securityV2.audit.hide": "Журнал аудита безопасности и ротаций ключей (скрыть)",
+  "settings.securityV2.audit.empty": "Записей аудита пока нет.",
   "settings.security.title": "Безопасность и устройства",
   "settings.security.description": "Ключи E2EE, активные сессии, Passkey и коды восстановления.",
   "settings.security.roomKey": "Ключ комнаты (Epoch #{epoch})",
@@ -202,7 +264,8 @@ export function createCoreMessageLookup(
   locale: string,
   catalogs: Readonly<Record<string, MessageCatalog>> = {},
 ): CoreMessageLookup {
-  return key => resolveMessage(key, CORE_ENGLISH, catalogs, locale);
+  const canonical = canonicalLocale(locale) ?? "en";
+  return Object.freeze(Object.assign((key: CoreMessageKey) => resolveMessage(key, CORE_ENGLISH, catalogs, canonical), {locale: canonical}));
 }
 
 // Restricted plain-text interpolation for the currently migrated message keys.
@@ -215,6 +278,13 @@ type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
   "settings.security.sessions": {count: number; id: string};
   "settings.security.account": {username: string};
   "settings.security.error.http": {status: number};
+  "settings.securityV2.recovery.count": {remaining: number; total: number};
+  "settings.securityV2.recovery.http": {status: number};
+  "settings.securityV2.passkey.details": {algorithm: string; count: number};
+  "settings.securityV2.passkey.delete": {name: string};
+  "settings.securityV2.passkey.http": {status: number};
+  "settings.securityV2.passkey.deleteHttp": {status: number};
+  "settings.securityV2.pqc.http": {status: number};
 };
 
 export function formatCoreMessage<K extends keyof CoreMessageParams>(t: CoreMessageLookup, key: K, params: CoreMessageParams[K]): string {
@@ -231,4 +301,10 @@ export function formatCoreMessage<K extends keyof CoreMessageParams>(t: CoreMess
 
 export function formatNumberedDeviceLabel(t: CoreMessageLookup, key: NumberedDeviceKey, number: number): string {
   return formatCoreMessage(t, key, {number});
+}
+
+// Render dates in the effective Core locale, never in the browser's unrelated default.
+export function formatCoreDateTime(t: CoreMessageLookup, date: Date): string {
+  const locale = Intl.DateTimeFormat.supportedLocalesOf([t.locale]).length ? t.locale : "en";
+  return date.toLocaleString(locale);
 }

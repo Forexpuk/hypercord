@@ -5,6 +5,15 @@ import { Check, Copy, KeyRound, ShieldCheck, Fingerprint, History, Trash2 } from
 import { copyToClipboard } from "@/lib/sound";
 import { b64uDecode, b64uEncode } from "@/lib/crypto";
 import { generateMLKEM1024Keypair } from "@/lib/pqc-crypto";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { formatCoreDateTime, formatCoreMessage, type CoreMessageLookup } from "@/lib/localization/core-messages";
+
+type HttpMessageKey = "settings.securityV2.recovery.http" | "settings.securityV2.passkey.http" | "settings.securityV2.passkey.deleteHttp" | "settings.securityV2.pqc.http";
+type PlainMessageKey = "settings.securityV2.recovery.error" | "settings.securityV2.passkey.unsupported" | "settings.securityV2.passkey.cancelled" | "settings.securityV2.passkey.noSpki" | "settings.securityV2.passkey.added" | "settings.securityV2.passkey.error" | "settings.securityV2.pqc.saved" | "settings.securityV2.pqc.registered" | "settings.securityV2.pqc.error";
+type OperationMessage = {key: PlainMessageKey} | {key: HttpMessageKey; status: number};
+function renderOperationMessage(t: CoreMessageLookup, message: OperationMessage): string {
+  return "status" in message ? formatCoreMessage(t, message.key, {status: message.status}) : t(message.key);
+}
 
 interface PasskeyItem {
   cred_id: string;
@@ -36,20 +45,21 @@ export function SecurityV2Panel({
   role: string;
   onSavePqcSeed?: (seed64: Uint8Array) => Promise<void>;
 }) {
+  const t = useCoreMessages();
   // TOTP recovery codes
   const [recoveryCount, setRecoveryCount] = useState<{ remaining: number; total: number } | null>(null);
   const [generatedCodes, setGeneratedCodes] = useState<string[] | null>(null);
-  const [recoveryErr, setRecoveryErr] = useState<string | null>(null);
+  const [recoveryErr, setRecoveryErr] = useState<OperationMessage | null>(null);
   const [copiedCodes, setCopiedCodes] = useState(false);
 
   // Passkeys (WebAuthn)
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [passkeyName, setPasskeyName] = useState("");
-  const [passkeyMsg, setPasskeyMsg] = useState<string | null>(null);
+  const [passkeyMsg, setPasskeyMsg] = useState<OperationMessage | null>(null);
   const [busy, setBusy] = useState(false);
 
   // PQC ML-KEM-1024
-  const [pqcStatus, setPqcStatus] = useState<string | null>(null);
+  const [pqcStatus, setPqcStatus] = useState<OperationMessage | null>(null);
 
   // Admin audit log
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
@@ -88,15 +98,15 @@ export function SecurityV2Panel({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        setRecoveryErr(data?.error || `HTTP ${res.status}`);
+        setRecoveryErr({key: "settings.securityV2.recovery.http", status: res.status});
         return;
       }
       if (Array.isArray(data?.codes)) {
         setGeneratedCodes(data.codes);
         setRecoveryCount({ remaining: data.remaining ?? data.codes.length, total: data.total ?? data.codes.length });
       }
-    } catch (e: unknown) {
-      setRecoveryErr(e instanceof Error ? e.message : "Не удалось сгенерировать коды");
+    } catch {
+      setRecoveryErr({key: "settings.securityV2.recovery.error"});
     } finally {
       setBusy(false);
     }
@@ -118,12 +128,12 @@ export function SecurityV2Panel({
         body: JSON.stringify({ pqc_kem_pubkey: pubB64 }),
       });
       if (!res.ok) {
-        const d = await res.json().catch(() => null);
-        throw new Error(d?.error || `HTTP ${res.status}`);
+        setPqcStatus({key: "settings.securityV2.pqc.http", status: res.status});
+        return;
       }
-      setPqcStatus("Гибридный постквантовый ключ FIPS 203 ML-KEM-1024 (1568 Б) зарегистрирован и сохранён в зашифрованном хранилище.");
-    } catch (e: unknown) {
-      setPqcStatus(`Ошибка: ${e instanceof Error ? e.message : String(e)}`);
+      setPqcStatus({key: onSavePqcSeed ? "settings.securityV2.pqc.saved" : "settings.securityV2.pqc.registered"});
+    } catch {
+      setPqcStatus({key: "settings.securityV2.pqc.error"});
     } finally {
       setBusy(false);
     }
@@ -132,7 +142,7 @@ export function SecurityV2Panel({
   const handleRegisterPasskey = async () => {
     if (!token || busy) return;
     if (typeof window === "undefined" || !window.PublicKeyCredential || !navigator.credentials) {
-      setPasskeyMsg("WebAuthn / Passkeys не поддерживаются этим браузером.");
+      setPasskeyMsg({key: "settings.securityV2.passkey.unsupported"});
       return;
     }
     setBusy(true);
@@ -142,8 +152,11 @@ export function SecurityV2Panel({
         method: "POST",
         headers: { Authorization: `Bearer ${token}` },
       });
+      if (!beginRes.ok) {
+        setPasskeyMsg({key: "settings.securityV2.passkey.http", status: beginRes.status});
+        return;
+      }
       const opts = await beginRes.json();
-      if (!beginRes.ok) throw new Error(opts?.error || `HTTP ${beginRes.status}`);
 
       const excludeCredentials = Array.isArray(opts.excludeCredentials)
         ? (opts.excludeCredentials as Array<{ id: string }>).map((c) => ({
@@ -167,11 +180,17 @@ export function SecurityV2Panel({
           timeout: opts.timeout || 120000,
         },
       })) as PublicKeyCredential | null;
-      if (!cred) throw new Error("Регистрация Passkey отменена");
+      if (!cred) {
+        setPasskeyMsg({key: "settings.securityV2.passkey.cancelled"});
+        return;
+      }
 
       const att = cred.response as AuthenticatorAttestationResponse;
       const spki = att.getPublicKey?.();
-      if (!spki) throw new Error("Браузер не вернул публичный ключ SPKI");
+      if (!spki) {
+        setPasskeyMsg({key: "settings.securityV2.passkey.noSpki"});
+        return;
+      }
       const alg = att.getPublicKeyAlgorithm?.() ?? -7;
       const authData = att.getAuthenticatorData?.();
 
@@ -188,13 +207,15 @@ export function SecurityV2Panel({
           ...(authData ? { authenticator_data: b64uEncode(new Uint8Array(authData)) } : {}),
         }),
       });
-      const finData = await finishRes.json().catch(() => null);
-      if (!finishRes.ok) throw new Error(finData?.error || `HTTP ${finishRes.status}`);
+      if (!finishRes.ok) {
+        setPasskeyMsg({key: "settings.securityV2.passkey.http", status: finishRes.status});
+        return;
+      }
       setPasskeyName("");
-      setPasskeyMsg("Passkey успешно добавлен!");
+      setPasskeyMsg({key: "settings.securityV2.passkey.added"});
       await loadStatus();
-    } catch (e: unknown) {
-      setPasskeyMsg(e instanceof Error ? e.message : "Не удалось добавить Passkey");
+    } catch {
+      setPasskeyMsg({key: "settings.securityV2.passkey.error"});
     } finally {
       setBusy(false);
     }
@@ -207,8 +228,7 @@ export function SecurityV2Panel({
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {
-      const d = await res.json().catch(() => null);
-      setPasskeyMsg(`Ошибка удаления Passkey: ${d?.error || `HTTP ${res.status}`}`);
+      setPasskeyMsg({key: "settings.securityV2.passkey.deleteHttp", status: res.status});
       return;
     }
     setPasskeyMsg(null);
@@ -237,12 +257,12 @@ export function SecurityV2Panel({
           <div>
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase text-zinc-400">
               <KeyRound className="h-3.5 w-3.5 text-amber-400" />
-              Резервные коды восстановления TOTP
+              {t("settings.securityV2.recovery.title")}
             </div>
             <div className="text-xs text-zinc-500">
               {recoveryCount
-                ? `Осталось неиспользованных: ${recoveryCount.remaining} из ${recoveryCount.total}`
-                : "Одноразовые коды для входа при потере телефона с аутентификатором"}
+                ? formatCoreMessage(t, "settings.securityV2.recovery.count", recoveryCount)
+                : t("settings.securityV2.recovery.help")}
             </div>
           </div>
           <button
@@ -252,16 +272,16 @@ export function SecurityV2Panel({
             onClick={() => void handleGenerateRecoveryCodes()}
             className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-50"
           >
-            Сгенерировать 8 кодов
+            {t("settings.securityV2.recovery.generate")}
           </button>
         </div>
 
-        {recoveryErr && <div className="text-xs text-rose-400">{recoveryErr}</div>}
+        {recoveryErr && <div className="text-xs text-rose-400">{renderOperationMessage(t, recoveryErr)}</div>}
 
         {generatedCodes && (
           <div className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-3 space-y-2">
             <div className="flex items-center justify-between text-xs text-amber-300">
-              <span>Сохраните эти коды в надёжном месте — повторно показать их невозможно:</span>
+              <span>{t("settings.securityV2.recovery.warning")}</span>
               <button
                 type="button"
                 onClick={() => {
@@ -272,7 +292,7 @@ export function SecurityV2Panel({
                 className="flex items-center gap-1 rounded bg-amber-600/80 px-2 py-1 text-[11px] font-semibold text-white"
               >
                 {copiedCodes ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                {copiedCodes ? "Скопировано" : "Копировать"}
+                {t(copiedCodes ? "settings.securityV2.recovery.copied" : "settings.securityV2.recovery.copy")}
               </button>
             </div>
             <div className="grid grid-cols-2 gap-1.5 font-mono text-xs text-amber-200">
@@ -290,14 +310,14 @@ export function SecurityV2Panel({
       <div className="space-y-2 border-t border-white/10 pt-4">
         <div className="flex items-center gap-1.5 text-xs font-bold uppercase text-zinc-400">
           <Fingerprint className="h-3.5 w-3.5 text-[#89acd7]" />
-          Passkeys / WebAuthn (Windows Hello / Биометрия)
+          {t("settings.securityV2.passkey.title")}
         </div>
         <div className="flex gap-2">
           <input
             type="text"
             value={passkeyName}
             onChange={(e) => setPasskeyName(e.target.value)}
-            placeholder="Название ключа (напр. Ноутбук Windows Hello)"
+            placeholder={t("settings.securityV2.passkey.name")}
             className="flex-1 rounded-lg border border-white/10 bg-[#1a1a1f] px-3 py-1.5 text-xs text-white placeholder-zinc-500"
           />
           <button
@@ -306,10 +326,10 @@ export function SecurityV2Panel({
             onClick={() => void handleRegisterPasskey()}
             className="rounded-lg bg-[#6986a8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#7b97b8] disabled:opacity-50"
           >
-            Добавить Passkey
+            {t("settings.securityV2.passkey.add")}
           </button>
         </div>
-        {passkeyMsg && <div className="text-xs text-[#a4c3e8]">{passkeyMsg}</div>}
+        {passkeyMsg && <div className="text-xs text-[#a4c3e8]">{renderOperationMessage(t, passkeyMsg)}</div>}
         {passkeys.length > 0 && (
           <div className="space-y-1.5">
             {passkeys.map((pk) => (
@@ -320,11 +340,12 @@ export function SecurityV2Panel({
                 <div>
                   <div className="font-semibold text-white">{pk.name}</div>
                   <div className="text-[11px] text-zinc-400">
-                    Алгоритм: {pk.alg === -8 ? "Ed25519" : "ES256 (P-256)"} • Использований: {pk.sign_count}
+                    {formatCoreMessage(t, "settings.securityV2.passkey.details", {algorithm: pk.alg === -8 ? "Ed25519" : "ES256 (P-256)", count: pk.sign_count})}
                   </div>
                 </div>
                 <button
                   type="button"
+                  aria-label={formatCoreMessage(t, "settings.securityV2.passkey.delete", {name: pk.name})}
                   onClick={() => void handleDeletePasskey(pk.cred_id)}
                   className="rounded bg-rose-600/20 p-1.5 text-rose-400 hover:bg-rose-600/40"
                 >
@@ -342,10 +363,10 @@ export function SecurityV2Panel({
           <div>
             <div className="flex items-center gap-1.5 text-xs font-bold uppercase text-zinc-400">
               <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-              Постквантовая защита (FIPS 203 ML-KEM-1024 + AES-256-GCM)
+              {t("settings.securityV2.pqc.title")}
             </div>
             <div className="text-xs text-zinc-500">
-              Гибридное запечатывание ключей комнаты X25519 + ML-KEM-1024 (защита от Harvest Now, Decrypt Later)
+              {t("settings.securityV2.pqc.help")}
             </div>
           </div>
           <button
@@ -354,10 +375,10 @@ export function SecurityV2Panel({
             onClick={() => void handleEnrollPQC()}
             className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
           >
-            Активировать PQC
+            {t("settings.securityV2.pqc.activate")}
           </button>
         </div>
-        {pqcStatus && <div className="text-xs text-emerald-300">{pqcStatus}</div>}
+        {pqcStatus && <div className="text-xs text-emerald-300">{renderOperationMessage(t, pqcStatus)}</div>}
       </div>
 
       {/* 4. Admin Security Audit Log */}
@@ -370,16 +391,16 @@ export function SecurityV2Panel({
             className="flex items-center gap-1.5 text-xs font-bold uppercase text-zinc-300 hover:text-white"
           >
             <History className="h-3.5 w-3.5 text-sky-400" />
-            Журнал аудита безопасности и ротаций ключей ({showAudit ? "скрыть" : "показать"})
+            {t(showAudit ? "settings.securityV2.audit.hide" : "settings.securityV2.audit.show")}
           </button>
           {showAudit && (
             <div className="max-h-56 overflow-y-auto rounded-lg border border-white/10 bg-[#1a1a1f] p-2.5 font-mono text-[11px] space-y-1">
               {auditLogs.length === 0 ? (
-                <div className="text-zinc-500">Записей аудита пока нет.</div>
+                <div className="text-zinc-500">{t("settings.securityV2.audit.empty")}</div>
               ) : (
                 auditLogs.map((e) => (
                   <div key={e.audit_id} className="flex flex-wrap gap-2 border-b border-zinc-800/70 pb-1 text-zinc-300">
-                    <span className="text-zinc-500">{new Date(e.created_at * 1000).toLocaleString("ru-RU")}</span>
+                    <span className="text-zinc-500">{formatCoreDateTime(t, new Date(e.created_at * 1000))}</span>
                     <span className={e.outcome === "ok" ? "text-emerald-400" : "text-rose-400"}>[{e.outcome}]</span>
                     <span className="font-semibold text-sky-300">{e.action}</span>
                     {e.detail && <span className="text-zinc-400">{e.detail}</span>}

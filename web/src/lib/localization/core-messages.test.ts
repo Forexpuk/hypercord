@@ -1,9 +1,42 @@
 import { describe, expect, it } from "vitest";
-import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
+import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, formatCoreDateTime, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(91);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(122);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.securityV2.")).sort()).toEqual([
+      "settings.securityV2.audit.empty",
+      "settings.securityV2.audit.hide",
+      "settings.securityV2.audit.show",
+      "settings.securityV2.passkey.add",
+      "settings.securityV2.passkey.added",
+      "settings.securityV2.passkey.cancelled",
+      "settings.securityV2.passkey.delete",
+      "settings.securityV2.passkey.deleteHttp",
+      "settings.securityV2.passkey.details",
+      "settings.securityV2.passkey.error",
+      "settings.securityV2.passkey.http",
+      "settings.securityV2.passkey.name",
+      "settings.securityV2.passkey.noSpki",
+      "settings.securityV2.passkey.title",
+      "settings.securityV2.passkey.unsupported",
+      "settings.securityV2.pqc.activate",
+      "settings.securityV2.pqc.error",
+      "settings.securityV2.pqc.help",
+      "settings.securityV2.pqc.http",
+      "settings.securityV2.pqc.registered",
+      "settings.securityV2.pqc.saved",
+      "settings.securityV2.pqc.title",
+      "settings.securityV2.recovery.copied",
+      "settings.securityV2.recovery.copy",
+      "settings.securityV2.recovery.count",
+      "settings.securityV2.recovery.error",
+      "settings.securityV2.recovery.generate",
+      "settings.securityV2.recovery.help",
+      "settings.securityV2.recovery.http",
+      "settings.securityV2.recovery.title",
+      "settings.securityV2.recovery.warning",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.security.")).sort()).toEqual([
       "settings.security.account",
       "settings.security.current",
@@ -97,6 +130,15 @@ describe("Embedded Core settings catalog", () => {
       expect(createCoreMessageLookup("en")(key)).toBe(CORE_ENGLISH[key]);
     }
     expect(Object.isFrozen(CORE_ENGLISH)).toBe(true);
+  });
+  it("binds date formatting to the effective canonical locale", () => {
+    const date = new Date("2026-12-09T12:34:56Z");
+    const ja = createCoreMessageLookup("JA-jp");
+    expect(ja.locale).toBe("ja-JP");
+    expect(formatCoreDateTime(ja, date)).toBe(date.toLocaleString("ja-JP"));
+    expect(formatCoreDateTime(createCoreMessageLookup("ru"), date)).toBe(date.toLocaleString("ru-RU"));
+    expect(formatCoreDateTime(createCoreMessageLookup("bad/path"), date)).toBe(date.toLocaleString("en"));
+    expect(formatCoreDateTime(createCoreMessageLookup("zz"), date)).toBe(date.toLocaleString("en"));
   });
   it("preserves every required security parameter and does not recursively interpolate user text", () => {
     const key = "settings.security.sessions";
