@@ -4,7 +4,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(994);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1011);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("app.") || key === "widget.requiresAttention").sort()).toEqual([
       "app.e2eeFingerprint.close",
       "app.e2eeFingerprint.description",
@@ -377,6 +377,9 @@ describe("Embedded Core settings catalog", () => {
       "call.diag.iceFailed",
       "call.diag.noInboundAudio",
       "call.duration",
+      "call.e2eeRejection.browserUnsupported",
+      "call.e2eeRejection.disabledFeature",
+      "call.e2eeRejection.unsupportedVersion",
       "call.footer.dtlsSrtp",
       "call.footer.e2eeActive",
       "call.footer.packetLoss",
@@ -396,6 +399,20 @@ describe("Embedded Core settings catalog", () => {
       "call.hiddenBar.mutedShort",
       "call.hiddenBar.region",
       "call.hiddenBar.showPip",
+      "call.ice.checking.hint",
+      "call.ice.checking.label",
+      "call.ice.closed.hint",
+      "call.ice.closed.label",
+      "call.ice.connected.hint",
+      "call.ice.connected.label",
+      "call.ice.disconnected.hint",
+      "call.ice.disconnected.label",
+      "call.ice.failed.hint",
+      "call.ice.failed.label",
+      "call.ice.new.hint",
+      "call.ice.new.label",
+      "call.ice.unknown.hint",
+      "call.ice.unknown.label",
       "call.incoming.acceptE2ee",
       "call.incoming.answer",
       "call.incoming.audioCall",

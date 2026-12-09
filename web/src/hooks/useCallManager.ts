@@ -27,6 +27,7 @@ import {
 } from "@/lib/media-quality";
 import { attemptIceRestart } from "@/lib/ice-restart";
 import { getCallConnectionInfo } from "@/lib/call-diagnostics";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
 import { MediaTrackReplacementError, replaceMediaTrackAcrossPeerConnections } from "@/lib/media-track-replacement";
 import {
   MEDIA_E2EE_PROTOCOL_VERSION,
@@ -161,6 +162,9 @@ export function useCallManager({
   membersRef,
   myPresenceStatusRef,
 }: UseCallManagerParams) {
+  const t = useCoreMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [callStatus, setCallStatus] = useState<"idle" | "calling" | "ringing" | "connected">("idle");
   const [callConnectedAt, setCallConnectedAt] = useState<number | null>(null);
   const [iceState, setIceState] = useState<string>("new");
@@ -1697,7 +1701,7 @@ export function useCallManager({
           if (!pcRef.current && !activeVoiceChannelIdRef.current && !sfuRoomIdRef.current) {
             setCallStatus("idle");
           }
-          setCallError(describeMediaE2EERejection("peer_requires_disabled_feature"));
+          setCallError(describeMediaE2EERejection("peer_requires_disabled_feature", tRef.current));
           return;
         }
         // Automatically enable Media E2EE v4 locally when the user accepts an encrypted incoming call.
@@ -1712,7 +1716,7 @@ export function useCallManager({
         if (!pcRef.current && !activeVoiceChannelIdRef.current && !sfuRoomIdRef.current) {
           setCallStatus("idle");
         }
-        setCallError(describeMediaE2EERejection(incomingDecision.reason));
+        setCallError(describeMediaE2EERejection(incomingDecision.reason, tRef.current));
         return;
       }
 
@@ -2814,7 +2818,7 @@ export function useCallManager({
                 }
               }
               if (!hasActiveP2P || isSameCallRenegotiation) {
-                setCallError(describeMediaE2EERejection(mediaDecision.reason));
+                setCallError(describeMediaE2EERejection(mediaDecision.reason, tRef.current));
               }
               return;
             }
@@ -3928,7 +3932,7 @@ export function useCallManager({
       selectCallTopology(participantCount, clientSettingsRef.current.sfuEnabled !== false) === "sfu",
     callConnectedAt,
     iceState,
-    callConnectionInfo: getCallConnectionInfo(iceState),
+    callConnectionInfo: getCallConnectionInfo(iceState, t),
     showStreamSettings,
     setShowStreamSettings,
     callInputDevices,
