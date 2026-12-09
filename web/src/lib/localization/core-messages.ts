@@ -3,6 +3,10 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "markdown.gif.open": "GIF (open)",
+  "markdown.gif.loading": "Loading GIF",
+  "markdown.copyCode": "Copy code",
+  "markdown.youtube.open": "Open",
   "workspace.body.call": "Call with {peer} • duration {duration}",
   "workspace.body.poll": "E2EE poll • {count}",
   "workspace.message.replyLine": "{name}: {preview}",
@@ -466,6 +470,10 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "markdown.gif.open": "GIF (открыть)",
+  "markdown.gif.loading": "Загрузка GIF",
+  "markdown.copyCode": "Копировать код",
+  "markdown.youtube.open": "Открыть",
   "workspace.body.call": "Звонок с {peer} • длительность {duration}",
   "workspace.body.poll": "E2EE опрос • {count}",
   "workspace.message.replyLine": "{name}: {preview}",
