@@ -3,6 +3,14 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.signedWidget.activationUnavailable": "Activation is unavailable",
+  "workspace.signedWidget.closeDetails": "Close details",
+  "workspace.notice.moduleUiUnavailable": "Interface for module “{name}” is unavailable",
+  "monitor.button.updateAvailable": "Server updated to v{server} (you have v{client}). Click to open monitoring and update client",
+  "monitor.button.connectedTitle": "Server monitoring (Ping: {ping} ms{ram})",
+  "monitor.button.disconnectedTitle": "No connection to server (click for monitoring)",
+  "monitor.button.label": "Server monitoring",
+  "monitor.button.mobileLabel": "Monitor",
   "call.mgr.cameraEnableFailed": "Failed to enable camera.",
   "call.mgr.screenSyncUnavailable": "Failed to synchronize screen sharing state: signaling is temporarily unavailable.",
   "call.mgr.screenStopUnavailable": "Failed to negotiate stopping screen sharing: signaling is temporarily unavailable.",
@@ -1138,6 +1146,14 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.signedWidget.activationUnavailable": "Активация недоступна",
+  "workspace.signedWidget.closeDetails": "Закрыть сведения",
+  "workspace.notice.moduleUiUnavailable": "Интерфейс модуля «{name}» недоступен",
+  "monitor.button.updateAvailable": "Сервер обновлён до v{server} (у вас v{client}). Нажмите, чтобы открыть мониторинг и обновить клиент",
+  "monitor.button.connectedTitle": "Мониторинг сервера (Ping: {ping} ms{ram})",
+  "monitor.button.disconnectedTitle": "Нет связи с сервером (нажмите для мониторинга)",
+  "monitor.button.label": "Мониторинг сервера",
+  "monitor.button.mobileLabel": "Монитор",
   "call.mgr.cameraEnableFailed": "Не удалось включить камеру.",
   "call.mgr.screenSyncUnavailable": "Состояние трансляции не удалось синхронизировать: сигнализация временно недоступна.",
   "call.mgr.screenStopUnavailable": "Не удалось согласовать остановку трансляции: сигнализация временно недоступна.",
@@ -2280,6 +2296,9 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.notice.moduleUiUnavailable": {name: string};
+  "monitor.button.updateAvailable": {server: string; client: string};
+  "monitor.button.connectedTitle": {ping: number; ram: string};
   "call.mgr.screenStartFailed": {message: string};
   "call.mgr.voiceRoomError": {message: string};
   "call.mgr.voiceReconnecting": {attempt: number};
