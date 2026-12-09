@@ -49,16 +49,13 @@ export async function runMediaViewerLocalizationFlow(): Promise<string[]> {
     dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Закрыть окно"]')!.click();
     await wait(() => dialog()?.open === false && document.activeElement === trigger, "close restores focus");
     await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    // Existing StudioDialog invokes both the button handler and native close event.
-    // Compare locale paths, allowing a future shared fix to reduce the count to one.
-    const russianCloseCount = closes;
-    if (russianCloseCount < 1 || russianCloseCount > 2) throw new Error(`Unexpected media close count: ${russianCloseCount}`);
+    if (closes !== 1) throw new Error(`Unexpected Russian media close count: ${closes}`);
     choose("en");trigger.click();
     await wait(() => dialog()?.open === true && title() === "View attachment", "reopen English viewer");
     dialog()!.querySelector<HTMLButtonElement>('button[aria-label="Close window"]')!.click();
     await wait(() => dialog()?.open === false && document.activeElement === trigger, "English close restores focus");
     await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-    if (closes - russianCloseCount !== russianCloseCount) throw new Error("Locale changed close callback count");
+    if (Number(closes) !== 2) throw new Error("English media close did not notify exactly once");
     return ["media-viewer-localized-labels-and-fallback", "media-viewer-image-download-identity-and-focus"];
   } finally {root.unmount();host.remove();URL.revokeObjectURL(url);}
 }
