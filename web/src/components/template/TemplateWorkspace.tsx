@@ -317,6 +317,7 @@ export interface TemplateWorkspaceProps {
 
 export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const t = useCoreMessages();
+  const historyLocale = Intl.DateTimeFormat.supportedLocalesOf([t.locale]).length ? t.locale : "en";
   const {
     session,
     wsConnected,
@@ -2613,8 +2614,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           />
 
           {/* MESSAGE FEED */}
-          <div className="scroll" ref={feedRef} onScroll={onFeedScroll} tabIndex={0} aria-label="Прокрутить историю">
-            <div className="messages" id="messages" ref={feedContentRef} role="log" aria-label="Сообщения">
+          <div className="scroll" ref={feedRef} onScroll={onFeedScroll} tabIndex={0} aria-label={t("workspace.history.scroll")}>
+            <div className="messages" id="messages" ref={feedContentRef} role="log" aria-label={t("workspace.history.label")}>
               {hasMore && (
                 <button
                   type="button"
@@ -2623,7 +2624,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                   disabled={loadingOlder}
                   onClick={onLoadOlder}
                 >
-                  {loadingOlder ? "Загрузка истории…" : "Загрузить предыдущие сообщения"}
+                  {t(loadingOlder ? "workspace.history.loading" : "workspace.history.load")}
                 </button>
               )}
 
@@ -2645,7 +2646,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 const sender = isSystemMsg ? undefined : members.find((u) => u.user_id === m.sender_user_id);
                 const authorName = isSystemMsg ? "" : memberDisplayName(sender, m.sender_user_id.slice(0, 8));
                 const isOwn = !isSystemMsg && m.sender_user_id === session.userId;
-                const timeStr = new Date(m.created_at * 1000).toLocaleTimeString("ru-RU", {
+                const timeStr = new Date(m.created_at * 1000).toLocaleTimeString(historyLocale, {
                   hour: "2-digit",
                   minute: "2-digit",
                 });
@@ -2685,7 +2686,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 if (isSystemMsg) {
                   return (
                     <React.Fragment key={m.message_id}>
-                      {showDate && <div className="date">{formatDayLabel(m.created_at)}</div>}
+                      {showDate && <div className="date">{formatDayLabel(m.created_at, historyLocale)}</div>}
                       <div
                         ref={(el) => {
                           if (el) {
@@ -2738,7 +2739,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
                 return (
                   <React.Fragment key={m.message_id}>
-                    {showDate && <div className="date">{formatDayLabel(m.created_at)}</div>}
+                    {showDate && <div className="date">{formatDayLabel(m.created_at, historyLocale)}</div>}
                     <div
                       ref={(el) => {
                         if (el) {
@@ -3005,16 +3006,17 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
               {messages.length === 0 && (
                 <div className="date" style={{ marginTop: "auto", marginBottom: "auto" }}>
-                  Сквозное шифрование E2EE активно · Напишите первое сообщение
+                  {t("workspace.history.empty")}
                 </div>
               )}
 
               {typingUserIds.length > 0 && (
                 <div className="date" style={{ margin: "4px 0 0" }}>
-                  {typingUserIds
-                    .map((uid) => memberDisplayName(members.find((m) => m.user_id === uid), "Участник"))
-                    .join(", ")}{" "}
-                  печатает…
+                  {formatCoreMessage(t, "workspace.history.typing", {
+                    names: typingUserIds
+                      .map((uid) => memberDisplayName(members.find((m) => m.user_id === uid), t("dialogs.search.member")))
+                      .join(", "),
+                  })}
                 </div>
               )}
             </div>

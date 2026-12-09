@@ -3,6 +3,12 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.history.scroll": "Scroll message history",
+  "workspace.history.label": "Messages",
+  "workspace.history.loading": "Loading history…",
+  "workspace.history.load": "Load previous messages",
+  "workspace.history.empty": "End-to-end encryption is active · Write the first message",
+  "workspace.history.typing": "Typing: {names}",
   "workspace.roster.title": "MEMBERS ({count})",
   "workspace.roster.hidePanel": "Hide members panel",
   "workspace.roster.search": "Find a member",
@@ -446,6 +452,12 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.history.scroll": "Прокрутить историю",
+  "workspace.history.label": "Сообщения",
+  "workspace.history.loading": "Загрузка истории…",
+  "workspace.history.load": "Загрузить предыдущие сообщения",
+  "workspace.history.empty": "Сквозное шифрование E2EE активно · Напишите первое сообщение",
+  "workspace.history.typing": "{names} печатает…",
   "workspace.roster.title": "УЧАСТНИКИ ({count})",
   "workspace.roster.hidePanel": "Скрыть панель участников",
   "workspace.roster.search": "Найти участника",
@@ -896,6 +908,7 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.history.typing": {names: string};
   "workspace.roster.title": {count: number};
   "workspace.roster.group": {status: string; count: number};
   "workspace.roster.call": {name: string};
