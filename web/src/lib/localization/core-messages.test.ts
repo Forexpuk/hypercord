@@ -4,7 +4,41 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(541);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(573);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
+      "call.duration",
+      "call.header.detach",
+      "call.header.hidePip",
+      "call.header.move",
+      "call.header.moveHint",
+      "call.header.returnToChat",
+      "call.header.stats",
+      "call.header.statsHide",
+      "call.header.statsShow",
+      "call.participant.speaking",
+      "call.participant.speakingLower",
+      "call.peer.directP2p",
+      "call.peer.fallback",
+      "call.peer.fallbackLower",
+      "call.scope.p2p",
+      "call.scope.sfu",
+      "call.screen.fullscreenHint",
+      "call.screen.title",
+      "call.self.label",
+      "call.self.micOff",
+      "call.self.micOn",
+      "call.self.speaking",
+      "call.stage.calling",
+      "call.stage.connected",
+      "call.stage.connecting",
+      "call.stage.failed",
+      "call.stage.reconnecting",
+      "call.stream.number",
+      "call.title.p2pVideo",
+      "call.title.p2pVoice",
+      "call.title.voiceChannel",
+      "call.units.ms",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.notice.")).sort()).toEqual([
       "workspace.notice.channelCreated",
       "workspace.notice.copied",
@@ -767,4 +801,18 @@ it("localizes every slash description while preserving the original registry and
   expect(describeCoreSlashCommand(ja, {cmd: "/task", desc: "legacy"})).toContain("/task Title [high|medium|low]");
   expect(describeCoreSlashCommand(en, {cmd: "/unknown", desc: "Literal {name}"})).toBe("Literal {name}");
   expect(describeCoreSlashCommand(en, {cmd: "xpoll", desc: "Literal"})).toBe("Literal");
+});
+
+it("formats call-surface scope, stream and ms templates with strict placeholders and literal peer names", () => {
+  const ja = createCoreMessageLookup("ja", {ja: {
+    "call.scope.sfu": "{count} 人参加 · Go-SFU",
+    "call.scope.p2p": "{peer} と直接 P2P",
+    "call.units.ms": "{value} ミリ秒",
+    "call.stream.number": "{invalid}",
+  }});
+  expect(formatCoreMessage(ja, "call.scope.sfu", {count: 3})).toBe("3 人参加 · Go-SFU");
+  expect(formatCoreMessage(ja, "call.scope.p2p", {peer: "Alice {count}"})).toBe("Alice {count} と直接 P2P");
+  expect(formatCoreMessage(ja, "call.units.ms", {value: 24})).toBe("24 ミリ秒");
+  expect(formatCoreMessage(ja, "call.stream.number", {number: 2})).toBe("Stream 2");
+  expect(formatCoreMessage(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN}), "call.scope.sfu", {count: 2})).toBe("Go-SFU · 2 уч.");
 });
