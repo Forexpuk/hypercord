@@ -589,6 +589,7 @@ export function PluginsDialog({
   onUpdateModuleSettings: (moduleId: string, settings: Record<string, unknown>) => Promise<unknown>;
 }) {
   // HC-16: Exact v14 Public / Personal tabs + inline Add & Update forms
+  const t = useCoreMessages();
   const [tab, setTab] = useState<"public" | "personal">("public");
   const [showInstallForm, setShowInstallForm] = useState(false);
   const [installScope, setInstallScope] = useState<"server" | "local">(isAdmin ? "server" : "local");
@@ -949,8 +950,8 @@ export function PluginsDialog({
               <TIcon id="tiles" />
             </span>
             <div>
-              <h3 id="plugins-title">Плагины</h3>
-              <p>Добавляйте и закрепляйте инструменты для HyperCord (API v{CORE_API_VERSION}).</p>
+              <h3 id="plugins-title">{t("dialogs.plugins.title")}</h3>
+              <p>{formatCoreMessage(t, "dialogs.plugins.description", { version: CORE_API_VERSION })}</p>
             </div>
           </div>
           <div className="modal-head-actions">
@@ -959,8 +960,8 @@ export function PluginsDialog({
                 type="button"
                 className={`x plugin-add-btn${showInstallForm ? " is-active" : ""}`}
                 id="plugin-new"
-                aria-label={showInstallForm ? "Скрыть форму добавления модуля" : "Добавить плагин"}
-                title={showInstallForm ? "Скрыть форму" : isAdmin ? "Добавить плагин" : "Установить клиентский плагин"}
+                aria-label={showInstallForm ? t("dialogs.plugins.hideFormAria") : t("dialogs.plugins.addPlugin")}
+                title={showInstallForm ? t("dialogs.plugins.hideForm") : isAdmin ? t("dialogs.plugins.addPlugin") : t("dialogs.plugins.installClientPlugin")}
                 aria-expanded={showInstallForm}
                 onClick={() => {
                   setUpdatingMod(null);
@@ -972,7 +973,7 @@ export function PluginsDialog({
                 <TIcon id="plus" />
               </button>
             )}
-            <button type="button" className="x" aria-label="Закрыть плагины" onClick={onClose}>
+            <button type="button" className="x" aria-label={t("dialogs.plugins.close")} onClick={onClose}>
               <TIcon id="studio-x" />
             </button>
           </div>
@@ -985,13 +986,13 @@ export function PluginsDialog({
               ref={searchInputRef}
               id="plugin-search"
               type="search"
-              aria-label="Поиск плагинов"
-              placeholder="Найти плагин…"
+              aria-label={t("dialogs.plugins.searchLabel")}
+              placeholder={t("dialogs.plugins.searchPlaceholder")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
-          <div className="filter-row" aria-label="Фильтр">
+          <div className="filter-row" aria-label={t("dialogs.plugins.filter")}>
             <button
               type="button"
               className="filter-pill"
@@ -999,7 +1000,7 @@ export function PluginsDialog({
               aria-pressed={tab === "public"}
               onClick={() => setTab("public")}
             >
-              Публичные
+              {t("dialogs.plugins.tab.public")}
             </button>
             <button
               type="button"
@@ -1008,14 +1009,14 @@ export function PluginsDialog({
               aria-pressed={tab === "personal"}
               onClick={() => setTab("personal")}
             >
-              Личные
+              {t("dialogs.plugins.tab.personal")}
             </button>
           </div>
 
           {canInstallSigned && signedTarget === null && (
             <button type="button" className="secondary" onClick={()=>{
               setShowInstallForm(false);setUpdatingMod(null);setActivationId(null);setSignedTarget("");setFeedback("");
-            }}>Установить подписанный пакет</button>
+            }}>{t("dialogs.plugins.installSigned")}</button>
           )}
           {canActivateSigned && activatingMod && (
             <SignedWidgetActivation key={signedWidgetAccountId+":"+activatingMod.widget_package!.generation}
@@ -1026,7 +1027,7 @@ export function PluginsDialog({
             <SignedWidgetInstaller key={signedWidgetAccountId+":"+signedTarget}
               accountId={signedWidgetAccountId!} modules={modules} targetId={signedTarget || undefined}
               install={onInstallSignedWidget!} onCancel={()=>setSignedTarget(null)}
-              onInstalled={()=>{setSignedTarget(null);setFeedback("Подписанный пакет сохранён отключённым");setTab("personal");}}/>
+              onInstalled={()=>{setSignedTarget(null);setFeedback(t("dialogs.plugins.signedSavedDisabled"));setTab("personal");}}/>
           )}
           {showInstallForm && canInstallAny && (
             <form id="new-plugin-form" className="new-plugin" onSubmit={handleInstallSubmit}>
@@ -1222,7 +1223,7 @@ export function PluginsDialog({
           )}
 
           <details className="studio-options" id="plugin-settings">
-            <summary>Настройки каталога</summary>
+            <summary>{t("dialogs.plugins.catalogSettings")}</summary>
             <label className="choice">
               <input
                 id="plugins-only-pinned"
@@ -1230,7 +1231,7 @@ export function PluginsDialog({
                 checked={onlyPinned}
                 onChange={(e) => setOnlyPinned(e.target.checked)}
               />
-              В «Личных» только закреплённые
+              {t("dialogs.plugins.onlyPinned")}
             </label>
           </details>
 
@@ -1240,9 +1241,9 @@ export function PluginsDialog({
                 <p>{localRegistryIssue}</p>
                 {onReloadLocalPlugins && registryState === "ready" && (
                   <button type="button" className="secondary" onClick={() => {
-                    void onReloadLocalPlugins().catch(() => setFeedback("Не удалось повторно прочитать локальный реестр"));
+                    void onReloadLocalPlugins().catch(() => setFeedback(t("dialogs.plugins.localRegistryError")));
                   }}>
-                    Проверить снова
+                    {t("dialogs.plugins.localRegistryRetry")}
                   </button>
                 )}
               </div>
@@ -1264,9 +1265,9 @@ export function PluginsDialog({
                 }}
               >
                 <div style={{ fontSize: "12.5px", color: "#ffd1d4" }}>
-                  <strong>Реестр модулей недоступен</strong>
+                  <strong>{t("dialogs.plugins.registryUnavailable")}</strong>
                   <div style={{ opacity: 0.85, marginTop: "2px" }}>
-                    {registryError || "Модули временно скрыты (fail-closed) до восстановления ответа сервера."}
+                    {registryError || t("dialogs.plugins.registryFailClosed")}
                   </div>
                 </div>
                 {onRefreshModules && (
@@ -1276,27 +1277,27 @@ export function PluginsDialog({
                     id="plugins-retry-btn"
                     onClick={() => void onRefreshModules()}
                   >
-                    Повторить
+                    {t("dialogs.plugins.retry")}
                   </button>
                 )}
               </div>
             )}
 
             {registryState === "loading" && modules.length === 0 && (
-              <p className="empty">Загрузка реестра модулей…</p>
+              <p className="empty">{t("dialogs.plugins.loading")}</p>
             )}
 
             {tab === "public" ? (
               <>
                 {popularBuiltins.length > 0 && (
                   <section className="plugin-group">
-                    <span className="group-caption">ПОПУЛЯРНЫЕ</span>
+                    <span className="group-caption">{t("dialogs.plugins.group.popular")}</span>
                     <div className="catalog-grid">{popularBuiltins.map(renderCard)}</div>
                   </section>
                 )}
                 {newThirdParty.length > 0 && (
                   <section className="plugin-group">
-                    <span className="group-caption">НОВОЕ</span>
+                    <span className="group-caption">{t("dialogs.plugins.group.new")}</span>
                     <div className="catalog-grid">{newThirdParty.map(renderCard)}</div>
                   </section>
                 )}
@@ -1305,13 +1306,13 @@ export function PluginsDialog({
               <>
                 {personalPinned.length > 0 && (
                   <section className="plugin-group">
-                    <span className="group-caption">ЗАКРЕПЛЁННЫЕ</span>
+                    <span className="group-caption">{t("dialogs.plugins.group.pinned")}</span>
                     <div className="catalog-grid">{personalPinned.map(renderCard)}</div>
                   </section>
                 )}
                 {personalOther.length > 0 && (
                   <section className="plugin-group">
-                    <span className="group-caption">УСТАНОВЛЕННЫЕ</span>
+                    <span className="group-caption">{t("dialogs.plugins.group.installed")}</span>
                     <div className="catalog-grid">{personalOther.map(renderCard)}</div>
                   </section>
                 )}
@@ -1320,7 +1321,7 @@ export function PluginsDialog({
 
             {selectedSettingsMod && (selectedSettingsMod.install_scope === "local" || isAdmin) && (
               <div style={{ marginTop: "10px" }}>
-                <p className="group-caption">НАСТРОЙКИ: {selectedSettingsMod.manifest.name}</p>
+                <p className="group-caption">{formatCoreMessage(t, "dialogs.plugins.settingsHeading", { name: selectedSettingsMod.manifest.name })}</p>
                 {(selectedSettingsMod.manifest.settings_schema || []).map((field) => (
                   <label key={field.key} className="field">
                     {field.label}
@@ -1335,7 +1336,7 @@ export function PluginsDialog({
                           await onUpdateModuleSettings(selectedSettingsMod.module_id, { [field.key]: val });
                         } catch (err) {
                           if (input.isConnected && input.value === attempted) input.value = input.defaultValue;
-                          setFeedback(err instanceof Error ? err.message : "Ошибка сохранения настройки");
+                          setFeedback(err instanceof Error ? err.message : t("dialogs.plugins.settingsSaveError"));
                         }
                       }}
                     />
@@ -1344,18 +1345,21 @@ export function PluginsDialog({
               </div>
             )}
 
-            {filtered.length === 0 && registryState === "ready" && <p className="empty">Плагины не найдены.</p>}
+            {filtered.length === 0 && registryState === "ready" && <p className="empty">{t("dialogs.plugins.empty")}</p>}
           </div>
         </div>
 
         <footer className="modal-foot">
           <p id="plugin-feedback" role="status" aria-live="polite">
             {feedback ||
-              `Активно плагинов: ${modules.filter((m) => m.enabled && !localDisabledIds.includes(m.module_id)).length} из ${modules.length}`}
+              formatCoreMessage(t, "dialogs.plugins.activeCount", {
+                active: modules.filter((m) => m.enabled && !localDisabledIds.includes(m.module_id)).length,
+                total: modules.length,
+              })}
           </p>
           <div className="actions">
             <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
-              Закрыть
+              {t("dialogs.plugins.dismiss")}
             </button>
           </div>
         </footer>

@@ -4,7 +4,40 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(767);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(798);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.plugins.")).sort()).toEqual([
+      "dialogs.plugins.activeCount",
+      "dialogs.plugins.addPlugin",
+      "dialogs.plugins.catalogSettings",
+      "dialogs.plugins.close",
+      "dialogs.plugins.description",
+      "dialogs.plugins.dismiss",
+      "dialogs.plugins.empty",
+      "dialogs.plugins.filter",
+      "dialogs.plugins.group.installed",
+      "dialogs.plugins.group.new",
+      "dialogs.plugins.group.pinned",
+      "dialogs.plugins.group.popular",
+      "dialogs.plugins.hideForm",
+      "dialogs.plugins.hideFormAria",
+      "dialogs.plugins.installClientPlugin",
+      "dialogs.plugins.installSigned",
+      "dialogs.plugins.loading",
+      "dialogs.plugins.localRegistryError",
+      "dialogs.plugins.localRegistryRetry",
+      "dialogs.plugins.onlyPinned",
+      "dialogs.plugins.registryFailClosed",
+      "dialogs.plugins.registryUnavailable",
+      "dialogs.plugins.retry",
+      "dialogs.plugins.searchLabel",
+      "dialogs.plugins.searchPlaceholder",
+      "dialogs.plugins.settingsHeading",
+      "dialogs.plugins.settingsSaveError",
+      "dialogs.plugins.signedSavedDisabled",
+      "dialogs.plugins.tab.personal",
+      "dialogs.plugins.tab.public",
+      "dialogs.plugins.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("mediaPlayer.")).sort()).toEqual([
       "mediaPlayer.addToQueue",
       "mediaPlayer.autoplayBlocked",

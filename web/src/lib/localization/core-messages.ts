@@ -3,6 +3,37 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.plugins.title": "Plugins",
+  "dialogs.plugins.description": "Add and pin tools for HyperCord (API v{version}).",
+  "dialogs.plugins.hideFormAria": "Hide module add form",
+  "dialogs.plugins.addPlugin": "Add plugin",
+  "dialogs.plugins.hideForm": "Hide form",
+  "dialogs.plugins.installClientPlugin": "Install client plugin",
+  "dialogs.plugins.close": "Close plugins",
+  "dialogs.plugins.searchLabel": "Search plugins",
+  "dialogs.plugins.searchPlaceholder": "Find a plugin…",
+  "dialogs.plugins.filter": "Filter",
+  "dialogs.plugins.tab.public": "Public",
+  "dialogs.plugins.tab.personal": "Personal",
+  "dialogs.plugins.installSigned": "Install signed package",
+  "dialogs.plugins.signedSavedDisabled": "Signed package saved in disabled state",
+  "dialogs.plugins.catalogSettings": "Catalog settings",
+  "dialogs.plugins.onlyPinned": "Only pinned in Personal",
+  "dialogs.plugins.localRegistryRetry": "Check again",
+  "dialogs.plugins.localRegistryError": "Failed to re-read the local registry",
+  "dialogs.plugins.registryUnavailable": "Module registry unavailable",
+  "dialogs.plugins.registryFailClosed": "Modules are temporarily hidden (fail-closed) until the server responds again.",
+  "dialogs.plugins.retry": "Retry",
+  "dialogs.plugins.loading": "Loading module registry…",
+  "dialogs.plugins.group.popular": "POPULAR",
+  "dialogs.plugins.group.new": "NEW",
+  "dialogs.plugins.group.pinned": "PINNED",
+  "dialogs.plugins.group.installed": "INSTALLED",
+  "dialogs.plugins.settingsHeading": "SETTINGS: {name}",
+  "dialogs.plugins.settingsSaveError": "Failed to save setting",
+  "dialogs.plugins.empty": "No plugins found.",
+  "dialogs.plugins.activeCount": "Active plugins: {active} of {total}",
+  "dialogs.plugins.dismiss": "Close",
   "mediaPlayer.error.load": "Failed to load the media file from the server.",
   "mediaPlayer.error.invalidUrl": "Provide an HTTPS link to YouTube/audio/video or upload a file with the File button.",
   "mediaPlayer.error.invalidQueueUrl": "Provide a valid HTTPS link to add to the queue.",
@@ -779,6 +810,37 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.plugins.title": "Плагины",
+  "dialogs.plugins.description": "Добавляйте и закрепляйте инструменты для HyperCord (API v{version}).",
+  "dialogs.plugins.hideFormAria": "Скрыть форму добавления модуля",
+  "dialogs.plugins.addPlugin": "Добавить плагин",
+  "dialogs.plugins.hideForm": "Скрыть форму",
+  "dialogs.plugins.installClientPlugin": "Установить клиентский плагин",
+  "dialogs.plugins.close": "Закрыть плагины",
+  "dialogs.plugins.searchLabel": "Поиск плагинов",
+  "dialogs.plugins.searchPlaceholder": "Найти плагин…",
+  "dialogs.plugins.filter": "Фильтр",
+  "dialogs.plugins.tab.public": "Публичные",
+  "dialogs.plugins.tab.personal": "Личные",
+  "dialogs.plugins.installSigned": "Установить подписанный пакет",
+  "dialogs.plugins.signedSavedDisabled": "Подписанный пакет сохранён отключённым",
+  "dialogs.plugins.catalogSettings": "Настройки каталога",
+  "dialogs.plugins.onlyPinned": "В «Личных» только закреплённые",
+  "dialogs.plugins.localRegistryRetry": "Проверить снова",
+  "dialogs.plugins.localRegistryError": "Не удалось повторно прочитать локальный реестр",
+  "dialogs.plugins.registryUnavailable": "Реестр модулей недоступен",
+  "dialogs.plugins.registryFailClosed": "Модули временно скрыты (fail-closed) до восстановления ответа сервера.",
+  "dialogs.plugins.retry": "Повторить",
+  "dialogs.plugins.loading": "Загрузка реестра модулей…",
+  "dialogs.plugins.group.popular": "ПОПУЛЯРНЫЕ",
+  "dialogs.plugins.group.new": "НОВОЕ",
+  "dialogs.plugins.group.pinned": "ЗАКРЕПЛЁННЫЕ",
+  "dialogs.plugins.group.installed": "УСТАНОВЛЕННЫЕ",
+  "dialogs.plugins.settingsHeading": "НАСТРОЙКИ: {name}",
+  "dialogs.plugins.settingsSaveError": "Ошибка сохранения настройки",
+  "dialogs.plugins.empty": "Плагины не найдены.",
+  "dialogs.plugins.activeCount": "Активно плагинов: {active} из {total}",
+  "dialogs.plugins.dismiss": "Закрыть",
   "mediaPlayer.error.load": "Не удалось загрузить медиафайл с сервера.",
   "mediaPlayer.error.invalidUrl": "Нужна HTTPS-ссылка на YouTube/аудио/видео или загрузите файл кнопкой «Файл».",
   "mediaPlayer.error.invalidQueueUrl": "Укажите корректную HTTPS-ссылку для добавления в очередь.",
@@ -1562,6 +1624,9 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "dialogs.plugins.description": {version: string};
+  "dialogs.plugins.settingsHeading": {name: string};
+  "dialogs.plugins.activeCount": {active: number; total: number};
   "mediaPlayer.nextTrack": {title: string};
   "dialogs.customModule.unsupportedView": {viewType: string};
   "dialogs.customModule.unboundAction": {label: string};
