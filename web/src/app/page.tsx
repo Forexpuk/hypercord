@@ -38,6 +38,7 @@ import { createBuiltinClientAdapters } from "@/modules/builtin-adapters";
 import { createLegacyMonitorAdapter } from "@/modules/legacy-monitor-adapter";
 import { monitorRegistryCompatibility } from "@/composition/monitor-compatibility";
 import { useTypingIndicator } from "@/hooks/useTypingIndicator";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
 import { useOutboxAndSync } from "@/hooks/useOutboxAndSync";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useP2PFileTransfer } from "@/hooks/useP2PFileTransfer";
@@ -63,6 +64,7 @@ export default function HyperCordPage() {
   const wsRef = useRef<WebSocket | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const forceReconnectRef = useRef<(() => void) | null>(null);
+  const t = useCoreMessages();
   const [activeChannelId, setActiveChannelId] = useState("general");
   const activeChannelRef = useRef(activeChannelId);
   activeChannelRef.current = activeChannelId;
@@ -428,7 +430,7 @@ export default function HyperCordPage() {
       if (!sess) return;
       const epochKeyB64 = sess.bundle.room_keys[String(msg.key_epoch)];
       if (!epochKeyB64) {
-        setCallError("Нет ключа комнаты для эпохи этого сообщения.");
+        setCallError(t("app.edit.missingEpochKey"));
         return;
       }
       const editBody: Record<string, unknown> = {
@@ -461,7 +463,7 @@ export default function HyperCordPage() {
       );
       if (!sendWsEvent(wsRef.current, "msg.edit", { message_id: msg.message_id, ciphertext, nonce })) {
         forceReconnectRef.current?.();
-        setCallError("Нет соединения с сервером. Попробуйте сохранить чуть позже.");
+        setCallError(t("app.edit.disconnected"));
         return;
       }
       chat.setMessages((prev) =>
@@ -730,13 +732,13 @@ export default function HyperCordPage() {
         onGrantMcpKeyRoomKeys={async (keyId, e2eePubkeyB64) => {
           const pubBytes = b64uDecode(e2eePubkeyB64);
           if (pubBytes.length !== 32) {
-            throw new Error("Некорректный X25519 e2ee_pubkey MCP-ключа");
+            throw new Error(t("app.keys.invalidMcpPubkey"));
           }
           const entries = Object.entries(session.bundle.room_keys)
             .map(([epochStr, rkB64]) => ({ epoch: Number(epochStr), rkB64 }))
             .filter((item) => Number.isInteger(item.epoch) && item.epoch > 0 && Boolean(item.rkB64));
           if (entries.length === 0) {
-            throw new Error("Локальные ключи комнаты отсутствуют");
+            throw new Error(t("app.keys.missingLocalRoomKeys"));
           }
           const keysPayload = entries.map(({ epoch, rkB64 }) => ({
             epoch,
@@ -751,13 +753,13 @@ export default function HyperCordPage() {
         onGrantBotRoomKeys={async (botUserId, identityPubkeyB64) => {
           const pubBytes = b64uDecode(identityPubkeyB64);
           if (pubBytes.length !== 32) {
-            throw new Error("Некорректный X25519 identity_pubkey бота");
+            throw new Error(t("app.keys.invalidBotPubkey"));
           }
           const entries = Object.entries(session.bundle.room_keys)
             .map(([epochStr, rkB64]) => ({ epoch: Number(epochStr), rkB64 }))
             .filter((item) => Number.isInteger(item.epoch) && item.epoch > 0 && Boolean(item.rkB64));
           if (entries.length === 0) {
-            throw new Error("Локальные ключи комнаты отсутствуют");
+            throw new Error(t("app.keys.missingLocalRoomKeys"));
           }
           const keysPayload = entries.map(({ epoch, rkB64 }) => ({
             epoch,
@@ -895,7 +897,7 @@ export default function HyperCordPage() {
             }}
             className="h-full w-full flex items-center justify-center"
           >
-            <VideoTile stream={call.fullscreenStream} mirror={false} muted={true} label="Полноэкранный режим" />
+            <VideoTile stream={call.fullscreenStream} mirror={false} muted={true} label={t("app.fullscreen.label")} />
           </div>
           <div className="absolute right-4 top-4 z-10 flex items-center gap-1.5">
             <button
@@ -904,7 +906,7 @@ export default function HyperCordPage() {
                 setFsZoom(nextZ);
                 if (nextZ <= 1.01) setFsPan({ x: 0, y: 0 });
               }}
-              title="Уменьшить"
+              title={t("app.fullscreen.zoomOut")}
               className="rounded-lg bg-zinc-800/90 p-2 text-white hover:bg-zinc-700"
             >
               <ZoomOut className="h-4 w-4" />
@@ -914,14 +916,14 @@ export default function HyperCordPage() {
                 setFsZoom(1);
                 setFsPan({ x: 0, y: 0 });
               }}
-              title="Сбросить масштаб"
+              title={t("app.fullscreen.resetZoom")}
               className="rounded-lg bg-zinc-800/90 px-2.5 py-2 text-xs font-semibold text-white hover:bg-zinc-700"
             >
               {Math.round(fsZoom * 100)}%
             </button>
             <button
               onClick={() => setFsZoom((z) => Math.min(4, +(z + 0.5).toFixed(2)))}
-              title="Приблизить"
+              title={t("app.fullscreen.zoomIn")}
               className="rounded-lg bg-zinc-800/90 p-2 text-white hover:bg-zinc-700"
             >
               <ZoomIn className="h-4 w-4" />
@@ -934,7 +936,7 @@ export default function HyperCordPage() {
               }}
               className="flex items-center gap-1.5 rounded-lg bg-zinc-800/90 px-3 py-2 text-sm text-white hover:bg-zinc-700"
             >
-              <Minimize2 className="h-4 w-4" /> Свернуть
+              <Minimize2 className="h-4 w-4" /> {t("app.fullscreen.minimize")}
             </button>
           </div>
         </div>
@@ -960,9 +962,9 @@ export default function HyperCordPage() {
             className="w-full max-w-md rounded-2xl border border-white/10 bg-[#242429] p-6 text-center shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-lg font-bold text-[#f3f3f6]">Отпечаток ключа шифрования (E2EE)</h3>
+            <h3 className="text-lg font-bold text-[#f3f3f6]">{t("app.e2eeFingerprint.title")}</h3>
             <p className="mt-1 text-xs text-[#a4a4b0]">
-              Сравните этот набор эмодзи с собеседником. Если он совпадает, MITM-атака исключена:
+              {t("app.e2eeFingerprint.description")}
             </p>
             <div
               data-testid="cipher-emoji-hash"
@@ -980,7 +982,7 @@ export default function HyperCordPage() {
               onClick={() => setCipherEmojis(null)}
               className="rounded-lg bg-[#6986a8] px-5 py-2 text-xs font-semibold text-white hover:bg-[#7b97b8]"
             >
-              Закрыть
+              {t("app.e2eeFingerprint.close")}
             </button>
           </div>
         </div>

@@ -3,6 +3,20 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "app.edit.missingEpochKey": "Missing room key for this message epoch.",
+  "app.edit.disconnected": "No connection to server. Try saving again shortly.",
+  "app.keys.invalidMcpPubkey": "Invalid X25519 e2ee_pubkey for MCP key",
+  "app.keys.missingLocalRoomKeys": "Local room keys are missing",
+  "app.keys.invalidBotPubkey": "Invalid X25519 identity_pubkey for bot",
+  "app.fullscreen.label": "Fullscreen mode",
+  "app.fullscreen.zoomOut": "Zoom out",
+  "app.fullscreen.resetZoom": "Reset zoom",
+  "app.fullscreen.zoomIn": "Zoom in",
+  "app.fullscreen.minimize": "Minimize",
+  "app.e2eeFingerprint.title": "Encryption key fingerprint (E2EE)",
+  "app.e2eeFingerprint.description": "Compare this set of emojis with your peer. If it matches, a MITM attack is ruled out:",
+  "app.e2eeFingerprint.close": "Close",
+  "widget.requiresAttention": "Requires attention",
   "settings.admin.title": "MCP, bots and storage",
   "settings.admin.description": "Manage MCP API keys, bots, and encrypted server files.",
   "settings.admin.tab.keys": "MCP keys",
@@ -992,6 +1006,20 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "app.edit.missingEpochKey": "Нет ключа комнаты для эпохи этого сообщения.",
+  "app.edit.disconnected": "Нет соединения с сервером. Попробуйте сохранить чуть позже.",
+  "app.keys.invalidMcpPubkey": "Некорректный X25519 e2ee_pubkey MCP-ключа",
+  "app.keys.missingLocalRoomKeys": "Локальные ключи комнаты отсутствуют",
+  "app.keys.invalidBotPubkey": "Некорректный X25519 identity_pubkey бота",
+  "app.fullscreen.label": "Полноэкранный режим",
+  "app.fullscreen.zoomOut": "Уменьшить",
+  "app.fullscreen.resetZoom": "Сбросить масштаб",
+  "app.fullscreen.zoomIn": "Приблизить",
+  "app.fullscreen.minimize": "Свернуть",
+  "app.e2eeFingerprint.title": "Отпечаток ключа шифрования (E2EE)",
+  "app.e2eeFingerprint.description": "Сравните этот набор эмодзи с собеседником. Если он совпадает, MITM-атака исключена:",
+  "app.e2eeFingerprint.close": "Закрыть",
+  "widget.requiresAttention": "Требует внимания",
   "settings.admin.title": "MCP, боты и хранилище",
   "settings.admin.description": "Управление API-ключами MCP, ботами и зашифрованными файлами сервера.",
   "settings.admin.tab.keys": "MCP-ключи",

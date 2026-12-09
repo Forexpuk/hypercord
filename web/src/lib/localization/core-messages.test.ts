@@ -4,7 +4,23 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(980);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(994);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("app.") || key === "widget.requiresAttention").sort()).toEqual([
+      "app.e2eeFingerprint.close",
+      "app.e2eeFingerprint.description",
+      "app.e2eeFingerprint.title",
+      "app.edit.disconnected",
+      "app.edit.missingEpochKey",
+      "app.fullscreen.label",
+      "app.fullscreen.minimize",
+      "app.fullscreen.resetZoom",
+      "app.fullscreen.zoomIn",
+      "app.fullscreen.zoomOut",
+      "app.keys.invalidBotPubkey",
+      "app.keys.invalidMcpPubkey",
+      "app.keys.missingLocalRoomKeys",
+      "widget.requiresAttention",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.admin.")).sort()).toEqual([
       "settings.admin.description",
       "settings.admin.files.delete",
