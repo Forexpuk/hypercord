@@ -4,25 +4,16 @@ import React, { useEffect, useRef, useState } from "react";
 import { Download, Image as ImageIcon } from "lucide-react";
 import type { ChatMessage } from "@/lib/chat-types";
 import type { FileTransferProgress } from "@/lib/file-transfer-v3";
-import { formatBytes } from "@/lib/app-types";
 import { getCachedImageUrl, setCachedImageUrl } from "@/lib/decrypted-image-cache";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { formatCoreBytes, formatCoreMessage } from "@/lib/localization/core-messages";
 
 export function FileTransferBar({ transfer }: { transfer?: FileTransferProgress | null }) {
+  const t = useCoreMessages();
   if (!transfer) return null;
-  const phaseLabel =
-    transfer.phase === "compressing"
-      ? "Сжатие фото"
-      : transfer.phase === "encrypting"
-        ? "Шифрование"
-        : transfer.phase === "uploading"
-          ? "Загрузка"
-          : transfer.phase === "downloading"
-            ? "Скачивание"
-            : transfer.phase === "decrypting"
-              ? "Расшифровка"
-              : transfer.phase === "done"
-                ? "Готово"
-                : "Ошибка";
+  const phase = transfer.phase;
+  const phaseLabel = t(phase === "compressing" || phase === "encrypting" || phase === "uploading" || phase === "downloading" || phase === "decrypting" || phase === "done"
+    ? `transfer.phase.${phase}` : "transfer.phase.error");
   return (
     <div
       data-testid={transfer.direction === "upload" ? "file-upload-progress" : "file-download-progress"}
@@ -30,12 +21,12 @@ export function FileTransferBar({ transfer }: { transfer?: FileTransferProgress 
     >
       <div className="mb-1 flex items-center justify-between gap-2 text-[#e2e2e8]">
         <span className="truncate font-medium">
-          {phaseLabel}: {transfer.fileName}
+          {formatCoreMessage(t, "transfer.label", {phase: phaseLabel, name: transfer.fileName})}
         </span>
         <span className="shrink-0 font-mono text-[10px] text-[#9dc4ef]">
           {transfer.percent}%
           {transfer.totalBytes > 0
-            ? ` (${formatBytes(transfer.loadedBytes)} / ${formatBytes(transfer.totalBytes)})`
+            ? ` (${formatCoreBytes(t, transfer.loadedBytes)} / ${formatCoreBytes(t, transfer.totalBytes)})`
             : ""}
         </span>
       </div>

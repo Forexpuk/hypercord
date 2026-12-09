@@ -3,14 +3,14 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import type { Channel } from "@/lib/app-types";
-import { formatBytes, isImageName } from "@/lib/app-types";
+import { isImageName } from "@/lib/app-types";
 import type { FileTransferProgress } from "@/lib/file-transfer-v3";
 import { FileTransferBar } from "@/components/chat/MediaAttachments";
 import { memberDisplayName } from "./TemplateAvatar";
 import { StudioDialog } from "./TemplateDialogs";
 import { TIcon } from "./TemplateIcons";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
-import { createCoreMessageLookup, formatCoreMessage, LEGACY_RUSSIAN, type CoreMessageLookup } from "@/lib/localization/core-messages";
+import { createCoreMessageLookup, formatCoreBytes, formatCoreMessage, LEGACY_RUSSIAN, type CoreMessageLookup } from "@/lib/localization/core-messages";
 
 // Search retains the original labels independently of the display locale.
 const legacyFileLabels = createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN});
@@ -395,7 +395,7 @@ export function TemplateFilesDialog({
                             {isDel ? t("dialogs.files.deletedSuffix") : ""}
                           </small>
                         </span>
-                        <span className="metadata">{formatBytes(fm.file_size)}</span>
+                        <span className="metadata">{formatCoreBytes(t, fm.file_size)}</span>
                       </button>
                     );
                   })
@@ -463,7 +463,7 @@ export function TemplateFilesDialog({
                   )}
 
                   <p className="file-meta">
-                    {formatBytes(selectedFile.file_size)} · {selectedAuthor} ·{" "}
+                    {formatCoreBytes(t, selectedFile.file_size)} · {selectedAuthor} ·{" "}
                     {new Date(selectedFile.created_at * 1000).toLocaleString(dateLocale, {
                       day: "2-digit",
                       month: "short",
