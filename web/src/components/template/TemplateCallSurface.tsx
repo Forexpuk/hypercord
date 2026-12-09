@@ -15,6 +15,8 @@ import type { P2PTransferState } from "@/hooks/useP2PFileTransfer";
 import type { IncomingFileP2PConsent } from "@/lib/p2p-signal-guard";
 import { soundManager } from "@/lib/sound";
 import type { ModuleCallActionContribution } from "@/modules/contracts";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { formatCoreMessage } from "@/lib/localization/core-messages";
 import { TemplateAvatar, memberDisplayName } from "./TemplateAvatar";
 import { TIcon } from "./TemplateIcons";
 
@@ -298,6 +300,7 @@ export function TemplateCallSurface({
   onReconnectCall,
   onDismissReconnect,
 }: TemplateCallSurfaceProps) {
+  const t = useCoreMessages();
   const [elapsedSec, setElapsedSec] = useState(0);
   const [transferOpen, setTransferOpen] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
@@ -572,25 +575,25 @@ export function TemplateCallSurface({
   const audioOutputDevices = callInputDevices.filter((d) => d.kind === "audiooutput");
 
   const callTitle = isVoiceRoom
-    ? voiceChannel?.name || "Голосовой канал"
+    ? voiceChannel?.name || t("call.title.voiceChannel")
     : hasAnyVideo
-      ? "Видеозвонок P2P"
-      : "Голосовой звонок P2P";
+      ? t("call.title.p2pVideo")
+      : t("call.title.p2pVoice");
 
   const scopeCaption = isVoiceRoom
-    ? `Go-SFU · ${voiceParticipants.length || 1} уч.${mediaE2eeActive ? " · E2EE v4" : ""}${streamStats.rttMs !== null ? ` · ${streamStats.rttMs} мс` : ""}`
-    : `Прямой P2P · ${peerMember ? memberDisplayName(peerMember) : "собеседник"}${mediaE2eeActive ? " · E2EE v4" : ""}${streamStats.rttMs !== null ? ` · ${streamStats.rttMs} мс` : ""}`;
+    ? `${formatCoreMessage(t, "call.scope.sfu", { count: voiceParticipants.length || 1 })}${mediaE2eeActive ? " · E2EE v4" : ""}${streamStats.rttMs !== null ? ` · ${formatCoreMessage(t, "call.units.ms", { value: streamStats.rttMs })}` : ""}`
+    : `${formatCoreMessage(t, "call.scope.p2p", { peer: peerMember ? memberDisplayName(peerMember) : t("call.peer.fallbackLower") })}${mediaE2eeActive ? " · E2EE v4" : ""}${streamStats.rttMs !== null ? ` · ${formatCoreMessage(t, "call.units.ms", { value: streamStats.rttMs })}` : ""}`;
 
   const stageLabel =
     callStatus === "calling"
-      ? "Вызов…"
+      ? t("call.stage.calling")
       : iceState === "connected" || iceState === "completed"
-        ? "На связи"
+        ? t("call.stage.connected")
         : iceState === "disconnected"
-          ? "Переподключение…"
+          ? t("call.stage.reconnecting")
           : iceState === "failed"
-            ? "Нет связи (ICE)"
-            : "Подключение…";
+            ? t("call.stage.failed")
+            : t("call.stage.connecting");
 
   const otherVoiceParticipants = isVoiceRoom
     ? voiceParticipants.filter((p) => !selfMember || p.user_id !== selfMember.user_id)
@@ -684,7 +687,7 @@ export function TemplateCallSurface({
               {stageLabel}
             </span>
             {callStatus === "connected" && (
-              <time className="call-clock" id="call-clock" role="timer" aria-label="Длительность разговора">
+              <time className="call-clock" id="call-clock" role="timer" aria-label={t("call.duration")}>
                 {formatClock(elapsedSec)}
               </time>
             )}
@@ -693,9 +696,9 @@ export function TemplateCallSurface({
             type="button"
             className="x call-dock-toggle"
             id="call-stats-toggle"
-            aria-label="Служебная статистика звонка"
+            aria-label={t("call.header.stats")}
             aria-pressed={showTelemetryHud}
-            title={showTelemetryHud ? "Скрыть статистику" : "Показать статистику (пинг, потери, битрейт, FPS)"}
+            title={showTelemetryHud ? t("call.header.statsHide") : t("call.header.statsShow")}
             onClick={() => setTelemetryOpen((prev) => !prev)}
             style={showTelemetryHud ? { background: "rgba(255,255,255,0.14)", color: "var(--ink)" } : undefined}
           >
@@ -706,8 +709,8 @@ export function TemplateCallSurface({
               type="button"
               className="x call-dock-toggle"
               id="call-pip-hide"
-              aria-label="Скрыть PIP в верхнюю панель"
-              title="Скрыть PIP в верхнюю панель"
+              aria-label={t("call.header.hidePip")}
+              title={t("call.header.hidePip")}
               onClick={onHidePip}
             >
               <TIcon id="minus" />
@@ -717,8 +720,8 @@ export function TemplateCallSurface({
             type="button"
             className="x call-dock-toggle"
             id="call-dock-toggle"
-            aria-label={showInline ? "Открепить звонок" : "Вернуть звонок в чат"}
-            title={showInline ? "Открепить звонок" : "Вернуть звонок в чат"}
+            aria-label={showInline ? t("call.header.detach") : t("call.header.returnToChat")}
+            title={showInline ? t("call.header.detach") : t("call.header.returnToChat")}
             onClick={showInline ? onToggleDetached : onReturnToChat}
           >
             <TIcon id="call-pip-icon" />
@@ -727,8 +730,8 @@ export function TemplateCallSurface({
             type="button"
             className="pip-grip"
             id="pip-grip"
-            aria-label="Переместить окно звонка"
-            title="Перетащить окно. Стрелки перемещают, Shift + стрелка прикрепляет к краю, Home сбрасывает"
+            aria-label={t("call.header.move")}
+            title={t("call.header.moveHint")}
             onKeyDown={handlePipGripKeyDown}
           >
             <TIcon id="call-pip-grip-icon" />
@@ -803,9 +806,9 @@ export function TemplateCallSurface({
                   <StreamVideo stream={rs.stream} onClick={() => onFullscreenStream(rs.stream)} />
                 </div>
                 <strong className="call-label" id={idx === 0 ? "demo-call-person" : undefined}>
-                  {memberDisplayName(peerMember, "Собеседник")}
-                  {remoteVideoStreams.length > 1 ? ` · Поток ${idx + 1}` : ""}
-                  {remoteSpeaking ? " · говорит" : ""}
+                  {memberDisplayName(peerMember, t("call.peer.fallback"))}
+                  {remoteVideoStreams.length > 1 ? ` · ${formatCoreMessage(t, "call.stream.number", { number: idx + 1 })}` : ""}
+                  {remoteSpeaking ? ` · ${t("call.participant.speakingLower")}` : ""}
                 </strong>
               </div>
             ))}
@@ -815,14 +818,14 @@ export function TemplateCallSurface({
                 <TemplateAvatar member={peerMember} className="dm-avatar" speaking={remoteSpeaking} />
               </div>
               <strong className="call-label" id="demo-call-person">
-                {memberDisplayName(peerMember, "Собеседник")}
+                {memberDisplayName(peerMember, t("call.peer.fallback"))}
               </strong>
               <small id="call-peer-caption">
                 {remoteSpeaking
-                  ? "Говорит…"
+                  ? t("call.participant.speaking")
                   : callTopology === "sfu"
                     ? "SFU"
-                    : "Прямое P2P соединение"}
+                    : t("call.peer.directP2p")}
               </small>
               <div
                 id="call-p2p-self-indicator"
@@ -831,7 +834,7 @@ export function TemplateCallSurface({
               >
                 <TemplateAvatar member={selfMember} className="voice-avatar" speaking={localSpeaking} />
                 <span>
-                  {!micOn ? "Вы · микр. выкл" : localSpeaking ? "Вы · говорите" : "Вы · микрофон вкл"}
+                  {!micOn ? t("call.self.micOff") : localSpeaking ? t("call.self.speaking") : t("call.self.micOn")}
                 </span>
               </div>
             </div>
@@ -872,13 +875,14 @@ export function TemplateCallSurface({
                       <TemplateAvatar member={mem} className="voice-avatar" speaking={participantSpeaking} />
                     )}
                     <span>
-                      {memberDisplayName(mem, p.user_id.slice(0, 8))}
-                      {isSelf ? " (Вы)" : ""}
+                      {isSelf
+                        ? formatCoreMessage(t, "dialogs.voiceRoom.self", { name: memberDisplayName(mem, p.user_id.slice(0, 8)) })
+                        : memberDisplayName(mem, p.user_id.slice(0, 8))}
                     </span>
                     <span style={{ marginLeft: "auto", fontSize: "10px", opacity: 0.72, display: "flex", gap: "4px" }}>
-                      {p.muted && <span title="Микрофон выключен">🔇</span>}
-                      {p.deafened && <span title="Звук выключен">🔕</span>}
-                      {p.screen_on && <span title="Демонстрация экрана">🖥️</span>}
+                      {p.muted && <span title={t("workspace.nav.microphoneOff")}>🔇</span>}
+                      {p.deafened && <span title={t("workspace.nav.soundOff")}>🔕</span>}
+                      {p.screen_on && <span title={t("workspace.nav.screenSharing")}>🖥️</span>}
                     </span>
                   </div>
                 );
@@ -889,7 +893,7 @@ export function TemplateCallSurface({
                   style={localSpeaking ? { boxShadow: "inset 0 0 0 1.5px #4cc38a" } : undefined}
                 >
                   <TemplateAvatar member={selfMember} className="voice-avatar" speaking={localSpeaking} />
-                  <span>{memberDisplayName(selfMember, "Вы")} (Вы)</span>
+                  <span>{formatCoreMessage(t, "dialogs.voiceRoom.self", { name: memberDisplayName(selfMember, t("call.self.label")) })}</span>
                 </div>
               )}
             </div>
@@ -901,7 +905,7 @@ export function TemplateCallSurface({
               <div className="call-video-frame">
                 <StreamVideo stream={localStream} muted mirror onClick={() => onFullscreenStream(localStream)} />
               </div>
-              <strong className="call-label">{localSpeaking ? "Вы · говорите" : "Вы"}</strong>
+              <strong className="call-label">{localSpeaking ? t("call.self.speaking") : t("call.self.label")}</strong>
             </div>
           )}
 
@@ -911,8 +915,8 @@ export function TemplateCallSurface({
               <div className="call-video-frame">
                 <StreamVideo stream={screenStream} muted onClick={() => onFullscreenStream(screenStream)} />
               </div>
-              <strong className="call-label">Ваш экран</strong>
-              <small>Нажмите для полноэкранного режима</small>
+              <strong className="call-label">{t("call.screen.title")}</strong>
+              <small>{t("call.screen.fullscreenHint")}</small>
             </div>
           )}
         </div>

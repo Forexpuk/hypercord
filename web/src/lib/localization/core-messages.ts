@@ -3,6 +3,43 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "call.title.voiceChannel": "Voice channel",
+  "call.title.p2pVideo": "P2P video call",
+  "call.title.p2pVoice": "P2P voice call",
+  "call.scope.sfu": "Go-SFU · {count} participants",
+  "call.scope.p2p": "Direct P2P · {peer}",
+  "call.peer.fallback": "Peer",
+  "call.peer.fallbackLower": "peer",
+  "call.units.ms": "{value} ms",
+  "call.stage.calling": "Calling…",
+  "call.stage.connected": "Connected",
+  "call.stage.reconnecting": "Reconnecting…",
+  "call.stage.failed": "No connection (ICE)",
+  "call.stage.connecting": "Connecting…",
+  "call.duration": "Call duration",
+  "call.header.stats": "Call technical statistics",
+  "call.header.statsHide": "Hide statistics",
+  "call.header.statsShow": "Show statistics (ping, loss, bitrate, FPS)",
+  "call.header.hidePip": "Hide PiP to top bar",
+  "call.header.detach": "Detach call",
+  "call.header.returnToChat": "Return call to chat",
+  "call.header.move": "Move call window",
+  "call.header.moveHint": "Drag window. Arrow keys move, Shift + Arrow snaps to edge, Home resets",
+  "call.stream.number": "Stream {number}",
+  "call.participant.speaking": "Speaking…",
+  "call.participant.speakingLower": "speaking",
+  "call.peer.directP2p": "Direct P2P connection",
+  "call.self.label": "You",
+  "call.self.micOff": "You · mic off",
+  "call.self.micOn": "You · mic on",
+  "call.self.speaking": "You · speaking",
+  "call.screen.title": "Your screen",
+  "call.screen.fullscreenHint": "Click for fullscreen",
+  "workspace.notice.reconnecting": "Reconnecting to the HyperCord server…",
+  "workspace.notice.drop": "Drop the file to encrypt it end-to-end and send it",
+  "workspace.notice.channelCreated": "Channel #{name} created",
+  "workspace.notice.voiceCreated": "Voice channel “{name}” created",
+  "workspace.notice.settingsSaved": "Settings saved",
   "workspace.rail.sections": "HyperCord sections",
   "workspace.rail.home": "Home",
   "workspace.rail.homeTitle": "Home (#general)",
@@ -548,6 +585,43 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "call.title.voiceChannel": "Голосовой канал",
+  "call.title.p2pVideo": "Видеозвонок P2P",
+  "call.title.p2pVoice": "Голосовой звонок P2P",
+  "call.scope.sfu": "Go-SFU · {count} уч.",
+  "call.scope.p2p": "Прямой P2P · {peer}",
+  "call.peer.fallback": "Собеседник",
+  "call.peer.fallbackLower": "собеседник",
+  "call.units.ms": "{value} мс",
+  "call.stage.calling": "Вызов…",
+  "call.stage.connected": "На связи",
+  "call.stage.reconnecting": "Переподключение…",
+  "call.stage.failed": "Нет связи (ICE)",
+  "call.stage.connecting": "Подключение…",
+  "call.duration": "Длительность разговора",
+  "call.header.stats": "Служебная статистика звонка",
+  "call.header.statsHide": "Скрыть статистику",
+  "call.header.statsShow": "Показать статистику (пинг, потери, битрейт, FPS)",
+  "call.header.hidePip": "Скрыть PIP в верхнюю панель",
+  "call.header.detach": "Открепить звонок",
+  "call.header.returnToChat": "Вернуть звонок в чат",
+  "call.header.move": "Переместить окно звонка",
+  "call.header.moveHint": "Перетащить окно. Стрелки перемещают, Shift + стрелка прикрепляет к краю, Home сбрасывает",
+  "call.stream.number": "Поток {number}",
+  "call.participant.speaking": "Говорит…",
+  "call.participant.speakingLower": "говорит",
+  "call.peer.directP2p": "Прямое P2P соединение",
+  "call.self.label": "Вы",
+  "call.self.micOff": "Вы · микр. выкл",
+  "call.self.micOn": "Вы · микрофон вкл",
+  "call.self.speaking": "Вы · говорите",
+  "call.screen.title": "Ваш экран",
+  "call.screen.fullscreenHint": "Нажмите для полноэкранного режима",
+  "workspace.notice.reconnecting": "Переподключение к серверу HyperCord…",
+  "workspace.notice.drop": "Отпустите файл для сквозного E2EE шифрования и отправки",
+  "workspace.notice.channelCreated": "Канал #{name} создан",
+  "workspace.notice.voiceCreated": "Голосовой канал «{name}» создан",
+  "workspace.notice.settingsSaved": "Настройки сохранены",
   "workspace.rail.sections": "Разделы HyperCord",
   "workspace.rail.home": "Главная",
   "workspace.rail.homeTitle": "Главная (#общий)",
@@ -1100,6 +1174,12 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "call.scope.sfu": {count: number};
+  "call.scope.p2p": {peer: string};
+  "call.units.ms": {value: number};
+  "call.stream.number": {number: number};
+  "workspace.notice.channelCreated": {name: string};
+  "workspace.notice.voiceCreated": {name: string};
   "workspace.rail.openModule": {name: string};
   "workspace.rail.unpinModule": {name: string};
   "workspace.rail.module": {name: string};
