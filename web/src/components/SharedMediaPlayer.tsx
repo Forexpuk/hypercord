@@ -8,6 +8,8 @@ import {
   type SharedMediaQueueItem,
   type SharedMediaState,
 } from "../lib/shared-media-types";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { formatCoreMessage, type CoreMessageKey } from "@/lib/localization/core-messages";
 
 export {
   normalizeSharedMediaURL,
@@ -31,13 +33,14 @@ export function SharedMediaPlayer({
   onSync: (action: "load" | "play" | "pause" | "seek" | "close" | "queue", url?: string, title?: string, time?: number, queue?: SharedMediaQueueItem[]) => void;
   onClose: () => void;
 }) {
+  const t = useCoreMessages();
   const [urlInput, setUrlInput] = useState(media?.url || "");
   const [uploading, setUploading] = useState(false);
   const [resolvedBlobUrl, setResolvedBlobUrl] = useState<string | null>(null);
   const [resolvedIsVideo, setResolvedIsVideo] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [volume, setVolume] = useState(0.6);
-  const [urlError, setUrlError] = useState<string | null>(null);
+  const [urlErrorKey, setUrlErrorKey] = useState<CoreMessageKey | null>(null);
   const [playerSize, setPlayerSize] = useState<{ w: number; h: number }>({ w: 480, h: 270 });
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -87,7 +90,7 @@ export function SharedMediaPlayer({
       .catch(() => {
         if (alive) {
           setResolvedBlobUrl(null);
-          setUrlError("Не удалось загрузить медиафайл с сервера.");
+          setUrlErrorKey("mediaPlayer.error.load");
         }
       });
     return () => {
@@ -217,7 +220,7 @@ export function SharedMediaPlayer({
   const deriveTitle = (normalized: string) => {
     const parsedYt = parseYouTubeId(normalized);
     if (parsedYt) return `YouTube (${parsedYt})`;
-    if (normalized.startsWith("/api/media/")) return "Медиафайл";
+    if (normalized.startsWith("/api/media/")) return t("mediaPlayer.defaultFileTitle");
     try {
       return decodeURIComponent(new URL(normalized).pathname.split("/").pop() || "Audio Track");
     } catch {
@@ -229,10 +232,10 @@ export function SharedMediaPlayer({
     e.preventDefault();
     const normalized = normalizeSharedMediaURL(urlInput);
     if (!normalized) {
-      setUrlError("Нужна HTTPS-ссылка на YouTube/аудио/видео или загрузите файл кнопкой «Файл».");
+      setUrlErrorKey("mediaPlayer.error.invalidUrl");
       return;
     }
-    setUrlError(null);
+    setUrlErrorKey(null);
     const title = deriveTitle(normalized);
     ytTimeRef.current = 0;
     onSync("load", normalized, title, 0, queue);
@@ -241,10 +244,10 @@ export function SharedMediaPlayer({
   const handleAddToQueue = () => {
     const normalized = normalizeSharedMediaURL(urlInput);
     if (!normalized) {
-      setUrlError("Укажите корректную HTTPS-ссылку для добавления в очередь.");
+      setUrlErrorKey("mediaPlayer.error.invalidQueueUrl");
       return;
     }
-    setUrlError(null);
+    setUrlErrorKey(null);
     const nextQueue = [...queue, { url: normalized, title: deriveTitle(normalized) }];
     if (!media?.url) {
       onSync("load", normalized, deriveTitle(normalized), 0, []);
@@ -273,11 +276,11 @@ export function SharedMediaPlayer({
     e.target.value = "";
     if (!file) return;
     if (file.size > 25 * 1024 * 1024) {
-      setUrlError("Максимальный размер медиафайла — 25 МБ.");
+      setUrlErrorKey("mediaPlayer.error.tooLarge");
       return;
     }
     setUploading(true);
-    setUrlError(null);
+    setUrlErrorKey(null);
     try {
       const fd = new FormData();
       fd.append("file", file);
@@ -300,7 +303,7 @@ export function SharedMediaPlayer({
         onSync("load", uploadedUrl, uploadedTitle, 0, queue);
       }
     } catch {
-      setUrlError("Не удалось загрузить файл. Поддерживаются MP3, OGG, WAV, M4A, AAC, OPUS, FLAC, MP4 и WebM до 25 МБ.");
+      setUrlErrorKey("mediaPlayer.error.uploadFailed");
     } finally {
       setUploading(false);
     }
@@ -333,7 +336,7 @@ export function SharedMediaPlayer({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <Music className="h-4 w-4 shrink-0 text-indigo-400" />
-          <span className="font-semibold text-white">Общий плеер</span>
+          <span className="font-semibold text-white">{t("mediaPlayer.title")}</span>
           {media?.url && (
             <span className="truncate max-w-[220px] text-zinc-400" title={media.title || media.url}>
               {media.title} {media.fromUser ? `· ${media.fromUser}` : ""}
@@ -347,9 +350,9 @@ export function SharedMediaPlayer({
             value={urlInput}
             onChange={(e) => {
               setUrlInput(e.target.value);
-              setUrlError(null);
+              setUrlErrorKey(null);
             }}
-            placeholder="Ссылка на MP3/MP4/YouTube или загрузите файл..."
+            placeholder={t("mediaPlayer.urlPlaceholder")}
             className="flex-1 rounded-md border border-zinc-700 bg-[#1e1f22] px-2.5 py-1 text-xs text-white outline-none focus:border-indigo-500"
           />
           <button
@@ -357,12 +360,12 @@ export function SharedMediaPlayer({
             type="submit"
             className="rounded-md bg-indigo-600 px-2.5 py-1 font-medium text-white hover:bg-indigo-500"
           >
-            Включить
+            {t("mediaPlayer.playAction")}
           </button>
           <button
             type="button"
             onClick={handleAddToQueue}
-            title="Добавить ссылку в очередь"
+            title={t("mediaPlayer.addToQueue")}
             className="rounded-md bg-zinc-700 px-2 py-1 text-zinc-200 hover:bg-zinc-600"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -378,17 +381,17 @@ export function SharedMediaPlayer({
             type="button"
             disabled={uploading}
             onClick={() => fileInputRef.current?.click()}
-            title="Загрузить аудио или видео (до 25 МБ)"
+            title={t("mediaPlayer.uploadTitle")}
             className="flex items-center gap-1 rounded-md bg-zinc-700 px-2 py-1 font-medium text-zinc-200 hover:bg-zinc-600 disabled:opacity-50"
           >
             <Upload className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">{uploading ? "..." : "Файл"}</span>
+            <span className="hidden sm:inline">{uploading ? "..." : t("mediaPlayer.file")}</span>
           </button>
         </form>
 
-        {urlError && (
+        {urlErrorKey && (
           <p role="alert" className="w-full text-[11px] text-red-300">
-            {urlError}
+            {t(urlErrorKey)}
           </p>
         )}
 
@@ -405,10 +408,10 @@ export function SharedMediaPlayer({
                   onSync(media.playing ? "pause" : "play", media.url, media.title, curTime, queue);
                 }}
                 className="flex items-center gap-1 rounded-md bg-zinc-700 px-2.5 py-1 text-white hover:bg-zinc-600"
-                title={media.playing ? "Пауза" : "Играть"}
+                title={media.playing ? t("mediaPlayer.pause") : t("mediaPlayer.playTitle")}
               >
                 {media.playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-                <span>{media.playing ? "Пауза" : "Старт"}</span>
+                <span>{media.playing ? t("mediaPlayer.pause") : t("mediaPlayer.start")}</span>
               </button>
               <button
                 type="button"
@@ -419,7 +422,7 @@ export function SharedMediaPlayer({
                     : ytTimeRef.current;
                   onSync("seek", media.url, media.title, curTime, queue);
                 }}
-                title="Синхронизировать таймкод со всеми"
+                title={t("mediaPlayer.syncTime")}
                 className="rounded-md bg-zinc-700 p-1 text-zinc-200 hover:bg-zinc-600"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
@@ -430,7 +433,7 @@ export function SharedMediaPlayer({
             <button
               type="button"
               onClick={handleSkipNext}
-              title={`Следующий трек (${queue[0].title})`}
+              title={formatCoreMessage(t, "mediaPlayer.nextTrack", { title: queue[0].title })}
               className="flex items-center gap-1 rounded-md bg-zinc-700 px-2 py-1 text-zinc-200 hover:bg-zinc-600"
             >
               <SkipForward className="h-3.5 w-3.5" />
@@ -443,7 +446,7 @@ export function SharedMediaPlayer({
                 data-testid="media-size-compact"
                 onClick={() => setPlayerSize({ w: 320, h: 180 })}
                 className="rounded bg-[#1e1f22] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-700"
-                title="Маленький размер"
+                title={t("mediaPlayer.sizeSmall")}
               >
                 <Minimize2 className="h-3 w-3" />
               </button>
@@ -451,7 +454,7 @@ export function SharedMediaPlayer({
                 data-testid="media-size-large"
                 onClick={() => setPlayerSize({ w: 760, h: 428 })}
                 className="rounded bg-[#1e1f22] px-1.5 py-0.5 text-[10px] text-zinc-300 hover:bg-zinc-700"
-                title="Большой размер"
+                title={t("mediaPlayer.sizeLarge")}
               >
                 <Maximize2 className="h-3 w-3" />
               </button>
@@ -467,13 +470,13 @@ export function SharedMediaPlayer({
               value={volume}
               onChange={(e) => setVolume(Number(e.target.value))}
               className="w-16 accent-indigo-500"
-              title="Громкость"
+              title={t("mediaPlayer.volume")}
             />
           </div>
           <button
             onClick={onClose}
             className="rounded p-1 text-zinc-400 hover:bg-zinc-700 hover:text-white"
-            title="Скрыть плеер"
+            title={t("mediaPlayer.hide")}
           >
             <X className="h-4 w-4" />
           </button>
@@ -482,13 +485,13 @@ export function SharedMediaPlayer({
 
       {autoplayBlocked && media?.playing && (
         <div className="mt-2 flex items-center justify-between rounded-md bg-amber-500/20 px-3 py-1.5 text-[11px] text-amber-200">
-          <span>Браузер заблокировал автозапуск звука. Нажмите, чтобы синхронизировать воспроизведение:</span>
+          <span>{t("mediaPlayer.autoplayBlocked")}</span>
           <button
             type="button"
             onClick={syncHtml5Element}
             className="ml-2 rounded bg-amber-500 px-2.5 py-0.5 font-semibold text-black hover:bg-amber-400"
           >
-            ▶ Включить
+            {t("mediaPlayer.autoplayEnable")}
           </button>
         </div>
       )}
@@ -536,7 +539,7 @@ export function SharedMediaPlayer({
               <div
                 data-testid="media-resize-handle"
                 onPointerDown={startResize}
-                title="Потяните, чтобы изменить размер плеера"
+                title={t("mediaPlayer.resizeHint")}
                 className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize bg-indigo-600/80 hover:bg-indigo-500 rounded-tl"
               />
             </div>
@@ -559,13 +562,13 @@ export function SharedMediaPlayer({
                 />
               ) : (
                 <div className="flex h-full w-full items-center justify-center text-zinc-400">
-                  Загрузка видео...
+                  {t("mediaPlayer.loadingVideo")}
                 </div>
               )}
               <div
                 data-testid="media-resize-handle"
                 onPointerDown={startResize}
-                title="Потяните, чтобы изменить размер плеера"
+                title={t("mediaPlayer.resizeHint")}
                 className="absolute bottom-0 right-0 h-4 w-4 cursor-nwse-resize bg-indigo-600/80 hover:bg-indigo-500 rounded-tl"
               />
             </div>
@@ -581,14 +584,14 @@ export function SharedMediaPlayer({
               className="h-8 w-full max-w-xl"
             />
           ) : (
-            <div className="text-[11px] text-zinc-400">Загрузка аудио...</div>
+            <div className="text-[11px] text-zinc-400">{t("mediaPlayer.loadingAudio")}</div>
           )}
         </div>
       )}
 
       {queue.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-zinc-800 pt-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Очередь:</span>
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">{t("mediaPlayer.queue")}</span>
           {queue.slice(0, 6).map((item, idx) => (
             <span
               key={`${item.url}-${idx}`}
@@ -599,7 +602,7 @@ export function SharedMediaPlayer({
                 type="button"
                 onClick={() => handleRemoveFromQueue(idx)}
                 className="text-zinc-500 hover:text-red-400"
-                title="Удалить из очереди"
+                title={t("mediaPlayer.removeFromQueue")}
               >
                 <X className="h-3 w-3" />
               </button>

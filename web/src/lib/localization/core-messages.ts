@@ -3,6 +3,34 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "mediaPlayer.error.load": "Failed to load the media file from the server.",
+  "mediaPlayer.error.invalidUrl": "Provide an HTTPS link to YouTube/audio/video or upload a file with the File button.",
+  "mediaPlayer.error.invalidQueueUrl": "Provide a valid HTTPS link to add to the queue.",
+  "mediaPlayer.error.tooLarge": "Maximum media file size is 25 MB.",
+  "mediaPlayer.error.uploadFailed": "Failed to upload file. Supported formats: MP3, OGG, WAV, M4A, AAC, OPUS, FLAC, MP4, and WebM up to 25 MB.",
+  "mediaPlayer.defaultFileTitle": "Media file",
+  "mediaPlayer.title": "Shared player",
+  "mediaPlayer.urlPlaceholder": "Link to MP3/MP4/YouTube or upload a file...",
+  "mediaPlayer.playAction": "Play",
+  "mediaPlayer.addToQueue": "Add link to queue",
+  "mediaPlayer.uploadTitle": "Upload audio or video (up to 25 MB)",
+  "mediaPlayer.file": "File",
+  "mediaPlayer.pause": "Pause",
+  "mediaPlayer.playTitle": "Play",
+  "mediaPlayer.start": "Start",
+  "mediaPlayer.syncTime": "Sync timecode with everyone",
+  "mediaPlayer.nextTrack": "Next track ({title})",
+  "mediaPlayer.sizeSmall": "Small size",
+  "mediaPlayer.sizeLarge": "Large size",
+  "mediaPlayer.volume": "Volume",
+  "mediaPlayer.hide": "Hide player",
+  "mediaPlayer.autoplayBlocked": "The browser blocked audio autoplay. Click to sync playback:",
+  "mediaPlayer.autoplayEnable": "▶ Enable",
+  "mediaPlayer.resizeHint": "Drag to resize the player",
+  "mediaPlayer.loadingVideo": "Loading video...",
+  "mediaPlayer.loadingAudio": "Loading audio...",
+  "mediaPlayer.queue": "Queue:",
+  "mediaPlayer.removeFromQueue": "Remove from queue",
   "emojiPicker.title": "Choose emoji",
   "emojiPicker.searchPlaceholder": "Search emoji...",
   "emojiPicker.recent": "Frequently used",
@@ -751,6 +779,34 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "mediaPlayer.error.load": "Не удалось загрузить медиафайл с сервера.",
+  "mediaPlayer.error.invalidUrl": "Нужна HTTPS-ссылка на YouTube/аудио/видео или загрузите файл кнопкой «Файл».",
+  "mediaPlayer.error.invalidQueueUrl": "Укажите корректную HTTPS-ссылку для добавления в очередь.",
+  "mediaPlayer.error.tooLarge": "Максимальный размер медиафайла — 25 МБ.",
+  "mediaPlayer.error.uploadFailed": "Не удалось загрузить файл. Поддерживаются MP3, OGG, WAV, M4A, AAC, OPUS, FLAC, MP4 и WebM до 25 МБ.",
+  "mediaPlayer.defaultFileTitle": "Медиафайл",
+  "mediaPlayer.title": "Общий плеер",
+  "mediaPlayer.urlPlaceholder": "Ссылка на MP3/MP4/YouTube или загрузите файл...",
+  "mediaPlayer.playAction": "Включить",
+  "mediaPlayer.addToQueue": "Добавить ссылку в очередь",
+  "mediaPlayer.uploadTitle": "Загрузить аудио или видео (до 25 МБ)",
+  "mediaPlayer.file": "Файл",
+  "mediaPlayer.pause": "Пауза",
+  "mediaPlayer.playTitle": "Играть",
+  "mediaPlayer.start": "Старт",
+  "mediaPlayer.syncTime": "Синхронизировать таймкод со всеми",
+  "mediaPlayer.nextTrack": "Следующий трек ({title})",
+  "mediaPlayer.sizeSmall": "Маленький размер",
+  "mediaPlayer.sizeLarge": "Большой размер",
+  "mediaPlayer.volume": "Громкость",
+  "mediaPlayer.hide": "Скрыть плеер",
+  "mediaPlayer.autoplayBlocked": "Браузер заблокировал автозапуск звука. Нажмите, чтобы синхронизировать воспроизведение:",
+  "mediaPlayer.autoplayEnable": "▶ Включить",
+  "mediaPlayer.resizeHint": "Потяните, чтобы изменить размер плеера",
+  "mediaPlayer.loadingVideo": "Загрузка видео...",
+  "mediaPlayer.loadingAudio": "Загрузка аудио...",
+  "mediaPlayer.queue": "Очередь:",
+  "mediaPlayer.removeFromQueue": "Удалить из очереди",
   "emojiPicker.title": "Выбор эмодзи",
   "emojiPicker.searchPlaceholder": "Поиск эмодзи...",
   "emojiPicker.recent": "Часто используемые",
@@ -1506,6 +1562,7 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "mediaPlayer.nextTrack": {title: string};
   "dialogs.customModule.unsupportedView": {viewType: string};
   "dialogs.customModule.unboundAction": {label: string};
   "dialogs.customModule.runAction": {action: string};

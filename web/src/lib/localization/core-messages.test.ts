@@ -4,7 +4,37 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(739);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(767);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("mediaPlayer.")).sort()).toEqual([
+      "mediaPlayer.addToQueue",
+      "mediaPlayer.autoplayBlocked",
+      "mediaPlayer.autoplayEnable",
+      "mediaPlayer.defaultFileTitle",
+      "mediaPlayer.error.invalidQueueUrl",
+      "mediaPlayer.error.invalidUrl",
+      "mediaPlayer.error.load",
+      "mediaPlayer.error.tooLarge",
+      "mediaPlayer.error.uploadFailed",
+      "mediaPlayer.file",
+      "mediaPlayer.hide",
+      "mediaPlayer.loadingAudio",
+      "mediaPlayer.loadingVideo",
+      "mediaPlayer.nextTrack",
+      "mediaPlayer.pause",
+      "mediaPlayer.playAction",
+      "mediaPlayer.playTitle",
+      "mediaPlayer.queue",
+      "mediaPlayer.removeFromQueue",
+      "mediaPlayer.resizeHint",
+      "mediaPlayer.sizeLarge",
+      "mediaPlayer.sizeSmall",
+      "mediaPlayer.start",
+      "mediaPlayer.syncTime",
+      "mediaPlayer.title",
+      "mediaPlayer.uploadTitle",
+      "mediaPlayer.urlPlaceholder",
+      "mediaPlayer.volume",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("emojiPicker.")).sort()).toEqual([
       "emojiPicker.category.emotions",
       "emojiPicker.category.foodAnimals",
