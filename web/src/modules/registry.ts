@@ -1333,9 +1333,12 @@ export function useModules({ token, userId = null, apiFetch, adapters = [],
   const t = useCoreMessages();
   const ctrl = controllerRef.current;
   ctrl.setApiFetch(apiFetch);
-  ctrl.setMessageLookup(t);
 
   const [snapshot, setSnapshot] = useState<ModuleRuntimeSnapshot>(() => ctrl.getSnapshot());
+
+  useEffect(() => {
+    ctrl.setMessageLookup(t);
+  }, [ctrl, t]);
 
   useEffect(() => {
     const unsub = ctrl.subscribe(() => setSnapshot(ctrl.getSnapshot()));
