@@ -3,6 +3,17 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.palette.title": "Command palette",
+  "dialogs.palette.query": "Search actions, channels and modules",
+  "dialogs.palette.placeholder": "Action, channel, voice or module…",
+  "dialogs.palette.close": "Close commands",
+  "dialogs.palette.results": "Matching commands",
+  "dialogs.palette.empty": "No results found. Try a different query.",
+  "dialogs.palette.count": "Found: {count}",
+  "dialogs.palette.noResults": "No results",
+  "dialogs.palette.hint.select": "select",
+  "dialogs.palette.hint.open": "open",
+  "dialogs.palette.hint.close": "close",
   "dialogs.search.title": "Search messages",
   "dialogs.search.close": "Close search",
   "dialogs.search.query": "Search query",
@@ -218,6 +229,17 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.palette.title": "Командная палитра",
+  "dialogs.palette.query": "Поиск действий, каналов и модулей",
+  "dialogs.palette.placeholder": "Действие, канал, голос или модуль…",
+  "dialogs.palette.close": "Закрыть команды",
+  "dialogs.palette.results": "Подходящие команды",
+  "dialogs.palette.empty": "Ничего не найдено. Попробуйте другой запрос.",
+  "dialogs.palette.count": "Найдено: {count}",
+  "dialogs.palette.noResults": "Нет результатов",
+  "dialogs.palette.hint.select": "выбор",
+  "dialogs.palette.hint.open": "открыть",
+  "dialogs.palette.hint.close": "закрыть",
   "dialogs.search.title": "Поиск по сообщениям",
   "dialogs.search.close": "Закрыть поиск",
   "dialogs.search.query": "Запрос поиска",
@@ -440,6 +462,7 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "dialogs.palette.count": {count: number};
   "dialogs.search.count": {count: number};
   "settings.security.roomKey": {epoch: number};
   "settings.security.devices": {count: number};

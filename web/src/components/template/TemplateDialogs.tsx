@@ -1754,6 +1754,7 @@ export function PaletteDialog({
   onClose: () => void;
   commands: PaletteCommand[];
 }) {
+  const t = useCoreMessages();
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -1792,7 +1793,7 @@ export function PaletteDialog({
   return (
     <StudioDialog id="palette-dialog" open={open} onClose={onClose} labelledBy="palette-title">
       <section className="modal">
-        <h3 id="palette-title" className="palette-sr">Командная палитра</h3>
+        <h3 id="palette-title" className="palette-sr">{t("dialogs.palette.title")}</h3>
         <div className="palette-search">
           <TIcon id="search" />
           <input
@@ -1803,8 +1804,8 @@ export function PaletteDialog({
             aria-controls="palette-rows"
             aria-expanded={filtered.length > 0}
             aria-autocomplete="list"
-            aria-label="Поиск действий, каналов и модулей"
-            placeholder="Действие, канал, голос или модуль…"
+            aria-label={t("dialogs.palette.query")}
+            placeholder={t("dialogs.palette.placeholder")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -1822,11 +1823,11 @@ export function PaletteDialog({
               }
             }}
           />
-          <button type="button" className="x" aria-label="Закрыть команды" onClick={onClose}>
+          <button type="button" className="x" aria-label={t("dialogs.palette.close")} onClick={onClose}>
             <TIcon id="studio-x" />
           </button>
         </div>
-        <div className="palette-rows" id="palette-rows" role="listbox" aria-label="Подходящие команды">
+        <div className="palette-rows" id="palette-rows" role="listbox" aria-label={t("dialogs.palette.results")}>
           {grouped.map(([label, entries]) => (
             <div key={label} className="palette-group" role="group" aria-label={label}>
               <span className="group-caption">{label}</span>
@@ -1853,17 +1854,17 @@ export function PaletteDialog({
             </div>
           ))}
           {filtered.length === 0 && (
-            <p className="palette-empty">Ничего не найдено. Попробуйте другой запрос.</p>
+            <p className="palette-empty">{t("dialogs.palette.empty")}</p>
           )}
         </div>
         <footer className="modal-foot palette-foot">
           <p id="palette-count" role="status" aria-live="polite">
-            {filtered.length ? `Найдено: ${filtered.length}` : "Нет результатов"}
+            {filtered.length ? formatCoreMessage(t, "dialogs.palette.count", {count: filtered.length}) : t("dialogs.palette.noResults")}
           </p>
           <div className="actions" aria-hidden="true">
-            <span><kbd className="palette-key">↑↓</kbd> выбор</span>
-            <span><kbd className="palette-key">↵</kbd> открыть</span>
-            <span><kbd className="palette-key">Esc</kbd> закрыть</span>
+            <span><kbd className="palette-key">↑↓</kbd> {t("dialogs.palette.hint.select")}</span>
+            <span><kbd className="palette-key">↵</kbd> {t("dialogs.palette.hint.open")}</span>
+            <span><kbd className="palette-key">Esc</kbd> {t("dialogs.palette.hint.close")}</span>
           </div>
         </footer>
       </section>
