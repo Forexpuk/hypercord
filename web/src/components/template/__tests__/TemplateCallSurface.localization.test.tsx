@@ -175,4 +175,74 @@ describe("TemplateCallSurface header, captions and participant localization", ()
     expect(ruHtml).toContain('title="Звук выключен"');
     expect(ruHtml).toContain('title="Демонстрация экрана"');
   });
+
+  it("localizes call controls, diagnostics, footer and hidden PiP bar while preserving module actions", () => {
+    const controlProps = makeCallProps({
+      deafened: true,
+      packetLossPct: 4,
+      audioDiagnostics: {
+        localAudioTrack: "live",
+        inboundAudioPackets: 12,
+        outboundAudioPackets: 15,
+        inboundAudioBytes: 1024,
+        remoteAudioLevel: 0.1,
+        remoteTrackCount: 1,
+        e2eeDecryptFailures: 3,
+        e2eeEncodeOK: 15,
+        e2eeDecodeOK: 12,
+      },
+      moduleCallActions: [
+        { id: "ext", moduleId: "community.ext", label: "Custom Module", title: "Custom Module Title", icon: "puzzle", onRun: () => {} },
+      ],
+    });
+    const enHtml = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("en")}>
+        <TemplateCallSurface {...controlProps} />
+      </CoreMessageProvider>,
+    );
+    expect(enHtml).toContain('aria-label="Call controls"');
+    expect(enHtml).toContain('aria-label="Mute microphone"');
+    expect(enHtml).toContain("Audio is muted by you (Deafened mode).");
+    expect(enHtml).toContain("Media E2EE v4 active");
+    expect(enHtml).toContain("loss 4%");
+    expect(enHtml).toContain("Custom Module");
+    expect(enHtml).toContain('aria-label="Custom Module Title"');
+
+    const hiddenBarProps = makeCallProps({
+      inlineDock: false,
+      detached: true,
+      pipHidden: true,
+      onShowPip: () => {},
+      micOn: false,
+    });
+    const jaHiddenHtml = renderToStaticMarkup(
+      <CoreMessageProvider
+        value={createCoreMessageLookup("ja", {
+          ja: {
+            "call.hiddenBar.region": "アクティブな通話（折りたたみ）",
+            "call.hiddenBar.mutedShort": "ミュート",
+            "call.controls.end": "終了",
+            "call.units.ms": "{value} ミリ秒",
+          },
+        })}
+      >
+        <TemplateCallSurface {...hiddenBarProps} />
+      </CoreMessageProvider>,
+    );
+    expect(jaHiddenHtml).toContain('aria-label="アクティブな通話（折りたたみ）"');
+    expect(jaHiddenHtml).toContain("18 ミリ秒");
+    expect(jaHiddenHtml).toContain("ミュート");
+    expect(jaHiddenHtml).toContain("終了");
+    expect(jaHiddenHtml).toContain('aria-label="Show PiP window"');
+
+    const ruHiddenHtml = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>
+        <TemplateCallSurface {...hiddenBarProps} />
+      </CoreMessageProvider>,
+    );
+    expect(ruHiddenHtml).toContain('aria-label="Активный звонок (свёрнут)"');
+    expect(ruHiddenHtml).toContain("Выкл.");
+    expect(ruHiddenHtml).toContain('aria-label="Показать окно PIP"');
+    expect(ruHiddenHtml).toContain("Завершить");
+  });
 });

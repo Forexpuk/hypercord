@@ -621,16 +621,16 @@ export function TemplateCallSurface({
     if (anyAudioBlocked) {
       return {
         kind: "blocked",
-        text: "Браузер заблокировал воспроизведение звука собеседников.",
+        text: t("call.diag.audioBlocked"),
       };
     }
     if (deafened) {
-      return { kind: "info", text: "Звук отключён вами (режим «Без звука»)." };
+      return { kind: "info", text: t("call.diag.deafened") };
     }
     if (audioDiagnostics && audioDiagnostics.e2eeDecryptFailures > 0) {
       return {
         kind: "warn",
-        text: `Ошибки расшифровки Media E2EE (${audioDiagnostics.e2eeDecryptFailures}) — ожидание синхронизации ключа.`,
+        text: formatCoreMessage(t, "call.diag.e2eeDecryptFailures", { count: audioDiagnostics.e2eeDecryptFailures }),
       };
     }
     if (iceState === "disconnected" || iceState === "failed") {
@@ -638,8 +638,8 @@ export function TemplateCallSurface({
         kind: "warn",
         text:
           iceState === "failed"
-            ? "Сетевое соединение ICE не установлено — звук недоступен."
-            : "Связь временно прервана — переподключение ICE…",
+            ? t("call.diag.iceFailed")
+            : t("call.diag.iceDisconnected"),
       };
     }
     if (
@@ -651,7 +651,7 @@ export function TemplateCallSurface({
     ) {
       return {
         kind: "warn",
-        text: "Нет входящих аудиопакетов от собеседника (возможно, микрофон отключён или заблокирован RTP).",
+        text: t("call.diag.noInboundAudio"),
       };
     }
     return null;
@@ -1191,15 +1191,15 @@ export function TemplateCallSurface({
           </div>
         )}
 
-        <div className="call-controls" aria-label="Управление звонком">
+        <div className="call-controls" aria-label={t("call.controls.label")}>
           <button
             type="button"
             className="call-action"
             id="call-mute"
             data-muted={String(!micOn)}
-            aria-label={micOn ? "Выключить микрофон" : "Включить микрофон"}
+            aria-label={micOn ? t("call.controls.muteMic") : t("call.controls.unmuteMic")}
             aria-pressed={!micOn}
-            title={micOn ? "Выключить микрофон" : "Включить микрофон"}
+            title={micOn ? t("call.controls.muteMic") : t("call.controls.unmuteMic")}
             onClick={onToggleMic}
           >
             <span className="call-key">
@@ -1208,22 +1208,22 @@ export function TemplateCallSurface({
                 <path className="call-mute-mark" d="M4.5 4.5l15 15" />
               </svg>
             </span>
-            <span>Микрофон</span>
+            <span>{t("call.controls.mic")}</span>
           </button>
 
           {isVoiceRoom && (
             <button
               type="button"
               className="call-action"
-              aria-label={deafened ? "Включить звук комнаты" : "Отключить звук комнаты"}
+              aria-label={deafened ? t("call.controls.unmuteRoom") : t("call.controls.muteRoom")}
               aria-pressed={deafened}
-              title={deafened ? "Включить звук" : "Отключить звук"}
+              title={deafened ? t("call.controls.unmuteSound") : t("call.controls.muteSound")}
               onClick={onToggleDeafen}
             >
               <span className="call-key">
                 <TIcon id="bell" />
               </span>
-              <span>{deafened ? "Без звука" : "Звук"}</span>
+              <span>{deafened ? t("call.controls.deafened") : t("call.controls.sound")}</span>
             </button>
           )}
 
@@ -1231,44 +1231,44 @@ export function TemplateCallSurface({
             type="button"
             className="call-action"
             id="call-camera"
-            aria-label="Камера"
+            aria-label={t("call.controls.camera")}
             aria-pressed={camOn}
-            title={camOn ? "Выключить камеру" : "Включить камеру"}
+            title={camOn ? t("call.controls.camOff") : t("call.controls.camOn")}
             onClick={onToggleCam}
           >
             <span className="call-key">
               <TIcon id="video" />
             </span>
-            <span>Камера</span>
+            <span>{t("call.controls.camera")}</span>
           </button>
 
           <button
             type="button"
             className="call-action"
             id="call-share"
-            aria-label="Показ экрана"
+            aria-label={t("call.controls.screenShare")}
             aria-pressed={screenOn}
-            title={screenOn ? "Остановить показ экрана" : "Показать экран"}
+            title={screenOn ? t("call.controls.screenStop") : t("call.controls.screenStart")}
             onClick={onToggleScreen}
           >
             <span className="call-key">
               <TIcon id="call-screen-icon" />
             </span>
-            <span>Экран</span>
+            <span>{t("call.controls.screen")}</span>
           </button>
 
           <button
             type="button"
             className="call-action"
             id="call-transfer"
-            aria-label="Передача файлов P2P"
-            title="Передача файлов P2P"
+            aria-label={t("call.controls.p2pFiles")}
+            title={t("call.controls.p2pFiles")}
             onClick={() => setTransferOpen(true)}
           >
             <span className="call-key">
               <TIcon id="clip" />
             </span>
-            <span>Файлы</span>
+            <span>{t("workspace.nav.files")}</span>
           </button>
 
           {moduleCallActions.map((action) => (
@@ -1291,15 +1291,15 @@ export function TemplateCallSurface({
             type="button"
             className="call-action"
             id="call-settings-toggle"
-            aria-label="Параметры звонка"
+            aria-label={t("call.controls.settings")}
             aria-pressed={settingsPopoverOpen}
-            title="Устройства и качество звонка"
+            title={t("call.controls.settingsTitle")}
             onClick={toggleSettingsPopover}
           >
             <span className="call-key">
               <TIcon id="tune" />
             </span>
-            <span>Качество</span>
+            <span>{t("call.controls.quality")}</span>
           </button>
 
           <button
@@ -1311,7 +1311,7 @@ export function TemplateCallSurface({
             <span className="call-key">
               <TIcon id="phone" />
             </span>
-            <span>{isVoiceRoom ? "Выйти" : "Завершить"}</span>
+            <span>{isVoiceRoom ? t("call.controls.leave") : t("call.controls.end")}</span>
           </button>
         </div>
         {audioDiagnosticNotice && (
@@ -1347,7 +1347,7 @@ export function TemplateCallSurface({
                 style={{ flexShrink: 0, padding: "4px 10px", fontSize: "12px" }}
                 onClick={handleUnlockAudio}
               >
-                Включить звук
+                {t("call.controls.unmuteSound")}
               </button>
             )}
           </div>
@@ -1357,17 +1357,17 @@ export function TemplateCallSurface({
       <footer className="modal-foot">
         <p>
           {mediaE2eeActive
-            ? "Media E2EE v4 активно"
-            : "DTLS-SRTP шифрование"}
+            ? t("call.footer.e2eeActive")
+            : t("call.footer.dtlsSrtp")}
           {audioDiagnostics && audioDiagnostics.inboundAudioPackets > 0
             ? ` · RTP ↑${audioDiagnostics.outboundAudioPackets}/↓${audioDiagnostics.inboundAudioPackets}`
             : ""}
-          {packetLossPct > 0 ? ` · потери ${packetLossPct}%` : ""}
+          {packetLossPct > 0 ? ` · ${formatCoreMessage(t, "call.footer.packetLoss", { percent: packetLossPct })}` : ""}
         </p>
         <div className="actions">
           {!showInline && (
             <button type="button" className="secondary" id="call-chat" onClick={onReturnToChat}>
-              Вернуть в чат
+              {t("call.footer.returnToChat")}
             </button>
           )}
         </div>
@@ -1722,40 +1722,40 @@ export function TemplateCallSurface({
 
       {/* Compact persistent top status bar when active call PiP is hidden */}
       {showHiddenBar && (
-        <div className="call-hidden-bar" id="call-hidden-bar" data-testid="call-hidden-bar" role="region" aria-label="Активный звонок (свёрнут)">
+        <div className="call-hidden-bar" id="call-hidden-bar" data-testid="call-hidden-bar" role="region" aria-label={t("call.hiddenBar.region")}>
           <button
             type="button"
             className="call-hidden-bar-main"
             id="call-hidden-bar-jump"
-            title="Перейти в чат звонка"
+            title={t("call.hiddenBar.jump")}
             onClick={onReturnFromHiddenBar || onReturnToChat}
           >
             <span className={`call-hidden-dot${anySpeaking ? " is-speaking" : ""}`} />
             <span className="call-hidden-title">
-              {isVoiceRoom ? voiceChannel?.name || "Голосовой канал" : memberDisplayName(peerMember, callTitle)}
+              {isVoiceRoom ? voiceChannel?.name || t("call.title.voiceChannel") : memberDisplayName(peerMember, callTitle)}
             </span>
             <span className="call-hidden-meta">
               {callStatus === "connected" ? formatClock(elapsedSec) : stageLabel}
               {mediaE2eeActive ? " · E2EE v4" : ""}
-              {streamStats.rttMs !== null ? ` · ${streamStats.rttMs} мс` : ""}
+              {streamStats.rttMs !== null ? ` · ${formatCoreMessage(t, "call.units.ms", { value: streamStats.rttMs })}` : ""}
             </span>
           </button>
           <div className="call-hidden-actions">
             <button
               type="button"
               className={`call-hidden-btn${!micOn ? " is-muted" : ""}`}
-              aria-label={micOn ? "Выключить микрофон" : "Включить микрофон"}
+              aria-label={micOn ? t("call.controls.muteMic") : t("call.controls.unmuteMic")}
               onClick={onToggleMic}
             >
-              {micOn ? "Микр." : "Выкл."}
+              {micOn ? t("call.hiddenBar.micShort") : t("call.hiddenBar.mutedShort")}
             </button>
             {onShowPip && (
               <button
                 type="button"
                 className="call-hidden-btn"
                 id="call-hidden-bar-expand"
-                aria-label="Показать окно PIP"
-                title="Показать окно PIP"
+                aria-label={t("call.hiddenBar.showPip")}
+                title={t("call.hiddenBar.showPip")}
                 onClick={onShowPip}
               >
                 PIP
@@ -1764,10 +1764,10 @@ export function TemplateCallSurface({
             <button
               type="button"
               className="call-hidden-btn is-danger"
-              aria-label={isVoiceRoom ? "Выйти из канала" : "Завершить звонок"}
+              aria-label={isVoiceRoom ? t("call.hiddenBar.leaveChannel") : t("call.hiddenBar.endCall")}
               onClick={onFinish}
             >
-              {isVoiceRoom ? "Выйти" : "Завершить"}
+              {isVoiceRoom ? t("call.controls.leave") : t("call.controls.end")}
             </button>
           </div>
         </div>

@@ -4,9 +4,42 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(573);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(613);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
+      "call.controls.camOff",
+      "call.controls.camOn",
+      "call.controls.camera",
+      "call.controls.deafened",
+      "call.controls.end",
+      "call.controls.label",
+      "call.controls.leave",
+      "call.controls.mic",
+      "call.controls.muteMic",
+      "call.controls.muteRoom",
+      "call.controls.muteSound",
+      "call.controls.p2pFiles",
+      "call.controls.quality",
+      "call.controls.screen",
+      "call.controls.screenShare",
+      "call.controls.screenStart",
+      "call.controls.screenStop",
+      "call.controls.settings",
+      "call.controls.settingsTitle",
+      "call.controls.sound",
+      "call.controls.unmuteMic",
+      "call.controls.unmuteRoom",
+      "call.controls.unmuteSound",
+      "call.diag.audioBlocked",
+      "call.diag.deafened",
+      "call.diag.e2eeDecryptFailures",
+      "call.diag.iceDisconnected",
+      "call.diag.iceFailed",
+      "call.diag.noInboundAudio",
       "call.duration",
+      "call.footer.dtlsSrtp",
+      "call.footer.e2eeActive",
+      "call.footer.packetLoss",
+      "call.footer.returnToChat",
       "call.header.detach",
       "call.header.hidePip",
       "call.header.move",
@@ -15,6 +48,13 @@ describe("Embedded Core settings catalog", () => {
       "call.header.stats",
       "call.header.statsHide",
       "call.header.statsShow",
+      "call.hiddenBar.endCall",
+      "call.hiddenBar.jump",
+      "call.hiddenBar.leaveChannel",
+      "call.hiddenBar.micShort",
+      "call.hiddenBar.mutedShort",
+      "call.hiddenBar.region",
+      "call.hiddenBar.showPip",
       "call.participant.speaking",
       "call.participant.speakingLower",
       "call.peer.directP2p",
@@ -815,4 +855,6 @@ it("formats call-surface scope, stream and ms templates with strict placeholders
   expect(formatCoreMessage(ja, "call.units.ms", {value: 24})).toBe("24 ミリ秒");
   expect(formatCoreMessage(ja, "call.stream.number", {number: 2})).toBe("Stream 2");
   expect(formatCoreMessage(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN}), "call.scope.sfu", {count: 2})).toBe("Go-SFU · 2 уч.");
+  expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.diag.e2eeDecryptFailures": "E2EE復号エラー ({count})"}}), "call.diag.e2eeDecryptFailures", {count: 4})).toBe("E2EE復号エラー (4)");
+  expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.footer.packetLoss": "{invalid}"}}), "call.footer.packetLoss", {percent: 3})).toBe("loss 3%");
 });

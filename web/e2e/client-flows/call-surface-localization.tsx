@@ -27,17 +27,29 @@ export async function runCallSurfaceLocalizationFlow(): Promise<string[]> {
       "call.stage.connected": "接続済み",
       "call.duration": "通話時間",
       "call.header.detach": "通話を切り離す",
+      "call.controls.label": "通話コントロール",
+      "call.controls.mic": "マイク",
+      "call.controls.end": "終了",
+      "call.footer.e2eeActive": "Media E2EE v4 有効",
+      "call.diag.deafened": "音声がミュートされています。",
+      "call.hiddenBar.region": "アクティブな通話（折りたたみ）",
+      "call.hiddenBar.micShort": "マイク",
       "dialogs.voiceRoom.self": "{name} (あなた)",
     },
   };
   let detachedClicks = 0;
+  let micClicks = 0;
+  let showPipClicks = 0;
   let choose: (locale: string) => void = () => {};
   let setVoiceMode: (voice: boolean) => void = () => {};
+  let setHiddenMode: (hidden: boolean) => void = () => {};
   function Fixture() {
     const [locale, setLocale] = useState("en");
     const [voice, setVoice] = useState(false);
+    const [hidden, setHidden] = useState(false);
     choose = setLocale;
     setVoiceMode = setVoice;
+    setHiddenMode = setHidden;
     return (
       <CoreMessageProvider value={createCoreMessageLookup(locale, catalogs)}>
         <TemplateCallSurface
@@ -56,7 +68,7 @@ export async function runCallSurfaceLocalizationFlow(): Promise<string[]> {
           iceState="connected"
           mediaE2eeActive={true}
           micOn={true}
-          deafened={false}
+          deafened={true}
           localSpeaking={false}
           remoteSpeaking={false}
           camOn={false}
@@ -67,12 +79,14 @@ export async function runCallSurfaceLocalizationFlow(): Promise<string[]> {
           remoteStreamMeta={{}}
           streamAudioPrefs={{}}
           streamStats={{ rttMs: 18, outBitrateMbps: "0", inBitrateMbps: "0", outFps: 0, inFps: 0, outRes: "", inRes: "", outCodec: "", inCodec: "", encoder: "" }}
-          packetLossPct={0}
-          inlineDock={true}
-          detached={false}
+          packetLossPct={2}
+          inlineDock={!hidden}
+          detached={hidden}
+          pipHidden={hidden}
+          onShowPip={() => { showPipClicks++; }}
           onToggleDetached={() => { detachedClicks++; }}
           onReturnToChat={() => {}}
-          onToggleMic={() => {}}
+          onToggleMic={() => { micClicks++; }}
           onToggleDeafen={() => {}}
           onToggleCam={() => {}}
           onToggleScreen={() => {}}
@@ -126,7 +140,18 @@ export async function runCallSurfaceLocalizationFlow(): Promise<string[]> {
     await wait(() => el("#call-scope-caption").textContent === "Go-SFU · 2 уч. · E2EE v4 · 18 мс", "Russian SFU scope caption");
     if (!el("#call-group-tiles").textContent?.includes("Alice {peer} (Вы)")) throw new Error("Russian SFU self label mismatch");
     if (!host.querySelector('span[title="Микрофон выключен"]')) throw new Error("Russian muted tooltip missing");
-    return ["call-surface-localized-header-and-captions", "call-surface-localized-sfu-participants-and-tooltips"];
+    if (!el("#call-audio-diagnostic").textContent?.includes("Звук отключён вами")) throw new Error("Russian diagnostic notice missing");
+    choose("ja");
+    await wait(() => el("#call-audio-diagnostic").textContent?.includes("音声がミュートされています。"), "Japanese diagnostic notice");
+    if (el(".call-controls").getAttribute("aria-label") !== "通話コントロール") throw new Error("Japanese controls label mismatch");
+    el<HTMLButtonElement>("#call-mute").click();
+    if (micClicks !== 1) throw new Error("Mic callback failed");
+    setHiddenMode(true);
+    await wait(() => Boolean(el("#call-hidden-bar")), "hidden bar mounted");
+    if (el("#call-hidden-bar").getAttribute("aria-label") !== "アクティブな通話（折りたたみ）") throw new Error("Japanese hidden bar label mismatch");
+    el<HTMLButtonElement>("#call-hidden-bar-expand").click();
+    if (showPipClicks !== 1) throw new Error("Show PiP callback failed");
+    return ["call-surface-localized-header-and-captions", "call-surface-localized-sfu-participants-and-tooltips", "call-surface-localized-controls-diagnostics-and-hidden-bar"];
   } finally {
     root.unmount();
     host.remove();
