@@ -3,6 +3,28 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.invite.title": "Invite a member",
+  "dialogs.invite.description": "One-time invite code for secure registration.",
+  "dialogs.invite.close": "Close invite",
+  "dialogs.invite.adminOnly": "Only workspace administrators can create one-time invite codes.",
+  "dialogs.invite.intro": "Generate a one-time code and share it with the new member. After activation they will link TOTP and receive E2EE keys.",
+  "dialogs.invite.copy": "Copy",
+  "dialogs.invite.dismiss": "Close",
+  "dialogs.invite.creating": "Creating…",
+  "dialogs.invite.newCode": "New code",
+  "dialogs.invite.createCode": "Create code",
+  "dialogs.invite.error.empty": "The server did not return an invite code",
+  "dialogs.invite.error.failed": "Failed to create an invite",
+  "dialogs.customModule.close": "Close module",
+  "dialogs.customModule.unsupportedView": "Unsupported client view type: “{viewType}”. Only declarative and builtin are supported.",
+  "dialogs.customModule.activeFallback": "Module is active.",
+  "dialogs.customModule.unboundAction": "Action “{label}” is not bound to either server_action or event_topic.",
+  "dialogs.customModule.eventsUnavailable": "Module event emission is unavailable",
+  "dialogs.customModule.execError": "Execution error",
+  "dialogs.customModule.noHandler": "no handler",
+  "dialogs.customModule.runAction": "Run: {action}",
+  "dialogs.customModule.noActions": "This module does not declare any interactive actions.",
+  "dialogs.customModule.dismiss": "Close",
   "auth.captcha.waiting": "Waiting for verification to complete in the opened tab…",
   "auth.captcha.passed": "Verification completed. Please repeat the action.",
   "auth.captcha.required": "Suspicious activity detected. Please complete additional verification.",
@@ -720,6 +742,28 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.invite.title": "Пригласить участника",
+  "dialogs.invite.description": "Одноразовый код приглашения для защищённой регистрации.",
+  "dialogs.invite.close": "Закрыть приглашение",
+  "dialogs.invite.adminOnly": "Создавать одноразовые коды приглашения могут только администраторы рабочего пространства.",
+  "dialogs.invite.intro": "Сгенерируйте одноразовый код и передайте его новому участнику. После активации участник привяжет TOTP и получит E2EE-ключи.",
+  "dialogs.invite.copy": "Копировать",
+  "dialogs.invite.dismiss": "Закрыть",
+  "dialogs.invite.creating": "Создание…",
+  "dialogs.invite.newCode": "Новый код",
+  "dialogs.invite.createCode": "Создать код",
+  "dialogs.invite.error.empty": "Сервер не вернул код приглашения",
+  "dialogs.invite.error.failed": "Не удалось создать приглашение",
+  "dialogs.customModule.close": "Закрыть модуль",
+  "dialogs.customModule.unsupportedView": "Неподдерживаемый клиентский тип отображения: «{viewType}». Поддерживаются только declarative и builtin.",
+  "dialogs.customModule.activeFallback": "Модуль активен.",
+  "dialogs.customModule.unboundAction": "Действие «{label}» не привязано ни к server_action, ни к event_topic.",
+  "dialogs.customModule.eventsUnavailable": "Отправка событий модуля недоступна",
+  "dialogs.customModule.execError": "Ошибка выполнения",
+  "dialogs.customModule.noHandler": "нет обработчика",
+  "dialogs.customModule.runAction": "Выполнить: {action}",
+  "dialogs.customModule.noActions": "Модуль не объявляет интерактивных действий.",
+  "dialogs.customModule.dismiss": "Закрыть",
   "auth.captcha.waiting": "Ожидаем завершения проверки в открывшейся вкладке…",
   "auth.captcha.passed": "Проверка пройдена. Повторите действие.",
   "auth.captcha.required": "Обнаружена подозрительная активность. Пройдите дополнительную проверку.",
@@ -1444,6 +1488,9 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "dialogs.customModule.unsupportedView": {viewType: string};
+  "dialogs.customModule.unboundAction": {label: string};
+  "dialogs.customModule.runAction": {action: string};
   "call.transfer.sending": {name: string; percent: number};
   "call.transfer.receiving": {name: string; percent: number};
   "call.units.kbps": {value: string};

@@ -1381,6 +1381,7 @@ export function CustomModuleDialog({
     opts?: EmitEventOptions,
   ) => Promise<EmitEventAck | void>;
 }) {
+  const t = useCoreMessages();
   const [actionOutput, setActionOutput] = useState<string>("");
   const [actionInputs, setActionInputs] = useState<Record<string, string>>({});
   const [running, setRunning] = useState(false);
@@ -1416,7 +1417,7 @@ export function CustomModuleDialog({
                 </p>
               </div>
             </div>
-            <button type="button" className="x" aria-label="Закрыть модуль" onClick={onClose}>
+            <button type="button" className="x" aria-label={t("dialogs.customModule.close")} onClick={onClose}>
               <TIcon id="studio-x" />
             </button>
           </header>
@@ -1434,11 +1435,11 @@ export function CustomModuleDialog({
                   margin: "0 0 10px",
                 }}
               >
-                Неподдерживаемый клиентский тип отображения: «{viewType}». Поддерживаются только declarative и builtin.
+                {formatCoreMessage(t, "dialogs.customModule.unsupportedView", { viewType: String(viewType) })}
               </p>
             )}
             <p style={{ fontSize: "13px", color: "var(--ink)", margin: "0 0 10px", whiteSpace: "pre-wrap" }}>
-              {clientEntry?.declarative_markdown || mod.manifest.description || "Модуль активен."}
+              {clientEntry?.declarative_markdown || mod.manifest.description || t("dialogs.customModule.activeFallback")}
             </p>
 
             {declarativeActions.length > 0 && (
@@ -1460,7 +1461,7 @@ export function CustomModuleDialog({
                       onSubmit={async (e) => {
                         e.preventDefault();
                         if (!hasTarget) {
-                          setActionOutput(`Действие «${act.label}» не привязано ни к server_action, ни к event_topic.`);
+                          setActionOutput(formatCoreMessage(t, "dialogs.customModule.unboundAction", { label: act.label }));
                           return;
                         }
                         setRunning(true);
@@ -1471,13 +1472,13 @@ export function CustomModuleDialog({
                             setActionOutput(JSON.stringify(res, null, 2));
                           } else if (act.event_topic) {
                             if (!onEmitEvent) {
-                              throw new Error("Отправка событий модуля недоступна");
+                              throw new Error(t("dialogs.customModule.eventsUnavailable"));
                             }
                             const ack = await onEmitEvent(mod.module_id, act.event_topic, payload);
                             setActionOutput(JSON.stringify({ ok: true, topic: act.event_topic, ack }, null, 2));
                           }
                         } catch (err) {
-                          setActionOutput(err instanceof Error ? err.message : "Ошибка выполнения");
+                          setActionOutput(err instanceof Error ? err.message : t("dialogs.customModule.execError"));
                         } finally {
                           setRunning(false);
                         }
@@ -1500,7 +1501,7 @@ export function CustomModuleDialog({
                             ? `server_action: ${act.server_action}`
                             : act.event_topic
                               ? `event_topic: ${act.event_topic}`
-                              : "нет обработчика"}
+                              : t("dialogs.customModule.noHandler")}
                         </small>
                         <button type="submit" className="secondary" disabled={running || !hasTarget}>
                           {act.label}
@@ -1526,13 +1527,13 @@ export function CustomModuleDialog({
                         const res = await onInvokeAction(mod.module_id, act, {});
                         setActionOutput(JSON.stringify(res, null, 2));
                       } catch (err) {
-                        setActionOutput(err instanceof Error ? err.message : "Ошибка выполнения");
+                        setActionOutput(err instanceof Error ? err.message : t("dialogs.customModule.execError"));
                       } finally {
                         setRunning(false);
                       }
                     }}
                   >
-                    Выполнить: {act}
+                    {formatCoreMessage(t, "dialogs.customModule.runAction", { action: act })}
                   </button>
                 ))}
               </div>
@@ -1540,7 +1541,7 @@ export function CustomModuleDialog({
 
             {declarativeActions.length === 0 && extraServerActions.length === 0 && !unsupportedViewType && (
               <p className="empty" style={{ margin: "0 0 8px" }}>
-                Модуль не объявляет интерактивных действий.
+                {t("dialogs.customModule.noActions")}
               </p>
             )}
 
@@ -1565,7 +1566,7 @@ export function CustomModuleDialog({
             <p>Core API v{CORE_API_VERSION}</p>
             <div className="actions">
               <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
-                Закрыть
+                {t("dialogs.customModule.dismiss")}
               </button>
             </div>
           </footer>
@@ -2388,6 +2389,7 @@ export function InviteDialog({
   onCopyText: (text: string) => Promise<void> | void;
   onClose: () => void;
 }) {
+  const t = useCoreMessages();
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -2404,10 +2406,10 @@ export function InviteDialog({
     try {
       const res = await apiFetch("/api/invites", { method: "POST" });
       const code = String(res.invite_code || res.code || "");
-      if (!code) throw new Error("Сервер не вернул код приглашения");
+      if (!code) throw new Error(t("dialogs.invite.error.empty"));
       setInviteCode(code);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Не удалось создать приглашение");
+      setError(err instanceof Error ? err.message : t("dialogs.invite.error.failed"));
     } finally {
       setBusy(false);
     }
@@ -2420,23 +2422,23 @@ export function InviteDialog({
           <div className="modal-heading">
             <span className="item-icon"><TIcon id="people" /></span>
             <div>
-              <h3 id="invite-dialog-heading">Пригласить участника</h3>
-              <p>Одноразовый код приглашения для защищённой регистрации.</p>
+              <h3 id="invite-dialog-heading">{t("dialogs.invite.title")}</h3>
+              <p>{t("dialogs.invite.description")}</p>
             </div>
           </div>
-          <button type="button" className="x" aria-label="Закрыть приглашение" onClick={onClose}>
+          <button type="button" className="x" aria-label={t("dialogs.invite.close")} onClick={onClose}>
             <TIcon id="studio-x" />
           </button>
         </header>
         <div className="modal-body">
           {!isAdmin ? (
             <p className="ctx-sheet-intro">
-              Создавать одноразовые коды приглашения могут только администраторы рабочего пространства.
+              {t("dialogs.invite.adminOnly")}
             </p>
           ) : (
             <>
               <p className="ctx-sheet-intro">
-                Сгенерируйте одноразовый код и передайте его новому участнику. После активации участник привяжет TOTP и получит E2EE-ключи.
+                {t("dialogs.invite.intro")}
               </p>
               {inviteCode && (
                 <div
@@ -2454,7 +2456,7 @@ export function InviteDialog({
                     {inviteCode}
                   </code>
                   <button type="button" className="secondary" onClick={() => void onCopyText(inviteCode)}>
-                    Копировать
+                    {t("dialogs.invite.copy")}
                   </button>
                 </div>
               )}
@@ -2470,11 +2472,11 @@ export function InviteDialog({
           <p>HyperCord Invite</p>
           <div className="actions">
             <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
-              Закрыть
+              {t("dialogs.invite.dismiss")}
             </button>
             {isAdmin && (
               <button type="button" className="primary" disabled={busy} onClick={() => void generateInvite()}>
-                {busy ? "Создание…" : inviteCode ? "Новый код" : "Создать код"}
+                {busy ? t("dialogs.invite.creating") : inviteCode ? t("dialogs.invite.newCode") : t("dialogs.invite.createCode")}
               </button>
             )}
           </div>

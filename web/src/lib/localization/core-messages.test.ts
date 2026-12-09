@@ -4,7 +4,31 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(708);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(730);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.invite.") || key.startsWith("dialogs.customModule.")).sort()).toEqual([
+      "dialogs.customModule.activeFallback",
+      "dialogs.customModule.close",
+      "dialogs.customModule.dismiss",
+      "dialogs.customModule.eventsUnavailable",
+      "dialogs.customModule.execError",
+      "dialogs.customModule.noActions",
+      "dialogs.customModule.noHandler",
+      "dialogs.customModule.runAction",
+      "dialogs.customModule.unboundAction",
+      "dialogs.customModule.unsupportedView",
+      "dialogs.invite.adminOnly",
+      "dialogs.invite.close",
+      "dialogs.invite.copy",
+      "dialogs.invite.createCode",
+      "dialogs.invite.creating",
+      "dialogs.invite.description",
+      "dialogs.invite.dismiss",
+      "dialogs.invite.error.empty",
+      "dialogs.invite.error.failed",
+      "dialogs.invite.intro",
+      "dialogs.invite.newCode",
+      "dialogs.invite.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("auth.")).sort()).toEqual([
       "auth.captcha.action",
       "auth.captcha.busy",
