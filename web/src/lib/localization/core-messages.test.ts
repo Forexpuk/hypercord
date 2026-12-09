@@ -1,9 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderNames, matchingCorePlaceholders, formatCoreDateTime, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
+import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderNames, matchingCorePlaceholders, formatCoreDateTime, formatCoreBytes, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(344);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(356);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("transfer.") || key.startsWith("units.bytes.")).sort()).toEqual([
+      "transfer.label",
+      "transfer.phase.compressing",
+      "transfer.phase.decrypting",
+      "transfer.phase.done",
+      "transfer.phase.downloading",
+      "transfer.phase.encrypting",
+      "transfer.phase.error",
+      "transfer.phase.uploading",
+      "units.bytes.b",
+      "units.bytes.gib",
+      "units.bytes.kib",
+      "units.bytes.mib",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.files.")).sort()).toEqual([
       "dialogs.files.add",
       "dialogs.files.allChannels",
@@ -510,4 +524,17 @@ it("formats create channel capacity with validated placeholders", () => {
   const ja = createCoreMessageLookup("ja", {ja: {"dialogs.createChannel.capacity": "参加人数 ({min}–{max})"}});
   expect(formatCoreMessage(ja, "dialogs.createChannel.capacity", {min: 2, max: 10})).toBe("参加人数 (2–10)");
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"dialogs.createChannel.capacity": "{max}"}}), "dialogs.createChannel.capacity", {min: 2, max: 10})).toBe("Maximum participants (2–10)");
+});
+
+
+it("preserves byte thresholds and precision with localized unit templates", () => {
+  const en = createCoreMessageLookup("en");
+  const ru = createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN});
+  const ja = createCoreMessageLookup("ja", {ja: {"units.bytes.kib": "{value} キビバイト", "units.bytes.mib": "{wrong}"}});
+  for (const [bytes, expected] of [[undefined, "0 B"], [0, "0 B"], [-1, "0 B"], [1023, "1023 B"], [1024, "1.0 KiB"], [1536, "1.5 KiB"], [1048576, "1.00 MiB"], [1073741824, "1.00 GiB"]] as const) {
+    expect(formatCoreBytes(en, bytes)).toBe(expected);
+  }
+  expect(formatCoreBytes(ru, 1024)).toBe("1.0 КБ");
+  expect(formatCoreBytes(ja, 1536)).toBe("1.5 キビバイト");
+  expect(formatCoreBytes(ja, 1048576)).toBe("1.00 MiB");
 });

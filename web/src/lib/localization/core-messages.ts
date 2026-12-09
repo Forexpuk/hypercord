@@ -3,6 +3,18 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "transfer.phase.compressing": "Compressing photo",
+  "transfer.phase.encrypting": "Encrypting",
+  "transfer.phase.uploading": "Uploading",
+  "transfer.phase.downloading": "Downloading",
+  "transfer.phase.decrypting": "Decrypting",
+  "transfer.phase.done": "Done",
+  "transfer.phase.error": "Error",
+  "transfer.label": "{phase}: {name}",
+  "units.bytes.b": "{value} B",
+  "units.bytes.kib": "{value} KiB",
+  "units.bytes.mib": "{value} MiB",
+  "units.bytes.gib": "{value} GiB",
   "dialogs.files.channel.current": "Current chat",
   "dialogs.files.channel.dm": "DM · {name}",
   "dialogs.files.channel.private": "Direct chat",
@@ -356,6 +368,18 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "transfer.phase.compressing": "Сжатие фото",
+  "transfer.phase.encrypting": "Шифрование",
+  "transfer.phase.uploading": "Загрузка",
+  "transfer.phase.downloading": "Скачивание",
+  "transfer.phase.decrypting": "Расшифровка",
+  "transfer.phase.done": "Готово",
+  "transfer.phase.error": "Ошибка",
+  "transfer.label": "{phase}: {name}",
+  "units.bytes.b": "{value} Б",
+  "units.bytes.kib": "{value} КБ",
+  "units.bytes.mib": "{value} МБ",
+  "units.bytes.gib": "{value} ГБ",
   "dialogs.files.channel.current": "Текущий чат",
   "dialogs.files.channel.dm": "ЛС · {name}",
   "dialogs.files.channel.private": "Личный чат",
@@ -716,6 +740,11 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "transfer.label": {phase: string; name: string};
+  "units.bytes.b": {value: string};
+  "units.bytes.kib": {value: string};
+  "units.bytes.mib": {value: string};
+  "units.bytes.gib": {value: string};
   "dialogs.files.channel.dm": {name: string};
   "dialogs.files.downloading": {percent: number};
   "dialogs.files.description.filtered": {channel: string};
@@ -799,4 +828,14 @@ export function formatNumberedDeviceLabel(t: CoreMessageLookup, key: NumberedDev
 export function formatCoreDateTime(t: CoreMessageLookup, date: Date): string {
   const locale = Intl.DateTimeFormat.supportedLocalesOf([t.locale]).length ? t.locale : "en";
   return date.toLocaleString(locale);
+}
+
+// Preserve binary thresholds and precision of the legacy size formatter.
+// Only the unit template is localized; callers retain the original numeric data.
+export function formatCoreBytes(t: CoreMessageLookup, bytes?: number): string {
+  if (!bytes || bytes <= 0) return formatCoreMessage(t, "units.bytes.b", {value: "0"});
+  if (bytes < 1024) return formatCoreMessage(t, "units.bytes.b", {value: String(bytes)});
+  if (bytes < 1024 * 1024) return formatCoreMessage(t, "units.bytes.kib", {value: (bytes / 1024).toFixed(1)});
+  if (bytes < 1024 * 1024 * 1024) return formatCoreMessage(t, "units.bytes.mib", {value: (bytes / (1024 * 1024)).toFixed(2)});
+  return formatCoreMessage(t, "units.bytes.gib", {value: (bytes / (1024 * 1024 * 1024)).toFixed(2)});
 }
