@@ -2263,6 +2263,8 @@ export function ThreadDialog({
   onSendReply: (rootMessageId: string, text: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const t = useCoreMessages();
+  const timeLocale = Intl.DateTimeFormat.supportedLocalesOf([t.locale]).length ? t.locale : "en";
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
 
@@ -2278,11 +2280,11 @@ export function ThreadDialog({
             <div className="modal-heading">
               <span className="item-icon"><TIcon id="hash" /></span>
               <div>
-                <h3 id="thread-dialog-heading">Тред ({replies.length})</h3>
-                <p>Ответы связаны с выбранным сообщением (E2EE).</p>
+                <h3 id="thread-dialog-heading">{formatCoreMessage(t, "dialogs.thread.title", {count: replies.length})}</h3>
+                <p>{t("dialogs.thread.description")}</p>
               </div>
             </div>
-            <button type="button" className="x" aria-label="Закрыть тред" onClick={onClose}>
+            <button type="button" className="x" aria-label={t("dialogs.thread.close")} onClick={onClose}>
               <TIcon id="studio-x" />
             </button>
           </header>
@@ -2291,25 +2293,25 @@ export function ThreadDialog({
               <strong>
                 {memberDisplayName(
                   members.find((m) => m.user_id === rootMessage.sender_user_id),
-                  "Участник",
+                  t("dialogs.search.member"),
                 )}
               </strong>
-              <div>{formatMessagePreview(rootMessage, members)}</div>
+              <div>{formatMessagePreview(rootMessage, members, t)}</div>
             </div>
             <div className="ctx-sheet-list" style={{ marginBottom: "10px" }}>
               {replies.length === 0 ? (
-                <p className="empty">Пока нет ответов в треде.</p>
+                <p className="empty">{t("dialogs.thread.empty")}</p>
               ) : (
                 replies.map((r) => (
                   <div key={r.message_id} className="ctx-sheet-item">
-                    <div>{formatMessagePreview(r, members)}</div>
+                    <div>{formatMessagePreview(r, members, t)}</div>
                     <small>
                       {memberDisplayName(
                         members.find((m) => m.user_id === r.sender_user_id),
-                        "Участник",
+                        t("dialogs.search.member"),
                       )}{" "}
                       ·{" "}
-                      {new Date(r.created_at * 1000).toLocaleTimeString("ru-RU", {
+                      {new Date(r.created_at * 1000).toLocaleTimeString(timeLocale, {
                         hour: "2-digit",
                         minute: "2-digit",
                       })}
@@ -2334,26 +2336,26 @@ export function ThreadDialog({
               }}
             >
               <label>
-                Ответ в тред
+                {t("dialogs.thread.label")}
                 <textarea
                   rows={2}
                   required
                   maxLength={2000}
-                  placeholder="Напишите ответ…"
+                  placeholder={t("dialogs.thread.placeholder")}
                   value={text}
                   onChange={(e) => setText(e.target.value)}
                 />
               </label>
               <button type="submit" className="primary ctx-sheet-action" disabled={sending || !text.trim()}>
-                {sending ? "Отправка…" : "Ответить"}
+                {t(sending ? "dialogs.thread.sending" : "dialogs.thread.reply")}
               </button>
             </form>
           </div>
           <footer className="modal-foot">
-            <p>Сквозное шифрование E2EE</p>
+            <p>{t("dialogs.thread.encryption")}</p>
             <div className="actions">
               <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
-                Закрыть
+                {t("dialogs.thread.dismiss")}
               </button>
             </div>
           </footer>

@@ -3,7 +3,19 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(249);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(259);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.thread.")).sort()).toEqual([
+      "dialogs.thread.close",
+      "dialogs.thread.description",
+      "dialogs.thread.dismiss",
+      "dialogs.thread.empty",
+      "dialogs.thread.encryption",
+      "dialogs.thread.label",
+      "dialogs.thread.placeholder",
+      "dialogs.thread.reply",
+      "dialogs.thread.sending",
+      "dialogs.thread.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("preview.")).sort()).toEqual([
       "preview.call",
       "preview.file",
@@ -382,4 +394,11 @@ it("formats palette voice occupancy using the active locale and exact fallback",
   expect(formatCoreMessage(ja, "palette.channel.voice.count", {count: 2})).toBe("2 人");
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"palette.channel.voice.count": "{invalid}"}}), "palette.channel.voice.count", {count: 2})).toBe("In the room now: 2");
   expect(formatCoreMessage(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN}), "palette.channel.voice.count", {count: 2})).toBe("В комнате сейчас: 2");
+});
+
+
+it("formats thread title counts with strict placeholders and English fallback", () => {
+  const ja = createCoreMessageLookup("ja", {ja: {"dialogs.thread.title": "スレッド ({count})"}});
+  expect(formatCoreMessage(ja, "dialogs.thread.title", {count: 1})).toBe("スレッド (1)");
+  expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"dialogs.thread.title": "{wrong}"}}), "dialogs.thread.title", {count: 0})).toBe("Thread (0)");
 });

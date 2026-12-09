@@ -3,6 +3,16 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.thread.title": "Thread ({count})",
+  "dialogs.thread.description": "Replies are linked to the selected message (E2EE).",
+  "dialogs.thread.close": "Close thread",
+  "dialogs.thread.empty": "No replies in this thread yet.",
+  "dialogs.thread.label": "Thread reply",
+  "dialogs.thread.placeholder": "Write a reply…",
+  "dialogs.thread.sending": "Sending…",
+  "dialogs.thread.reply": "Reply",
+  "dialogs.thread.encryption": "End-to-end encryption (E2EE)",
+  "dialogs.thread.dismiss": "Close",
   "preview.call": "Call with {peer} · {duration}",
   "preview.peer.unknown": "a participant",
   "preview.peer.member": "a member",
@@ -261,6 +271,16 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.thread.title": "Тред ({count})",
+  "dialogs.thread.description": "Ответы связаны с выбранным сообщением (E2EE).",
+  "dialogs.thread.close": "Закрыть тред",
+  "dialogs.thread.empty": "Пока нет ответов в треде.",
+  "dialogs.thread.label": "Ответ в тред",
+  "dialogs.thread.placeholder": "Напишите ответ…",
+  "dialogs.thread.sending": "Отправка…",
+  "dialogs.thread.reply": "Ответить",
+  "dialogs.thread.encryption": "Сквозное шифрование E2EE",
+  "dialogs.thread.dismiss": "Закрыть",
   "preview.call": "Звонок с {peer} · {duration}",
   "preview.peer.unknown": "собеседником",
   "preview.peer.member": "участником",
@@ -526,6 +546,7 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "dialogs.thread.title": {count: number};
   "preview.call": {peer: string; duration: string};
   "preview.todo": {title: string; done: number; total: number};
   "preview.poll": {question: string};
