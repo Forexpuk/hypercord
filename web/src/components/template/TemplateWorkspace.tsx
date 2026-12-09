@@ -516,7 +516,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const [emojiPopupOpen, setEmojiPopupOpen] = useState(false);
   const [callDetached, setCallDetached] = useState(false);
   const [callPipHidden, setCallPipHidden] = useState(false);
-  const [noticeText, setNoticeText] = useState<string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled"} | null>(null);
+  const [noticeText, setNoticeText] = useState<string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled"} | null>(null);
   const [composerState, setComposerState] = useState<ChannelComposerState>(EMPTY_CHANNEL_COMPOSER_STATE);
   const [dragOverExternal, setDragOverExternal] = useState(false);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
@@ -744,7 +744,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     [activeChannelId],
   );
 
-  const showNotice = useCallback((msg: string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled"}) => {
+  const showNotice = useCallback((msg: string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled"}) => {
     setNoticeText(msg);
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = setTimeout(() => setNoticeText(null), 3200);
@@ -3579,7 +3579,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="up" />
-                Открыть
+                {t("workspace.context.open")}
               </button>
               <button
                 type="button"
@@ -3591,7 +3591,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="search" />
-                Поиск в переписке
+                {t("workspace.context.search")}
               </button>
               <button
                 type="button"
@@ -3603,7 +3603,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="pin" />
-                Закреплённые сообщения
+                {t("workspace.context.pins")}
               </button>
               <button
                 type="button"
@@ -3611,12 +3611,12 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 onClick={() => {
                   const wasMuted = mutedChannels.has(ctxMenuState.channel.channel_id);
                   toggleMuteChannel(ctxMenuState.channel.channel_id);
-                  showNotice(wasMuted ? "Уведомления канала включены" : "Уведомления канала отключены");
+                  showNotice({key: wasMuted ? "workspace.context.channelNoticeEnabled" : "workspace.context.channelNoticeDisabled"});
                   closeCtxMenu(false);
                 }}
               >
                 <TIcon id="bell" />
-                {mutedChannels.has(ctxMenuState.channel.channel_id) ? "Включить уведомления" : "Отключить уведомления"}
+                {mutedChannels.has(ctxMenuState.channel.channel_id) ? t("workspace.dm.unmute") : t("workspace.context.mute")}
               </button>
               <button
                 type="button"
@@ -3628,7 +3628,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="file" />
-                Копировать название
+                {t("workspace.context.copyName")}
               </button>
             </>
           )}
@@ -3645,7 +3645,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="up" />
-                Открыть
+                {t("workspace.context.open")}
               </button>
               <button
                 type="button"
@@ -3656,7 +3656,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="search" />
-                Поиск в переписке
+                {t("workspace.context.search")}
               </button>
               <button
                 type="button"
@@ -3667,7 +3667,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="pin" />
-                Закреплённые сообщения
+                {t("workspace.context.pins")}
               </button>
               <button
                 type="button"
@@ -3676,14 +3676,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                   const key = ctxMenuState.channel?.channel_id || `dm:${ctxMenuState.peer.user_id}`;
                   const wasMuted = mutedChannels.has(key);
                   toggleMuteChannel(key);
-                  showNotice(wasMuted ? "Уведомления чата включены" : "Уведомления чата отключены");
+                  showNotice({key: wasMuted ? "workspace.dm.noticeEnabled" : "workspace.dm.noticeDisabled"});
                   closeCtxMenu(false);
                 }}
               >
                 <TIcon id="bell" />
                 {mutedChannels.has(ctxMenuState.channel?.channel_id || `dm:${ctxMenuState.peer.user_id}`)
-                  ? "Включить уведомления"
-                  : "Отключить уведомления"}
+                  ? t("workspace.dm.unmute")
+                  : t("workspace.context.mute")}
               </button>
               <button
                 type="button"
@@ -3695,7 +3695,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="file" />
-                Копировать имя
+                {t("workspace.context.copyDisplayName")}
               </button>
             </>
           )}
@@ -3721,8 +3721,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               >
                 <TIcon id="phone" />
                 {activeVoiceChannelId === ctxMenuState.room.channel_id
-                  ? "Покинуть голосовой канал"
-                  : "Присоединиться к звонку"}
+                  ? t("workspace.context.leaveVoice")
+                  : t("workspace.context.joinVoice")}
               </button>
               <button
                 type="button"
@@ -3734,7 +3734,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="people" />
-                Список участников
+                {t("workspace.context.participants")}
               </button>
               <button
                 type="button"
@@ -3746,7 +3746,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="file" />
-                Копировать название
+                {t("workspace.context.copyName")}
               </button>
             </>
           )}
