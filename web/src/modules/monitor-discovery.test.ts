@@ -1,6 +1,7 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
 import type {ModuleState} from "./contracts";
 import {ModuleRuntimeController} from "./registry";
+import {monitorRegistryCompatibility} from "@/composition/monitor-compatibility";
 
 const legacy="builtin.tamagotchi", canonical="builtin.server-monitor";
 const preference="hc_client_disabled_modules_v1";
@@ -22,7 +23,7 @@ afterEach(()=>vi.unstubAllGlobals());
 describe("Canonical monitor discovery and stable UI preference",()=>{
   it("requests canonical discovery but accepts a legacy-only response",async()=>{
     const fetch=vi.fn(async()=>({modules:[row(legacy)]}));
-    const runtime=new ModuleRuntimeController(fetch);
+    const runtime=new ModuleRuntimeController(fetch, [], monitorRegistryCompatibility);
     try {
       await runtime.setToken("fixture");
       expect(fetch).toHaveBeenCalledWith("/api/modules?monitor_identity=canonical",undefined,"fixture");
@@ -34,7 +35,7 @@ describe("Canonical monitor discovery and stable UI preference",()=>{
     const raw=JSON.stringify([legacy,"community.unrelated"]);
     const stored=storage(raw);
     let modules=[row(canonical)];
-    const runtime=new ModuleRuntimeController(async()=>({modules}));
+    const runtime=new ModuleRuntimeController(async()=>({modules}), [], monitorRegistryCompatibility);
     try {
       await runtime.setToken("fixture");
       expect(runtime.isModuleEnabled(canonical)).toBe(false);
@@ -55,7 +56,7 @@ describe("Canonical monitor discovery and stable UI preference",()=>{
   it("accepts a previously stored canonical preference without silently rewriting the document",async()=>{
     const raw=JSON.stringify([canonical,"community.unrelated"]);
     const stored=storage(raw);
-    const runtime=new ModuleRuntimeController(async()=>({modules:[row(legacy)]}));
+    const runtime=new ModuleRuntimeController(async()=>({modules:[row(legacy)]}), [], monitorRegistryCompatibility);
     try {
       await runtime.setToken("fixture");
       expect(runtime.isModuleEnabled(legacy)).toBe(false);
@@ -69,7 +70,7 @@ describe("Canonical monitor discovery and stable UI preference",()=>{
     [{...row(canonical),manifest:row(legacy).manifest}],
   ].map(rows=>({rows})))("excludes ambiguous or inconsistent reserved monitor rows without removing unrelated modules",async({rows:bad})=>{
     const unrelated=row("builtin.whiteboard");
-    const runtime=new ModuleRuntimeController(async()=>({modules:[...bad,unrelated]}));
+    const runtime=new ModuleRuntimeController(async()=>({modules:[...bad,unrelated]}), [], monitorRegistryCompatibility);
     try {
       await runtime.setToken("fixture");
       expect(runtime.getSnapshot().modules.map(m=>m.module_id)).toEqual([unrelated.module_id]);

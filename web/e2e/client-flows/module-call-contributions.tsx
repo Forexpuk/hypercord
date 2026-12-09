@@ -39,7 +39,7 @@ export async function runModuleCallContributionsFlow(): Promise<string[]> {
   });
   const soundpadAdapter = adapters.find(a => a.id === soundpad.module_id)!;
   soundpadAdapter.onActivate = () => { if (fail) throw new Error("Synthetic Soundpad activation failure"); };
-  const apiFetch = async (path: string) => path === "/api/modules?monitor_identity=canonical" ? {modules: [soundpad, mcp, generic]} : {};
+  const apiFetch = async (path: string) => path === "/api/modules" ? {modules: [soundpad, mcp, generic]} : {};
   const props = makeWorkspaceProps({activeChannelId: "voice-1", activeVoiceChannelId: "voice-1", callStatus: "connected"});
   let runtime: ReturnType<typeof useModules> | undefined;
   let changeRole: (admin: boolean) => void = () => {};

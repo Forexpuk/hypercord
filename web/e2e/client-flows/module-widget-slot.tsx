@@ -4,6 +4,7 @@ import { TemplateWorkspace } from "../../src/components/template/TemplateWorkspa
 import { makeWorkspaceProps } from "../../src/components/template/__tests__/workspace-fixture";
 import { useModules } from "../../src/modules/registry";
 import { createLegacyMonitorAdapter } from "../../src/modules/legacy-monitor-adapter";
+import { monitorRegistryCompatibility } from "../../src/composition/monitor-compatibility";
 import { BUILTIN_MODULE_IDS, type ModuleState } from "../../src/modules/contracts";
 
 export async function runModuleWidgetSlotFlow(): Promise<string[]> {
@@ -59,7 +60,7 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
   function Fixture() {
     const [connected, setConnected] = useState(true);
     updateConnection = setConnected;
-    const m = useModules({token: "synthetic-widget-session", userId: "synthetic-widget-projection-user", apiFetch, adapters});
+    const m = useModules({token: "synthetic-widget-session", userId: "synthetic-widget-projection-user", apiFetch, adapters, compatibility: monitorRegistryCompatibility});
     runtime = m;
     return <TemplateWorkspace {...props} wsConnected={connected}
       modules={m.modules} catalogModules={m.catalogModules} registryState={m.registryState} registryError={m.registryError}
