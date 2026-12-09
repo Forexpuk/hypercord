@@ -405,7 +405,7 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
       package_id: parsed.package_id,
       version: parsed.version,
       locale: canonicalLoc,
-      display_name: parsed.display_name,
+      display_name: canonicalDoc.display_name,
       direction: parsed.direction,
       core_schema_version: parsed.core_schema_version,
       publisher: publisher || undefined,
