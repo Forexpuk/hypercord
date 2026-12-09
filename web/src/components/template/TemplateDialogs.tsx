@@ -2160,6 +2160,7 @@ export function CreateChannelDialog({
   onClose: () => void;
   onCreate: (name: string, kind: "text" | "voice", maxParticipants: number) => Promise<void>;
 }) {
+  const t = useCoreMessages();
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"text" | "voice">(defaultKind);
   const [maxP, setMaxP] = useState(10);
@@ -2181,12 +2182,12 @@ export function CreateChannelDialog({
             <span className="item-icon"><TIcon id={kind === "voice" ? "phone" : "hash"} /></span>
             <div>
               <h3 id="create-channel-heading">
-                {kind === "voice" ? "Новый голосовой канал" : "Новый текстовый канал"}
+                {t(kind === "voice" ? "dialogs.createChannel.title.voice" : "dialogs.createChannel.title.text")}
               </h3>
-              <p>Будет доступен участникам рабочего пространства.</p>
+              <p>{t("dialogs.createChannel.description")}</p>
             </div>
           </div>
-          <button type="button" className="x" aria-label="Закрыть окно" onClick={onClose}>
+          <button type="button" className="x" aria-label={t("dialogs.createChannel.close")} onClick={onClose}>
             <TIcon id="studio-x" />
           </button>
         </header>
@@ -2205,29 +2206,29 @@ export function CreateChannelDialog({
         >
           <div className="modal-body">
             <label className="field">
-              Тип канала
+              {t("dialogs.createChannel.kind")}
               <select
                 className="control-select"
                 value={kind}
                 onChange={(e) => setKind(e.target.value as "text" | "voice")}
               >
-                <option value="text">Текстовый канал (#)</option>
-                <option value="voice">Голосовой канал (SFU)</option>
+                <option value="text">{t("dialogs.createChannel.kind.text")}</option>
+                <option value="voice">{t("dialogs.createChannel.kind.voice")}</option>
               </select>
             </label>
             <label className="field">
-              Название
+              {t("dialogs.createChannel.name")}
               <input
                 required
                 maxLength={32}
-                placeholder={kind === "voice" ? "Переговорная" : "обсуждение"}
+                placeholder={t(kind === "voice" ? "dialogs.createChannel.placeholder.voice" : "dialogs.createChannel.placeholder.text")}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
               />
             </label>
             {kind === "voice" && (
               <label className="field">
-                Максимум участников (2–10)
+                {formatCoreMessage(t, "dialogs.createChannel.capacity", {min: 2, max: 10})}
                 <input
                   type="number"
                   min={2}
@@ -2239,13 +2240,13 @@ export function CreateChannelDialog({
             )}
           </div>
           <footer className="modal-foot">
-            <p>{kind === "voice" ? "Многопользовательский SFU" : "E2EE текстовый канал"}</p>
+            <p>{t(kind === "voice" ? "dialogs.createChannel.footer.voice" : "dialogs.createChannel.footer.text")}</p>
             <div className="actions">
               <button type="button" className="secondary" onClick={onClose}>
-                Отмена
+                {t("dialogs.createChannel.cancel")}
               </button>
               <button type="submit" className="primary" disabled={saving || !name.trim()}>
-                {saving ? "Создание…" : "Создать"}
+                {t(saving ? "dialogs.createChannel.saving" : "dialogs.createChannel.submit")}
               </button>
             </div>
           </footer>

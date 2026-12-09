@@ -3,6 +3,22 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.createChannel.title.voice": "New voice channel",
+  "dialogs.createChannel.title.text": "New text channel",
+  "dialogs.createChannel.description": "Available to workspace members.",
+  "dialogs.createChannel.close": "Close window",
+  "dialogs.createChannel.kind": "Channel type",
+  "dialogs.createChannel.kind.text": "Text channel (#)",
+  "dialogs.createChannel.kind.voice": "Voice channel (SFU)",
+  "dialogs.createChannel.name": "Name",
+  "dialogs.createChannel.placeholder.voice": "Meeting room",
+  "dialogs.createChannel.placeholder.text": "discussion",
+  "dialogs.createChannel.capacity": "Maximum participants ({min}–{max})",
+  "dialogs.createChannel.footer.voice": "Multi-user SFU",
+  "dialogs.createChannel.footer.text": "E2EE text channel",
+  "dialogs.createChannel.cancel": "Cancel",
+  "dialogs.createChannel.saving": "Creating…",
+  "dialogs.createChannel.submit": "Create",
   "dialogs.voiceRoom.title": "{name} · {count}",
   "dialogs.voiceRoom.description": "Voice channel participants (max. {max}).",
   "dialogs.voiceRoom.close": "Close window",
@@ -284,6 +300,22 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.createChannel.title.voice": "Новый голосовой канал",
+  "dialogs.createChannel.title.text": "Новый текстовый канал",
+  "dialogs.createChannel.description": "Будет доступен участникам рабочего пространства.",
+  "dialogs.createChannel.close": "Закрыть окно",
+  "dialogs.createChannel.kind": "Тип канала",
+  "dialogs.createChannel.kind.text": "Текстовый канал (#)",
+  "dialogs.createChannel.kind.voice": "Голосовой канал (SFU)",
+  "dialogs.createChannel.name": "Название",
+  "dialogs.createChannel.placeholder.voice": "Переговорная",
+  "dialogs.createChannel.placeholder.text": "обсуждение",
+  "dialogs.createChannel.capacity": "Максимум участников ({min}–{max})",
+  "dialogs.createChannel.footer.voice": "Многопользовательский SFU",
+  "dialogs.createChannel.footer.text": "E2EE текстовый канал",
+  "dialogs.createChannel.cancel": "Отмена",
+  "dialogs.createChannel.saving": "Создание…",
+  "dialogs.createChannel.submit": "Создать",
   "dialogs.voiceRoom.title": "{name} · {count}",
   "dialogs.voiceRoom.description": "Участники голосового канала (макс. {max}).",
   "dialogs.voiceRoom.close": "Закрыть окно",
@@ -572,6 +604,7 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "dialogs.createChannel.capacity": {min: number; max: number};
   "dialogs.voiceRoom.title": {name: string; count: number};
   "dialogs.voiceRoom.description": {max: number};
   "dialogs.voiceRoom.self": {name: string};

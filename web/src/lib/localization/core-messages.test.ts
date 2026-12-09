@@ -3,7 +3,25 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(272);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(288);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.createChannel.")).sort()).toEqual([
+      "dialogs.createChannel.cancel",
+      "dialogs.createChannel.capacity",
+      "dialogs.createChannel.close",
+      "dialogs.createChannel.description",
+      "dialogs.createChannel.footer.text",
+      "dialogs.createChannel.footer.voice",
+      "dialogs.createChannel.kind",
+      "dialogs.createChannel.kind.text",
+      "dialogs.createChannel.kind.voice",
+      "dialogs.createChannel.name",
+      "dialogs.createChannel.placeholder.text",
+      "dialogs.createChannel.placeholder.voice",
+      "dialogs.createChannel.saving",
+      "dialogs.createChannel.submit",
+      "dialogs.createChannel.title.text",
+      "dialogs.createChannel.title.voice",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.voiceRoom.")).sort()).toEqual([
       "dialogs.voiceRoom.close",
       "dialogs.voiceRoom.description",
@@ -425,4 +443,11 @@ it("formats voice room counts and user-owned names without recursively substitut
   const ja = createCoreMessageLookup("ja", {ja: {"dialogs.voiceRoom.title": "{count} · {name}", "dialogs.voiceRoom.description": "{invalid}"}});
   expect(formatCoreMessage(ja, "dialogs.voiceRoom.title", {name: "Room {count}", count: 2})).toBe("2 · Room {count}");
   expect(formatCoreMessage(ja, "dialogs.voiceRoom.description", {max: 10})).toBe("Voice channel participants (max. 10).");
+});
+
+
+it("formats create channel capacity with validated placeholders", () => {
+  const ja = createCoreMessageLookup("ja", {ja: {"dialogs.createChannel.capacity": "参加人数 ({min}–{max})"}});
+  expect(formatCoreMessage(ja, "dialogs.createChannel.capacity", {min: 2, max: 10})).toBe("参加人数 (2–10)");
+  expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"dialogs.createChannel.capacity": "{max}"}}), "dialogs.createChannel.capacity", {min: 2, max: 10})).toBe("Maximum participants (2–10)");
 });
