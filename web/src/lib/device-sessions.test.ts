@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchActiveDevices, type ActiveDevice } from "./device-sessions";
+import { DeviceListError, fetchActiveDevices, type ActiveDevice } from "./device-sessions";
 
 const DEVICE: ActiveDevice = {
   device_id: "device-1",
@@ -32,12 +32,15 @@ describe("fetchActiveDevices", () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response(503, { error: "unavailable" }));
 
     await expect(fetchActiveDevices("session-token", fetcher)).rejects.toThrow("(503)");
+    await expect(fetchActiveDevices("session-token", fetcher)).rejects.toMatchObject({name: "DeviceListError", kind: "http", status: 503});
   });
 
   it("rejects malformed device payloads", async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response(200, { devices: [{ device_id: "device-1" }] }));
 
     await expect(fetchActiveDevices("session-token", fetcher)).rejects.toThrow("некорректный список устройств");
+    await expect(fetchActiveDevices("session-token", fetcher)).rejects.toBeInstanceOf(DeviceListError);
+    await expect(fetchActiveDevices("session-token", fetcher)).rejects.toMatchObject({kind: "invalid"});
   });
 
   it("propagates transport failures so the settings UI can show an error", async () => {

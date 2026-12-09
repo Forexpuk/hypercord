@@ -7,14 +7,14 @@ import type { TelemetryPoint } from "@/components/ServerMonitorModal";
 import type { ServerMetricsState } from "@/hooks/useWebSocketConnection";
 import type { AdminChannelOption, AdminMemberOption } from "@/lib/mcp-admin";
 import type { UserPermissions } from "@/lib/chat-types";
-import { fetchActiveDevices, type ActiveDevice } from "@/lib/device-sessions";
+import { DeviceListError, fetchActiveDevices, type ActiveDevice } from "@/lib/device-sessions";
 import { logger, type LogLevel } from "@/lib/logger";
 import { formatPttKeyLabel } from "@/lib/push-to-talk";
 import { formatBytes, type UnifiedSettingsTab } from "@/lib/app-types";
 import { StudioDialog, type TemplateUIPrefs } from "./TemplateDialogs";
 import { TIcon } from "./TemplateIcons";
 import type { LayoutResetStatus } from "@/hooks/useResizableLayout";
-import { formatNumberedDeviceLabel } from "@/lib/localization/core-messages";
+import { formatCoreMessage, formatNumberedDeviceLabel } from "@/lib/localization/core-messages";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
 
 const SecurityV2Panel = dynamic(
@@ -214,7 +214,7 @@ export function TemplateSettingsDialog({
   // Devices & Security
   const [activeDevices, setActiveDevices] = useState<ActiveDevice[]>([]);
   const [devicesLoading, setDevicesLoading] = useState(false);
-  const [devicesError, setDevicesError] = useState<string | null>(null);
+  const [devicesError, setDevicesError] = useState<{kind: "http"; status: number} | {kind: "invalid" | "load"} | null>(null);
   const [revokingId, setRevokingId] = useState("");
   const [reissuing, setReissuing] = useState(false);
 
@@ -268,7 +268,9 @@ export function TemplateSettingsDialog({
     try {
       setActiveDevices(await fetchActiveDevices(token));
     } catch (err) {
-      setDevicesError(err instanceof Error ? err.message : "Не удалось загрузить устройства");
+      setDevicesError(err instanceof DeviceListError
+        ? err.kind === "http" && err.status !== undefined ? {kind: "http", status: err.status} : {kind: "invalid"}
+        : {kind: "load"});
     } finally {
       setDevicesLoading(false);
     }
@@ -736,17 +738,17 @@ export function TemplateSettingsDialog({
                 aria-labelledby="settings-tab-security"
                 hidden={tab !== "security"}
               >
-                <h4>Безопасность и устройства</h4>
-                <p>Ключи E2EE, активные сессии, Passkey и коды восстановления.</p>
+                <h4>{t("settings.security.title")}</h4>
+                <p>{t("settings.security.description")}</p>
 
                 <div className="settings-card">
                   <div className="settings-row">
                     <div>
                       <strong style={{ display: "block", fontSize: "12.5px" }}>
-                        Ключ комнаты (Epoch #{currentEpoch})
+                        {formatCoreMessage(t, "settings.security.roomKey", {epoch: currentEpoch})}
                       </strong>
                       <small style={{ color: "var(--sub)", fontFamily: '"Geist Mono Local", monospace', fontSize: "11px" }}>
-                        {safetyCodeStr || "Локальный E2EE ключ активен"}
+                        {safetyCodeStr || t("settings.security.localKey")}
                       </small>
                     </div>
                     {isAdmin && onReissueRoomKey && (
@@ -763,7 +765,7 @@ export function TemplateSettingsDialog({
                           }
                         }}
                       >
-                        {reissuing ? "Ротация…" : "Перевыпустить ключ"}
+                        {t(reissuing ? "settings.security.rotating" : "settings.security.rotate")}
                       </button>
                     )}
                   </div>
@@ -771,12 +773,12 @@ export function TemplateSettingsDialog({
 
                 <div className="settings-card">
                   <div className="settings-row" style={{ marginBottom: "6px" }}>
-                    <strong style={{ fontSize: "12.5px" }}>Активные устройства ({activeDevices.length})</strong>
+                    <strong style={{ fontSize: "12.5px" }}>{formatCoreMessage(t, "settings.security.devices", {count: activeDevices.length})}</strong>
                     <button type="button" className="secondary" disabled={devicesLoading} onClick={() => void loadDevices()}>
-                      Обновить
+                      {t("settings.security.refresh")}
                     </button>
                   </div>
-                  {devicesError && <p className="empty" style={{ color: "#f3a8aa" }}>{devicesError}</p>}
+                  {devicesError && <p className="empty" style={{ color: "#f3a8aa" }}>{devicesError.kind === "http" ? formatCoreMessage(t, "settings.security.error.http", {status: devicesError.status}) : t(devicesError.kind === "invalid" ? "settings.security.error.invalid" : "settings.security.error.load")}</p>}
                   {activeDevices.map((dev) => (
                     <div
                       key={dev.device_id}
@@ -785,11 +787,10 @@ export function TemplateSettingsDialog({
                     >
                       <div style={{ minWidth: 0 }}>
                         <strong style={{ display: "block" }}>
-                          {dev.device_name || "Устройство"}
-                          {dev.is_current ? " (текущее)" : ""}
+                          {dev.is_current ? formatCoreMessage(t, "settings.security.current", {name: dev.device_name || t("settings.security.device")}) : dev.device_name || t("settings.security.device")}
                         </strong>
                         <small style={{ color: "var(--sub)" }}>
-                          Сессий: {dev.active_sessions} · {dev.device_id.slice(0, 12)}
+                          {formatCoreMessage(t, "settings.security.sessions", {count: dev.active_sessions, id: dev.device_id.slice(0, 12)})}
                         </small>
                       </div>
                       {!dev.is_current && token && (
@@ -810,7 +811,7 @@ export function TemplateSettingsDialog({
                             }
                           }}
                         >
-                          Отозвать
+                          {t("settings.security.revoke")}
                         </button>
                       )}
                     </div>
@@ -827,8 +828,8 @@ export function TemplateSettingsDialog({
                   <div className="settings-card">
                     <div className="settings-row">
                       <div>
-                        <strong style={{ display: "block", fontSize: "12.5px" }}>Текущий аккаунт: @{username}</strong>
-                        <small style={{ color: "var(--sub)", fontSize: "11.5px" }}>Завершить сессию в этом браузере.</small>
+                        <strong style={{ display: "block", fontSize: "12.5px" }}>{formatCoreMessage(t, "settings.security.account", {username})}</strong>
+                        <small style={{ color: "var(--sub)", fontSize: "11.5px" }}>{t("settings.security.logout.help")}</small>
                       </div>
                       <button
                         type="button"
@@ -839,7 +840,7 @@ export function TemplateSettingsDialog({
                           onLogout();
                         }}
                       >
-                        Выйти
+                        {t("settings.security.logout")}
                       </button>
                     </div>
                   </div>

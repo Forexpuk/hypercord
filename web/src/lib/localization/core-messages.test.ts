@@ -1,9 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
+import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(73);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(91);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.security.")).sort()).toEqual([
+      "settings.security.account",
+      "settings.security.current",
+      "settings.security.description",
+      "settings.security.device",
+      "settings.security.devices",
+      "settings.security.error.http",
+      "settings.security.error.invalid",
+      "settings.security.error.load",
+      "settings.security.localKey",
+      "settings.security.logout",
+      "settings.security.logout.help",
+      "settings.security.refresh",
+      "settings.security.revoke",
+      "settings.security.roomKey",
+      "settings.security.rotate",
+      "settings.security.rotating",
+      "settings.security.sessions",
+      "settings.security.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.media.")).sort()).toEqual([
       "settings.media.camera",
       "settings.media.camera.help",
@@ -77,6 +97,16 @@ describe("Embedded Core settings catalog", () => {
       expect(createCoreMessageLookup("en")(key)).toBe(CORE_ENGLISH[key]);
     }
     expect(Object.isFrozen(CORE_ENGLISH)).toBe(true);
+  });
+  it("preserves every required security parameter and does not recursively interpolate user text", () => {
+    const key = "settings.security.sessions";
+    const params = {count: 2, id: "device-{count}"};
+    const lookup = (pattern: string) => createCoreMessageLookup("ja", {ja: {[key]: pattern}});
+    expect(formatCoreMessage(lookup("{id} · {count} セッション"), key, params)).toBe("device-{count} · 2 セッション");
+    for (const invalid of ["{id}", "{count} {count} {id}", "{id} {count} {other}", "{{id}} {count}"]) {
+      expect(formatCoreMessage(lookup(invalid), key, params)).toBe("Sessions: 2 · device-{count}");
+    }
+    expect(formatCoreMessage(createCoreMessageLookup("en"), "settings.security.account", {username: "{count}"})).toBe("Current account: @{count}");
   });
   it("formats numbered device labels with a strict single placeholder and English fallback", () => {
     const key = "settings.media.device.microphone";

@@ -17,6 +17,13 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
   const devices = navigator.mediaDevices;
   const previousEnumerate = Object.getOwnPropertyDescriptor(devices, "enumerateDevices");
   let enumerationCount = 0;
+  const originalFetch = window.fetch;
+  let deviceRequests = 0;
+  let deviceResponse: "http" | "invalid" | "success" | "network" = "http";
+  const deviceRows = [
+    {device_id:"current-fixture", device_name:"Рабочий компьютер", created_at:1, last_seen_at:2, active_sessions:2, is_current:true},
+    {device_id:"other-fixture", device_name:"", created_at:1, last_seen_at:2, active_sessions:1, is_current:false},
+  ];
   const deviceFixture = [
     {kind:"audioinput", deviceId:"fixture-mic", label:"Микрофон USB", groupId:"fixture"},
     {kind:"audioinput", deviceId:"fixture-mic2", label:"", groupId:"fixture"},
@@ -25,6 +32,9 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
   ];
   const japanese = { ja: {
     "settings.notifications.title": "通知",
+    "settings.security.title": "セキュリティとデバイス",
+    "settings.security.error.http": "デバイスを読み込めません ({status})。",
+    "settings.security.current": "現在: {name}",
     "settings.media.title": "通話とメディア E2EE",
     "settings.media.device.microphone": "{number} 番のマイク",
     "settings.media.ptt.capture": "キーを押してください…",
@@ -52,7 +62,7 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
         uiPrefs={prefs} onSaveUiPrefs={setPrefs}
         clientSettings={client} onUpdateClientSettings={setClient}
         onResetLayoutSizes={resetAllLayoutSizes} layoutResetStatus={resetNotice}
-        userId="fixture" username="fixture" role="member" />
+        token="synthetic-local-fixture" userId="fixture" username="fixture" role="member" currentEpoch={7} safetyCodeStr="FIXTURE-SAFETY-CODE" onLogout={()=>{}} />
     </CoreMessageProvider>;
   }
   const wait = async (condition:()=>boolean,label:string) => {
@@ -67,6 +77,21 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
   const sound=()=>host.querySelector<HTMLInputElement>("#settings-panel-notifications #profile-sounds");
   try {
     Object.defineProperty(devices, "enumerateDevices", {configurable:true, value: async () => { enumerationCount++; return deviceFixture; }});
+    window.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : new URL(input.url).pathname;
+      if (url === "/api/devices") {
+        if (init?.method && init.method !== "GET") throw new Error("Unexpected device mutation in localization fixture");
+        deviceRequests++;
+        if (deviceResponse === "network") throw new Error("opaque transport failure");
+        if (deviceResponse === "http") return new Response(JSON.stringify({error:"opaque server text"}), {status:503});
+        return new Response(JSON.stringify(deviceResponse === "invalid" ? {devices:[{}]} : {devices:deviceRows}), {status:200});
+      }
+      if (url === "/api/users/me/totp/recovery-codes" || url === "/api/auth/passkeys") {
+        if (init?.method && init.method !== "GET") throw new Error("Unexpected security mutation in localization fixture");
+        return new Response(JSON.stringify({remaining:0,total:0,credentials:[]}), {status:200});
+      }
+      return originalFetch(input, init);
+    };
     root.render(<Fixture/>);
     await wait(()=>Boolean(panel()?.textContent?.includes("Notification sounds")),"English panel");
     const initial=panel();
@@ -185,11 +210,35 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
     await wait(() => ptt.textContent === "Press a key…", "Second capture");
     window.dispatchEvent(new KeyboardEvent("keydown", {code:"Escape", key:"Escape", bubbles:true, cancelable:true}));
     await wait(() => ptt.textContent === "Space", "Cancel capture preserves key");
+    const securityTab = host.querySelector<HTMLButtonElement>("#settings-tab-security")!;
+    const security = () => host.querySelector<HTMLElement>("#settings-panel-security:not([hidden])");
+    securityTab.click();
+    await wait(() => Boolean(security()?.textContent?.includes("Unable to load the device list (503).")), "English device HTTP error");
+    const initialSecurity = security()!;
+    const refresh = Array.from(initialSecurity.querySelectorAll<HTMLButtonElement>("button")).find(button => button.textContent?.trim() === "Refresh")!;
+    if (!initialSecurity.textContent?.includes("Room key (Epoch #7)") || !initialSecurity.textContent.includes("FIXTURE-SAFETY-CODE") || !initialSecurity.textContent.includes("Current account: @fixture") || initialSecurity.textContent.includes("opaque server text")) throw new Error("Security identifiers or error boundary changed");
+    choose("ja");
+    await wait(() => Boolean(security()?.textContent?.includes("デバイスを読み込めません (503)。")), "Japanese retained HTTP error");
+    if (deviceRequests !== 1 || security() !== initialSecurity) throw new Error("Locale switch reloaded device list or remounted panel");
+    deviceResponse = "invalid"; refresh.click();
+    await wait(() => Boolean(security()?.textContent?.includes("The server returned an invalid device list.")), "Invalid payload English fallback");
+    deviceResponse = "network"; refresh.click();
+    await wait(() => Boolean(security()?.textContent?.includes("Unable to load devices")), "Transport failure English fallback");
+    if (security()?.textContent?.includes("opaque transport failure")) throw new Error("Raw transport error rendered");
+    deviceResponse = "success"; refresh.click();
+    await wait(() => Boolean(security()?.textContent?.includes("現在: Рабочий компьютер")), "Device names retained after refresh");
+    if (!security()?.textContent?.includes("Active devices (2)") || !security()?.textContent?.includes("Sessions: 2 · current-fixt") || !security()?.textContent?.includes("Sessions: 1 · other-fixtur") || initialSecurity.textContent?.includes("Unable to load devices")) throw new Error("Device identifiers or error recovery changed");
+    const revokeButtons = () => Array.from(initialSecurity.querySelectorAll<HTMLButtonElement>("button")).filter(button => button.textContent?.trim() === "Revoke");
+    if (revokeButtons().length !== 1 || revokeButtons()[0].closest(".settings-row")?.textContent?.includes("Рабочий компьютер")) throw new Error("Current device revoke gate changed");
+    choose("en");
+    await wait(() => Boolean(security()?.textContent?.includes("Рабочий компьютер (current)")), "English device status restored");
+    if (security() !== initialSecurity || Number(deviceRequests) !== 4 || !security()?.textContent?.includes("FIXTURE-SAFETY-CODE") || revokeButtons().length !== 1) throw new Error("Locale restore lost device state");
     close!.click();
     await wait(() => dialog.open === false, "Translated close button closes actual dialog");
-    return ["notification-catalog-english","notification-catalog-live-japanese-per-key-fallback","notification-catalog-state-preserved", "messages-catalog-english", "messages-catalog-live-japanese-per-key-fallback", "messages-catalog-state-preserved", "appearance-catalog-english", "appearance-catalog-live-japanese-per-key-fallback", "appearance-real-layout-reset-and-live-status", "appearance-catalog-state-preserved", "settings-shell-english-accessible-names", "settings-shell-live-autosave-and-fallback", "settings-shell-keyboard-focus-and-close", "media-catalog-device-labels-and-fallback", "media-catalog-live-ptt-capture", "media-catalog-device-state-preserved"];
+    return ["notification-catalog-english","notification-catalog-live-japanese-per-key-fallback","notification-catalog-state-preserved", "messages-catalog-english", "messages-catalog-live-japanese-per-key-fallback", "messages-catalog-state-preserved", "appearance-catalog-english", "appearance-catalog-live-japanese-per-key-fallback", "appearance-real-layout-reset-and-live-status", "appearance-catalog-state-preserved", "settings-shell-english-accessible-names", "settings-shell-live-autosave-and-fallback", "settings-shell-keyboard-focus-and-close", "media-catalog-device-labels-and-fallback", "media-catalog-live-ptt-capture", "media-catalog-device-state-preserved", "security-catalog-error-state-and-fallback", "security-catalog-device-identifiers-and-role-gates", "security-catalog-state-preserved"];
   } finally {
     root.unmount();host.remove();
+    window.fetch = originalFetch;
     if (previousEnumerate) Object.defineProperty(devices, "enumerateDevices", previousEnumerate);
     else Reflect.deleteProperty(devices, "enumerateDevices");
     if (previousSizes === null) localStorage.removeItem(LAYOUT_SIZES_STORAGE_KEY);

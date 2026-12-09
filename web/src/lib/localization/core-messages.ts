@@ -3,6 +3,24 @@ import { resolveMessage, type MessageCatalog } from "./locale-resolution";
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "settings.security.title": "Security and devices",
+  "settings.security.description": "E2EE keys, active sessions, passkeys and recovery codes.",
+  "settings.security.roomKey": "Room key (Epoch #{epoch})",
+  "settings.security.localKey": "Local E2EE key is active",
+  "settings.security.rotating": "Rotating…",
+  "settings.security.rotate": "Reissue key",
+  "settings.security.devices": "Active devices ({count})",
+  "settings.security.refresh": "Refresh",
+  "settings.security.device": "Device",
+  "settings.security.current": "{name} (current)",
+  "settings.security.sessions": "Sessions: {count} · {id}",
+  "settings.security.revoke": "Revoke",
+  "settings.security.account": "Current account: @{username}",
+  "settings.security.logout.help": "End the session in this browser.",
+  "settings.security.logout": "Sign out",
+  "settings.security.error.http": "Unable to load the device list ({status}).",
+  "settings.security.error.invalid": "The server returned an invalid device list.",
+  "settings.security.error.load": "Unable to load devices",
   "settings.media.title": "Calls and Media E2EE",
   "settings.media.description": "Voice room (Go-SFU), peer-to-peer call and device settings.",
   "settings.media.e2ee": "Additional Media E2EE v4",
@@ -85,6 +103,24 @@ export type CoreMessageLookup = (key: CoreMessageKey) => string;
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "settings.security.title": "Безопасность и устройства",
+  "settings.security.description": "Ключи E2EE, активные сессии, Passkey и коды восстановления.",
+  "settings.security.roomKey": "Ключ комнаты (Epoch #{epoch})",
+  "settings.security.localKey": "Локальный E2EE ключ активен",
+  "settings.security.rotating": "Ротация…",
+  "settings.security.rotate": "Перевыпустить ключ",
+  "settings.security.devices": "Активные устройства ({count})",
+  "settings.security.refresh": "Обновить",
+  "settings.security.device": "Устройство",
+  "settings.security.current": "{name} (текущее)",
+  "settings.security.sessions": "Сессий: {count} · {id}",
+  "settings.security.revoke": "Отозвать",
+  "settings.security.account": "Текущий аккаунт: @{username}",
+  "settings.security.logout.help": "Завершить сессию в этом браузере.",
+  "settings.security.logout": "Выйти",
+  "settings.security.error.http": "Не удалось загрузить список устройств ({status}).",
+  "settings.security.error.invalid": "Сервер вернул некорректный список устройств.",
+  "settings.security.error.load": "Не удалось загрузить устройства",
   "settings.media.title": "Звонки и Media E2EE",
   "settings.media.description": "Параметры голосовых комнат (Go-SFU), P2P-звонков и устройств.",
   "settings.media.e2ee": "Дополнительное Media E2EE v4",
@@ -169,11 +205,30 @@ export function createCoreMessageLookup(
   return key => resolveMessage(key, CORE_ENGLISH, catalogs, locale);
 }
 
-// A narrow numbered-device formatter, not a general pack parser or CLDR formatter.
-// A malformed optional pattern must not hide the device number or render raw tokens.
+// Restricted plain-text interpolation for the currently migrated message keys.
+// This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
+type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "settings.security.roomKey": {epoch: number};
+  "settings.security.devices": {count: number};
+  "settings.security.current": {name: string};
+  "settings.security.sessions": {count: number; id: string};
+  "settings.security.account": {username: string};
+  "settings.security.error.http": {status: number};
+};
+
+export function formatCoreMessage<K extends keyof CoreMessageParams>(t: CoreMessageLookup, key: K, params: CoreMessageParams[K]): string {
+  const reference = CORE_ENGLISH[key];
+  const tokens = (pattern: string) => [...pattern.matchAll(/\{([A-Za-z][A-Za-z0-9]*)\}/gu)].map(match => match[1]).sort();
+  const expected = tokens(reference);
+  const candidate = t(key);
+  const actual = tokens(candidate);
+  const valid = !/[{}]/u.test(candidate.replace(/\{[A-Za-z][A-Za-z0-9]*\}/gu, "")) &&
+    actual.length === expected.length && actual.every((name, i) => name === expected[i]);
+  const values = params as Record<string, string | number>;
+  return (valid ? candidate : reference).replace(/\{([A-Za-z][A-Za-z0-9]*)\}/gu, (_, name: string) => String(values[name]));
+}
+
 export function formatNumberedDeviceLabel(t: CoreMessageLookup, key: NumberedDeviceKey, number: number): string {
-  const pattern = t(key);
-  const valid = /^[^{}]*\{number\}[^{}]*$/u.test(pattern);
-  return (valid ? pattern : CORE_ENGLISH[key]).replace("{number}", String(number));
+  return formatCoreMessage(t, key, {number});
 }
