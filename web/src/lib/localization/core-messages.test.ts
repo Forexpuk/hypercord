@@ -3,7 +3,21 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, type CoreMessage
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(23);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(35);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.appearance.")).sort()).toEqual([
+      "settings.appearance.compact",
+      "settings.appearance.compact.help",
+      "settings.appearance.description",
+      "settings.appearance.layout.hint",
+      "settings.appearance.layout.reset",
+      "settings.appearance.layout.restored",
+      "settings.appearance.layout.title",
+      "settings.appearance.seasonal",
+      "settings.appearance.seasonal.help",
+      "settings.appearance.smoothScroll",
+      "settings.appearance.smoothScroll.help",
+      "settings.appearance.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.notifications."))).toHaveLength(17);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.messages.")).sort()).toEqual([
       "settings.messages.description",
@@ -21,6 +35,11 @@ describe("Embedded Core settings catalog", () => {
       expect(createCoreMessageLookup("en")(key)).toBe(CORE_ENGLISH[key]);
     }
     expect(Object.isFrozen(CORE_ENGLISH)).toBe(true);
+  });
+  it("resolves both layout reset states with per-key fallback", () => {
+    const t = createCoreMessageLookup("ja", {ja: {"settings.appearance.layout.restored": "既定のサイズに戻しました。"}});
+    expect(t("settings.appearance.layout.hint")).toBe("Drag a boundary. Double-click to restore its default size.");
+    expect(t("settings.appearance.layout.restored")).toBe("既定のサイズに戻しました。");
   });
   it("resolves Messages translations independently with English fallback", () => {
     const t = createCoreMessageLookup("ja", {ja: {"settings.messages.title": "メッセージ"}});

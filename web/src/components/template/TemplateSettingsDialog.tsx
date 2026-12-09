@@ -13,6 +13,7 @@ import { formatPttKeyLabel } from "@/lib/push-to-talk";
 import { formatBytes, type UnifiedSettingsTab } from "@/lib/app-types";
 import { StudioDialog, type TemplateUIPrefs } from "./TemplateDialogs";
 import { TIcon } from "./TemplateIcons";
+import type { LayoutResetStatus } from "@/hooks/useResizableLayout";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
 
 const SecurityV2Panel = dynamic(
@@ -39,7 +40,7 @@ export interface TemplateSettingsDialogProps {
   clientSettings: ClientSettings;
   onUpdateClientSettings: (next: ClientSettings) => void;
   onResetLayoutSizes: () => void;
-  layoutResetStatus: string;
+  layoutResetStatus: LayoutResetStatus;
   // Security / Devices / Admin context
   token?: string;
   userId: string;
@@ -147,7 +148,7 @@ export function TemplateSettingsDialog({
   const t = useCoreMessages();
 
   const visibleTabs = [
-    { id: "appearance" as const, label: "Интерфейс", icon: "tiles", group: "core" },
+    { id: "appearance" as const, label: t("settings.appearance.title"), icon: "tiles", group: "core" },
     { id: "messages" as const, label: t("settings.messages.title"), icon: "hash", group: "core" },
     { id: "notifications" as const, label: t("settings.notifications.title"), icon: "bell", group: "core" },
     { id: "media" as const, label: "Звонки и E2EE", icon: "mic", group: "app" },
@@ -398,12 +399,12 @@ export function TemplateSettingsDialog({
                 aria-labelledby="settings-tab-appearance"
                 hidden={tab !== "appearance"}
               >
-                <h4>Интерфейс</h4>
-                <p>Плотность ленты и оформление переписки.</p>
+                <h4>{t("settings.appearance.title")}</h4>
+                <p>{t("settings.appearance.description")}</p>
                 <label className="pref">
                   <span>
-                    <strong>Компактная лента</strong>
-                    <small>Уменьшает расстояние между строками.</small>
+                    <strong>{t("settings.appearance.compact")}</strong>
+                    <small>{t("settings.appearance.compact.help")}</small>
                   </span>
                   <input
                     id="profile-compact"
@@ -414,8 +415,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Сезонные эффекты</strong>
-                    <small>Лёгкий снег и иней вокруг поля ввода.</small>
+                    <strong>{t("settings.appearance.seasonal")}</strong>
+                    <small>{t("settings.appearance.seasonal.help")}</small>
                   </span>
                   <input
                     id="profile-seasonal"
@@ -426,8 +427,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Плавная прокрутка</strong>
-                    <small>Прокрутка колёсиком и переходы без рывков. Системное уменьшение движения имеет приоритет.</small>
+                    <strong>{t("settings.appearance.smoothScroll")}</strong>
+                    <small>{t("settings.appearance.smoothScroll.help")}</small>
                   </span>
                   <input
                     id="profile-smooth"
@@ -438,13 +439,13 @@ export function TemplateSettingsDialog({
                 </label>
                 <div className="settings-layout-reset">
                   <span>
-                    <strong>Размеры панелей</strong>
+                    <strong>{t("settings.appearance.layout.title")}</strong>
                     <small id="layout-reset-status" aria-live="polite">
-                      {layoutResetStatus}
+                      {t(layoutResetStatus === "restored" ? "settings.appearance.layout.restored" : "settings.appearance.layout.hint")}
                     </small>
                   </span>
                   <button type="button" className="secondary" id="layout-reset" onClick={onResetLayoutSizes}>
-                    Сбросить все
+                    {t("settings.appearance.layout.reset")}
                   </button>
                 </div>
               </section>

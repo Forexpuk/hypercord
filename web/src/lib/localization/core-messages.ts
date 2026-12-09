@@ -3,6 +3,18 @@ import { resolveMessage, type MessageCatalog } from "./locale-resolution";
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "settings.appearance.title": "Appearance",
+  "settings.appearance.description": "Message density and chat appearance.",
+  "settings.appearance.compact": "Compact message list",
+  "settings.appearance.compact.help": "Reduce spacing between messages.",
+  "settings.appearance.seasonal": "Seasonal effects",
+  "settings.appearance.seasonal.help": "Light snow and frost around the message composer.",
+  "settings.appearance.smoothScroll": "Smooth scrolling",
+  "settings.appearance.smoothScroll.help": "Smooth wheel scrolling and transitions. System reduced motion takes precedence.",
+  "settings.appearance.layout.title": "Panel sizes",
+  "settings.appearance.layout.reset": "Reset all",
+  "settings.appearance.layout.hint": "Drag a boundary. Double-click to restore its default size.",
+  "settings.appearance.layout.restored": "Default sizes restored.",
   "settings.messages.title": "Messages",
   "settings.messages.description": "Manage message sending in chats.",
   "settings.messages.enterToSend": "Send with Enter",
@@ -35,6 +47,18 @@ export type CoreMessageLookup = (key: CoreMessageKey) => string;
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "settings.appearance.title": "Интерфейс",
+  "settings.appearance.description": "Плотность ленты и оформление переписки.",
+  "settings.appearance.compact": "Компактная лента",
+  "settings.appearance.compact.help": "Уменьшает расстояние между строками.",
+  "settings.appearance.seasonal": "Сезонные эффекты",
+  "settings.appearance.seasonal.help": "Лёгкий снег и иней вокруг поля ввода.",
+  "settings.appearance.smoothScroll": "Плавная прокрутка",
+  "settings.appearance.smoothScroll.help": "Прокрутка колёсиком и переходы без рывков. Системное уменьшение движения имеет приоритет.",
+  "settings.appearance.layout.title": "Размеры панелей",
+  "settings.appearance.layout.reset": "Сбросить все",
+  "settings.appearance.layout.hint": "Потяните границу. Двойной щелчок возвращает исходный размер.",
+  "settings.appearance.layout.restored": "Исходные размеры восстановлены.",
   "settings.messages.title": "Сообщения",
   "settings.messages.description": "Управление отправкой в чатах.",
   "settings.messages.enterToSend": "Отправлять по Enter",

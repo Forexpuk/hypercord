@@ -128,7 +128,7 @@ describe("v2.3.0 Track A regressions (permissions & immutable system call-ended 
         clientSettings={DEFAULT_CLIENT_SETTINGS}
         onUpdateClientSettings={() => {}}
         onResetLayoutSizes={() => {}}
-        layoutResetStatus=""
+        layoutResetStatus="hint"
         token="tok-admin"
         userId="u-admin"
         username="admin"

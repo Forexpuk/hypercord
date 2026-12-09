@@ -371,7 +371,7 @@ describe("PR 3 v14 Resizable UI, Unified Graphite Dialogs & Parity Regressions",
       clientSettings: DEFAULT_CLIENT_SETTINGS,
       onUpdateClientSettings: () => {},
       onResetLayoutSizes: () => {},
-      layoutResetStatus: "Потяните границу.",
+      layoutResetStatus: "hint" as const,
       userId: "u-1",
       username: "alice",
     };

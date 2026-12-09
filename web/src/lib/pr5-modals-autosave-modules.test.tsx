@@ -122,7 +122,7 @@ describe("PR 5: Graphite Modals, Settings Auto-Save & True Module Architecture",
         clientSettings={DEFAULT_CLIENT_SETTINGS}
         onUpdateClientSettings={() => {}}
         onResetLayoutSizes={() => {}}
-        layoutResetStatus="По умолчанию"
+        layoutResetStatus="hint"
         userId="u-1"
         username="alice"
         role="admin"

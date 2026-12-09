@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 export const LAYOUT_SIZES_STORAGE_KEY = "hypercord.layout-sizes.v1";
 
 export type LayoutSizesMap = Record<string, number>;
+export type LayoutResetStatus = "hint" | "restored";
 
 export function clampLayoutSize(value: number, lo: number, hi: number): number {
   const safeLo = Math.min(lo, hi);
@@ -92,13 +93,11 @@ interface ActiveDrag {
 export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | null>, depsKey: string) {
   const sizesRef = useRef<LayoutSizesMap>({});
   const resetAllFnRef = useRef<() => void>(() => {});
-  const [resetNotice, setResetNotice] = useState(
-    "Потяните границу. Двойной щелчок возвращает исходный размер.",
-  );
+  const [resetNotice, setResetNotice] = useState<LayoutResetStatus>("hint");
 
   const resetAllLayoutSizes = useCallback(() => {
     resetAllFnRef.current();
-    setResetNotice("Исходные размеры восстановлены.");
+    setResetNotice("restored");
   }, []);
 
   useEffect(() => {
