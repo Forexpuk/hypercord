@@ -24,6 +24,7 @@ import {
   type ScopedModuleStorage,
 } from "./contracts";
 import { ModuleEventBus } from "./event-bus";
+import { selectCatalogModules } from "./catalog-projection";
 import { describeDeclarativeWidget } from "./declarative-widget";
 import { bindPresentationForHost, type WidgetPresentationBinding, type WidgetPresentationPolicy } from "./widget-presentation-capability";
 import { createWidgetPresentationSession, presentationView, MAX_WIDGET_APPROVAL_MS, type WidgetPresentationOwner, type WidgetPresentationSession } from "./widget-presentation-session";
@@ -347,6 +348,7 @@ export function createScopedCoreAPI(
 
 export interface ModuleRuntimeSnapshot {
   modules: ModuleState[];
+  catalogModules: ModuleState[];
   localDisabledIds: string[];
   registryState: ModuleRegistryState;
   registryError: string | null;
@@ -545,6 +547,7 @@ export class ModuleRuntimeController {
     for (const [k, v] of this.lifecycle.entries()) adapterStates[k] = v;
     return {
       modules: this.modules,
+      catalogModules: selectCatalogModules(this.modules, this.adapters),
       localDisabledIds: Array.from(this.localDisabledIds).flatMap(id =>
         id === BUILTIN_MODULE_IDS.TAMAGOTCHI ? [id, BUILTIN_MODULE_IDS.SERVER_MONITOR] : [id]),
       registryState: this.registryState,
@@ -1420,6 +1423,7 @@ export function useModules({ token, userId = null, apiFetch, adapters = [] }: Us
 
   return {
     modules: snapshot.modules,
+    catalogModules: snapshot.catalogModules,
     localDisabledIds: snapshot.localDisabledIds,
     registryState: snapshot.registryState,
     registryError: snapshot.registryError,

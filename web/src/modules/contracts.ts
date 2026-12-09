@@ -375,6 +375,9 @@ export function canPinModuleToRail(mod: ModuleState): boolean {
 
 export interface ClientModuleAdapter {
   id: string;
+  // Trusted composition metadata for built-in host surfaces. Not manifest
+  // data, a permission, an activation state, or an external package option.
+  readonly catalogVisibility?: "hidden";
   onActivate?(api: ScopedCoreAPI): void | Promise<void>;
   onDeactivate?(): void | Promise<void>;
   onSettingsChange?(settings: Record<string, unknown>): void;

@@ -249,6 +249,7 @@ export interface TemplateWorkspaceProps {
   onCancelP2P: () => void;
   // Modular Architecture
   modules: ModuleState[];
+  catalogModules?: ModuleState[];
   localDisabledIds?: string[];
   onSetModuleLocallyDisabled?: (moduleId: string, disabled: boolean) => void;
   registryState?: ModuleRegistryState;
@@ -420,6 +421,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     onSendGroupP2PFile,
     onCancelP2P,
     modules,
+    catalogModules = modules,
     localDisabledIds = [],
     onSetModuleLocallyDisabled,
     registryState = "ready",
@@ -1154,7 +1156,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     (m) => !qLower || memberDisplayName(m).toLocaleLowerCase("ru").includes(qLower),
   );
 
-  // Command Palette entries (HC-14 / A3: excludes Tamagotchi, Shared Media Player, and standalone Soundpad)
+  // Command Palette entries from the host and active module contributions.
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
     const list: PaletteCommand[] = [
       {
@@ -3865,7 +3867,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         canInstallClientPlugins={
           session.role === "admin" || (selfMember?.permissions?.can_install_client_plugins ?? true)
         }
-        modules={modules}
+        modules={catalogModules}
         localDisabledIds={localDisabledIds}
         onSetModuleLocallyDisabled={onSetModuleLocallyDisabled}
         registryState={registryState}

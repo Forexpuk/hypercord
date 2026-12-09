@@ -677,6 +677,7 @@ export default function HyperCordPage() {
         }}
         onCancelP2P={p2p.cancelP2PTransfer}
         modules={modulesMgr.modules}
+        catalogModules={modulesMgr.catalogModules}
         localDisabledIds={modulesMgr.localDisabledIds}
         onSetModuleLocallyDisabled={modulesMgr.setModuleLocallyDisabled}
         registryState={modulesMgr.registryState}

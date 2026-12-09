@@ -176,6 +176,8 @@ async function liveSignedWidgetFlow(){
   await find('[aria-label="Плагины и модули"]');
   await click('[aria-label="Плагины и модули"]');
   await find('[data-catalog-plugin="builtin.kanban"]');
+  const hiddenMonitorCards='[data-catalog-plugin="builtin.tamagotchi"],[data-catalog-plugin="builtin.server-monitor"]';
+  assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[hiddenMonitorCards]),false,"disabled monitor catalog entry leaked");
   assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[monitor]),false,"old monitor disable preference ignored");
   assert.equal(await evaluate("return localStorage.getItem(arguments[0])",[prefKey]),rawPref,"read-only preference modified");
   await evaluate("localStorage.removeItem(arguments[0]);return true",[prefKey]);
@@ -204,6 +206,7 @@ async function liveSignedWidgetFlow(){
     assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false);
   };
   await openCatalog();
+  assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[hiddenMonitorCards]),false,"active monitor catalog entry leaked");
   await install();
   const firstGeneration=(await state()).widget_package.generation;
   await activate();
@@ -240,6 +243,7 @@ async function liveSignedWidgetFlow(){
   await activate();
   await closeCatalog();
   checks.push("signed pet removal and reinstall preserve separate monitor and require fresh approval");
+  checks.push("trusted host navigation remains outside catalog while signed packages remain installable");
   const after=await buildSnapshot();
   assert.deepEqual(after,before,"static web export changed during independent package install");
   checks.push("all "+before.length+" static export files unchanged by signed package installation");

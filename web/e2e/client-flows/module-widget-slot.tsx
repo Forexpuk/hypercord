@@ -37,9 +37,14 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
       entrypoints: {client: {slot: "widget", view_type: "declarative"}},
     },
   };
+  const hostNav: ModuleState = {...pet, module_id:"builtin.synthetic-navigation", manifest:{
+    ...pet.manifest,id:"builtin.synthetic-navigation",name:"Synthetic host navigation",
+  }};
   let genericOpens = 0;
   const adapters = [petAdapter, canonicalAdapter, {
-    id: generic.module_id,
+    id: hostNav.module_id, catalogVisibility: "hidden" as const,
+  }, {
+    id: generic.module_id, catalogVisibility: "hidden" as const,
     getContributions: () => ({moduleId: generic.module_id, widgets: [{
       id: "example", moduleId: generic.module_id, slot: "rail-footer" as const,
       onOpen: () => { genericOpens++; },
@@ -49,7 +54,7 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
   let runtime: ReturnType<typeof useModules> | undefined;
   let updateConnection: (connected: boolean) => void = () => {};
   let serverRows = [generic,pet];
-  const apiFetch = async (path: string) => path.split("?")[0] === "/api/modules" ? {modules:serverRows} : {};
+  const apiFetch = async (path: string) => path.split("?")[0] === "/api/modules" ? {modules:[...serverRows,hostNav]} : {};
   const props = makeWorkspaceProps();
   function Fixture() {
     const [connected, setConnected] = useState(true);
@@ -57,7 +62,7 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     const m = useModules({token: "synthetic-widget-session", userId: "synthetic-widget-projection-user", apiFetch, adapters});
     runtime = m;
     return <TemplateWorkspace {...props} wsConnected={connected}
-      modules={m.modules} registryState={m.registryState} registryError={m.registryError}
+      modules={m.modules} catalogModules={m.catalogModules} registryState={m.registryState} registryError={m.registryError}
       isModuleEnabled={m.isModuleEnabled} resolveModuleContributions={m.resolveContributions}
       localDisabledIds={m.localDisabledIds} onSetModuleLocallyDisabled={m.setModuleLocallyDisabled} />;
   }
@@ -167,9 +172,26 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     await waitFor(() => !ownView()?.open, "mobile view closed");
     host.querySelector<HTMLButtonElement>('button[aria-label="Плагины и модули"]')!.click();
     await waitFor(() => Boolean(host.querySelector("#plugin-catalog")?.closest("dialog")?.open), "declarative catalog");
+    const assertCatalog = () => {
+      if (host.querySelector('[data-catalog-plugin="builtin.tamagotchi"],[data-catalog-plugin="builtin.server-monitor"]'))
+        throw new Error("Trusted hidden navigation leaked into catalog");
+      if (host.querySelector('[data-catalog-plugin="' + hostNav.module_id + '"]'))
+        throw new Error("Generic trusted host navigation leaked into catalog");
+      if (!host.querySelector('[data-catalog-plugin="' + generic.module_id + '"]'))
+        throw new Error("Unrelated widget missing from catalog");
+      if(!runtime!.modules.some(m=>m.module_id===hostNav.module_id) || !runtime!.isModuleEnabled(hostNav.module_id))
+        throw new Error("Catalog policy changed authoritative module availability");
+    };
+    assertCatalog();
+    runtime!.setModuleLocallyDisabled(pet.module_id,true);
+    await waitFor(()=>!widget(),"hidden navigation disabled in catalog");
+    assertCatalog();
+    runtime!.setModuleLocallyDisabled(pet.module_id,false);
+    await waitFor(()=>Boolean(widget()),"hidden navigation reenabled");
     host.querySelector<HTMLButtonElement>('[data-plugin-tab="personal"]')!.click();
     const pin = () => host.querySelector<HTMLButtonElement>('[data-catalog-plugin="' + id + '"] button[aria-label="Закрепить Synthetic declarative widget"]');
     await waitFor(() => Boolean(pin()), "declarative pin control");
+    assertCatalog();
     pin()!.click();
     await waitFor(() => !dataWidget() && !!host.querySelector('[data-plugin="' + id + '"]'), "pin without duplicate");
     host.querySelector<HTMLButtonElement>('button[aria-label="Закрыть плагины"]')!.click();
@@ -185,7 +207,7 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     await waitFor(() => Boolean(dataWidget() && dataMobile()), "declarative enabled");
     await runtime!.uninstallModule(id);
     await waitFor(() => !dataWidget() && !dataMobile(), "declarative removed");
-    return ["module-widget-failed-hidden", "module-widget-desktop-mobile", "module-widget-live-state", "module-widget-disable-reenable", "module-generic-widget","monitor-canonical-preference-transition","monitor-conflicting-identities-denied",
+    return ["module-widget-failed-hidden", "module-widget-desktop-mobile", "module-widget-live-state", "module-widget-disable-reenable", "module-generic-widget","monitor-canonical-preference-transition","monitor-conflicting-identities-denied","trusted-catalog-projection",
       "declarative-widget-install", "declarative-widget-own-view", "declarative-widget-mobile-view", "declarative-widget-pin", "declarative-widget-disable-reenable", "declarative-widget-remove"];
   } finally {
     root.unmount(); host.remove();
