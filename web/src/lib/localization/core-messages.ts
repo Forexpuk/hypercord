@@ -3,6 +3,15 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.receipt.sending": "Sending…",
+  "workspace.receipt.failed": "Not delivered",
+  "workspace.receipt.read": "Read",
+  "workspace.receipt.sent": "Sent",
+  "workspace.message.edited": "(edited)",
+  "workspace.message.pinned": "Pinned",
+  "workspace.message.retry": "Retry",
+  "workspace.message.deleteFailed": "Delete",
+  "workspace.message.actions": "Message actions",
   "workspace.history.scroll": "Scroll message history",
   "workspace.history.label": "Messages",
   "workspace.history.loading": "Loading history…",
@@ -452,6 +461,15 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.receipt.sending": "Отправка…",
+  "workspace.receipt.failed": "Не доставлено",
+  "workspace.receipt.read": "Прочитано",
+  "workspace.receipt.sent": "Отправлено",
+  "workspace.message.edited": "(ред.)",
+  "workspace.message.pinned": "Закреплено",
+  "workspace.message.retry": "Повторить",
+  "workspace.message.deleteFailed": "Удалить",
+  "workspace.message.actions": "Действия с сообщением",
   "workspace.history.scroll": "Прокрутить историю",
   "workspace.history.label": "Сообщения",
   "workspace.history.loading": "Загрузка истории…",

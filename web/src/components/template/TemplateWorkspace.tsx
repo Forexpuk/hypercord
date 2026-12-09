@@ -2655,6 +2655,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 const imgUrl = m.file_blob_id ? inlineImageUrls[m.file_blob_id] : undefined;
                 const groupReceiptSeq = isOwn && !sameAuthor ? computeGroupReceiptSeq(messages, idx) : 0;
                 const isRead = isOwn && groupReceiptSeq > 0 && maxPeerReadSeq >= groupReceiptSeq;
+                const receiptLabel = t(m.delivery_status === "sending"
+                  ? "workspace.receipt.sending"
+                  : m.delivery_status === "failed"
+                    ? "workspace.receipt.failed"
+                    : isRead ? "workspace.receipt.read" : "workspace.receipt.sent");
 
                 // Aggregate reactions by emoji
                 const reactionCounts = new Map<string, { count: number; mine: boolean }>();
@@ -2789,22 +2794,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                             <strong>{authorName}</strong>
                             {sender?.is_bot && <b className="bot-label">BOT</b>}
                             <time>{timeStr}</time>
-                            {m.edited_at && <span style={{ fontSize: "10px", opacity: 0.6 }}>(ред.)</span>}
-                            {m.pinned && <span style={{ fontSize: "10px", opacity: 0.7 }} title="Закреплено">📌</span>}
+                            {m.edited_at && <span style={{ fontSize: "10px", opacity: 0.6 }}>{t("workspace.message.edited")}</span>}
+                            {m.pinned && <span style={{ fontSize: "10px", opacity: 0.7 }} title={t("workspace.message.pinned")}>📌</span>}
                             {isOwn && (
                               <span
                                 className="receipt"
                                 data-read={isRead ? "true" : "false"}
-                                title={
-                                  m.delivery_status === "sending"
-                                    ? "Отправка…"
-                                    : m.delivery_status === "failed"
-                                      ? "Не доставлено"
-                                      : isRead
-                                        ? "Прочитано"
-                                        : "Отправлено"
-                                }
-                                aria-label={isRead ? "Прочитано" : "Отправлено"}
+                                title={receiptLabel}
+                                aria-label={receiptLabel}
                               >
                                 {m.delivery_status === "sending"
                                   ? "…"
@@ -2940,7 +2937,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
                           {sameAuthor && isOwn && m.delivery_status === "sending" && (
                             <span className="entry-cont-meta">
-                              <span className="receipt" aria-label="Отправка">
+                              <span className="receipt" aria-label={t("workspace.receipt.sending")}>
                                 …
                               </span>
                             </span>
@@ -2949,12 +2946,12 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                           {/* Failed delivery inline retry (Kanban 198899c6 safe fallback) */}
                           {m.delivery_status === "failed" && (
                             <div style={{ marginTop: "4px", display: "flex", gap: "8px", fontSize: "11px", color: "#ef8c8c" }}>
-                              <span>Не доставлено</span>
+                              <span>{t("workspace.receipt.failed")}</span>
                               <button type="button" style={{ textDecoration: "underline" }} onClick={() => onRetryMessage(m.message_id)}>
-                                Повторить
+                                {t("workspace.message.retry")}
                               </button>
                               <button type="button" style={{ textDecoration: "underline" }} onClick={() => onDeleteFailedMessage(m.message_id)}>
-                                Удалить
+                                {t("workspace.message.deleteFailed")}
                               </button>
                             </div>
                           )}
@@ -2982,7 +2979,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       <button
                         type="button"
                         className="ctx-row-control"
-                        aria-label="Действия с сообщением"
+                        aria-label={t("workspace.message.actions")}
                         aria-haspopup="menu"
                         aria-expanded={ctxMenuState?.kind === "message" && ctxMenuState.msg.message_id === m.message_id}
                         onClick={(e) => {

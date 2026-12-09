@@ -4,7 +4,18 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(440);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(449);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.receipt.") || key.startsWith("workspace.message.")).sort()).toEqual([
+      "workspace.message.actions",
+      "workspace.message.deleteFailed",
+      "workspace.message.edited",
+      "workspace.message.pinned",
+      "workspace.message.retry",
+      "workspace.receipt.failed",
+      "workspace.receipt.read",
+      "workspace.receipt.sending",
+      "workspace.receipt.sent",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.history.")).sort()).toEqual([
       "workspace.history.empty",
       "workspace.history.label",
