@@ -3,6 +3,38 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.signedWidget.mismatchError": "Package does not match the selected installation",
+  "dialogs.signedWidget.fileTooLarge": "File exceeds 512 KiB",
+  "dialogs.signedWidget.verifyError": "Failed to verify package",
+  "dialogs.signedWidget.installChanged": "Installation changed. Verify the package again.",
+  "dialogs.signedWidget.installError": "Installation error",
+  "dialogs.signedWidget.ariaLabel": "Signed package",
+  "dialogs.signedWidget.heading": "SIGNED LOCAL PACKAGE",
+  "dialogs.signedWidget.keyWarning": "Obtain the Ed25519 public key from an independent trusted source. Signature verification does not prove publisher identity.",
+  "dialogs.signedWidget.fileLabel": "Package file (JSON)",
+  "dialogs.signedWidget.keyLabel": "Ed25519 public key (64 hex characters)",
+  "dialogs.signedWidget.verifyButton": "Verify signature",
+  "dialogs.signedWidget.updateFrom": " · update from v{version}",
+  "dialogs.signedWidget.newInstall": " · new installation",
+  "dialogs.signedWidget.requestedPermissions": "Requested permissions: {permissions}",
+  "dialogs.signedWidget.none": "none",
+  "dialogs.signedWidget.keySha256": "Key SHA-256:",
+  "dialogs.signedWidget.packageSha256": "Package SHA-256:",
+  "dialogs.signedWidget.savedDisabledNote": "The package will be saved in a disabled state. No runtime permissions are granted.",
+  "dialogs.signedWidget.confirmCheckbox": "I have verified the key and approve this package",
+  "dialogs.signedWidget.cancel": "Cancel",
+  "dialogs.signedWidget.updateDisabled": "Update disabled",
+  "dialogs.signedWidget.installDisabled": "Install disabled",
+  "dialogs.signedWidget.activation.installChanged": "Installation changed",
+  "dialogs.signedWidget.activation.launchError": "Failed to start widget",
+  "dialogs.signedWidget.activation.ariaLabel": "Widget permissions",
+  "dialogs.signedWidget.activation.warning": "Verify the publisher key from an independent trusted source. Permissions last up to five minutes and are not persisted after the session ends.",
+  "dialogs.signedWidget.activation.keyLabel": "Ed25519 public key",
+  "dialogs.signedWidget.activation.verifyButton": "Verify key and permissions",
+  "dialogs.signedWidget.activation.factsLabel": "Metrics to display: {facts}",
+  "dialogs.signedWidget.activation.allowDisplay": "Allow display and the listed metrics",
+  "dialogs.signedWidget.activation.allowOpen": "Allow opening this module's info window",
+  "dialogs.signedWidget.activation.launchButton": "Run for 5 minutes",
   "dialogs.plugins.install.defaultDescription": "Third-party HyperCord module",
   "dialogs.plugins.install.defaultMarkdown": "Installed module runs on Core API v2.0.",
   "dialogs.plugins.install.defaultPingAction": "Check server (ping)",
@@ -893,6 +925,38 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.signedWidget.mismatchError": "Пакет не соответствует выбранной установке",
+  "dialogs.signedWidget.fileTooLarge": "Файл превышает 512 КиБ",
+  "dialogs.signedWidget.verifyError": "Не удалось проверить пакет",
+  "dialogs.signedWidget.installChanged": "Установка изменилась. Проверьте пакет снова.",
+  "dialogs.signedWidget.installError": "Ошибка установки",
+  "dialogs.signedWidget.ariaLabel": "Подписанный пакет",
+  "dialogs.signedWidget.heading": "ПОДПИСАННЫЙ ЛОКАЛЬНЫЙ ПАКЕТ",
+  "dialogs.signedWidget.keyWarning": "Получите публичный ключ Ed25519 из независимого доверенного источника. Проверка подписи не удостоверяет личность издателя.",
+  "dialogs.signedWidget.fileLabel": "Файл пакета (JSON)",
+  "dialogs.signedWidget.keyLabel": "Публичный ключ Ed25519 (64 hex-символа)",
+  "dialogs.signedWidget.verifyButton": "Проверить подпись",
+  "dialogs.signedWidget.updateFrom": " · обновление с v{version}",
+  "dialogs.signedWidget.newInstall": " · новая установка",
+  "dialogs.signedWidget.requestedPermissions": "Запрошенные права: {permissions}",
+  "dialogs.signedWidget.none": "нет",
+  "dialogs.signedWidget.keySha256": "SHA-256 ключа:",
+  "dialogs.signedWidget.packageSha256": "SHA-256 пакета:",
+  "dialogs.signedWidget.savedDisabledNote": "Пакет будет сохранён отключённым. Разрешения на работу не выдаются.",
+  "dialogs.signedWidget.confirmCheckbox": "Я проверил ключ и одобряю этот пакет",
+  "dialogs.signedWidget.cancel": "Отмена",
+  "dialogs.signedWidget.updateDisabled": "Обновить отключённым",
+  "dialogs.signedWidget.installDisabled": "Установить отключённым",
+  "dialogs.signedWidget.activation.installChanged": "Установка изменилась",
+  "dialogs.signedWidget.activation.launchError": "Не удалось запустить виджет",
+  "dialogs.signedWidget.activation.ariaLabel": "Разрешения виджета",
+  "dialogs.signedWidget.activation.warning": "Проверьте ключ издателя из независимого доверенного источника. Разрешения действуют до пяти минут и не сохраняются после завершения сеанса.",
+  "dialogs.signedWidget.activation.keyLabel": "Публичный ключ Ed25519",
+  "dialogs.signedWidget.activation.verifyButton": "Проверить ключ и права",
+  "dialogs.signedWidget.activation.factsLabel": "Метрики для отображения: {facts}",
+  "dialogs.signedWidget.activation.allowDisplay": "Разрешаю отображение и указанные метрики",
+  "dialogs.signedWidget.activation.allowOpen": "Разрешаю открывать информационное окно этого модуля",
+  "dialogs.signedWidget.activation.launchButton": "Запустить на 5 минут",
   "dialogs.plugins.install.defaultDescription": "Сторонний модуль HyperCord",
   "dialogs.plugins.install.defaultMarkdown": "Установленный модуль работает через Core API v2.0.",
   "dialogs.plugins.install.defaultPingAction": "Проверить сервер (ping)",
@@ -1790,6 +1854,9 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "dialogs.signedWidget.updateFrom": {version: string};
+  "dialogs.signedWidget.requestedPermissions": {permissions: string};
+  "dialogs.signedWidget.activation.factsLabel": {facts: string};
   "dialogs.plugins.install.localInstalledFeedback": {name: string};
   "dialogs.plugins.install.serverInstalledFeedback": {name: string; kind: string};
   "dialogs.plugins.update.updatedFeedback": {id: string; version: string};

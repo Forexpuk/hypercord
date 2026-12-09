@@ -4,7 +4,41 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(881);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(913);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.signedWidget.")).sort()).toEqual([
+      "dialogs.signedWidget.activation.allowDisplay",
+      "dialogs.signedWidget.activation.allowOpen",
+      "dialogs.signedWidget.activation.ariaLabel",
+      "dialogs.signedWidget.activation.factsLabel",
+      "dialogs.signedWidget.activation.installChanged",
+      "dialogs.signedWidget.activation.keyLabel",
+      "dialogs.signedWidget.activation.launchButton",
+      "dialogs.signedWidget.activation.launchError",
+      "dialogs.signedWidget.activation.verifyButton",
+      "dialogs.signedWidget.activation.warning",
+      "dialogs.signedWidget.ariaLabel",
+      "dialogs.signedWidget.cancel",
+      "dialogs.signedWidget.confirmCheckbox",
+      "dialogs.signedWidget.fileLabel",
+      "dialogs.signedWidget.fileTooLarge",
+      "dialogs.signedWidget.heading",
+      "dialogs.signedWidget.installChanged",
+      "dialogs.signedWidget.installDisabled",
+      "dialogs.signedWidget.installError",
+      "dialogs.signedWidget.keyLabel",
+      "dialogs.signedWidget.keySha256",
+      "dialogs.signedWidget.keyWarning",
+      "dialogs.signedWidget.mismatchError",
+      "dialogs.signedWidget.newInstall",
+      "dialogs.signedWidget.none",
+      "dialogs.signedWidget.packageSha256",
+      "dialogs.signedWidget.requestedPermissions",
+      "dialogs.signedWidget.savedDisabledNote",
+      "dialogs.signedWidget.updateDisabled",
+      "dialogs.signedWidget.updateFrom",
+      "dialogs.signedWidget.verifyButton",
+      "dialogs.signedWidget.verifyError",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.plugins.")).sort()).toEqual([
       "dialogs.plugins.activeCount",
       "dialogs.plugins.addPlugin",
