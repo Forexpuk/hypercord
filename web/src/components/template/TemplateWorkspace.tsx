@@ -3086,7 +3086,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 id="slash-cmd-menu"
                 data-testid="slash-command-menu"
                 role="listbox"
-                aria-label="Команды чата"
+                aria-label={t("workspace.composer.commands")}
                 className="slash-cmd-menu"
               >
                 {slashMatches.map((item, idx) => (
@@ -3144,15 +3144,15 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 <div className="ctx-reply" id="ctx-reply-banner" aria-live="polite">
                   <span className="ctx-reply-text">
                     {editingMsg
-                      ? `Редактирование: ${formatMessagePreview(editingMsg, members, t).slice(0, 70)}`
-                      : `Ответ для ${memberDisplayName(
-                          members.find((u) => u.user_id === replyingTo?.sender_user_id),
-                          "участника",
-                        )}: ${replyingTo ? formatMessagePreview(replyingTo, members, t).slice(0, 70) : ""}`}
+                      ? formatCoreMessage(t, "workspace.composer.edit", {preview: formatMessagePreview(editingMsg, members, t).slice(0, 70)})
+                      : formatCoreMessage(t, "workspace.composer.reply", {
+                          name: memberDisplayName(members.find((u) => u.user_id === replyingTo?.sender_user_id), t("workspace.composer.replyFallback")),
+                          preview: replyingTo ? formatMessagePreview(replyingTo, members, t).slice(0, 70) : "",
+                        })}
                   </span>
                   <button
                     type="button"
-                    aria-label="Отменить"
+                    aria-label={t("workspace.composer.cancel")}
                     onClick={() => {
                       setReplyingTo(null);
                       if (editingMsg) {
@@ -3212,8 +3212,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 <button
                   className="icon"
                   type="button"
-                  aria-label="Эмодзи"
-                  title="Эмодзи"
+                  aria-label={t("workspace.composer.emoji")}
+                  title={t("workspace.composer.emoji")}
                   onClick={() => setEmojiPopupOpen((v) => !v)}
                 >
                   <TIcon id="smile" />
@@ -3260,9 +3260,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     ? t("workspace.attachments.sending")
                     : pendingFiles.length > 0
                       ? t("workspace.attachments.caption")
-                      : "Написать сообщение…"
+                      : t("workspace.composer.placeholder")
                 }
-                aria-label="Сообщение"
+                aria-label={t("workspace.composer.label")}
                 aria-expanded={slashMenuOpen ? true : undefined}
                 aria-controls={slashMenuOpen ? "slash-cmd-menu" : undefined}
                 value={draft}
@@ -3343,9 +3343,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 className="icon"
                 id="silent-send"
                 type="button"
-                aria-label="Отправка без уведомления"
+                aria-label={t("workspace.composer.quiet")}
                 aria-pressed={silentSend}
-                title={silentSend ? "Выключить отправку без уведомления" : "Включить отправку без уведомления"}
+                title={t(silentSend ? "workspace.composer.quietOff" : "workspace.composer.quietOn")}
                 onClick={(e) => {
                   const nextQuiet = !resolvedQuiet;
                   setComposerState((prev) => setChannelQuiet(prev, activeChannelId, nextQuiet));
@@ -3374,8 +3374,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <button
                 className="icon send"
                 type="submit"
-                aria-label={silentSend ? "Отправить без уведомления" : "Отправить"}
-                title={silentSend ? "Отправить без уведомления" : "Отправить"}
+                aria-label={t(silentSend ? "workspace.composer.sendQuiet" : "workspace.composer.send")}
+                title={t(silentSend ? "workspace.composer.sendQuiet" : "workspace.composer.send")}
                 disabled={uploadingFile || (!draft.trim() && pendingFiles.length === 0)}
               >
                 <TIcon id="up" />

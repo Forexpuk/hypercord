@@ -3,6 +3,19 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.composer.edit": "Editing: {preview}",
+  "workspace.composer.reply": "Reply to {name}: {preview}",
+  "workspace.composer.replyFallback": "a member",
+  "workspace.composer.cancel": "Cancel",
+  "workspace.composer.emoji": "Emoji",
+  "workspace.composer.placeholder": "Write a message…",
+  "workspace.composer.label": "Message",
+  "workspace.composer.quiet": "Silent sending",
+  "workspace.composer.quietOff": "Disable silent sending",
+  "workspace.composer.quietOn": "Enable silent sending",
+  "workspace.composer.send": "Send",
+  "workspace.composer.sendQuiet": "Send without notification",
+  "workspace.composer.commands": "Chat commands",
   "workspace.download.decrypting": "Decrypting E2EE…",
   "workspace.download.done": "Saved",
   "workspace.download.error": "Download failed",
@@ -381,6 +394,19 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.composer.edit": "Редактирование: {preview}",
+  "workspace.composer.reply": "Ответ для {name}: {preview}",
+  "workspace.composer.replyFallback": "участника",
+  "workspace.composer.cancel": "Отменить",
+  "workspace.composer.emoji": "Эмодзи",
+  "workspace.composer.placeholder": "Написать сообщение…",
+  "workspace.composer.label": "Сообщение",
+  "workspace.composer.quiet": "Отправка без уведомления",
+  "workspace.composer.quietOff": "Выключить отправку без уведомления",
+  "workspace.composer.quietOn": "Включить отправку без уведомления",
+  "workspace.composer.send": "Отправить",
+  "workspace.composer.sendQuiet": "Отправить без уведомления",
+  "workspace.composer.commands": "Команды чата",
   "workspace.download.decrypting": "Расшифровка E2EE…",
   "workspace.download.done": "Сохранено",
   "workspace.download.error": "Ошибка скачивания",
@@ -766,6 +792,8 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.composer.edit": {preview: string};
+  "workspace.composer.reply": {name: string; preview: string};
   "workspace.attachments.remove": {name: string};
   "transfer.label": {phase: string; name: string};
   "units.bytes.b": {value: string};

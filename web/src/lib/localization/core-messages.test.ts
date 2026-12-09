@@ -3,7 +3,22 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(369);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(382);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.composer.")).sort()).toEqual([
+      "workspace.composer.cancel",
+      "workspace.composer.commands",
+      "workspace.composer.edit",
+      "workspace.composer.emoji",
+      "workspace.composer.label",
+      "workspace.composer.placeholder",
+      "workspace.composer.quiet",
+      "workspace.composer.quietOff",
+      "workspace.composer.quietOn",
+      "workspace.composer.reply",
+      "workspace.composer.replyFallback",
+      "workspace.composer.send",
+      "workspace.composer.sendQuiet",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.attachments.") || key.startsWith("workspace.download.") || key.startsWith("workspace.upload.")).sort()).toEqual([
       "workspace.attachments.attachTitle",
       "workspace.attachments.caption",
