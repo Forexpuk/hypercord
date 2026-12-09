@@ -3,7 +3,24 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, formatCoreDateTi
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(143);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(158);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("layout.grip.")).sort()).toEqual([
+      "layout.grip.call",
+      "layout.grip.dm",
+      "layout.grip.draft",
+      "layout.grip.files",
+      "layout.grip.nav",
+      "layout.grip.percent",
+      "layout.grip.pixels",
+      "layout.grip.rail",
+      "layout.grip.roster",
+      "layout.grip.settings",
+      "layout.grip.tooltip",
+      "layout.grip.window.bottom",
+      "layout.grip.window.east",
+      "layout.grip.window.top",
+      "layout.grip.window.west",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.monitor.")).sort()).toEqual([
       "settings.monitor.availability",
       "settings.monitor.description",
@@ -153,6 +170,12 @@ describe("Embedded Core settings catalog", () => {
       expect(createCoreMessageLookup("en")(key)).toBe(CORE_ENGLISH[key]);
     }
     expect(Object.isFrozen(CORE_ENGLISH)).toBe(true);
+  });
+  it("localizes resize values and reset tooltip without changing the numeric value", () => {
+    const t = createCoreMessageLookup("ja", {ja: {"layout.grip.nav": "チャット幅", "layout.grip.pixels": "{value} ピクセル"}});
+    expect(formatCoreMessage(t, "layout.grip.pixels", {value: 300})).toBe("300 ピクセル");
+    expect(formatCoreMessage(t, "layout.grip.percent", {value: 46})).toBe("46%");
+    expect(formatCoreMessage(t, "layout.grip.tooltip", {label: t("layout.grip.nav")})).toBe("チャット幅 · Double-click to reset");
   });
   it("preserves monitor values and falls back on invalid localized telemetry templates", () => {
     const t = createCoreMessageLookup("ja", {ja: {"settings.monitor.sparkline.ms": "平均 {average}、現在 {latest} ms", "settings.monitor.versions": "{server}"}});

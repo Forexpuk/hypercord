@@ -13,6 +13,7 @@ import { runSignedWidgetInstallerUIFlow } from "./widget-package-installer-ui";
 import { runNotificationLocalizationFlow } from "./notification-localization";
 import { runSecurityV2LocalizationFlow } from "./security-v2-localization";
 import { runMonitorLocalizationFlow } from "./monitor-localization";
+import { runLayoutGripLocalizationFlow } from "./layout-grip-localization";
 
 import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar";
 import { CallDurationTimer } from "../../src/components/call/CallDurationTimer";
@@ -94,6 +95,7 @@ function App() {
       checks.push(...await runNotificationLocalizationFlow());
       checks.push(...await runSecurityV2LocalizationFlow());
       checks.push(...await runMonitorLocalizationFlow());
+      checks.push(...await runLayoutGripLocalizationFlow());
 
       // 1. Typing indicator bar renders active typers and hides when cleared
       stateRef.current.setTypingNames(["alice"]);

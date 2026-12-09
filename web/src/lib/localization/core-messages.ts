@@ -3,6 +3,21 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "layout.grip.rail": "Toolbar width",
+  "layout.grip.nav": "Chat list width",
+  "layout.grip.roster": "Member list width",
+  "layout.grip.dm": "Conversation partner panel width",
+  "layout.grip.draft": "Message field height",
+  "layout.grip.call": "Call height",
+  "layout.grip.files": "File list width",
+  "layout.grip.settings": "Category list width",
+  "layout.grip.window.east": "Window width",
+  "layout.grip.window.west": "Window width (left edge)",
+  "layout.grip.window.bottom": "Window height",
+  "layout.grip.window.top": "Window height (top edge)",
+  "layout.grip.tooltip": "{label} · Double-click to reset",
+  "layout.grip.pixels": "{value} px",
+  "layout.grip.percent": "{value}%",
   "settings.monitor.title": "Server monitor and diagnostics",
   "settings.monitor.description": "Connection telemetry, server load and local client logs.",
   "settings.monitor.online": "Online ({ping} ms)",
@@ -155,6 +170,21 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "layout.grip.rail": "Ширина панели инструментов",
+  "layout.grip.nav": "Ширина списка чатов",
+  "layout.grip.roster": "Ширина списка участников",
+  "layout.grip.dm": "Ширина панели собеседника",
+  "layout.grip.draft": "Высота поля сообщения",
+  "layout.grip.call": "Высота звонка",
+  "layout.grip.files": "Ширина списка файлов",
+  "layout.grip.settings": "Ширина списка категорий",
+  "layout.grip.window.east": "Ширина окна",
+  "layout.grip.window.west": "Ширина окна (левый край)",
+  "layout.grip.window.bottom": "Высота окна",
+  "layout.grip.window.top": "Высота окна (верхний край)",
+  "layout.grip.tooltip": "{label} · Двойной щелчок: сбросить",
+  "layout.grip.pixels": "{value} пикс.",
+  "layout.grip.percent": "{value}%",
   "settings.monitor.title": "Монитор сервера и диагностика",
   "settings.monitor.description": "Телеметрия соединения, нагрузка сервера и локальные клиентские логи.",
   "settings.monitor.online": "Онлайн ({ping} мс)",
@@ -320,6 +350,9 @@ type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
   "settings.security.sessions": {count: number; id: string};
   "settings.security.account": {username: string};
   "settings.security.error.http": {status: number};
+  "layout.grip.tooltip": {label: string};
+  "layout.grip.pixels": {value: number};
+  "layout.grip.percent": {value: number};
   "settings.monitor.online": {ping: number};
   "settings.monitor.versions": {server: string; client: string};
   "settings.monitor.uptime.days": {days: number; hours: number};

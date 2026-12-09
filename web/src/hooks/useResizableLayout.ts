@@ -1,6 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { formatCoreMessage, type CoreMessageKey } from "@/lib/localization/core-messages";
+
+type GripLabelKey = Exclude<Extract<CoreMessageKey, `layout.grip.${string}`>, "layout.grip.tooltip" | "layout.grip.pixels" | "layout.grip.percent">;
 
 export const LAYOUT_SIZES_STORAGE_KEY = "hypercord.layout-sizes.v1";
 
@@ -68,6 +72,7 @@ interface GripSpec {
 
 interface HandleRecord {
   el: HTMLDivElement;
+  labelKey: GripLabelKey;
   spec: () => GripSpec;
   cleanup: () => void;
 }
@@ -91,6 +96,13 @@ interface ActiveDrag {
  * Preserves desktop vs mobile drawer widths independently and clamps central chat floor.
  */
 export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | null>, depsKey: string) {
+  const t = useCoreMessages();
+  const messagesRef = useRef(t);
+  const translateGripsRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    messagesRef.current = t;
+    translateGripsRef.current();
+  }, [t]);
   const sizesRef = useRef<LayoutSizesMap>({});
   const resetAllFnRef = useRef<() => void>(() => {});
   const [resetNotice, setResetNotice] = useState<LayoutResetStatus>("hint");
@@ -161,6 +173,20 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       }
     };
 
+    const translateGrip = (h: HandleRecord) => {
+      const messages = messagesRef.current;
+      const label = messages(h.labelKey);
+      h.el.setAttribute("aria-label", label);
+      h.el.title = formatCoreMessage(messages, "layout.grip.tooltip", {label});
+      const current = h.el.getAttribute("aria-valuenow");
+      if (current !== null) {
+        h.el.setAttribute("aria-valuetext", formatCoreMessage(messages, h.spec().id === "files" ? "layout.grip.percent" : "layout.grip.pixels", {value: Number(current)}));
+      }
+    };
+    translateGripsRef.current = () => {
+      for (const h of handles) if (h.el.isConnected) translateGrip(h);
+    };
+
     const update = () => {
       const panes = getPanes();
       if (panes.call && !panes.call.hidden) {
@@ -183,7 +209,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
         h.el.setAttribute("aria-valuemin", String(Math.round(Math.min(lo, cur))));
         h.el.setAttribute("aria-valuemax", String(Math.round(Math.max(hi, cur))));
         h.el.setAttribute("aria-valuenow", String(Math.round(cur)));
-        h.el.setAttribute("aria-valuetext", `${Math.round(cur)}${s.id === "files" ? "%" : " пикс."}`);
+        h.el.setAttribute("aria-valuetext", formatCoreMessage(messagesRef.current, s.id === "files" ? "layout.grip.percent" : "layout.grip.pixels", {value: Math.round(cur)}));
       }
     };
 
@@ -246,7 +272,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       parent: Element | null,
       css: string,
       axis: "x" | "y",
-      label: string,
+      labelKey: GripLabelKey,
       controls: string | null,
       spec: () => GripSpec,
     ) => {
@@ -260,9 +286,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       el.tabIndex = 0;
       el.setAttribute("role", "separator");
       el.setAttribute("aria-orientation", axis === "x" ? "vertical" : "horizontal");
-      el.setAttribute("aria-label", label);
       if (controls) el.setAttribute("aria-controls", controls);
-      el.title = `${label} · Двойной щелчок: сбросить`;
       parent.append(el);
 
       const onPointerDown = (e: PointerEvent) => {
@@ -350,6 +374,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
 
       const rec: HandleRecord = {
         el,
+        labelKey,
         spec,
         cleanup: () => {
           el.removeEventListener("pointerdown", onPointerDown);
@@ -363,20 +388,21 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
         },
       };
       handles.push(rec);
+      translateGrip(rec);
     };
 
     const panes = getPanes();
     const limits = (lo: number, hi: number): [number, number] => [Math.min(lo, hi), hi];
 
     // 1. Shell splitters
-    addGrip(panes.rail, "rail", "x", "Ширина панели инструментов", null, () => ({
+    addGrip(panes.rail, "rail", "x", "layout.grip.rail", null, () => ({
       id: "rail",
       read: () => panes.rail?.clientWidth || 52,
       factor: 1,
       bounds: () => [48, 86],
     }));
 
-    addGrip(panes.nav, "nav", "x", "Ширина списка чатов", "sidebar", () => ({
+    addGrip(panes.nav, "nav", "x", "layout.grip.nav", "sidebar", () => ({
       id: mobileMq.matches ? "nav-mobile" : "nav",
       read: () => panes.nav?.offsetWidth || 238,
       factor: 1,
@@ -395,14 +421,14 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
         navClosed: shell.classList.contains("nav-closed"),
       });
 
-    addGrip(panes.stage, "roster", "x", "Ширина списка участников", "team-pane", () => ({
+    addGrip(panes.stage, "roster", "x", "layout.grip.roster", "team-pane", () => ({
       id: "roster",
       read: () => panes.roster?.offsetWidth || 230,
       factor: -1,
       bounds: () => sideBounds(false),
     }));
 
-    addGrip(panes.stage, "dm", "x", "Ширина панели собеседника", "team-pane", () => ({
+    addGrip(panes.stage, "dm", "x", "layout.grip.dm", "team-pane", () => ({
       id: "dm",
       read: () => (panes.roster?.offsetWidth || 286) + 16,
       factor: -1,
@@ -414,14 +440,14 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
         ? Math.max(45, Math.min(220, window.innerHeight - (panes.call?.offsetHeight || 250) - 176))
         : Math.max(45, Math.min(310, window.innerHeight * 0.36));
 
-    addGrip(panes.composer, "draft", "y", "Высота поля сообщения", "draft", () => ({
+    addGrip(panes.composer, "draft", "y", "layout.grip.draft", "draft", () => ({
       id: "draft",
       read: () => panes.draft?.offsetHeight || 36,
       factor: -1,
       bounds: () => [36, draftMax()],
     }));
 
-    addGrip(panes.stage, "call", "y", "Высота звонка", "call-inline", () => ({
+    addGrip(panes.stage, "call", "y", "layout.grip.call", "call-inline", () => ({
       id: "call",
       read: () => panes.call?.offsetHeight || 250,
       factor: 1,
@@ -437,7 +463,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       const filesSplit = document.querySelector<HTMLElement>("#files-dialog .files-split");
       if (filesSplit && !attachedSplitters.has(filesSplit)) {
         attachedSplitters.add(filesSplit);
-        addGrip(filesSplit, "files", "x", "Ширина списка файлов", "file-list", () => ({
+        addGrip(filesSplit, "files", "x", "layout.grip.files", "file-list", () => ({
           id: "files",
           read: () => {
             const first = filesSplit.firstElementChild as HTMLElement | null;
@@ -452,7 +478,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       const settingsLayout = document.querySelector<HTMLElement>("#settings-dialog .settings-layout");
       if (settingsLayout && !attachedSplitters.has(settingsLayout)) {
         attachedSplitters.add(settingsLayout);
-        addGrip(settingsLayout, "settings", "x", "Ширина списка категорий", null, () => ({
+        addGrip(settingsLayout, "settings", "x", "layout.grip.settings", null, () => ({
           id: "settings",
           read: () => settingsLayout.querySelector<HTMLElement>(".settings-nav")?.offsetWidth || 174,
           factor: 1,
@@ -471,10 +497,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
         for (const edge of edges) {
           const isY = edge === "bottom" || edge === "top";
           const axis = isY ? "y" : "x";
-          const label =
-            (isY ? "Высота окна" : "Ширина окна") +
-            (edge === "west" ? " (левый край)" : edge === "top" ? " (верхний край)" : "");
-          addGrip(d, `window-${edge}`, axis, label, null, () => {
+          addGrip(d, `window-${edge}`, axis, `layout.grip.window.${edge}`, null, () => {
             const r = d.getBoundingClientRect();
             const sign = edge === "east" || edge === "bottom" ? 1 : -1;
             const cap = () =>
@@ -580,6 +603,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       resizeObserver?.disconnect();
       document.removeEventListener("keydown", onEsc, true);
       window.removeEventListener("resize", onResize);
+      translateGripsRef.current = () => {};
       for (const h of handles) h.cleanup();
     };
   }, [shellRef, depsKey]);
