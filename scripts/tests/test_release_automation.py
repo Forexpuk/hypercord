@@ -159,6 +159,23 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('cache-disabled: true', workflow)
         self.assertIn('release(tagName:$tag){description}', workflow)
 
+    def test_monitor_migration_artifacts_are_built_attested_and_published(self):
+        release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        ci = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        dockerfile = (ROOT / 'Dockerfile').read_text(encoding='utf-8')
+        for arch in ('amd64', 'arm64'):
+            name = f'hypercord-monitor-migrate-linux-{arch}'
+            self.assertIn(f'GOARCH={arch} go build -trimpath -ldflags="-s -w" -o ../release/{name} ./cmd/monitor-migrate', release)
+            for section in ('Upload MCP and monitor migration CLI binaries', 'Attest release artifacts', 'Publish immutable versioned release'):
+                block = release.split(f'      - name: {section}\n', 1)[1].split('\n      - name:', 1)[0].split('\n  container-publish:', 1)[0]
+                self.assertIn(f'release/{name}', block)
+            checksums = release.split('      - name: Generate artifact checksums\n', 1)[1].split('\n      - name:', 1)[0]
+            self.assertIn(name, checksums)
+        self.assertIn('-o /out/hypercord-monitor-migrate ./cmd/monitor-migrate', dockerfile)
+        self.assertIn('COPY --from=server-builder /out/hypercord-monitor-migrate /app/hypercord-monitor-migrate', dockerfile)
+        self.assertIn('CMD ["/app/hypercord-server"]', dockerfile)
+        self.assertIn('bash scripts/tests/e2e/monitor-container-maintenance.sh hypercord:ci', ci)
+
     def test_feature_branch_checks_are_pr_canonical_not_duplicated_on_push(self):
         for filename in ('.github/workflows/ci.yml', '.github/workflows/security.yml'):
             workflow = (ROOT / filename).read_text(encoding='utf-8')

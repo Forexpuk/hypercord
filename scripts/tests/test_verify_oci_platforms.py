@@ -77,6 +77,8 @@ def make_oci_binary_archive(
     *,
     arm64_machine: int = 183,
     include_mcp: bool = True,
+    include_monitor: bool = True,
+    monitor_arm64_machine: int = 183,
     arm64_config_arch: str = "arm64",
 ) -> None:
     blobs = {}
@@ -93,10 +95,12 @@ def make_oci_binary_archive(
 
         layer_buffer = io.BytesIO()
         with tarfile.open(fileobj=layer_buffer, mode="w:gz") as layer:
-            for binary_path in ("app/hypercord-server", "app/hypercord-mcp", "app/hypercord-kanban-bot"):
+            for binary_path in ("app/hypercord-server", "app/hypercord-mcp", "app/hypercord-kanban-bot", "app/hypercord-monitor-migrate"):
                 if binary_path.endswith("hypercord-mcp") and not include_mcp:
                     continue
-                payload = _elf_header(machine)
+                if binary_path.endswith("hypercord-monitor-migrate") and not include_monitor:
+                    continue
+                payload = _elf_header(monitor_arm64_machine if architecture == "arm64" and binary_path.endswith("hypercord-monitor-migrate") else machine)
                 info = tarfile.TarInfo(binary_path)
                 info.size = len(payload)
                 info.mode = 0o755
@@ -233,11 +237,11 @@ class OciPlatformVerifierTests(unittest.TestCase):
             found = verify_oci_binaries(path, {"linux/amd64", "linux/arm64"})
         self.assertEqual(
             found["linux/amd64"],
-            {"hypercord-server": 62, "hypercord-mcp": 62, "hypercord-kanban-bot": 62},
+            {"hypercord-server": 62, "hypercord-mcp": 62, "hypercord-kanban-bot": 62, "hypercord-monitor-migrate": 62},
         )
         self.assertEqual(
             found["linux/arm64"],
-            {"hypercord-server": 183, "hypercord-mcp": 183, "hypercord-kanban-bot": 183},
+            {"hypercord-server": 183, "hypercord-mcp": 183, "hypercord-kanban-bot": 183, "hypercord-monitor-migrate": 183},
         )
 
     def test_rejects_go_binary_with_wrong_target_architecture(self):
@@ -245,6 +249,20 @@ class OciPlatformVerifierTests(unittest.TestCase):
             path = Path(tmp) / "image.oci.tar"
             make_oci_binary_archive(path, arm64_machine=62)
             with self.assertRaisesRegex(ValueError, "linux/arm64 hypercord-server has ELF e_machine=62"):
+                verify_oci_binaries(path, {"linux/amd64", "linux/arm64"})
+
+    def test_rejects_missing_monitor_migration_binary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "image.oci.tar"
+            make_oci_binary_archive(path, include_monitor=False)
+            with self.assertRaisesRegex(ValueError, "missing Go binaries.*hypercord-monitor-migrate"):
+                verify_oci_binaries(path, {"linux/amd64", "linux/arm64"})
+
+    def test_rejects_wrong_monitor_migration_binary_architecture(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "image.oci.tar"
+            make_oci_binary_archive(path, monitor_arm64_machine=62)
+            with self.assertRaisesRegex(ValueError, "linux/arm64 hypercord-monitor-migrate has ELF e_machine=62"):
                 verify_oci_binaries(path, {"linux/amd64", "linux/arm64"})
 
     def test_rejects_missing_go_binary(self):
