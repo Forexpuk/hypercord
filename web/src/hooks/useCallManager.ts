@@ -2222,7 +2222,7 @@ export function useCallManager({
         sendSdpRenegotiationOffer(offer, true);
       } catch {
         setCamOn(false);
-        setCallError("Не удалось включить камеру.");
+        setCallError(tRef.current("call.mgr.cameraEnableFailed"));
       }
     }
   }, [
@@ -2267,7 +2267,7 @@ export function useCallManager({
     if (activeVoiceChannelIdRef.current) {
       syncVoiceState({ screenOn: false });
     } else if (!sendEncryptedSignal({ kind: "media.state", screen: false, stream_id: oldId })) {
-      setCallError("Состояние трансляции не удалось синхронизировать: сигнализация временно недоступна.");
+      setCallError(tRef.current("call.mgr.screenSyncUnavailable"));
     }
     if (pc && pc.signalingState === "stable") {
       try {
@@ -2277,7 +2277,7 @@ export function useCallManager({
           try {
             await pc.setLocalDescription({ type: "rollback" });
           } catch {}
-          setCallError("Не удалось согласовать остановку трансляции: сигнализация временно недоступна.");
+          setCallError(tRef.current("call.mgr.screenStopUnavailable"));
         }
       } catch (error) {
         logger.warn("RTC", "Screen-share stop renegotiation failed", (error as Error).message);
@@ -2305,7 +2305,7 @@ export function useCallManager({
       setScreenStream(scr);
       setScreenOn(true);
       const track = scr.getVideoTracks()[0];
-      if (!track) throw new Error("Браузер не вернул видеодорожку захвата экрана.");
+      if (!track) throw new Error(tRef.current("call.mgr.screenNoTrack"));
       if ("contentHint" in track) {
         track.contentHint = cs.degradationPreference === "maintain-resolution" ? "detail" : "motion";
       }
@@ -2338,7 +2338,7 @@ export function useCallManager({
         syncVoiceState({ screenOn: true });
       }
       if (!sendSdpRenegotiationOffer({ type: offer.type, sdp: cappedSdp }, true)) {
-        throw new Error("Не удалось отправить обновлённое SDP для трансляции экрана.");
+        throw new Error(tRef.current("call.mgr.screenSdpFailed"));
       }
       const actual = track.getSettings();
       logger.info("MEDIA", "Screen share started", {
@@ -2359,7 +2359,7 @@ export function useCallManager({
       } catch {}
       const errorName = (error as DOMException)?.name;
       if (errorName !== "NotAllowedError" && errorName !== "AbortError") {
-        setCallError(`Не удалось запустить трансляцию экрана: ${(error as Error).message || "неизвестная ошибка"}`);
+        setCallError(formatCoreMessage(tRef.current, "call.mgr.screenStartFailed", { message: (error as Error).message || tRef.current("call.mgr.unknownError") }));
       }
     }
   }, [
@@ -2441,7 +2441,7 @@ export function useCallManager({
   const ensureGroupP2PFileChannel = useCallback(
     async (targetUserId: string, targetDeviceId: string): Promise<boolean> => {
       if (!targetUserId || !targetDeviceId) {
-        setCallError("Выберите участника для прямой P2P передачи файла.");
+        setCallError(tRef.current("call.mgr.selectPeerForP2p"));
         return false;
       }
       if (
@@ -2519,14 +2519,14 @@ export function useCallManager({
       );
       if (!sent) {
         closeGroupP2PFileChannel(false);
-        setCallError("Не удалось отправить P2P запрос на передачу файла.");
+        setCallError(tRef.current("call.mgr.p2pRequestFailed"));
         return false;
       }
 
       const opened = await openPromise;
       if (!opened) {
         closeGroupP2PFileChannel(true);
-        setCallError("Не удалось открыть прямой P2P канал с выбранным участником.");
+        setCallError(tRef.current("call.mgr.p2pOpenChannelFailed"));
         return false;
       }
       return true;
@@ -2833,7 +2833,7 @@ export function useCallManager({
                 fromUser,
                 fromDev || undefined,
               );
-              setCallError("Дополнительное E2EE собеседника не совпадает с режимом текущего звонка.");
+              setCallError(tRef.current("call.mgr.peerE2eeMismatch"));
               cleanupCall(true);
               return;
             }
@@ -2916,10 +2916,10 @@ export function useCallManager({
               if (!isDnd && clientSettingsRef.current.callSounds) soundManager.startRingtone();
               if (!isDnd && (document.hidden || !document.hasFocus())) {
                 showBrowserNotification(
-                  hasActiveP2P ? "Второй входящий звонок HyperCord" : "Входящий звонок HyperCord",
+                  hasActiveP2P ? tRef.current("call.mgr.notifySecondIncoming") : tRef.current("call.mgr.notifyIncoming"),
                   hasActiveP2P
-                    ? "Принятие завершит текущий звонок и переключит вас на новый"
-                    : "Ответьте во вкладке HyperCord",
+                    ? tRef.current("call.mgr.notifySwitchBody")
+                    : tRef.current("call.mgr.notifyAnswerBody"),
                   "call",
                 );
               }
@@ -2946,7 +2946,7 @@ export function useCallManager({
               Number(decMsg.mediaE2EEVersion ?? 0),
             );
             if (!answerMediaE2EE) {
-              setCallError("Собеседник подтвердил несовместимый режим дополнительного шифрования медиапотока.");
+              setCallError(tRef.current("call.mgr.peerConfirmedIncompatibleE2ee"));
               cleanupCall(true);
               return;
             }
@@ -3031,7 +3031,7 @@ export function useCallManager({
           ) {
             if (decMsg.kind === "call.reject" && decMsg.reason === "media_e2ee_unsupported") {
               setCallError(
-                "Собеседник не поддерживает дополнительное E2EE v4. Обычный звонок остаётся защищён DTLS-SRTP; отключите дополнительное E2EE, чтобы позвонить.",
+                tRef.current("call.mgr.peerNoE2eeV4"),
               );
             }
             const extra = extraPeersRef.current.get(callId);
@@ -3052,7 +3052,7 @@ export function useCallManager({
               }
             } else {
               if (decMsg.reason === "answered_elsewhere") {
-                showVoiceNotice("Звонок принят на другом устройстве.");
+                showVoiceNotice(tRef.current("call.mgr.claimedOtherDevice"));
               }
               cleanupCall(false);
             }
@@ -3386,7 +3386,7 @@ export function useCallManager({
       void soundManager.unlockAudioContext();
       setCallError(null);
       if (clientSettingsRef.current.sfuEnabled === false) {
-        setCallError("SFU-режим отключён в настройках клиента.");
+        setCallError(tRef.current("call.mgr.sfuDisabled"));
         return;
       }
       if (clientSettingsRef.current.mediaE2EE && !supportsWebRTCEncodedTransform()) {
@@ -3476,7 +3476,7 @@ export function useCallManager({
         }
       } catch (e) {
         cleanupCall(true);
-        setCallError((e as Error).message || "Не удалось подключиться к голосовой комнате.");
+        setCallError((e as Error).message || tRef.current("call.mgr.voiceJoinFailed"));
       } finally {
         callBusyRef.current = false;
       }
@@ -3556,7 +3556,7 @@ export function useCallManager({
           fileP2PTargetRef.current &&
           !parts.some((p) => p.device_id === fileP2PTargetRef.current?.deviceId)
         ) {
-          closeGroupP2PFileChannel(false, "Участник покинул голосовую комнату — P2P передача файла остановлена.");
+          closeGroupP2PFileChannel(false, tRef.current("call.mgr.peerLeftVoiceP2pStopped"));
         }
 
         // Warn clearly when another participant in the voice room uses a different Media E2EE setting.
@@ -3568,8 +3568,8 @@ export function useCallManager({
           if (mismatched) {
             showVoiceNotice(
               mediaE2EEForCallRef.current
-                ? "В комнате есть участник без Media E2EE — включите/синхронизируйте Media E2EE v4 в «Звонки и E2EE»."
-                : "В комнате есть участник с Media E2EE v4 — включите Media E2EE в «Звонки и E2EE», чтобы слышать друг друга.",
+                ? tRef.current("call.mgr.voiceMixedE2eeOff")
+                : tRef.current("call.mgr.voiceMixedE2eeOn"),
             );
           }
         }
@@ -3685,16 +3685,16 @@ export function useCallManager({
           cleanupCall(false);
           showVoiceNotice(
             reason === "connected_elsewhere"
-              ? "Голосовая сессия перенесена на другое ваше устройство."
-              : "Вы были отключены от голосовой комнаты (изменены права доступа или канал удалён).",
+              ? tRef.current("call.mgr.voiceSessionMoved")
+              : tRef.current("call.mgr.voiceDisconnectedAdmin"),
           );
         }
         return;
       }
 
       if (eventType === "voice.error") {
-        const errText = String(payload.error || "Ошибка голосовой комнаты");
-        setCallError(`Голосовая комната: ${errText}`);
+        const errText = String(payload.error || tRef.current("call.mgr.voiceRoomErrorDefault"));
+        setCallError(formatCoreMessage(tRef.current, "call.mgr.voiceRoomError", { message: errText }));
         if (activeVoiceChannelIdRef.current === String(payload.channel_id || "")) {
           cleanupCall(false);
         }
@@ -3720,13 +3720,13 @@ export function useCallManager({
       if (sfuRejoinTimerRef.current) return;
       const attempt = sfuRejoinAttemptsRef.current + 1;
       if (attempt > 3) {
-        setCallError("Потеряно соединение с голосовым сервером SFU. Попробуйте перезайти в канал.");
+        setCallError(tRef.current("call.mgr.sfuLostReconnect"));
         return;
       }
       sfuRejoinAttemptsRef.current = attempt;
       const delayMs = attempt === 1 ? 800 : attempt === 2 ? 2000 : 4000;
       logger.warn("RTC", `SFU auto-rejoin #${attempt} scheduled (${reason}) in ${delayMs}ms`);
-      showVoiceNotice(`Переподключение к голосовой комнате (попытка ${attempt}/3)…`);
+      showVoiceNotice(formatCoreMessage(tRef.current, "call.mgr.voiceReconnecting", { attempt }));
       sfuRejoinTimerRef.current = setTimeout(() => {
         sfuRejoinTimerRef.current = null;
         const chId = activeVoiceChannelIdRef.current || (targetRoom ? targetRoom.replace(/^room_/, "") : "");
@@ -3787,7 +3787,7 @@ export function useCallManager({
       // while another device of the same user started/answered a call, cleanly release this session.
       if (pcRef.current && !sfuRoomIdRef.current && callIdRef.current) {
         cleanupCall(false);
-        showVoiceNotice("Звонок перенесён на другое ваше устройство.");
+        showVoiceNotice(tRef.current("call.mgr.callMovedOtherDevice"));
       }
     },
     [cleanupCall, sessionRef, showVoiceNotice],
@@ -3836,8 +3836,8 @@ export function useCallManager({
         cleanupCall(false);
         showVoiceNotice(
           reason === "connected_elsewhere"
-            ? "Голосовая сессия перенесена на другое ваше устройство."
-            : "Соединение с голосовой комнатой завершено сервером.",
+            ? tRef.current("call.mgr.voiceSessionMoved")
+            : tRef.current("call.mgr.voiceClosedByServer"),
         );
         return;
       }
@@ -3900,7 +3900,7 @@ export function useCallManager({
               scheduleSfuAutoRejoin("peer_not_found");
               return;
             }
-            setCallError(`Ошибка SFU: ${errText}`);
+            setCallError(formatCoreMessage(tRef.current, "call.mgr.sfuError", { message: errText }));
           }
         })
         .catch((err) => {

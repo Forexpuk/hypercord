@@ -3,6 +3,38 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "call.mgr.cameraEnableFailed": "Failed to enable camera.",
+  "call.mgr.screenSyncUnavailable": "Failed to synchronize screen sharing state: signaling is temporarily unavailable.",
+  "call.mgr.screenStopUnavailable": "Failed to negotiate stopping screen sharing: signaling is temporarily unavailable.",
+  "call.mgr.screenNoTrack": "Browser did not return a screen capture video track.",
+  "call.mgr.screenSdpFailed": "Failed to send updated SDP for screen sharing.",
+  "call.mgr.unknownError": "unknown error",
+  "call.mgr.screenStartFailed": "Failed to start screen sharing: {message}",
+  "call.mgr.selectPeerForP2p": "Select a participant for direct P2P file transfer.",
+  "call.mgr.p2pRequestFailed": "Failed to send P2P file transfer request.",
+  "call.mgr.p2pOpenChannelFailed": "Failed to open direct P2P channel with the selected participant.",
+  "call.mgr.peerE2eeMismatch": "Peer's additional E2EE mode does not match the current call.",
+  "call.mgr.notifySecondIncoming": "Second incoming HyperCord call",
+  "call.mgr.notifyIncoming": "Incoming HyperCord call",
+  "call.mgr.notifySwitchBody": "Accepting will end the current call and switch you to the new one",
+  "call.mgr.notifyAnswerBody": "Answer in the HyperCord tab",
+  "call.mgr.peerConfirmedIncompatibleE2ee": "Peer confirmed an incompatible additional media encryption mode.",
+  "call.mgr.peerNoE2eeV4": "Peer does not support additional E2EE v4. Regular calls remain protected by DTLS-SRTP; disable additional E2EE to call.",
+  "call.mgr.claimedOtherDevice": "Call answered on another device.",
+  "call.mgr.sfuDisabled": "SFU mode is disabled in client settings.",
+  "call.mgr.voiceJoinFailed": "Failed to connect to the voice room.",
+  "call.mgr.peerLeftVoiceP2pStopped": "Participant left the voice room — P2P file transfer stopped.",
+  "call.mgr.voiceMixedE2eeOff": "A participant in the room does not have Media E2EE enabled — enable or synchronize Media E2EE v4 in “Calls & E2EE”.",
+  "call.mgr.voiceMixedE2eeOn": "A participant in the room uses Media E2EE v4 — enable Media E2EE in “Calls & E2EE” to hear each other.",
+  "call.mgr.voiceSessionMoved": "Voice session moved to another one of your devices.",
+  "call.mgr.voiceDisconnectedAdmin": "You were disconnected from the voice room (permissions changed or channel deleted).",
+  "call.mgr.voiceRoomErrorDefault": "Voice room error",
+  "call.mgr.voiceRoomError": "Voice room: {message}",
+  "call.mgr.sfuLostReconnect": "Lost connection to the SFU voice server. Try rejoining the channel.",
+  "call.mgr.voiceReconnecting": "Reconnecting to voice room (attempt {attempt}/3)…",
+  "call.mgr.callMovedOtherDevice": "Call moved to another one of your devices.",
+  "call.mgr.voiceClosedByServer": "Voice room connection closed by server.",
+  "call.mgr.sfuError": "SFU error: {message}",
   "call.mgr.devicesUnsupported": "Browser does not support listing media devices.",
   "call.mgr.devicesReadError": "Failed to read device list. Check browser permissions.",
   "call.mgr.e2eeOutsideBrowser": "Additional media stream encryption is unavailable outside the browser.",
@@ -1106,6 +1138,38 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "call.mgr.cameraEnableFailed": "Не удалось включить камеру.",
+  "call.mgr.screenSyncUnavailable": "Состояние трансляции не удалось синхронизировать: сигнализация временно недоступна.",
+  "call.mgr.screenStopUnavailable": "Не удалось согласовать остановку трансляции: сигнализация временно недоступна.",
+  "call.mgr.screenNoTrack": "Браузер не вернул видеодорожку захвата экрана.",
+  "call.mgr.screenSdpFailed": "Не удалось отправить обновлённое SDP для трансляции экрана.",
+  "call.mgr.unknownError": "неизвестная ошибка",
+  "call.mgr.screenStartFailed": "Не удалось запустить трансляцию экрана: {message}",
+  "call.mgr.selectPeerForP2p": "Выберите участника для прямой P2P передачи файла.",
+  "call.mgr.p2pRequestFailed": "Не удалось отправить P2P запрос на передачу файла.",
+  "call.mgr.p2pOpenChannelFailed": "Не удалось открыть прямой P2P канал с выбранным участником.",
+  "call.mgr.peerE2eeMismatch": "Дополнительное E2EE собеседника не совпадает с режимом текущего звонка.",
+  "call.mgr.notifySecondIncoming": "Второй входящий звонок HyperCord",
+  "call.mgr.notifyIncoming": "Входящий звонок HyperCord",
+  "call.mgr.notifySwitchBody": "Принятие завершит текущий звонок и переключит вас на новый",
+  "call.mgr.notifyAnswerBody": "Ответьте во вкладке HyperCord",
+  "call.mgr.peerConfirmedIncompatibleE2ee": "Собеседник подтвердил несовместимый режим дополнительного шифрования медиапотока.",
+  "call.mgr.peerNoE2eeV4": "Собеседник не поддерживает дополнительное E2EE v4. Обычный звонок остаётся защищён DTLS-SRTP; отключите дополнительное E2EE, чтобы позвонить.",
+  "call.mgr.claimedOtherDevice": "Звонок принят на другом устройстве.",
+  "call.mgr.sfuDisabled": "SFU-режим отключён в настройках клиента.",
+  "call.mgr.voiceJoinFailed": "Не удалось подключиться к голосовой комнате.",
+  "call.mgr.peerLeftVoiceP2pStopped": "Участник покинул голосовую комнату — P2P передача файла остановлена.",
+  "call.mgr.voiceMixedE2eeOff": "В комнате есть участник без Media E2EE — включите/синхронизируйте Media E2EE v4 в «Звонки и E2EE».",
+  "call.mgr.voiceMixedE2eeOn": "В комнате есть участник с Media E2EE v4 — включите Media E2EE в «Звонки и E2EE», чтобы слышать друг друга.",
+  "call.mgr.voiceSessionMoved": "Голосовая сессия перенесена на другое ваше устройство.",
+  "call.mgr.voiceDisconnectedAdmin": "Вы были отключены от голосовой комнаты (изменены права доступа или канал удалён).",
+  "call.mgr.voiceRoomErrorDefault": "Ошибка голосовой комнаты",
+  "call.mgr.voiceRoomError": "Голосовая комната: {message}",
+  "call.mgr.sfuLostReconnect": "Потеряно соединение с голосовым сервером SFU. Попробуйте перезайти в канал.",
+  "call.mgr.voiceReconnecting": "Переподключение к голосовой комнате (попытка {attempt}/3)…",
+  "call.mgr.callMovedOtherDevice": "Звонок перенесён на другое ваше устройство.",
+  "call.mgr.voiceClosedByServer": "Соединение с голосовой комнатой завершено сервером.",
+  "call.mgr.sfuError": "Ошибка SFU: {message}",
   "call.mgr.devicesUnsupported": "Браузер не поддерживает список медиоустройств.",
   "call.mgr.devicesReadError": "Не удалось прочитать список устройств. Проверьте разрешения браузера.",
   "call.mgr.e2eeOutsideBrowser": "Дополнительное шифрование медиапотока недоступно вне браузера.",
@@ -2216,6 +2280,10 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "call.mgr.screenStartFailed": {message: string};
+  "call.mgr.voiceRoomError": {message: string};
+  "call.mgr.voiceReconnecting": {attempt: number};
+  "call.mgr.sfuError": {message: string};
   "call.mgr.restartNotice": {items: string};
   "call.mgr.deviceSwitchFailed": {device: string};
   "p2p.cancelledNoData": {name: string};
