@@ -2,6 +2,101 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  createScopedModuleTranslator,
+  validateModuleCatalogBundle,
+} from "@/module-sdk/localization";
+
+export const KANBAN_CATALOG = validateModuleCatalogBundle("builtin.kanban", {
+  en: {
+    "kanban.col.todo": "To do",
+    "kanban.col.in_progress": "In progress",
+    "kanban.col.review": "In review",
+    "kanban.col.done": "Done",
+    "kanban.priority.low": "Low",
+    "kanban.priority.medium": "Medium",
+    "kanban.priority.high": "High",
+    "kanban.err.noRoomKeyEncrypt": "No room key available to encrypt the task attachment.",
+    "kanban.err.encryptAttach": "Failed to encrypt and attach file.",
+    "kanban.err.noRoomKeyDecrypt": "No room key available to decrypt this attachment.",
+    "kanban.err.downloadDecrypt": "Failed to download and decrypt attachment.",
+    "kanban.ariaLabel": "Task board (Kanban)",
+    "kanban.title": "Task board",
+    "kanban.overdue": "Overdue: {count}",
+    "kanban.searchPlaceholder": "Search tasks and tags...",
+    "kanban.allAssignees": "All assignees",
+    "kanban.allTags": "All tags",
+    "kanban.newTask": "New task",
+    "kanban.addToColumn": "Add to column",
+    "kanban.delete": "Delete",
+    "kanban.moveTo": "Move to “{column}”",
+    "kanban.taskNumber": "Task #{id}",
+    "kanban.titlePlaceholder": "Task title",
+    "kanban.descriptionPlaceholder": "Description (optional)",
+    "kanban.status": "Status",
+    "kanban.priority": "Priority",
+    "kanban.assignee": "Assignee",
+    "kanban.unassigned": "Unassigned",
+    "kanban.deadline": "Deadline",
+    "kanban.tags": "Tags",
+    "kanban.addTagPlaceholder": "Add tag (Enter)...",
+    "kanban.checklist": "Subtask checklist",
+    "kanban.addSubtaskPlaceholder": "Add subtask...",
+    "kanban.attachments": "E2EE attachments",
+    "kanban.encrypting": "Encrypting...",
+    "kanban.attachFile": "Attach file",
+    "kanban.download": "Download",
+    "kanban.comments": "Comments ({count})",
+    "kanban.commentPlaceholder": "Write a comment...",
+    "kanban.cancel": "Cancel",
+    "kanban.save": "Save",
+  },
+  locales: {
+    ru: {
+      "kanban.col.todo": "К выполнению",
+      "kanban.col.in_progress": "В работе",
+      "kanban.col.review": "На проверке",
+      "kanban.col.done": "Готово",
+      "kanban.priority.low": "Низкий",
+      "kanban.priority.medium": "Средний",
+      "kanban.priority.high": "Высокий",
+      "kanban.err.noRoomKeyEncrypt": "Нет ключа комнаты для шифрования вложения задачи.",
+      "kanban.err.encryptAttach": "Не удалось зашифровать и прикрепить файл.",
+      "kanban.err.noRoomKeyDecrypt": "Нет ключа комнаты для расшифровки этого вложения.",
+      "kanban.err.downloadDecrypt": "Не удалось скачать и расшифровать вложение.",
+      "kanban.ariaLabel": "Доска задач (Kanban)",
+      "kanban.title": "Доска задач",
+      "kanban.overdue": "Просрочено: {count}",
+      "kanban.searchPlaceholder": "Поиск задач и тегов...",
+      "kanban.allAssignees": "Все исполнители",
+      "kanban.allTags": "Все теги",
+      "kanban.newTask": "Новая задача",
+      "kanban.addToColumn": "Добавить в колонку",
+      "kanban.delete": "Удалить",
+      "kanban.moveTo": "Переместить в «{column}»",
+      "kanban.taskNumber": "Задача #{id}",
+      "kanban.titlePlaceholder": "Название задачи",
+      "kanban.descriptionPlaceholder": "Описание (необязательно)",
+      "kanban.status": "Статус",
+      "kanban.priority": "Приоритет",
+      "kanban.assignee": "Исполнитель",
+      "kanban.unassigned": "Не назначен",
+      "kanban.deadline": "Дедлайн",
+      "kanban.tags": "Теги",
+      "kanban.addTagPlaceholder": "Добавить тег (Enter)...",
+      "kanban.checklist": "Чек-лист подзадач",
+      "kanban.addSubtaskPlaceholder": "Добавить подзадачу...",
+      "kanban.attachments": "E2EE вложения",
+      "kanban.encrypting": "Шифрование...",
+      "kanban.attachFile": "Прикрепить файл",
+      "kanban.download": "Скачать",
+      "kanban.comments": "Комментарии ({count})",
+      "kanban.commentPlaceholder": "Написать комментарий...",
+      "kanban.cancel": "Отмена",
+      "kanban.save": "Сохранить",
+    },
+  },
+});
+import {
   ArrowLeft,
   ArrowRight,
   Calendar,
@@ -118,17 +213,17 @@ interface KanbanMember {
   avatar_url?: string;
 }
 
-const COLUMNS: { id: KanbanTask["column_id"]; label: string; accent: string }[] = [
-  { id: "todo", label: "К выполнению", accent: "border-zinc-500" },
-  { id: "in_progress", label: "В работе", accent: "border-indigo-500" },
-  { id: "review", label: "На проверке", accent: "border-amber-500" },
-  { id: "done", label: "Готово", accent: "border-emerald-500" },
+const COLUMN_DEFS: { id: KanbanTask["column_id"]; key: "kanban.col.todo" | "kanban.col.in_progress" | "kanban.col.review" | "kanban.col.done"; accent: string }[] = [
+  { id: "todo", key: "kanban.col.todo", accent: "border-zinc-500" },
+  { id: "in_progress", key: "kanban.col.in_progress", accent: "border-indigo-500" },
+  { id: "review", key: "kanban.col.review", accent: "border-amber-500" },
+  { id: "done", key: "kanban.col.done", accent: "border-emerald-500" },
 ];
 
-const PRIORITY_STYLE: Record<KanbanTask["priority"], { label: string; cls: string }> = {
-  low: { label: "Низкий", cls: "bg-zinc-700 text-zinc-300" },
-  medium: { label: "Средний", cls: "bg-amber-500/20 text-amber-300" },
-  high: { label: "Высокий", cls: "bg-rose-500/20 text-rose-300" },
+const PRIORITY_DEFS: Record<KanbanTask["priority"], { key: "kanban.priority.low" | "kanban.priority.medium" | "kanban.priority.high"; cls: string }> = {
+  low: { key: "kanban.priority.low", cls: "bg-zinc-700 text-zinc-300" },
+  medium: { key: "kanban.priority.medium", cls: "bg-amber-500/20 text-amber-300" },
+  high: { key: "kanban.priority.high", cls: "bg-rose-500/20 text-rose-300" },
 };
 
 function toDateInputValue(unix?: number | null): string {
@@ -143,6 +238,7 @@ function toDateInputValue(unix?: number | null): string {
 export function KanbanBoardModal({
   isOpen,
   token,
+  locale = "ru",
   selfUserId,
   selfRole,
   currentRoomKey,
@@ -156,6 +252,7 @@ export function KanbanBoardModal({
 }: {
   isOpen: boolean;
   token: string;
+  locale?: string;
   selfUserId?: string;
   selfRole?: string;
   currentRoomKey?: { epoch: number; key: Uint8Array } | null;
@@ -167,6 +264,13 @@ export function KanbanBoardModal({
   onClearFocus?: () => void;
   onClose: () => void;
 }) {
+  const tr = createScopedModuleTranslator(KANBAN_CATALOG, locale);
+  const COLUMNS = COLUMN_DEFS.map((c) => ({ id: c.id, label: tr.t(c.key), accent: c.accent }));
+  const PRIORITY_STYLE: Record<KanbanTask["priority"], { label: string; cls: string }> = {
+    low: { label: tr.t(PRIORITY_DEFS.low.key), cls: PRIORITY_DEFS.low.cls },
+    medium: { label: tr.t(PRIORITY_DEFS.medium.key), cls: PRIORITY_DEFS.medium.cls },
+    high: { label: tr.t(PRIORITY_DEFS.high.key), cls: PRIORITY_DEFS.high.cls },
+  };
   const [tasks, setTasks] = useState<KanbanTask[]>([]);
   const [search, setSearch] = useState("");
   const [filterAssignee, setFilterAssignee] = useState("");
@@ -365,7 +469,7 @@ export function KanbanBoardModal({
   const handleUploadAttachment = async (file: File) => {
     if (!token || !editing) return;
     if (!currentRoomKey?.key) {
-      alert("Нет ключа комнаты для шифрования вложения задачи.");
+      alert(tr.t("kanban.err.noRoomKeyEncrypt"));
       return;
     }
     setUploadingAtt(true);
@@ -414,7 +518,7 @@ export function KanbanBoardModal({
       };
       setEditing((cur) => (cur ? { ...cur, attachments: [...(cur.attachments || []), att] } : cur));
     } catch {
-      alert("Не удалось зашифровать и прикрепить файл.");
+      alert(tr.t("kanban.err.encryptAttach"));
     } finally {
       fileKey.fill(0);
       setUploadingAtt(false);
@@ -427,7 +531,7 @@ export function KanbanBoardModal({
     const rkB64 = roomKeysByEpoch?.[String(epoch)];
     const roomKey = rkB64 ? b64uDecode(rkB64) : currentRoomKey?.epoch === epoch ? currentRoomKey.key : null;
     if (!roomKey) {
-      alert("Нет ключа комнаты для расшифровки этого вложения.");
+      alert(tr.t("kanban.err.noRoomKeyDecrypt"));
       return;
     }
     let key: Uint8Array | null = null;
@@ -456,7 +560,7 @@ export function KanbanBoardModal({
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
       plain.fill(0);
     } catch {
-      alert("Не удалось скачать и расшифровать вложение.");
+      alert(tr.t("kanban.err.downloadDecrypt"));
     } finally {
       key?.fill(0);
     }
@@ -468,7 +572,7 @@ export function KanbanBoardModal({
       data-theme="graphite"
       role="dialog"
       aria-modal="true"
-      aria-label="Доска задач (Kanban)"
+      aria-label={tr.t("kanban.ariaLabel")}
       onClick={onClose}
       className="animate-backdrop-in fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
       style={{ background: "#07070875", backdropFilter: "blur(2px)" }}
@@ -482,11 +586,11 @@ export function KanbanBoardModal({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#18181a] px-4 py-3">
           <div className="flex items-center gap-2">
             <KanbanSquare className="h-5 w-5 text-indigo-400" />
-            <h2 className="text-base font-bold text-white">Доска задач</h2>
+            <h2 className="text-base font-bold text-white">{tr.t("kanban.title")}</h2>
             <span className="rounded-full bg-zinc-700 px-2 py-0.5 text-xs text-zinc-300">{tasks.length}</span>
             {overdueCount > 0 && (
               <span className="rounded-full bg-rose-500/20 px-2 py-0.5 text-[11px] font-semibold text-rose-300">
-                Просрочено: {overdueCount}
+                {tr.format("kanban.overdue", { count: overdueCount })}
               </span>
             )}
           </div>
@@ -496,7 +600,7 @@ export function KanbanBoardModal({
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Поиск задач и тегов..."
+                placeholder={tr.t("kanban.searchPlaceholder")}
                 className="w-36 rounded-lg border border-zinc-700 bg-[#1e1f22] py-1.5 pl-8 pr-2 text-xs text-white outline-none focus:border-indigo-500 sm:w-44"
               />
             </div>
@@ -505,7 +609,7 @@ export function KanbanBoardModal({
               onChange={(e) => setFilterAssignee(e.target.value)}
               className="rounded-lg border border-zinc-700 bg-[#1e1f22] px-2 py-1.5 text-xs text-zinc-200 outline-none focus:border-indigo-500"
             >
-              <option value="">Все исполнители</option>
+              <option value="">{tr.t("kanban.allAssignees")}</option>
               {members.map((m) => (
                 <option key={m.user_id} value={m.user_id}>
                   {m.display_name || m.username}
@@ -518,7 +622,7 @@ export function KanbanBoardModal({
                 onChange={(e) => setFilterTag(e.target.value)}
                 className="rounded-lg border border-zinc-700 bg-[#1e1f22] px-2 py-1.5 text-xs text-zinc-200 outline-none focus:border-indigo-500"
               >
-                <option value="">Все теги</option>
+                <option value="">{tr.t("kanban.allTags")}</option>
                 {allTags.map((tg) => (
                   <option key={tg} value={tg}>
                     #{tg}
@@ -543,7 +647,7 @@ export function KanbanBoardModal({
               }
               className="flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 active:scale-95"
             >
-              <Plus className="h-3.5 w-3.5" /> Новая задача
+              <Plus className="h-3.5 w-3.5" /> {tr.t("kanban.newTask")}
             </button>
             <button onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-700 hover:text-white">
               <X className="h-4 w-4" />
@@ -587,7 +691,7 @@ export function KanbanBoardModal({
                           attachments: [],
                         })
                       }
-                      title="Добавить в колонку"
+                      title={tr.t("kanban.addToColumn")}
                       className="rounded p-0.5 text-zinc-400 hover:bg-zinc-700 hover:text-white"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -616,7 +720,7 @@ export function KanbanBoardModal({
                               e.stopPropagation();
                               void deleteTask(t.task_id);
                             }}
-                            title="Удалить"
+                            title={tr.t("kanban.delete")}
                             className="rounded p-0.5 text-zinc-400 opacity-0 transition hover:bg-rose-600/20 hover:text-rose-400 group-hover:opacity-100"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -671,7 +775,7 @@ export function KanbanBoardModal({
                             {colIdx > 0 && (
                               <button
                                 onClick={() => void moveTask(t, COLUMNS[colIdx - 1].id)}
-                                title={`Переместить в «${COLUMNS[colIdx - 1].label}»`}
+                                title={tr.format("kanban.moveTo", { column: COLUMNS[colIdx - 1].label })}
                                 className="rounded p-1 text-zinc-400 hover:bg-zinc-700 hover:text-white"
                               >
                                 <ArrowLeft className="h-3 w-3" />
@@ -680,7 +784,7 @@ export function KanbanBoardModal({
                             {colIdx < COLUMNS.length - 1 && (
                               <button
                                 onClick={() => void moveTask(t, COLUMNS[colIdx + 1].id)}
-                                title={`Переместить в «${COLUMNS[colIdx + 1].label}»`}
+                                title={tr.format("kanban.moveTo", { column: COLUMNS[colIdx + 1].label })}
                                 className="rounded p-1 text-zinc-400 hover:bg-zinc-700 hover:text-white"
                               >
                                 <ArrowRight className="h-3 w-3" />
@@ -722,7 +826,7 @@ export function KanbanBoardModal({
             >
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-white">
-                  {editing.isNew ? "Новая задача" : `Задача #${editing.task_id?.slice(0, 8)}`}
+                  {editing.isNew ? tr.t("kanban.newTask") : tr.format("kanban.taskNumber", { id: editing.task_id?.slice(0, 8) ?? "" })}
                 </h3>
                 <button onClick={() => setEditing(null)} className="rounded p-1 text-zinc-400 hover:text-white">
                   <X className="h-4 w-4" />
@@ -733,19 +837,19 @@ export function KanbanBoardModal({
                 autoFocus
                 value={editing.title || ""}
                 onChange={(e) => setEditing((cur) => ({ ...cur, title: e.target.value }))}
-                placeholder="Название задачи"
+                placeholder={tr.t("kanban.titlePlaceholder")}
                 className="w-full rounded-lg border border-zinc-700 bg-[#1e1f22] px-3 py-2 text-sm text-white outline-none focus:border-indigo-500"
               />
               <textarea
                 rows={3}
                 value={editing.description || ""}
                 onChange={(e) => setEditing((cur) => ({ ...cur, description: e.target.value }))}
-                placeholder="Описание (необязательно)"
+                placeholder={tr.t("kanban.descriptionPlaceholder")}
                 className="w-full resize-none rounded-lg border border-zinc-700 bg-[#1e1f22] px-3 py-2 text-xs text-white outline-none focus:border-indigo-500"
               />
               <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
                 <div>
-                  <label className="mb-1 block text-[10px] uppercase text-zinc-400">Статус</label>
+                  <label className="mb-1 block text-[10px] uppercase text-zinc-400">{tr.t("kanban.status")}</label>
                   <select
                     value={editing.column_id || "todo"}
                     onChange={(e) =>
@@ -761,7 +865,7 @@ export function KanbanBoardModal({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-[10px] uppercase text-zinc-400">Приоритет</label>
+                  <label className="mb-1 block text-[10px] uppercase text-zinc-400">{tr.t("kanban.priority")}</label>
                   <select
                     value={editing.priority || "medium"}
                     onChange={(e) =>
@@ -769,19 +873,19 @@ export function KanbanBoardModal({
                     }
                     className="w-full rounded-lg border border-zinc-700 bg-[#1e1f22] px-2 py-1.5 text-zinc-200"
                   >
-                    <option value="low">Низкий</option>
-                    <option value="medium">Средний</option>
-                    <option value="high">Высокий</option>
+                    <option value="low">{tr.t("kanban.priority.low")}</option>
+                    <option value="medium">{tr.t("kanban.priority.medium")}</option>
+                    <option value="high">{tr.t("kanban.priority.high")}</option>
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-[10px] uppercase text-zinc-400">Исполнитель</label>
+                  <label className="mb-1 block text-[10px] uppercase text-zinc-400">{tr.t("kanban.assignee")}</label>
                   <select
                     value={editing.assignee_id || ""}
                     onChange={(e) => setEditing((cur) => ({ ...cur, assignee_id: e.target.value }))}
                     className="w-full rounded-lg border border-zinc-700 bg-[#1e1f22] px-2 py-1.5 text-zinc-200"
                   >
-                    <option value="">Не назначен</option>
+                    <option value="">{tr.t("kanban.unassigned")}</option>
                     {members.map((m) => (
                       <option key={m.user_id} value={m.user_id}>
                         {m.display_name || m.username}
@@ -790,7 +894,7 @@ export function KanbanBoardModal({
                   </select>
                 </div>
                 <div>
-                  <label className="mb-1 block text-[10px] uppercase text-zinc-400">Дедлайн</label>
+                  <label className="mb-1 block text-[10px] uppercase text-zinc-400">{tr.t("kanban.deadline")}</label>
                   <input
                     type="date"
                     value={toDateInputValue(editing.due_at)}
@@ -811,7 +915,7 @@ export function KanbanBoardModal({
               {/* Tags */}
               <div className="rounded-xl border border-zinc-800 bg-[#1e1f22] p-3">
                 <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300">
-                  <Tag className="h-3.5 w-3.5 text-indigo-400" /> Теги
+                  <Tag className="h-3.5 w-3.5 text-indigo-400" /> {tr.t("kanban.tags")}
                 </div>
                 <div className="mb-2 flex flex-wrap gap-1">
                   {(editing.tags || []).map((tg) => (
@@ -846,7 +950,7 @@ export function KanbanBoardModal({
                         setNewTagInput("");
                       }
                     }}
-                    placeholder="Добавить тег (Enter)..."
+                    placeholder={tr.t("kanban.addTagPlaceholder")}
                     className="flex-1 rounded-md border border-zinc-700 bg-[#2b2d31] px-2 py-1 text-xs text-white outline-none"
                   />
                   <button
@@ -868,7 +972,7 @@ export function KanbanBoardModal({
               {/* Subtasks Checklist */}
               <div className="rounded-xl border border-zinc-800 bg-[#1e1f22] p-3">
                 <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300">
-                  <CheckSquare className="h-3.5 w-3.5 text-emerald-400" /> Чек-лист подзадач
+                  <CheckSquare className="h-3.5 w-3.5 text-emerald-400" /> {tr.t("kanban.checklist")}
                 </div>
                 <div className="mb-2 space-y-1">
                   {(editing.checklist || []).map((item) => (
@@ -921,7 +1025,7 @@ export function KanbanBoardModal({
                         setNewCheckInput("");
                       }
                     }}
-                    placeholder="Добавить подзадачу..."
+                    placeholder={tr.t("kanban.addSubtaskPlaceholder")}
                     className="flex-1 rounded-md border border-zinc-700 bg-[#2b2d31] px-2 py-1 text-xs text-white outline-none"
                   />
                   <button
@@ -948,10 +1052,10 @@ export function KanbanBoardModal({
               <div className="rounded-xl border border-zinc-800 bg-[#1e1f22] p-3">
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300">
-                    <Paperclip className="h-3.5 w-3.5 text-indigo-400" /> E2EE вложения
+                    <Paperclip className="h-3.5 w-3.5 text-indigo-400" /> {tr.t("kanban.attachments")}
                   </span>
                   <label className="cursor-pointer rounded bg-zinc-700 px-2 py-0.5 text-[11px] text-zinc-200 hover:bg-indigo-600">
-                    {uploadingAtt ? "Шифрование..." : "Прикрепить файл"}
+                    {uploadingAtt ? tr.t("kanban.encrypting") : tr.t("kanban.attachFile")}
                     <input
                       type="file"
                       disabled={uploadingAtt}
@@ -979,7 +1083,7 @@ export function KanbanBoardModal({
                             type="button"
                             onClick={() => void handleDownloadAttachment(att)}
                             className="rounded p-1 text-indigo-300 hover:bg-zinc-700"
-                            title="Скачать"
+                            title={tr.t("kanban.download")}
                           >
                             <Download className="h-3.5 w-3.5" />
                           </button>
@@ -1006,7 +1110,7 @@ export function KanbanBoardModal({
               {!editing.isNew && editing.task_id && (
                 <div className="rounded-xl border border-zinc-800 bg-[#1e1f22] p-3">
                   <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300">
-                    <MessageSquare className="h-3.5 w-3.5 text-indigo-400" /> Комментарии ({comments.length})
+                    <MessageSquare className="h-3.5 w-3.5 text-indigo-400" /> {tr.format("kanban.comments", { count: comments.length })}
                   </div>
                   <div className="mb-2 max-h-36 space-y-1.5 overflow-y-auto">
                     {comments.map((c) => {
@@ -1042,7 +1146,7 @@ export function KanbanBoardModal({
                           void handleAddComment();
                         }
                       }}
-                      placeholder="Написать комментарий..."
+                      placeholder={tr.t("kanban.commentPlaceholder")}
                       className="flex-1 rounded-md border border-zinc-700 bg-[#2b2d31] px-2.5 py-1 text-xs text-white outline-none"
                     />
                     <button
@@ -1062,14 +1166,14 @@ export function KanbanBoardModal({
                   onClick={() => setEditing(null)}
                   className="rounded-lg px-3 py-1.5 text-xs text-zinc-300 hover:bg-zinc-700"
                 >
-                  Отмена
+                  {tr.t("kanban.cancel")}
                 </button>
                 <button
                   data-testid="kanban-save-btn"
                   onClick={() => void saveEditing()}
                   className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
                 >
-                  Сохранить
+                  {tr.t("kanban.save")}
                 </button>
               </div>
             </div>
