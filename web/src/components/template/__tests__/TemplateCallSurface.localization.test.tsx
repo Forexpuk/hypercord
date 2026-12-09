@@ -1,0 +1,178 @@
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { TemplateCallSurface, type TemplateCallSurfaceProps } from "../TemplateCallSurface";
+import { CoreMessageProvider } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
+import type { Member } from "@/lib/chat-types";
+
+const SELF: Member = {
+  user_id: "u1",
+  username: "alice",
+  display_name: "Alice {peer}",
+  role: "admin",
+  identity_pubkey: "k1",
+  online: true,
+  status_text: "",
+  status_color: "#5865F2",
+  online_device_ids: ["dev-1"],
+};
+
+const PEER: Member = {
+  user_id: "u2",
+  username: "bob",
+  display_name: "Bob {count}",
+  role: "member",
+  identity_pubkey: "k2",
+  online: true,
+  status_text: "",
+  status_color: "#5865F2",
+  online_device_ids: ["dev-2"],
+};
+
+function makeCallProps(overrides: Partial<TemplateCallSurfaceProps> = {}): TemplateCallSurfaceProps {
+  return {
+    callStatus: "connected",
+    callTopology: "p2p-mesh",
+    activeVoiceChannelId: null,
+    voiceChannel: null,
+    voiceParticipants: [],
+    peerMember: PEER,
+    selfMember: SELF,
+    members: [SELF, PEER],
+    callConnectedAt: Date.now() - 5000,
+    iceState: "connected",
+    mediaE2eeActive: true,
+    micOn: true,
+    deafened: false,
+    localSpeaking: false,
+    remoteSpeaking: false,
+    camOn: false,
+    screenOn: false,
+    localStream: null,
+    screenStream: null,
+    remoteStreams: [],
+    remoteStreamMeta: {},
+    streamAudioPrefs: {},
+    streamStats: {
+      rttMs: 18,
+      outBitrateMbps: "0",
+      inBitrateMbps: "0",
+      outFps: 0,
+      inFps: 0,
+      outRes: "",
+      inRes: "",
+      outCodec: "",
+      inCodec: "",
+      encoder: "",
+    },
+    packetLossPct: 0,
+    inlineDock: true,
+    detached: false,
+    onToggleDetached: () => {},
+    onReturnToChat: () => {},
+    onToggleMic: () => {},
+    onToggleDeafen: () => {},
+    onToggleCam: () => {},
+    onToggleScreen: () => {},
+    onOpenStreamSettings: () => {},
+    onFinish: () => {},
+    onFullscreenStream: () => {},
+    p2pSendProgress: null,
+    p2pRecvProgress: null,
+    onSendP2PFile: () => {},
+    onCancelP2P: () => {},
+    incomingCall: null,
+    onAcceptIncoming: () => {},
+    onRejectIncoming: () => {},
+    ...overrides,
+  };
+}
+
+describe("TemplateCallSurface header, captions and participant localization", () => {
+  it("renders English, partial Japanese and legacy Russian P2P call presentation with literal peer names", () => {
+    const enHtml = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("en")}>
+        <TemplateCallSurface {...makeCallProps()} />
+      </CoreMessageProvider>,
+    );
+    expect(enHtml).toContain("P2P voice call");
+    expect(enHtml).toContain("Direct P2P · Bob {count} · E2EE v4 · 18 ms");
+    expect(enHtml).toContain("Connected");
+    expect(enHtml).toContain('aria-label="Call duration"');
+    expect(enHtml).toContain('aria-label="Call technical statistics"');
+    expect(enHtml).toContain('aria-label="Detach call"');
+    expect(enHtml).toContain('aria-label="Move call window"');
+    expect(enHtml).toContain("Direct P2P connection");
+    expect(enHtml).toContain("You · mic on");
+
+    const jaCatalog = {
+      ja: {
+        "call.title.p2pVoice": "P2P音声通話",
+        "call.scope.p2p": "{peer} と直接P2P",
+        "call.units.ms": "{value} ミリ秒",
+        "call.stage.connected": "接続済み",
+        "call.duration": "通話時間",
+      },
+    };
+    const jaHtml = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("ja", jaCatalog)}>
+        <TemplateCallSurface {...makeCallProps({ localSpeaking: true, remoteSpeaking: true })} />
+      </CoreMessageProvider>,
+    );
+    expect(jaHtml).toContain("P2P音声通話");
+    expect(jaHtml).toContain("Bob {count} と直接P2P · E2EE v4 · 18 ミリ秒");
+    expect(jaHtml).toContain("接続済み");
+    expect(jaHtml).toContain('aria-label="通話時間"');
+    // Unsupplied keys fall back to English
+    expect(jaHtml).toContain("Speaking…");
+    expect(jaHtml).toContain("You · speaking");
+
+    const ruHtml = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>
+        <TemplateCallSurface {...makeCallProps({ micOn: false })} />
+      </CoreMessageProvider>,
+    );
+    expect(ruHtml).toContain("Голосовой звонок P2P");
+    expect(ruHtml).toContain("Прямой P2P · Bob {count} · E2EE v4 · 18 мс");
+    expect(ruHtml).toContain("На связи");
+    expect(ruHtml).toContain('aria-label="Длительность разговора"');
+    expect(ruHtml).toContain("Прямое P2P соединение");
+    expect(ruHtml).toContain("Вы · микр. выкл");
+  });
+
+  it("renders SFU voice room captions, self label and participant media tooltips without translating channel names", () => {
+    const voiceProps = makeCallProps({
+      callTopology: "sfu",
+      activeVoiceChannelId: "voice-1",
+      voiceChannel: { channel_id: "voice-1", name: "Voice {count} 日本語", kind: "voice", max_participants: 10 },
+      voiceParticipants: [
+        { user_id: "u1", device_id: "dev-1", muted: false, deafened: false, cam_on: false, screen_on: true, speaking: true, joined_at: 1 },
+        { user_id: "u2", device_id: "dev-2", muted: true, deafened: true, cam_on: false, screen_on: false, speaking: false, joined_at: 2 },
+      ],
+    });
+
+    const enHtml = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("en")}>
+        <TemplateCallSurface {...voiceProps} />
+      </CoreMessageProvider>,
+    );
+    expect(enHtml).toContain("Voice {count} 日本語");
+    expect(enHtml).toContain("Go-SFU · 2 participants · E2EE v4 · 18 ms");
+    expect(enHtml).toContain("Alice {peer} (You)");
+    expect(enHtml).toContain('title="Microphone off"');
+    expect(enHtml).toContain('title="Sound off"');
+    expect(enHtml).toContain('title="Screen sharing"');
+
+    const ruHtml = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>
+        <TemplateCallSurface {...voiceProps} />
+      </CoreMessageProvider>,
+    );
+    expect(ruHtml).toContain("Go-SFU · 2 уч. · E2EE v4 · 18 мс");
+    expect(ruHtml).toContain("Alice {peer} (Вы)");
+    expect(ruHtml).toContain('title="Микрофон выключен"');
+    expect(ruHtml).toContain('title="Звук выключен"');
+    expect(ruHtml).toContain('title="Демонстрация экрана"');
+  });
+});
