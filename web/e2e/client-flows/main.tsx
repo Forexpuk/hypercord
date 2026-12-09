@@ -45,6 +45,8 @@ import { runNavigationLocalizationFlow } from "./navigation-localization";
 import { runHeaderLocalizationFlow } from "./header-localization";
 import { runRailLocalizationFlow } from "./rail-localization";
 import { runTransientLocalizationFlow } from "./transient-localization";
+import { runCallAndEmojiLocalizationFlow } from "./call-emoji-localization";
+import { runOnboardingLocalizationFlow } from "./onboarding-localization";
 
 import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar";
 import { CallDurationTimer } from "../../src/components/call/CallDurationTimer";
@@ -158,6 +160,8 @@ function App() {
       checks.push(...await runHeaderLocalizationFlow());
       checks.push(...await runRailLocalizationFlow());
       checks.push(...await runTransientLocalizationFlow());
+      checks.push(...await runCallAndEmojiLocalizationFlow());
+      checks.push(...await runOnboardingLocalizationFlow());
 
       // 1. Typing indicator bar renders active typers and hides when cleared
       stateRef.current.setTypingNames(["alice"]);
