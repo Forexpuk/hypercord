@@ -110,7 +110,7 @@ The health check currently validates the server and SQLite query path. It does n
 
 ## Recovery
 
-- Backups are stored in `/opt/hypercord/backups` (or the configured app directory) with mode `0700`; files older than the configured retention are pruned only after the new server passes its health check. Failed rollouts retain both the previous and current pre-deployment backups.
+- Backups are stored in `/opt/hypercord/backups` (or the configured app directory) with directory mode `0700` and archive mode `0600`; files older than the configured retention are pruned only after the new server passes its health check. Failed rollouts retain both the previous and current pre-deployment backups.
 - Do not automatically restore a database backup merely because the previous binary failed to start. First inspect migration compatibility and application logs. Restore the data archive only under an explicit recovery procedure, with the server stopped and a second copy of the current volume preserved.
 - Keep the previous image in GHCR for rollback. Do not run `docker image prune -a` as part of deployment.
 - A change to the Caddyfile, coturn configuration, ports, project name or volume topology is an infrastructure change and requires separate review; this image rollout does not overwrite those server-specific files.
