@@ -7,6 +7,7 @@
     "build": "next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "localization:export": "node scripts/localization/export-core-catalog.mjs --write",
     "localization:inventory": "node scripts/localization/inventory.mjs",
     "localization:check": "npm run typecheck && vitest run src/lib/localization scripts/localization",
     "test": "vitest run && node --test security-tests/*.node.mjs",

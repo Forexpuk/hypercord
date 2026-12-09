@@ -1,0 +1,195 @@
+{
+  "english": {
+    "demo.label": "Open",
+    "demo.count": "{name}: {count}",
+    "demo.single": "{value} ms"
+  },
+  "cases": [
+    {
+      "name": "partial Japanese",
+      "body": "{\"demo.count\":\"{count} 件: {name}\"}",
+      "valid": true,
+      "complete": false
+    },
+    {
+      "name": "RTL text and reordered placeholders",
+      "body": "{\"demo.count\":\"{count} رسالة: {name}\"}",
+      "valid": true,
+      "complete": false
+    },
+    {
+      "name": "emoji and escaped quote",
+      "body": "{\"demo.label\":\"😀 \\\"quoted\\\"\"}",
+      "valid": true,
+      "complete": false
+    },
+    {
+      "name": "escaped unicode key",
+      "body": "{\"demo.\\u006cabel\":\"Ouvrir\"}",
+      "valid": true,
+      "complete": false
+    },
+    {
+      "name": "complete",
+      "body": "{\"demo.label\":\"Open\",\"demo.count\":\"{count}: {name}\",\"demo.single\":\"{value} ms\"}",
+      "valid": true,
+      "complete": true
+    },
+    {
+      "name": "incomplete required",
+      "body": "{\"demo.label\":\"Open\"}",
+      "valid": false,
+      "complete": true
+    },
+    {
+      "name": "empty",
+      "body": "{}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "unknown",
+      "body": "{\"other.label\":\"x\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "duplicate",
+      "body": "{\"demo.label\":\"x\",\"demo.label\":\"y\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "escaped duplicate",
+      "body": "{\"demo.label\":\"x\",\"demo.\\u006cabel\":\"y\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "nested",
+      "body": "{\"demo.label\":{\"text\":\"x\"}}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "array",
+      "body": "{\"demo.label\":[\"x\"]}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "non-string",
+      "body": "{\"demo.label\":42}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "null",
+      "body": "{\"demo.label\":null}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "top array",
+      "body": "[]",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "trailing",
+      "body": "{\"demo.label\":\"x\"} {}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "trailing comma",
+      "body": "{\"demo.label\":\"x\",}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "whitespace",
+      "body": "{\"demo.label\":\"  \"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "markup delimiters",
+      "body": "{\"demo.label\":\"<b>x</b>\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "escaped control",
+      "body": "{\"demo.label\":\"x\\u0000\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "bidi override",
+      "body": "{\"demo.label\":\"x\\u202e\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "bidi isolate",
+      "body": "{\"demo.label\":\"x\\u2067\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "replacement character",
+      "body": "{\"demo.label\":\"x\\ufffd\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "unpaired surrogate",
+      "body": "{\"demo.label\":\"\\ud800\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "valid surrogate pair",
+      "body": "{\"demo.label\":\"\\ud83d\\ude00\"}",
+      "valid": true,
+      "complete": false
+    },
+    {
+      "name": "missing placeholder",
+      "body": "{\"demo.count\":\"{name}\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "repeated placeholder",
+      "body": "{\"demo.count\":\"{name} {count} {count}\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "unknown placeholder",
+      "body": "{\"demo.count\":\"{name} {other}\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "invalid grammar",
+      "body": "{\"demo.single\":\"{ value }\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "unexpected placeholder",
+      "body": "{\"demo.label\":\"{name}\"}",
+      "valid": false,
+      "complete": false
+    },
+    {
+      "name": "BOM",
+      "body": "﻿{\"demo.label\":\"Open\"}",
+      "valid": false,
+      "complete": false
+    }
+  ]
+}
