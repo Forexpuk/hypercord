@@ -10,11 +10,11 @@ import type { UserPermissions } from "@/lib/chat-types";
 import { DeviceListError, fetchActiveDevices, type ActiveDevice } from "@/lib/device-sessions";
 import { logger, type LogLevel } from "@/lib/logger";
 import { formatPttKeyLabel } from "@/lib/push-to-talk";
-import { formatBytes, type UnifiedSettingsTab } from "@/lib/app-types";
+import type { UnifiedSettingsTab } from "@/lib/app-types";
 import { StudioDialog, type TemplateUIPrefs } from "./TemplateDialogs";
 import { TIcon } from "./TemplateIcons";
 import type { LayoutResetStatus } from "@/hooks/useResizableLayout";
-import { formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageLookup } from "@/lib/localization/core-messages";
+import { formatCoreBytes, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageLookup } from "@/lib/localization/core-messages";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
 
 const SecurityV2Panel = dynamic(
@@ -970,8 +970,8 @@ export function TemplateSettingsDialog({
                   aria-labelledby="settings-tab-mcp"
                   hidden={tab !== "mcp"}
                 >
-                  <h4>MCP, боты и хранилище</h4>
-                  <p>Управление API-ключами MCP, ботами и зашифрованными файлами сервера.</p>
+                  <h4>{t("settings.admin.title")}</h4>
+                  <p>{t("settings.admin.description")}</p>
 
                   <div className="filter-row" style={{ marginBottom: "10px" }}>
                     <button
@@ -980,7 +980,7 @@ export function TemplateSettingsDialog({
                       aria-pressed={mcpSubTab === "keys"}
                       onClick={() => setMcpSubTab("keys")}
                     >
-                      MCP-ключи
+                      {t("settings.admin.tab.keys")}
                     </button>
                     <button
                       type="button"
@@ -988,7 +988,7 @@ export function TemplateSettingsDialog({
                       aria-pressed={mcpSubTab === "bots"}
                       onClick={() => setMcpSubTab("bots")}
                     >
-                      Боты
+                      {t("settings.admin.tab.bots")}
                     </button>
                     <button
                       type="button"
@@ -996,7 +996,7 @@ export function TemplateSettingsDialog({
                       aria-pressed={mcpSubTab === "files"}
                       onClick={() => setMcpSubTab("files")}
                     >
-                      Файлы сервера
+                      {t("settings.admin.tab.files")}
                     </button>
                     <button
                       type="button"
@@ -1005,7 +1005,7 @@ export function TemplateSettingsDialog({
                       aria-pressed={mcpSubTab === "users"}
                       onClick={() => setMcpSubTab("users")}
                     >
-                      Права пользователей
+                      {t("settings.admin.tab.users")}
                     </button>
                   </div>
 
@@ -1032,7 +1032,7 @@ export function TemplateSettingsDialog({
                     <div className="settings-card">
                       <div className="settings-row" style={{ marginBottom: "8px" }}>
                         <strong style={{ fontSize: "12.5px" }}>
-                          Зашифрованные объекты ({serverFiles.length})
+                          {formatCoreMessage(t, "settings.admin.files.heading", { count: serverFiles.length })}
                         </strong>
                         <button
                           type="button"
@@ -1040,11 +1040,11 @@ export function TemplateSettingsDialog({
                           disabled={serverFilesLoading}
                           onClick={() => void loadServerFiles()}
                         >
-                          Обновить
+                          {t("settings.admin.files.refresh")}
                         </button>
                       </div>
                       {serverFiles.length === 0 ? (
-                        <p className="empty">Файлов на сервере нет.</p>
+                        <p className="empty">{t("settings.admin.files.empty")}</p>
                       ) : (
                         serverFiles.slice(0, 40).map((f) => (
                           <div
@@ -1053,7 +1053,7 @@ export function TemplateSettingsDialog({
                             style={{ padding: "5px 0", borderTop: "1px solid rgba(255,255,255,.06)", fontSize: "12px" }}
                           >
                             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {blobNamesMap[f.blob_id] || f.blob_id.slice(0, 16)} · {formatBytes(f.size)}
+                              {blobNamesMap[f.blob_id] || f.blob_id.slice(0, 16)} · {formatCoreBytes(t, f.size)}
                             </span>
                             {token && (
                               <button
@@ -1068,7 +1068,7 @@ export function TemplateSettingsDialog({
                                   await loadServerFiles();
                                 }}
                               >
-                                Удалить
+                                {t("settings.admin.files.delete")}
                               </button>
                             )}
                           </div>
@@ -1080,7 +1080,7 @@ export function TemplateSettingsDialog({
                   {mcpSubTab === "users" && token && (
                     <div className="settings-card" data-testid="admin-user-permissions-panel">
                       <strong style={{ fontSize: "13px", display: "block", marginBottom: "8px" }}>
-                        Настройка прав пользователей
+                        {t("settings.admin.users.title")}
                       </strong>
                       {(() => {
                         const humanMembers = members.filter((m) => !m.is_bot);
@@ -1089,7 +1089,7 @@ export function TemplateSettingsDialog({
                           humanMembers.find((m) => m.user_id !== userId) ||
                           humanMembers[0];
                         if (!activeTarget) {
-                          return <p style={{ fontSize: "12px", opacity: 0.7 }}>Нет пользователей для настройки.</p>;
+                          return <p style={{ fontSize: "12px", opacity: 0.7 }}>{t("settings.admin.users.empty")}</p>;
                         }
                         const isTargetAdmin = activeTarget.role === "admin";
                         const perms: UserPermissions = activeTarget.permissions || {
@@ -1108,19 +1108,19 @@ export function TemplateSettingsDialog({
                           can_install_client_plugins: true,
                         };
                         const PERM_ITEMS: Array<{ key: keyof UserPermissions; label: string; desc: string }> = [
-                          { key: "can_create_channels", label: "Создание каналов", desc: "Может создавать текстовые и голосовые каналы" },
-                          { key: "can_delete_any_messages", label: "Удаление чужих сообщений", desc: "Права модератора в доступных каналах" },
-                          { key: "can_edit_own_messages", label: "Редактирование своих сообщений", desc: "Изменение отправленных сообщений" },
-                          { key: "can_delete_own_messages", label: "Удаление своих сообщений", desc: "Удаление собственных сообщений" },
-                          { key: "can_pin_messages", label: "Закрепление сообщений", desc: "Закрепление и открепление в каналах" },
-                          { key: "can_upload_files", label: "Загрузка файлов", desc: "Отправка зашифрованных вложений на сервер" },
-                          { key: "can_manage_kanban", label: "Управление Kanban", desc: "Создание, редактирование и удаление задач" },
-                          { key: "can_use_whiteboard", label: "Интерактивная доска", desc: "Рисование и правка элементов доски" },
-                          { key: "can_use_voice", label: "Голосовые каналы (SFU)", desc: "Вход в голосовые комнаты (отзыв сразу отключает)" },
-                          { key: "can_use_p2p_calls", label: "Личные звонки P2P", desc: "Исходящие и входящие звонки 1-на-1" },
-                          { key: "can_trigger_fx", label: "Эффекты и Soundpad", desc: "Слэш-эффекты и воспроизведение/загрузка звуков" },
-                          { key: "can_use_shared_media", label: "Общий медиа-плеер", desc: "Загрузка и синхронизация видео/аудио" },
-                          { key: "can_install_client_plugins", label: "Локальные клиентские плагины", desc: "Установка личных client-плагинов на свой клиент" },
+                          { key: "can_create_channels", label: t("settings.admin.perm.createChannels"), desc: t("settings.admin.perm.createChannels.desc") },
+                          { key: "can_delete_any_messages", label: t("settings.admin.perm.deleteAnyMessages"), desc: t("settings.admin.perm.deleteAnyMessages.desc") },
+                          { key: "can_edit_own_messages", label: t("settings.admin.perm.editOwnMessages"), desc: t("settings.admin.perm.editOwnMessages.desc") },
+                          { key: "can_delete_own_messages", label: t("settings.admin.perm.deleteOwnMessages"), desc: t("settings.admin.perm.deleteOwnMessages.desc") },
+                          { key: "can_pin_messages", label: t("settings.admin.perm.pinMessages"), desc: t("settings.admin.perm.pinMessages.desc") },
+                          { key: "can_upload_files", label: t("settings.admin.perm.uploadFiles"), desc: t("settings.admin.perm.uploadFiles.desc") },
+                          { key: "can_manage_kanban", label: t("settings.admin.perm.manageKanban"), desc: t("settings.admin.perm.manageKanban.desc") },
+                          { key: "can_use_whiteboard", label: t("settings.admin.perm.useWhiteboard"), desc: t("settings.admin.perm.useWhiteboard.desc") },
+                          { key: "can_use_voice", label: t("settings.admin.perm.useVoice"), desc: t("settings.admin.perm.useVoice.desc") },
+                          { key: "can_use_p2p_calls", label: t("settings.admin.perm.useP2pCalls"), desc: t("settings.admin.perm.useP2pCalls.desc") },
+                          { key: "can_trigger_fx", label: t("settings.admin.perm.triggerFx"), desc: t("settings.admin.perm.triggerFx.desc") },
+                          { key: "can_use_shared_media", label: t("settings.admin.perm.useSharedMedia"), desc: t("settings.admin.perm.useSharedMedia.desc") },
+                          { key: "can_install_client_plugins", label: t("settings.admin.perm.installClientPlugins"), desc: t("settings.admin.perm.installClientPlugins.desc") },
                         ];
                         const patchUserPerms = async (body: Record<string, unknown>) => {
                           setPermSaving(true);
@@ -1139,14 +1139,14 @@ export function TemplateSettingsDialog({
                             );
                             if (!res.ok) {
                               const errData = await res.json().catch(() => ({}));
-                              setPermStatusMsg(String(errData.error || `Ошибка ${res.status}`));
+                              setPermStatusMsg(String(errData.error || formatCoreMessage(t, "settings.admin.users.httpError", { status: res.status })));
                             } else {
-                              setPermStatusMsg("Права сохранены");
+                              setPermStatusMsg(t("settings.admin.users.saved"));
                               markSaved();
                               await onMembersChanged?.();
                             }
                           } catch {
-                            setPermStatusMsg("Ошибка сети при сохранении прав");
+                            setPermStatusMsg(t("settings.admin.users.networkError"));
                           } finally {
                             setPermSaving(false);
                           }
@@ -1156,7 +1156,7 @@ export function TemplateSettingsDialog({
                             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
                               <select
                                 className="control-select"
-                                aria-label="Выбор пользователя для настройки прав"
+                                aria-label={t("settings.admin.users.selectAria")}
                                 value={activeTarget.user_id}
                                 onChange={(e) => {
                                   setSelectedPermUserId(e.target.value);
@@ -1166,25 +1166,25 @@ export function TemplateSettingsDialog({
                               >
                                 {humanMembers.map((m) => (
                                   <option key={m.user_id} value={m.user_id}>
-                                    {m.display_name || m.username} (@{m.username}) · {m.role === "admin" ? "Админ" : "Участник"}
+                                    {m.display_name || m.username} (@{m.username}) · {m.role === "admin" ? t("settings.admin.users.roleShortAdmin") : t("settings.admin.users.roleMember")}
                                   </option>
                                 ))}
                               </select>
                               <select
                                 className="control-select"
-                                aria-label="Роль пользователя"
+                                aria-label={t("settings.admin.users.roleAria")}
                                 value={activeTarget.role}
                                 disabled={permSaving || activeTarget.user_id === userId}
                                 onChange={(e) => void patchUserPerms({ role: e.target.value })}
                                 style={{ width: "145px" }}
                               >
-                                <option value="member">Участник</option>
-                                <option value="admin">Администратор</option>
+                                <option value="member">{t("settings.admin.users.roleMember")}</option>
+                                <option value="admin">{t("settings.admin.users.roleAdmin")}</option>
                               </select>
                             </div>
                             {isTargetAdmin && (
                               <p style={{ fontSize: "11.5px", color: "var(--sub)", margin: 0 }}>
-                                Администратор автоматически обладает всеми правами. Чтобы настроить права точечно, выберите роль «Участник».
+                                {t("settings.admin.users.adminNote")}
                               </p>
                             )}
                             <div style={{ display: "grid", gap: "6px" }}>
