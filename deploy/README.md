@@ -54,6 +54,12 @@ For multi-user voice channels over the embedded Pion Go-SFU, the server uses `Bu
 
 `deploy/Caddyfile` enforces TLS 1.2–1.3 with `x25519mlkem768` post-quantum hybrid key exchange, HSTS, `Referrer-Policy`, `Permissions-Policy`, and strict `Content-Security-Policy` headers matching the Go backend.
 
+### Caddy runtime hardening
+
+Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_SERVICE` for privileged HTTP/HTTPS ports. A restricted `/tmp` tmpfs is available; `/data` and `/config` remain writable named volumes. The existing image UID is deliberately unchanged to preserve access to existing TLS keys and configuration; migration to a non-root UID requires separate ownership and certificate-access checks.
+
+`bash deploy/tests/caddy-hardening.test.sh` verifies the resolved Compose profile, local-CA HTTPS, TLS 1.2/1.3, HTTP/2 reverse proxying, security headers, HTTP redirect, certificate persistence across container recreation, and configuration reload in an isolated Docker network. Public ACME issuance/renewal, external routing and application WebSocket/voice flows require separate rollout checks.
+
 ## One-time server setup
 
 1. Install Docker Engine, the Docker Compose v2 plugin and `flock` (provided by `util-linux`). Confirm `docker compose version` and `flock --version` work.

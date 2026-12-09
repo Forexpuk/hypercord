@@ -377,10 +377,14 @@ jobs:
           docker run --rm -v "$PWD:/mnt:ro" \
             koalaman/shellcheck@sha256:2097951f02e735b613f4a34de20c40f937a6c8f18ecb170612c88c34517221fb \
             /mnt/deploy/remote-deploy.sh /mnt/deploy/production-ssh-smoke.sh /mnt/deploy/tests/remote-deploy.test.sh \
+            /mnt/deploy/tests/caddy-hardening.test.sh \
             /mnt/scripts/install-server.sh /mnt/scripts/install-client.sh
 
       - name: Validate Bash syntax
         run: bash -n deploy/remote-deploy.sh deploy/production-ssh-smoke.sh deploy/tests/remote-deploy.test.sh scripts/install-server.sh scripts/install-client.sh
+
+      - name: Test Caddy runtime hardening
+        run: bash deploy/tests/caddy-hardening.test.sh
 
       - name: Test production deployment and rollback script
         run: bash deploy/tests/remote-deploy.test.sh
