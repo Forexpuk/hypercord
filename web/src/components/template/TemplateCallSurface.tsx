@@ -744,7 +744,7 @@ export function TemplateCallSurface({
           <div
             data-testid="p2p-connect-consent"
             role="alertdialog"
-            aria-label="Запрос прямого P2P-соединения для передачи файла"
+            aria-label={t("call.p2pConsent.label")}
             style={{
               display: "flex",
               alignItems: "center",
@@ -763,7 +763,7 @@ export function TemplateCallSurface({
               <strong>
                 {memberDisplayName(members.find((m) => m.user_id === pendingFileP2PConnect.fromUserId))}
               </strong>{" "}
-              запрашивает прямое P2P-соединение для передачи файла (раскроет ваш IP-адрес этому участнику).
+              {t("call.p2pConsent.body")}
             </span>
             <div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
               <button
@@ -773,7 +773,7 @@ export function TemplateCallSurface({
                 style={{ padding: "5px 10px", fontSize: "12px" }}
                 onClick={onAcceptFileP2PConnect}
               >
-                Принять P2P
+                {t("call.p2pConsent.accept")}
               </button>
               <button
                 type="button"
@@ -782,7 +782,7 @@ export function TemplateCallSurface({
                 style={{ padding: "5px 10px", fontSize: "12px" }}
                 onClick={onRejectFileP2PConnect}
               >
-                Отклонить
+                {t("call.common.decline")}
               </button>
             </div>
           </div>
@@ -1410,16 +1410,16 @@ export function TemplateCallSurface({
                   <TIcon id={incomingCall.video ? "video" : "phone"} />
                 </span>
                 <div>
-                  <h3>{incomingCall.replacesActiveCall ? "Второй входящий P2P-звонок" : "Входящий P2P-звонок"}</h3>
+                  <h3>{incomingCall.replacesActiveCall ? t("call.incoming.titleReplace") : t("call.incoming.title")}</h3>
                   <p>
                     {memberDisplayName(
                       members.find((m) => m.user_id === incomingCall.fromUserId),
-                      "Участник",
+                      t("call.incoming.participantFallback"),
                     )}
                     {isVoiceRoom
-                      ? " · вы сейчас в голосовой комнате"
+                      ? ` · ${t("call.incoming.inVoiceRoom")}`
                       : incomingCall.replacesActiveCall
-                        ? " · вы уже в звонке"
+                        ? ` · ${t("call.incoming.inCall")}`
                         : ""}
                   </p>
                 </div>
@@ -1428,31 +1428,31 @@ export function TemplateCallSurface({
             <div className="modal-body" style={{ fontSize: "12px", color: "var(--sub)", display: "grid", gap: "6px" }}>
               {incomingCall.requiresE2EEEnable && (
                 <div style={{ color: "var(--ink)" }}>
-                  Собеседник звонит с дополнительным Media E2EE v4. Вы можете принять звонок — шифрование включится автоматически.
+                  {t("call.incoming.e2eeAuto")}
                 </div>
               )}
               <div>
                 {isVoiceRoom
-                  ? "Принятие переведёт вас из текущей голосовой комнаты в прямой P2P-звонок. Отклонение не прервёт комнату."
+                  ? t("call.incoming.switchFromVoice")
                   : incomingCall.replacesActiveCall
-                    ? "Принятие завершит текущий звонок и переключит вас на новый. Отклонение сохранит текущий звонок."
+                    ? t("call.incoming.switchFromCall")
                     : incomingCall.mediaE2EE
-                      ? "Защищено Media E2EE v4 + DTLS-SRTP."
-                      : "Прямое зашифрованное P2P соединение."}
+                      ? t("call.incoming.protectedE2ee")
+                      : t("call.incoming.protectedP2p")}
               </div>
             </div>
             <footer className="modal-foot">
-              <p>{incomingCall.video ? "Видеовызов" : "Аудиовызов"}</p>
+              <p>{incomingCall.video ? t("call.incoming.videoCall") : t("call.incoming.audioCall")}</p>
               <div className="actions">
                 <button type="button" className="secondary" onClick={onRejectIncoming}>
-                  Отклонить
+                  {t("call.common.decline")}
                 </button>
                 <button
                   type="button"
                   className="primary"
                   onClick={() => onAcceptIncoming(false, Boolean(incomingCall.requiresE2EEEnable))}
                 >
-                  {incomingCall.requiresE2EEEnable ? "Принять (включить E2EE)" : "Ответить"}
+                  {incomingCall.requiresE2EEEnable ? t("call.incoming.acceptE2ee") : t("call.incoming.answer")}
                 </button>
                 {incomingCall.video && (
                   <button
@@ -1460,7 +1460,7 @@ export function TemplateCallSurface({
                     className="primary"
                     onClick={() => onAcceptIncoming(true, Boolean(incomingCall.requiresE2EEEnable))}
                   >
-                    {incomingCall.requiresE2EEEnable ? "С видео (E2EE)" : "С видео"}
+                    {incomingCall.requiresE2EEEnable ? t("call.incoming.withVideoE2ee") : t("call.incoming.withVideo")}
                   </button>
                 )}
               </div>
@@ -1491,29 +1491,29 @@ export function TemplateCallSurface({
                   <TIcon id="phone" />
                 </span>
                 <div>
-                  <h3>Звонок прервался</h3>
+                  <h3>{t("call.reconnect.title")}</h3>
                   <p>
                     {memberDisplayName(
                       members.find((m) => m.user_id === disconnectedCallPeer.userId),
-                      "Собеседник",
+                      t("call.peer.fallback"),
                     )}
                   </p>
                 </div>
               </div>
             </header>
             <div className="modal-body" style={{ fontSize: "12px", color: "var(--sub)" }}>
-              Сетевое соединение P2P потеряно. Вы можете переподключиться в один клик.
+              {t("call.reconnect.body")}
             </div>
             <footer className="modal-foot">
-              <p>{disconnectedCallPeer.mediaE2EE ? "Media E2EE v4" : "P2P звонок"}</p>
+              <p>{disconnectedCallPeer.mediaE2EE ? "Media E2EE v4" : t("call.reconnect.p2pCall")}</p>
               <div className="actions">
                 {onDismissReconnect && (
                   <button type="button" className="secondary" onClick={onDismissReconnect}>
-                    Скрыть
+                    {t("call.common.hide")}
                   </button>
                 )}
                 <button type="button" className="primary" onClick={onReconnectCall}>
-                  Переподключиться
+                  {t("call.reconnect.action")}
                 </button>
               </div>
             </footer>
@@ -1537,11 +1537,11 @@ export function TemplateCallSurface({
                 <TIcon id="clip" />
               </span>
               <div>
-                <h3 id="transfer-dialog-heading">Передача файлов P2P</h3>
-                <p>Прямой зашифрованный RTCDataChannel без сохранения на сервере</p>
+                <h3 id="transfer-dialog-heading">{t("call.controls.p2pFiles")}</h3>
+                <p>{t("call.transfer.description")}</p>
               </div>
             </div>
-            <button type="button" className="x" aria-label="Закрыть передачу" onClick={() => setTransferOpen(false)}>
+            <button type="button" className="x" aria-label={t("call.transfer.close")} onClick={() => setTransferOpen(false)}>
               <TIcon id="studio-x" />
             </button>
           </header>
@@ -1549,16 +1549,16 @@ export function TemplateCallSurface({
             {isVoiceRoom ? (
               <div style={{ marginBottom: "8px" }}>
                 <label className="field" style={{ gap: "4px" }}>
-                  <span>Получатель (прямой P2P одному участнику)</span>
+                  <span>{t("call.transfer.recipientGroup")}</span>
                   {otherVoiceParticipants.length === 0 ? (
                     <p className="empty" style={{ margin: "2px 0 0" }}>
-                      В голосовой комнате пока нет других участников для отправки файла.
+                      {t("call.transfer.noRecipients")}
                     </p>
                   ) : (
                     <select
                       id="transfer-recipient"
                       className="control-select"
-                      aria-label="Получатель P2P файла"
+                      aria-label={t("call.transfer.recipientSelect")}
                       value={selectedRecipientDeviceId}
                       onChange={(e) => setSelectedRecipientDeviceId(e.target.value)}
                     >
@@ -1576,7 +1576,7 @@ export function TemplateCallSurface({
               </div>
             ) : (
               <p style={{ margin: "0 0 8px", fontSize: "12px", color: "var(--sub)" }}>
-                Получатель: <strong>{memberDisplayName(peerMember, "Собеседник")}</strong>
+                {t("call.transfer.recipient")} <strong>{memberDisplayName(peerMember, t("call.peer.fallback"))}</strong>
               </p>
             )}
             <input
@@ -1591,18 +1591,18 @@ export function TemplateCallSurface({
                 e.target.value = "";
               }}
             />
-            <div id="transfer-list" aria-label="Выбранные файлы">
+            <div id="transfer-list" aria-label={t("call.transfer.selectedFiles")}>
               {p2pPendingOffer && (
                 <div className="transfer-row" style={{ flexWrap: "wrap", gap: "8px", borderColor: "rgba(126,184,231,.4)" }}>
                   <span>
-                    Входящий P2P файл: <strong>{p2pPendingOffer.name}</strong> ({(p2pPendingOffer.size / 1024).toFixed(1)} КБ)
+                    {t("call.transfer.incomingFile")} <strong>{p2pPendingOffer.name}</strong> ({formatCoreMessage(t, "units.bytes.kib", { value: (p2pPendingOffer.size / 1024).toFixed(1) })})
                   </span>
                   <div style={{ display: "flex", gap: "6px" }}>
                     <button type="button" className="primary" onClick={() => onP2PDecision?.(true)}>
-                      Принять
+                      {t("call.transfer.accept")}
                     </button>
                     <button type="button" className="secondary" onClick={() => onP2PDecision?.(false)}>
-                      Отклонить
+                      {t("call.common.decline")}
                     </button>
                   </div>
                 </div>
@@ -1610,21 +1610,21 @@ export function TemplateCallSurface({
               {p2pReceivedFiles.map((rf) => (
                 <div key={rf.id} className="transfer-row">
                   <a href={rf.url} download={rf.name} style={{ color: "#9dc4ef", textDecoration: "underline" }}>
-                    {rf.name} ({(rf.size / 1024).toFixed(1)} КБ)
+                    {rf.name} ({formatCoreMessage(t, "units.bytes.kib", { value: (rf.size / 1024).toFixed(1) })})
                   </a>
                   <button type="button" className="secondary" onClick={() => onRemoveP2PFile?.(rf.id)}>
-                    Скрыть
+                    {t("call.common.hide")}
                   </button>
                 </div>
               ))}
               {selectedFiles.map((f, idx) => (
                 <div key={`${f.name}-${idx}`} className="transfer-row">
                   <span>{f.name}</span>
-                  <small>{(f.size / 1024).toFixed(1)} КБ</small>
+                  <small>{formatCoreMessage(t, "units.bytes.kib", { value: (f.size / 1024).toFixed(1) })}</small>
                 </div>
               ))}
               {selectedFiles.length === 0 && !p2pSendProgress && !p2pRecvProgress && !p2pPendingOffer && p2pReceivedFiles.length === 0 && (
-                <p className="empty">Выберите файлы для прямой отправки выбранному участнику.</p>
+                <p className="empty">{t("call.transfer.empty")}</p>
               )}
             </div>
             {(p2pSendProgress || p2pRecvProgress) && (
@@ -1636,8 +1636,8 @@ export function TemplateCallSurface({
                 />
                 <p id="transfer-status" role="status">
                   {p2pSendProgress
-                    ? `Отправка ${p2pSendProgress.name}: ${p2pSendProgress.pct}%`
-                    : `Приём ${p2pRecvProgress?.name}: ${p2pRecvProgress?.pct}%`}
+                    ? formatCoreMessage(t, "call.transfer.sending", { name: p2pSendProgress.name, percent: p2pSendProgress.pct })
+                    : formatCoreMessage(t, "call.transfer.receiving", { name: p2pRecvProgress?.name ?? "", percent: p2pRecvProgress?.pct ?? 0 })}
                 </p>
               </>
             )}
@@ -1656,11 +1656,11 @@ export function TemplateCallSurface({
                 id="transfer-pick"
                 onClick={() => transferInputRef.current?.click()}
               >
-                Выбрать файлы
+                {t("call.transfer.pickFiles")}
               </button>
               {(p2pSendProgress || p2pRecvProgress) && (
                 <button type="button" className="secondary" id="transfer-cancel" onClick={onCancelP2P}>
-                  Остановить
+                  {t("call.transfer.stop")}
                 </button>
               )}
               <button
@@ -1691,7 +1691,7 @@ export function TemplateCallSurface({
                   }
                 }}
               >
-                {sendingGroupFiles ? "Подключение…" : "Отправить"}
+                {sendingGroupFiles ? t("call.stage.connecting") : t("call.transfer.send")}
               </button>
             </div>
           </footer>

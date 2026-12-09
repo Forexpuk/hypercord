@@ -307,4 +307,62 @@ describe("TemplateCallSurface header, captions and participant localization", ()
     expect(ruHtml).toContain("Динамик 1");
     expect(ruHtml).toContain("Битрейт видео");
   });
+
+  it("localizes P2P consent, incoming call overlay, reconnect banner and P2P transfer dialog", () => {
+    const incomingProps = makeCallProps({
+      pendingFileP2PConnect: {
+        callId: "c1",
+        fromUserId: "u2",
+        fromDeviceId: "dev-2",
+        voiceChannelId: "voice-1",
+        sdp: "",
+        sdpType: "offer",
+        receivedAt: 1,
+        expiresAt: 1000,
+      },
+      incomingCall: {
+        callId: "c2",
+        fromUserId: "u2",
+        fromDeviceId: "dev-2",
+        sdp: "",
+        sdpType: "offer",
+        video: true,
+        mediaE2EE: true,
+        mediaE2EEVersion: 4,
+        requiresE2EEEnable: true,
+        replacesActiveCall: false,
+      },
+      p2pPendingOffer: { id: "o1", name: "report-{percent}.pdf", size: 2048 },
+      p2pSendProgress: { id: "o1", name: "report-{percent}.pdf", pct: 50, bytes: 1024, total: 2048 },
+    });
+    const enHtml = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("en")}>
+        <TemplateCallSurface {...incomingProps} />
+      </CoreMessageProvider>,
+    );
+    expect(enHtml).toContain('aria-label="Direct P2P file-transfer connection request"');
+    expect(enHtml).toContain("Accept P2P");
+    expect(enHtml).toContain("Incoming P2P call");
+    expect(enHtml).toContain("Accept (enable E2EE)");
+    expect(enHtml).toContain("With video (E2EE)");
+    expect(enHtml).toContain("Direct encrypted RTCDataChannel without server storage");
+    expect(enHtml).toContain("Incoming P2P file:");
+    expect(enHtml).toContain("2.0 KiB");
+    expect(enHtml).toContain("Sending report-{percent}.pdf: 50%");
+
+    const reconnectProps = makeCallProps({
+      callStatus: "idle",
+      disconnectedCallPeer: { userId: "u2", video: false, mediaE2EE: false, reason: "ice_failed" },
+      onReconnectCall: () => {},
+      onDismissReconnect: () => {},
+    });
+    const ruReconnect = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>
+        <TemplateCallSurface {...reconnectProps} />
+      </CoreMessageProvider>,
+    );
+    expect(ruReconnect).toContain("Звонок прервался");
+    expect(ruReconnect).toContain("Переподключиться");
+    expect(ruReconnect).toContain("Скрыть");
+  });
 });

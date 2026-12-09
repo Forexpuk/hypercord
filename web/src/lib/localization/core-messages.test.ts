@@ -4,8 +4,10 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(631);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(671);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
+      "call.common.decline",
+      "call.common.hide",
       "call.controls.camOff",
       "call.controls.camOn",
       "call.controls.camera",
@@ -55,6 +57,25 @@ describe("Embedded Core settings catalog", () => {
       "call.hiddenBar.mutedShort",
       "call.hiddenBar.region",
       "call.hiddenBar.showPip",
+      "call.incoming.acceptE2ee",
+      "call.incoming.answer",
+      "call.incoming.audioCall",
+      "call.incoming.e2eeAuto",
+      "call.incoming.inCall",
+      "call.incoming.inVoiceRoom",
+      "call.incoming.participantFallback",
+      "call.incoming.protectedE2ee",
+      "call.incoming.protectedP2p",
+      "call.incoming.switchFromCall",
+      "call.incoming.switchFromVoice",
+      "call.incoming.title",
+      "call.incoming.titleReplace",
+      "call.incoming.videoCall",
+      "call.incoming.withVideo",
+      "call.incoming.withVideoE2ee",
+      "call.p2pConsent.accept",
+      "call.p2pConsent.body",
+      "call.p2pConsent.label",
       "call.participant.speaking",
       "call.participant.speakingLower",
       "call.peer.directP2p",
@@ -71,6 +92,10 @@ describe("Embedded Core settings catalog", () => {
       "call.popover.speakerNumber",
       "call.popover.title",
       "call.popover.videoBitrate",
+      "call.reconnect.action",
+      "call.reconnect.body",
+      "call.reconnect.p2pCall",
+      "call.reconnect.title",
       "call.scope.p2p",
       "call.scope.sfu",
       "call.screen.fullscreenHint",
@@ -93,6 +118,21 @@ describe("Embedded Core settings catalog", () => {
       "call.title.p2pVideo",
       "call.title.p2pVoice",
       "call.title.voiceChannel",
+      "call.transfer.accept",
+      "call.transfer.close",
+      "call.transfer.description",
+      "call.transfer.empty",
+      "call.transfer.incomingFile",
+      "call.transfer.noRecipients",
+      "call.transfer.pickFiles",
+      "call.transfer.receiving",
+      "call.transfer.recipient",
+      "call.transfer.recipientGroup",
+      "call.transfer.recipientSelect",
+      "call.transfer.selectedFiles",
+      "call.transfer.send",
+      "call.transfer.sending",
+      "call.transfer.stop",
       "call.units.kbps",
       "call.units.mbps",
       "call.units.ms",
@@ -877,4 +917,6 @@ it("formats call-surface scope, stream and ms templates with strict placeholders
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.footer.packetLoss": "{invalid}"}}), "call.footer.packetLoss", {percent: 3})).toBe("loss 3%");
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.units.kbps": "{value} キロbps", "call.popover.speakerNumber": "{number} 番スピーカー"}}), "call.units.kbps", {value: "128"})).toBe("128 キロbps");
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.popover.speakerNumber": "{number} 番スピーカー"}}), "call.popover.speakerNumber", {number: 2})).toBe("2 番スピーカー");
+  expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.transfer.sending": "{percent}% 送信中: {name}"}}), "call.transfer.sending", {name: "doc-{percent}.pdf", percent: 45})).toBe("45% 送信中: doc-{percent}.pdf");
+  expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.transfer.receiving": "{invalid}"}}), "call.transfer.receiving", {name: "a.bin", percent: 80})).toBe("Receiving a.bin: 80%");
 });
