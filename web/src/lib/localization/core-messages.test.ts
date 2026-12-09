@@ -3,7 +3,33 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(382);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(406);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.dm.") || key.startsWith("workspace.presence.")).sort()).toEqual([
+      "workspace.dm.about",
+      "workspace.dm.allFiles",
+      "workspace.dm.bio",
+      "workspace.dm.call",
+      "workspace.dm.close",
+      "workspace.dm.description",
+      "workspace.dm.direct",
+      "workspace.dm.dismiss",
+      "workspace.dm.files",
+      "workspace.dm.footer",
+      "workspace.dm.hide",
+      "workspace.dm.mute",
+      "workspace.dm.noFiles",
+      "workspace.dm.noticeDisabled",
+      "workspace.dm.noticeEnabled",
+      "workspace.dm.pinned",
+      "workspace.dm.show",
+      "workspace.dm.title",
+      "workspace.dm.unmute",
+      "workspace.dm.video",
+      "workspace.presence.dnd",
+      "workspace.presence.idle",
+      "workspace.presence.offline",
+      "workspace.presence.online",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.composer.")).sort()).toEqual([
       "workspace.composer.cancel",
       "workspace.composer.commands",

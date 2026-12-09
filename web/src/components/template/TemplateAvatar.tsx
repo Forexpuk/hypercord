@@ -2,6 +2,10 @@
 
 import React from "react";
 import type { Member } from "@/lib/chat-types";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN, type CoreMessageLookup } from "@/lib/localization/core-messages";
+
+const legacyPresenceLabels = createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN});
 
 const FALLBACK_TONES = [
   "#304664",
@@ -42,17 +46,17 @@ export function resolveMemberPresenceStatus(member?: Partial<Member> | null): Ef
   return "online";
 }
 
-export function describeMemberPresenceStatus(status: EffectivePresenceStatus): string {
+export function describeMemberPresenceStatus(status: EffectivePresenceStatus, t: CoreMessageLookup = legacyPresenceLabels): string {
   switch (status) {
     case "online":
-      return "В сети";
+      return t("workspace.presence.online");
     case "idle":
-      return "Не на месте";
+      return t("workspace.presence.idle");
     case "dnd":
-      return "Не беспокоить";
+      return t("workspace.presence.dnd");
     case "offline":
     default:
-      return "Не в сети";
+      return t("workspace.presence.offline");
   }
 }
 
@@ -71,6 +75,7 @@ export function TemplateAvatar({
   speaking?: boolean;
   showStatus?: boolean;
 }) {
+  const t = useCoreMessages();
   const label = name || memberDisplayName(member);
   const bg = member?.avatar_color || FALLBACK_TONES[hashString(label) % FALLBACK_TONES.length];
   const ringStyle: React.CSSProperties | undefined = speaking
@@ -112,7 +117,7 @@ export function TemplateAvatar({
   }
 
   const presence = resolveMemberPresenceStatus(member);
-  const statusTitle = describeMemberPresenceStatus(presence);
+  const statusTitle = describeMemberPresenceStatus(presence, t);
   const isLarge = className.includes("dm-avatar") || className.includes("entry-avatar");
 
   return (

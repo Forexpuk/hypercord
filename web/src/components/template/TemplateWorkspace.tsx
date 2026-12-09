@@ -515,7 +515,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const [emojiPopupOpen, setEmojiPopupOpen] = useState(false);
   const [callDetached, setCallDetached] = useState(false);
   const [callPipHidden, setCallPipHidden] = useState(false);
-  const [noticeText, setNoticeText] = useState<string | null>(null);
+  const [noticeText, setNoticeText] = useState<string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled"} | null>(null);
   const [composerState, setComposerState] = useState<ChannelComposerState>(EMPTY_CHANNEL_COMPOSER_STATE);
   const [dragOverExternal, setDragOverExternal] = useState(false);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
@@ -743,7 +743,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     [activeChannelId],
   );
 
-  const showNotice = useCallback((msg: string) => {
+  const showNotice = useCallback((msg: string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled"}) => {
     setNoticeText(msg);
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = setTimeout(() => setNoticeText(null), 3200);
@@ -1617,14 +1617,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     const peerName = memberDisplayName(dmPeerMember);
     const peerPresence = resolveMemberPresenceStatus(dmPeerMember);
     return (
-      <section className="dm-card" aria-label="О собеседнике">
+      <section className="dm-card" aria-label={t("workspace.dm.title")}>
         <div className="dm-card-head">
           <TemplateAvatar member={dmPeerMember} className="dm-avatar" showStatus />
           <div>
             <strong title={peerName}>{peerName}</strong>
             <small>
               <i className={`dm-dot ${peerPresence}`} aria-hidden="true" />
-              {describeMemberPresenceStatus(peerPresence)}
+              {describeMemberPresenceStatus(peerPresence, t)}
             </small>
           </div>
         </div>
@@ -1639,7 +1639,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             }}
           >
             <TIcon id="phone" />
-            <span>Позвонить</span>
+            <span>{t("workspace.dm.call")}</span>
           </button>
           <button
             type="button"
@@ -1650,23 +1650,23 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             }}
           >
             <TIcon id="video" />
-            <span>Видео</span>
+            <span>{t("workspace.dm.video")}</span>
           </button>
         </div>
 
         <section className="dm-section">
-          <h3>О пользователе</h3>
+          <h3>{t("workspace.dm.about")}</h3>
           <span className="dm-about">@{dmPeerMember.username}</span>
           {dmPeerMember.status_text && <span className="dm-about">{dmPeerMember.status_text}</span>}
           <span className="dm-about">
-            {dmPeerMember.bio || "Участник приватного рабочего пространства HyperCord."}
+            {dmPeerMember.bio || t("workspace.dm.bio")}
           </span>
         </section>
 
         <section className="dm-section">
-          <h3>Общие файлы · {dmSharedFiles.length}</h3>
+          <h3>{formatCoreMessage(t, "workspace.dm.files", {count: dmSharedFiles.length})}</h3>
           {dmSharedFiles.length === 0 ? (
-            <span className="dm-empty">Пока нет вложений</span>
+            <span className="dm-empty">{t("workspace.dm.noFiles")}</span>
           ) : (
             <>
               {dmSharedFiles.slice(0, 3).map((f) => (
@@ -1693,7 +1693,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="folder" />
-                <span>Все файлы</span>
+                <span>{t("workspace.dm.allFiles")}</span>
               </button>
             </>
           )}
@@ -1701,7 +1701,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
         {pinnedMessages.length > 0 && (
           <section className="dm-section">
-            <h3>Закреплённое</h3>
+            <h3>{t("workspace.dm.pinned")}</h3>
             {pinnedMessages.slice(0, 2).map((pm) => {
               const preview = formatMessagePreview(pm, members, t);
               return (
@@ -1729,21 +1729,21 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             className="dm-utility"
             onClick={() => {
               toggleMuteChannel(dmKey);
-              showNotice(dmIsMuted ? "Уведомления чата включены" : "Уведомления чата отключены");
+              showNotice({key: dmIsMuted ? "workspace.dm.noticeEnabled" : "workspace.dm.noticeDisabled"});
             }}
           >
             <TIcon id="bell" />
-            <span>{dmIsMuted ? "Включить уведомления" : "Выключить уведомления"}</span>
+            <span>{t(dmIsMuted ? "workspace.dm.unmute" : "workspace.dm.mute")}</span>
           </button>
         </div>
 
-        <p className="dm-foot">Личный зашифрованный чат E2EE</p>
+        <p className="dm-foot">{t("workspace.dm.footer")}</p>
       </section>
     );
   };
 
   const activeBanner =
-    noticeText ||
+    (typeof noticeText === "string" ? noticeText : noticeText ? t(noticeText.key) : null) ||
     voiceNotice ||
     callError ||
     (showReconnectingBanner ? "Переподключение к серверу HyperCord…" : null);
@@ -2427,8 +2427,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 aria-label={
                   isDMChannel
                     ? membersToggleExpanded
-                      ? "Скрыть сведения о собеседнике"
-                      : "Показать сведения о собеседнике"
+                      ? t("workspace.dm.hide")
+                      : t("workspace.dm.show")
                     : membersToggleExpanded
                       ? "Скрыть участников"
                       : "Показать участников"
@@ -2436,8 +2436,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 title={
                   isDMChannel
                     ? membersToggleExpanded
-                      ? "Скрыть сведения о собеседнике"
-                      : "Показать сведения о собеседнике"
+                      ? t("workspace.dm.hide")
+                      : t("workspace.dm.show")
                     : membersToggleExpanded
                       ? "Скрыть участников"
                       : "Показать участников"
@@ -4045,11 +4045,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <div className="modal-heading">
               <span className="item-icon"><TIcon id="people" /></span>
               <div>
-                <h3 id="dm-panel-dialog-heading">О собеседнике</h3>
-                <p>Профиль, общие файлы и звонки.</p>
+                <h3 id="dm-panel-dialog-heading">{t("workspace.dm.title")}</h3>
+                <p>{t("workspace.dm.description")}</p>
               </div>
             </div>
-            <button type="button" className="x" aria-label="Закрыть окно" onClick={() => setDmDrawerOpen(false)}>
+            <button type="button" className="x" aria-label={t("workspace.dm.close")} onClick={() => setDmDrawerOpen(false)}>
               <TIcon id="studio-x" />
             </button>
           </header>
@@ -4057,10 +4057,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <div id="dm-mobile">{renderDmCardContent()}</div>
           </div>
           <footer className="modal-foot">
-            <p>Личные сообщения</p>
+            <p>{t("workspace.dm.direct")}</p>
             <div className="actions">
               <button type="button" className="secondary modal-close-mobile" onClick={() => setDmDrawerOpen(false)}>
-                Закрыть
+                {t("workspace.dm.dismiss")}
               </button>
             </div>
           </footer>
