@@ -2673,7 +2673,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 // Unified typed message parsing (HC-03 / ARCH-09)
                 const callPeerName =
                   parsedContent.kind === "call"
-                    ? resolveCallPeerDisplayName(parsedContent.peerId, members)
+                    ? resolveCallPeerDisplayName(parsedContent.peerId, members, t)
                     : undefined;
                 const showFileCaption =
                   Boolean(m.file_blob_id && m.file_name) &&
