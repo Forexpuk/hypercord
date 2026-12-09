@@ -4,7 +4,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(913);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(933);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.signedWidget.")).sort()).toEqual([
       "dialogs.signedWidget.activation.allowDisplay",
       "dialogs.signedWidget.activation.allowOpen",
@@ -223,8 +223,21 @@ describe("Embedded Core settings catalog", () => {
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("auth.")).sort()).toEqual([
       "auth.captcha.action",
       "auth.captcha.busy",
+      "auth.captcha.completeError",
+      "auth.captcha.completed",
+      "auth.captcha.configError",
+      "auth.captcha.expired",
+      "auth.captcha.failed",
+      "auth.captcha.invalidLink",
+      "auth.captcha.loadError",
       "auth.captcha.passed",
+      "auth.captcha.preparing",
+      "auth.captcha.privacyNote",
+      "auth.captcha.prompt",
       "auth.captcha.required",
+      "auth.captcha.scriptError",
+      "auth.captcha.subtitle",
+      "auth.captcha.verifying",
       "auth.captcha.waiting",
       "auth.footer.e2ee",
       "auth.invite.label",
@@ -256,6 +269,13 @@ describe("Embedded Core settings catalog", () => {
       "auth.totp.qrAlt",
       "auth.totp.title",
       "auth.totp.verifying",
+      "auth.totpReset.codePlaceholder",
+      "auth.totpReset.confirmButton",
+      "auth.totpReset.copyKey",
+      "auth.totpReset.description",
+      "auth.totpReset.invalidCode",
+      "auth.totpReset.secretLabel",
+      "auth.totpReset.title",
       "auth.username.label",
       "auth.username.placeholder",
     ]);
