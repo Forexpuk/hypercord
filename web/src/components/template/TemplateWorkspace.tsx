@@ -1793,12 +1793,12 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         }}
       >
         {/* LEFT ICON RAIL */}
-        <nav className="rail" aria-label="Разделы HyperCord">
+        <nav className="rail" aria-label={t("workspace.rail.sections")}>
           <button
             type="button"
             className={`icon${activeChannelId === "general" ? " active" : ""}`}
-            aria-label="Главная"
-            title="Главная (#общий)"
+            aria-label={t("workspace.rail.home")}
+            title={t("workspace.rail.homeTitle")}
             onClick={() => onSelectChannel("general")}
           >
             <TIcon id="home" />
@@ -1808,8 +1808,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           <button
             type="button"
             className="icon"
-            aria-label="Файлы"
-            title="Менеджер файлов (E2EE)"
+            aria-label={t("workspace.nav.files")}
+            title={t("workspace.rail.filesTitle")}
             onClick={() => openUnifiedFiles(null, null)}
           >
             <TIcon id="folder" />
@@ -1820,7 +1820,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               id="functions-toggle"
               type="button"
               className="icon"
-              aria-label="Функции"
+              aria-label={t("workspace.rail.functions")}
               aria-controls="functions-popup"
               aria-expanded={functionsPopupOpen}
               onClick={() => setFunctionsPopupOpen((v) => !v)}
@@ -1828,7 +1828,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <TIcon id="dots" />
             </button>
             {/* HC-14 / A3: Exact 4 v14 Functions entries */}
-            <div id="functions-popup" className="mock-popup" aria-label="Функции" hidden={!functionsPopupOpen}>
+            <div id="functions-popup" className="mock-popup" aria-label={t("workspace.rail.functions")} hidden={!functionsPopupOpen}>
               <button
                 type="button"
                 className="nav-item"
@@ -1839,7 +1839,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="search" />
-                <span>Команды</span>
+                <span>{t("workspace.rail.commands")}</span>
                 <kbd className="palette-menu-hint">Ctrl K</kbd>
               </button>
               <button
@@ -1851,7 +1851,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="hash" />
-                <span>Быстрый переход</span>
+                <span>{t("workspace.rail.quickNavigation")}</span>
               </button>
               <button
                 type="button"
@@ -1862,7 +1862,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="people" />
-                <span>Пригласить участника</span>
+                <span>{t("palette.action.invite.title")}</span>
               </button>
               <button
                 type="button"
@@ -1873,7 +1873,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="tune" />
-                <span>Горячие клавиши</span>
+                <span>{t("dialogs.shortcuts.title")}</span>
               </button>
             </div>
           </div>
@@ -1883,14 +1883,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           <button
             type="button"
             className="icon"
-            aria-label="Плагины и модули"
-            title="Каталог плагинов"
+            aria-label={t("workspace.rail.plugins")}
+            title={t("palette.action.plugins.title")}
             onClick={() => setPluginsOpen(true)}
           >
             <TIcon id="puzzle" />
           </button>
 
-          <div id="pinned-plugins" aria-label="Закреплённые модули" hidden={effectivePinnedIds.length === 0}>
+          <div id="pinned-plugins" aria-label={t("workspace.rail.pinned")} hidden={effectivePinnedIds.length === 0}>
             {effectivePinnedIds.map((modId) => {
               const rail = railContributions.find((r) => r.moduleId === modId);
               if (!rail) return null;
@@ -1900,7 +1900,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     type="button"
                     className="icon pinned-icon"
                     title={rail.label}
-                    aria-label={`Открыть модуль: ${rail.label}`}
+                    aria-label={formatCoreMessage(t, "workspace.rail.openModule", {name: rail.label})}
                     onClick={rail.onOpen}
                   >
                     <TIcon id={rail.icon} />
@@ -1908,8 +1908,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                   <button
                     type="button"
                     className="icon unpin"
-                    title="Открепить"
-                    aria-label={`Открепить ${rail.label}`}
+                    title={t("workspace.context.unpin")}
+                    aria-label={formatCoreMessage(t, "workspace.rail.unpinModule", {name: rail.label})}
                     onClick={() => togglePinModule(modId)}
                   >
                     <TIcon id="pin" />
@@ -1927,8 +1927,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 type="button"
                 className="icon"
                 data-declarative-widget={w.descriptor.moduleId}
-                aria-label={`Открыть модуль: ${w.descriptor.label}`}
-                title={`Модуль: ${w.descriptor.label}`}
+                aria-label={formatCoreMessage(t, "workspace.rail.openModule", {name: w.descriptor.label})}
+                title={formatCoreMessage(t, "workspace.rail.module", {name: w.descriptor.label})}
                 onClick={w.onOpen}
               >
                 <TIcon id={w.descriptor.icon} />
@@ -1943,8 +1943,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               type="button"
               className="icon"
               data-open-settings=""
-              aria-label="Настройки"
-              title="Настройки"
+              aria-label={t("settings.shell.title")}
+              title={t("settings.shell.title")}
               onClick={() => openUnifiedSettings("appearance")}
             >
               <TIcon id="tune" />
@@ -1952,8 +1952,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <button
               type="button"
               className="account-avatar"
-              aria-label="Мой профиль"
-              title="Мой профиль"
+              aria-label={t("dialogs.profile.title")}
+              title={t("dialogs.profile.title")}
               onClick={() => setProfileOpen(true)}
             >
               <TemplateAvatar member={selfMember} name={session.username} className="member-avatar" />
@@ -2335,7 +2335,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               }}
             >
               <TIcon id="search" />
-              <span>Команды</span>
+              <span>{t("workspace.rail.commands")}</span>
             </button>
             {declarativeWidgets.map(w => (
               <button
@@ -2348,7 +2348,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id={w.descriptor.icon} />
-                <span>Модуль: {w.descriptor.label}</span>
+                <span>{formatCoreMessage(t, "workspace.rail.module", {name: w.descriptor.label})}</span>
               </button>
             ))}
             {railFooterWidgets.map((widget) => widget.mobile && (
@@ -2374,7 +2374,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               }}
             >
               <TIcon id="tune" />
-              <span>Настройки</span>
+              <span>{t("settings.shell.title")}</span>
             </button>
             <button
               type="button"
@@ -2386,7 +2386,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <span className="account-avatar">
                 <TemplateAvatar member={selfMember} name={session.username} className="member-avatar" />
               </span>
-              <span>Мой профиль</span>
+              <span>{t("dialogs.profile.title")}</span>
             </button>
           </div>
         </aside>

@@ -4,7 +4,21 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(524);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(536);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.rail.")).sort()).toEqual([
+      "workspace.rail.commands",
+      "workspace.rail.filesTitle",
+      "workspace.rail.functions",
+      "workspace.rail.home",
+      "workspace.rail.homeTitle",
+      "workspace.rail.module",
+      "workspace.rail.openModule",
+      "workspace.rail.pinned",
+      "workspace.rail.plugins",
+      "workspace.rail.quickNavigation",
+      "workspace.rail.sections",
+      "workspace.rail.unpinModule",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.header.") || key.startsWith("dialogs.pins.")).sort()).toEqual([
       "dialogs.pins.count",
       "dialogs.pins.empty",

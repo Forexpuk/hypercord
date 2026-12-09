@@ -3,6 +3,18 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.rail.sections": "HyperCord sections",
+  "workspace.rail.home": "Home",
+  "workspace.rail.homeTitle": "Home (#general)",
+  "workspace.rail.filesTitle": "File manager (E2EE)",
+  "workspace.rail.functions": "Functions",
+  "workspace.rail.commands": "Commands",
+  "workspace.rail.quickNavigation": "Quick navigation",
+  "workspace.rail.plugins": "Plugins and modules",
+  "workspace.rail.pinned": "Pinned modules",
+  "workspace.rail.openModule": "Open module: {name}",
+  "workspace.rail.unpinModule": "Unpin {name}",
+  "workspace.rail.module": "Module: {name}",
   "workspace.header.openMenu": "Open menu",
   "workspace.header.closeMenu": "Close menu",
   "workspace.header.tabs": "Channel tabs",
@@ -536,6 +548,18 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.rail.sections": "Разделы HyperCord",
+  "workspace.rail.home": "Главная",
+  "workspace.rail.homeTitle": "Главная (#общий)",
+  "workspace.rail.filesTitle": "Менеджер файлов (E2EE)",
+  "workspace.rail.functions": "Функции",
+  "workspace.rail.commands": "Команды",
+  "workspace.rail.quickNavigation": "Быстрый переход",
+  "workspace.rail.plugins": "Плагины и модули",
+  "workspace.rail.pinned": "Закреплённые модули",
+  "workspace.rail.openModule": "Открыть модуль: {name}",
+  "workspace.rail.unpinModule": "Открепить {name}",
+  "workspace.rail.module": "Модуль: {name}",
   "workspace.header.openMenu": "Открыть меню",
   "workspace.header.closeMenu": "Закрыть меню",
   "workspace.header.tabs": "Вкладки каналов",
@@ -1076,6 +1100,9 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.rail.openModule": {name: string};
+  "workspace.rail.unpinModule": {name: string};
+  "workspace.rail.module": {name: string};
   "workspace.header.searchChannel": {name: string};
   "workspace.header.searchDM": {name: string};
   "dialogs.pins.count": {count: number};
