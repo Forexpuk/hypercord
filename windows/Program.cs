@@ -12,7 +12,7 @@ internal static class Program
         using var mutex = new Mutex(true, "HyperCordDesktopSingleInstance", out bool isNew);
         if (!isNew)
         {
-            MessageBox.Show("HyperCord уже запущен (проверьте значок в трее).", "HyperCord", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(ShellMessages.Get("app.alreadyRunning"), "HyperCord", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
 
