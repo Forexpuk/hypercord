@@ -4,7 +4,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(798);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(799);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.plugins.")).sort()).toEqual([
       "dialogs.plugins.activeCount",
       "dialogs.plugins.addPlugin",
@@ -43,6 +43,7 @@ describe("Embedded Core settings catalog", () => {
       "mediaPlayer.autoplayBlocked",
       "mediaPlayer.autoplayEnable",
       "mediaPlayer.defaultFileTitle",
+      "mediaPlayer.defaultTrackTitle",
       "mediaPlayer.error.invalidQueueUrl",
       "mediaPlayer.error.invalidUrl",
       "mediaPlayer.error.load",
