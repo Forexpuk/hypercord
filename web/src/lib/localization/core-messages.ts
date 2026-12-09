@@ -3,6 +3,11 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.notice.reconnecting": "Reconnecting to the HyperCord server…",
+  "workspace.notice.drop": "Drop the file to encrypt it end-to-end and send it",
+  "workspace.notice.channelCreated": "Channel #{name} created",
+  "workspace.notice.voiceCreated": "Voice channel “{name}” created",
+  "workspace.notice.settingsSaved": "Settings saved",
   "workspace.rail.sections": "HyperCord sections",
   "workspace.rail.home": "Home",
   "workspace.rail.homeTitle": "Home (#general)",
@@ -548,6 +553,11 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.notice.reconnecting": "Переподключение к серверу HyperCord…",
+  "workspace.notice.drop": "Отпустите файл для сквозного E2EE шифрования и отправки",
+  "workspace.notice.channelCreated": "Канал #{name} создан",
+  "workspace.notice.voiceCreated": "Голосовой канал «{name}» создан",
+  "workspace.notice.settingsSaved": "Настройки сохранены",
   "workspace.rail.sections": "Разделы HyperCord",
   "workspace.rail.home": "Главная",
   "workspace.rail.homeTitle": "Главная (#общий)",
@@ -1100,6 +1110,8 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.notice.channelCreated": {name: string};
+  "workspace.notice.voiceCreated": {name: string};
   "workspace.rail.openModule": {name: string};
   "workspace.rail.unpinModule": {name: string};
   "workspace.rail.module": {name: string};

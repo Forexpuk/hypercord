@@ -4,7 +4,15 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(536);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(541);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.notice.")).sort()).toEqual([
+      "workspace.notice.channelCreated",
+      "workspace.notice.copied",
+      "workspace.notice.drop",
+      "workspace.notice.reconnecting",
+      "workspace.notice.settingsSaved",
+      "workspace.notice.voiceCreated",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.rail.")).sort()).toEqual([
       "workspace.rail.commands",
       "workspace.rail.filesTitle",
