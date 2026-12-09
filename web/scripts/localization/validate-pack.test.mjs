@@ -58,6 +58,10 @@ describe("LOC-08 language-pack validator CLI & library", () => {
     const pubConflict = Buffer.from(JSON.stringify({ ...base, local_origin: true, publisher: "Acme" }));
     expect(validateLanguagePackBuffer(pubConflict).ok).toBe(false);
 
+    // A non-string publisher must be rejected even for local-origin packs.
+    const invalidPublisherType = Buffer.from(JSON.stringify({ ...base, publisher: 123 }));
+    expect(validateLanguagePackBuffer(invalidPublisherType).ok).toBe(false);
+
     // Bidi override injection
     const bidiPack = Buffer.from(
       JSON.stringify({ ...base, messages: { "settings.title": "Test \u202E injected" } }),
@@ -72,6 +76,27 @@ describe("LOC-08 language-pack validator CLI & library", () => {
     const phRes = validateLanguagePackBuffer(badPlaceholder, { reference: ref });
     expect(phRes.ok).toBe(false);
     expect(phRes.errors.some((e) => e.includes("placeholder mismatch"))).toBe(true);
+
+    // Stray braces are invalid even when the placeholder names that remain match.
+    const badBraces = Buffer.from(
+      JSON.stringify({ ...base, messages: { "greeting.hello": "こんにちは {name" } }),
+    );
+    expect(validateLanguagePackBuffer(badBraces, { reference: ref }).ok).toBe(false);
+  });
+
+  it("matches Go canonical JSON escaping, trims display names, and reports unknown coverage without a reference", () => {
+    const base = JSON.parse(fs.readFileSync(EXAMPLE_PACK, "utf8"));
+    const raw = Buffer.from(JSON.stringify({
+      ...base,
+      display_name: " 日本語 ",
+      messages: { "settings.title": "<b>A & B</b>" },
+    }));
+    const result = validateLanguagePackBuffer(raw);
+    expect(result.ok).toBe(true);
+    expect(result.metadata.display_name).toBe("日本語");
+    expect(result.canonicalJson).toContain("\\u003cb\\u003eA \\u0026 B\\u003c/b\\u003e");
+    expect(result.referenceKeys).toBe(0);
+    expect(result.coveragePct).toBeNull();
   });
 
   it("exits 0 on valid pack via CLI and returns structured JSON with --json", () => {
