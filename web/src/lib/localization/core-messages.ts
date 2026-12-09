@@ -3,6 +3,19 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.gif.description": "Choose a GIF for the open conversation.",
+  "dialogs.gif.close": "Close window",
+  "dialogs.gif.search": "Search GIFs",
+  "dialogs.gif.placeholder": "Find GIF…",
+  "dialogs.gif.list": "GIF list",
+  "dialogs.gif.fallbackTitle": "GIF {number}",
+  "dialogs.gif.send": "Send GIF: {title}",
+  "dialogs.gif.error": "Could not load the GIF catalog",
+  "dialogs.gif.empty": "No GIFs found.",
+  "dialogs.gif.loading": "Loading…",
+  "dialogs.gif.footer": "Giphy and local file",
+  "dialogs.gif.dismiss": "Close",
+  "dialogs.gif.local": "Choose GIF from device",
   "dialogs.createChannel.title.voice": "New voice channel",
   "dialogs.createChannel.title.text": "New text channel",
   "dialogs.createChannel.description": "Available to workspace members.",
@@ -300,6 +313,19 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.gif.description": "Выберите GIF для открытой переписки.",
+  "dialogs.gif.close": "Закрыть окно",
+  "dialogs.gif.search": "Поиск GIF",
+  "dialogs.gif.placeholder": "Найти GIF…",
+  "dialogs.gif.list": "Список GIF",
+  "dialogs.gif.fallbackTitle": "GIF {number}",
+  "dialogs.gif.send": "Отправить GIF: {title}",
+  "dialogs.gif.error": "Не удалось загрузить каталог GIF",
+  "dialogs.gif.empty": "GIF не найдены.",
+  "dialogs.gif.loading": "Загрузка…",
+  "dialogs.gif.footer": "Giphy и локальный файл",
+  "dialogs.gif.dismiss": "Закрыть",
+  "dialogs.gif.local": "Выбрать GIF с устройства",
   "dialogs.createChannel.title.voice": "Новый голосовой канал",
   "dialogs.createChannel.title.text": "Новый текстовый канал",
   "dialogs.createChannel.description": "Будет доступен участникам рабочего пространства.",
@@ -604,6 +630,8 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "dialogs.gif.fallbackTitle": {number: number};
+  "dialogs.gif.send": {title: string};
   "dialogs.createChannel.capacity": {min: number; max: number};
   "dialogs.voiceRoom.title": {name: string; count: number};
   "dialogs.voiceRoom.description": {max: number};

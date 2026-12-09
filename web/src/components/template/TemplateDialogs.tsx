@@ -1903,10 +1903,12 @@ export function GifDialog({
   onSelectGifUrl: (url: string) => void;
   onUploadLocalGif: (file: File) => void;
 }) {
+  const t = useCoreMessages();
   const [q, setQ] = useState("");
   const [items, setItems] = useState<Array<{ id: string; title: string; url: string; preview?: string }>>([]);
   const [loading, setLoading] = useState(false);
-  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [error, setError] = useState<{kind: "external"; message: string} | {kind: "fallback"} | null>(null);
+  const errMsg = error?.kind === "external" ? error.message : error ? t("dialogs.gif.error") : null;
   const localRef = useRef<HTMLInputElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -1916,7 +1918,7 @@ export function GifDialog({
     let alive = true;
     const timer = setTimeout(async () => {
       setLoading(true);
-      setErrMsg(null);
+      setError(null);
       try {
         const res = await apiFetch(`/api/giphy?q=${encodeURIComponent(q.trim())}`);
         if (!alive) return;
@@ -1925,7 +1927,7 @@ export function GifDialog({
       } catch (err) {
         if (alive) {
           setItems([]);
-          setErrMsg(err instanceof Error ? err.message : "Не удалось загрузить каталог GIF");
+          setError(err instanceof Error ? {kind: "external", message: err.message} : {kind: "fallback"});
         }
       } finally {
         if (alive) setLoading(false);
@@ -1945,10 +1947,10 @@ export function GifDialog({
             <span className="item-icon"><TIcon id="studio-photo" /></span>
             <div>
               <h3 id="gif-dialog-heading">GIF</h3>
-              <p>Выберите GIF для открытой переписки.</p>
+              <p>{t("dialogs.gif.description")}</p>
             </div>
           </div>
-          <button type="button" className="x" aria-label="Закрыть окно" onClick={onClose}>
+          <button type="button" className="x" aria-label={t("dialogs.gif.close")} onClick={onClose}>
             <TIcon id="studio-x" />
           </button>
         </header>
@@ -1958,22 +1960,22 @@ export function GifDialog({
             <input
               ref={inputRef}
               type="search"
-              aria-label="Поиск GIF"
-              placeholder="Найти GIF…"
+              aria-label={t("dialogs.gif.search")}
+              placeholder={t("dialogs.gif.placeholder")}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
           </label>
-          <div id="gif-grid" role="list" aria-label="Список GIF">
+          <div id="gif-grid" role="list" aria-label={t("dialogs.gif.list")}>
             {items.map((g, idx) => {
-              const title = (g.title || "").trim() || `GIF ${idx + 1}`;
+              const title = (g.title || "").trim() || formatCoreMessage(t, "dialogs.gif.fallbackTitle", {number: idx + 1});
               return (
                 <button
                   key={g.id || g.url}
                   type="button"
                   role="listitem"
                   className="gif-choice"
-                  aria-label={`Отправить GIF: ${title}`}
+                  aria-label={formatCoreMessage(t, "dialogs.gif.send", {title})}
                   onClick={() => {
                     onSelectGifUrl(g.url);
                     onClose();
@@ -1992,7 +1994,7 @@ export function GifDialog({
               {errMsg}
             </p>
           )}
-          {!loading && !errMsg && items.length === 0 && <p className="empty">GIF не найдены.</p>}
+          {!loading && !errMsg && items.length === 0 && <p className="empty">{t("dialogs.gif.empty")}</p>}
           <input
             ref={localRef}
             id="gif-local"
@@ -2010,13 +2012,13 @@ export function GifDialog({
           />
         </div>
         <footer className="modal-foot">
-          <p>{loading ? "Загрузка…" : "Giphy и локальный файл"}</p>
+          <p>{t(loading ? "dialogs.gif.loading" : "dialogs.gif.footer")}</p>
           <div className="actions">
             <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
-              Закрыть
+              {t("dialogs.gif.dismiss")}
             </button>
             <button type="button" className="primary" id="gif-local-button" onClick={() => localRef.current?.click()}>
-              Выбрать GIF с устройства
+              {t("dialogs.gif.local")}
             </button>
           </div>
         </footer>
