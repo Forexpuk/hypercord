@@ -263,7 +263,7 @@ if [[ "$volume_exists" == true ]]; then
   "$DOCKER_BIN" run --rm --pull=missing \
     --mount "type=volume,src=$volume_name,dst=/data,readonly" \
     --mount "type=bind,src=$BACKUP_DIR,dst=/backup" \
-    "$BACKUP_IMAGE" sh -ec 'tar -czf "/backup/$1" -C /data .' sh "$backup_name"
+    "$BACKUP_IMAGE" sh -ec 'umask 077; tar -czf "/backup/$1" -C /data .' sh "$backup_name"
   [[ -s "$BACKUP_DIR/$backup_name" ]] || die 'Data backup was not created.'
   tar -tzf "$BACKUP_DIR/$backup_name" >/dev/null || die 'Data backup archive is corrupt.'
 fi
