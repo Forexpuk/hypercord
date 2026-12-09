@@ -125,6 +125,18 @@ describe("LanguageSettingsPanel (LOC-05)", () => {
     expect(html).toContain("1/10 keys");
   });
 
+  it("keeps admin mutations disabled until the first inventory revision is loaded", () => {
+    const client = new LocalizationCatalogClient({ storage: null });
+    client.setSession("https://chat.example", "alice", "tok-admin");
+    const html = renderToStaticMarkup(
+      <LanguageSettingsPanel client={client} token="tok-admin" isAdmin={true} />,
+    );
+    expect(html).toContain('data-testid="localization-inventory-loading"');
+    expect(html).toMatch(/data-testid="server-default-locale-select"[^>]*disabled/);
+    expect(html).toMatch(/type="file"[^>]*disabled/);
+    expect(html).toMatch(/type="submit"[^>]*disabled/);
+  });
+
   it("adminSetServerDefaultLocale sends expected_revision and handles 409 conflict", async () => {
     let capturedBody = "";
     const okRes = await adminSetServerDefaultLocale({
