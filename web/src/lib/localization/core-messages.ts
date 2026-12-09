@@ -3,6 +3,9 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.message.replyLine": "{name}: {preview}",
+  "workspace.message.replyFallback": "Reply",
+  "workspace.message.openImage": "Open image: {name}",
   "workspace.receipt.sending": "Sending…",
   "workspace.receipt.failed": "Not delivered",
   "workspace.receipt.read": "Read",
@@ -461,6 +464,9 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.message.replyLine": "{name}: {preview}",
+  "workspace.message.replyFallback": "Ответ",
+  "workspace.message.openImage": "Открыть изображение: {name}",
   "workspace.receipt.sending": "Отправка…",
   "workspace.receipt.failed": "Не доставлено",
   "workspace.receipt.read": "Прочитано",
@@ -926,6 +932,8 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.message.replyLine": {name: string; preview: string};
+  "workspace.message.openImage": {name: string};
   "workspace.history.typing": {names: string};
   "workspace.roster.title": {count: number};
   "workspace.roster.group": {status: string; count: number};
