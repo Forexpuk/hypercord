@@ -3,6 +3,15 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "emojiPicker.title": "Choose emoji",
+  "emojiPicker.searchPlaceholder": "Search emoji...",
+  "emojiPicker.recent": "Frequently used",
+  "emojiPicker.empty": "Nothing found",
+  "emojiPicker.category.emotions": "Emotions",
+  "emojiPicker.category.gestures": "Gestures",
+  "emojiPicker.category.symbols": "Symbols & hearts",
+  "emojiPicker.category.foodAnimals": "Food & animals",
+  "emojiPicker.category.objectsGames": "Objects & games",
   "dialogs.invite.title": "Invite a member",
   "dialogs.invite.description": "One-time invite code for secure registration.",
   "dialogs.invite.close": "Close invite",
@@ -742,6 +751,15 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "emojiPicker.title": "Выбор эмодзи",
+  "emojiPicker.searchPlaceholder": "Поиск эмодзи...",
+  "emojiPicker.recent": "Часто используемые",
+  "emojiPicker.empty": "Ничего не найдено",
+  "emojiPicker.category.emotions": "Эмоции",
+  "emojiPicker.category.gestures": "Жесты",
+  "emojiPicker.category.symbols": "Символы и сердца",
+  "emojiPicker.category.foodAnimals": "Еда и животные",
+  "emojiPicker.category.objectsGames": "Предметы и игры",
   "dialogs.invite.title": "Пригласить участника",
   "dialogs.invite.description": "Одноразовый код приглашения для защищённой регистрации.",
   "dialogs.invite.close": "Закрыть приглашение",

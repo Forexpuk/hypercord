@@ -4,7 +4,18 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(730);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(739);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("emojiPicker.")).sort()).toEqual([
+      "emojiPicker.category.emotions",
+      "emojiPicker.category.foodAnimals",
+      "emojiPicker.category.gestures",
+      "emojiPicker.category.objectsGames",
+      "emojiPicker.category.symbols",
+      "emojiPicker.empty",
+      "emojiPicker.recent",
+      "emojiPicker.searchPlaceholder",
+      "emojiPicker.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.invite.") || key.startsWith("dialogs.customModule.")).sort()).toEqual([
       "dialogs.customModule.activeFallback",
       "dialogs.customModule.close",
