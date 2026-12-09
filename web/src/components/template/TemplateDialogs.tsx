@@ -118,6 +118,7 @@ export function ProfileDialog({
   onLogout: () => void;
   onOpenSecurity: () => void;
 }) {
+  const t = useCoreMessages();
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
   const [statusText, setStatusText] = useState("");
@@ -134,11 +135,7 @@ export function ProfileDialog({
     setAvatarUrl(selfMember?.avatar_url || "");
   }, [open, selfMember, session.username]);
 
-  const statusLabels: Record<string, string> = {
-    online: "В сети",
-    dnd: "Не беспокоить",
-    idle: "Отошёл",
-  };
+  const statusLabel = t(presenceStatus === "dnd" ? "dialogs.profile.presence.dnd" : presenceStatus === "idle" ? "dialogs.profile.presence.idle" : "dialogs.profile.presence.online");
 
   return (
     <StudioDialog id="profile-dialog" open={open} onClose={onClose} labelledBy="profile-title">
@@ -147,11 +144,11 @@ export function ProfileDialog({
           <div className="modal-heading">
             <span className="item-icon"><TIcon id="hash" /></span>
             <div>
-              <h3 id="profile-title">Мой профиль</h3>
-              <p>Аватар, имя и информация о себе.</p>
+              <h3 id="profile-title">{t("dialogs.profile.title")}</h3>
+              <p>{t("dialogs.profile.description")}</p>
             </div>
           </div>
-          <button type="button" className="x" aria-label="Закрыть профиль" onClick={onClose}>
+          <button type="button" className="x" aria-label={t("dialogs.profile.close")} onClick={onClose}>
             <TIcon id="studio-x" />
           </button>
         </header>
@@ -188,16 +185,16 @@ export function ProfileDialog({
               />
               <div>
                 <b id="profile-name">{displayName || session.username}</b>
-                <small>@{session.username} · {session.role === "admin" ? "Администратор" : "Участник"}</small>
+                <small>@{session.username} · {t(session.role === "admin" ? "dialogs.profile.role.admin" : "dialogs.profile.role.member")}</small>
               </div>
               <span className="soft-badge" id="profile-badge">
-                {statusLabels[presenceStatus] || "В сети"}
+                {statusLabel}
               </span>
             </div>
             <div className="account-profile-fields">
-              <p className="group-caption">ПРОФИЛЬ</p>
+              <p className="group-caption">{t("dialogs.profile.group")}</p>
               <label className="field">
-                Отображаемое имя
+                {t("dialogs.profile.name")}
                 <input
                   id="display-name"
                   maxLength={32}
@@ -207,21 +204,21 @@ export function ProfileDialog({
                 />
               </label>
               <label className="field">
-                О себе
+                {t("dialogs.profile.bio")}
                 <textarea
                   id="profile-bio"
                   maxLength={200}
                   rows={3}
-                  placeholder="Коротко о себе"
+                  placeholder={t("dialogs.profile.bio.placeholder")}
                   value={bio}
                   onChange={(e) => setBio(e.target.value)}
                 />
               </label>
               <label className="field">
-                Статус
+                {t("dialogs.profile.status")}
                 <input
                   maxLength={40}
-                  placeholder="Над чем работаете..."
+                  placeholder={t("dialogs.profile.status.placeholder")}
                   value={statusText}
                   onChange={(e) => setStatusText(e.target.value)}
                 />
@@ -238,18 +235,18 @@ export function ProfileDialog({
                   onOpenSecurity();
                 }}
               >
-                Безопасность
+                {t("dialogs.profile.security")}
               </button>
               <button type="button" className="secondary" onClick={onLogout}>
-                Выйти
+                {t("settings.security.logout")}
               </button>
             </div>
             <div className="actions">
               <button type="button" className="secondary" id="profile-cancel" onClick={onClose}>
-                Отмена
+                {t("dialogs.profile.cancel")}
               </button>
               <button type="submit" className="primary" disabled={saving}>
-                {saving ? "Сохранение…" : "Сохранить"}
+                {t(saving ? "dialogs.profile.saving" : "dialogs.profile.save")}
               </button>
             </div>
           </footer>

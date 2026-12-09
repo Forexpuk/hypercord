@@ -3,7 +3,27 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(173);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(191);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.profile.")).sort()).toEqual([
+      "dialogs.profile.bio",
+      "dialogs.profile.bio.placeholder",
+      "dialogs.profile.cancel",
+      "dialogs.profile.close",
+      "dialogs.profile.description",
+      "dialogs.profile.group",
+      "dialogs.profile.name",
+      "dialogs.profile.presence.dnd",
+      "dialogs.profile.presence.idle",
+      "dialogs.profile.presence.online",
+      "dialogs.profile.role.admin",
+      "dialogs.profile.role.member",
+      "dialogs.profile.save",
+      "dialogs.profile.saving",
+      "dialogs.profile.security",
+      "dialogs.profile.status",
+      "dialogs.profile.status.placeholder",
+      "dialogs.profile.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.shortcuts.")).sort()).toEqual([
       "dialogs.shortcuts.close",
       "dialogs.shortcuts.context",
