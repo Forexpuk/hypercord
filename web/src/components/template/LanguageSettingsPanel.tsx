@@ -102,12 +102,10 @@ export async function adminInstallLanguagePack(params: {
       Authorization: `Bearer ${params.token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({
-      pack: parsed,
-      expected_revision: params.expectedRevision,
-      replace: params.replace,
-      approve_local_origin: params.approveLocalOrigin,
-    }),
+    // Preserve the original pack JSON bytes inside the envelope. Re-parsing and
+    // re-stringifying here would collapse duplicate object keys before the server's
+    // strict JSON validator can reject them.
+    body: `{"pack":${params.rawPackJson},"expected_revision":${JSON.stringify(params.expectedRevision)},"replace":${JSON.stringify(params.replace)},"approve_local_origin":${JSON.stringify(params.approveLocalOrigin)}}`,
   });
   if (!resp.ok) {
     return { ok: false, status: resp.status, error: await readErrorMessage(resp) };
