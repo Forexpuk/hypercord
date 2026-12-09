@@ -3,6 +3,34 @@ import { resolveMessage, type MessageCatalog } from "./locale-resolution";
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "settings.media.title": "Calls and Media E2EE",
+  "settings.media.description": "Voice room (Go-SFU), peer-to-peer call and device settings.",
+  "settings.media.e2ee": "Additional Media E2EE v4",
+  "settings.media.e2ee.help": "End-to-end encryption of RTP frames with dynamic key rotation.",
+  "settings.media.sfu": "Built-in Go-SFU",
+  "settings.media.sfu.help": "Multi-user voice channels for up to 10 participants.",
+  "settings.media.ptt": "Push-to-Talk",
+  "settings.media.ptt.help": "Transmit voice only while holding a key.",
+  "settings.media.ptt.changeKey": "Click to change the key",
+  "settings.media.ptt.capture": "Press a key…",
+  "settings.media.ptt.space": "Space",
+  "settings.media.microphone": "Microphone",
+  "settings.media.microphone.help": "Audio source for calls.",
+  "settings.media.output": "Output device",
+  "settings.media.output.help": "Speakers or headphones.",
+  "settings.media.camera": "Camera",
+  "settings.media.camera.help": "Video source for video calls.",
+  "settings.media.device.default": "Default",
+  "settings.media.device.microphone": "Microphone {number}",
+  "settings.media.device.output": "Output {number}",
+  "settings.media.device.camera": "Camera {number}",
+  "settings.media.echo": "Echo cancellation and noise suppression",
+  "settings.media.echo.help": "Automatic microphone filtering (AEC / NS / AGC).",
+  "settings.media.codec": "Video codec",
+  "settings.media.codec.help": "Preferred WebRTC codec.",
+  "settings.media.codec.auto": "Auto",
+  "settings.media.screenAudio": "Screen sharing audio",
+  "settings.media.screenAudio.help": "Capture system audio when sharing a tab or screen.",
   "settings.shell.title": "Settings",
   "settings.shell.description": "Appearance, messages, notifications and HyperCord preferences. Saved automatically in this browser.",
   "settings.shell.autosave": "Autosave",
@@ -57,6 +85,34 @@ export type CoreMessageLookup = (key: CoreMessageKey) => string;
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "settings.media.title": "Звонки и Media E2EE",
+  "settings.media.description": "Параметры голосовых комнат (Go-SFU), P2P-звонков и устройств.",
+  "settings.media.e2ee": "Дополнительное Media E2EE v4",
+  "settings.media.e2ee.help": "Сквозное шифрование RTP-кадров с динамической ротацией ключей.",
+  "settings.media.sfu": "Встроенный Go-SFU",
+  "settings.media.sfu.help": "Многопользовательские голосовые каналы до 10 участников.",
+  "settings.media.ptt": "Push-to-Talk (рация)",
+  "settings.media.ptt.help": "Передача голоса только при удержании клавиши.",
+  "settings.media.ptt.changeKey": "Нажмите для смены клавиши",
+  "settings.media.ptt.capture": "Нажмите клавишу…",
+  "settings.media.ptt.space": "Пробел",
+  "settings.media.microphone": "Микрофон",
+  "settings.media.microphone.help": "Источник аудио для звонков.",
+  "settings.media.output": "Устройство вывода",
+  "settings.media.output.help": "Динамики или наушники.",
+  "settings.media.camera": "Камера",
+  "settings.media.camera.help": "Источник видео для видеозвонков.",
+  "settings.media.device.default": "По умолчанию",
+  "settings.media.device.microphone": "Микрофон {number}",
+  "settings.media.device.output": "Выход {number}",
+  "settings.media.device.camera": "Камера {number}",
+  "settings.media.echo": "Эхоподавление и шумоподавление",
+  "settings.media.echo.help": "Автоматическая фильтрация микрофона (AEC / NS / AGC).",
+  "settings.media.codec": "Видеокодек",
+  "settings.media.codec.help": "Приоритетный кодек WebRTC.",
+  "settings.media.codec.auto": "Авто",
+  "settings.media.screenAudio": "Звук при демонстрации экрана",
+  "settings.media.screenAudio.help": "Захватывать системный звук при шаринге вкладки или экрана.",
   "settings.shell.title": "Настройки",
   "settings.shell.description": "Интерфейс, сообщения, уведомления и параметры HyperCord. Сохраняются в этом браузере автоматически.",
   "settings.shell.autosave": "Автосохранение",
@@ -111,4 +167,13 @@ export function createCoreMessageLookup(
   catalogs: Readonly<Record<string, MessageCatalog>> = {},
 ): CoreMessageLookup {
   return key => resolveMessage(key, CORE_ENGLISH, catalogs, locale);
+}
+
+// A narrow numbered-device formatter, not a general pack parser or CLDR formatter.
+// A malformed optional pattern must not hide the device number or render raw tokens.
+type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
+export function formatNumberedDeviceLabel(t: CoreMessageLookup, key: NumberedDeviceKey, number: number): string {
+  const pattern = t(key);
+  const valid = /^[^{}]*\{number\}[^{}]*$/u.test(pattern);
+  return (valid ? pattern : CORE_ENGLISH[key]).replace("{number}", String(number));
 }

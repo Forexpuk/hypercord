@@ -14,6 +14,7 @@ import { formatBytes, type UnifiedSettingsTab } from "@/lib/app-types";
 import { StudioDialog, type TemplateUIPrefs } from "./TemplateDialogs";
 import { TIcon } from "./TemplateIcons";
 import type { LayoutResetStatus } from "@/hooks/useResizableLayout";
+import { formatNumberedDeviceLabel } from "@/lib/localization/core-messages";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
 
 const SecurityV2Panel = dynamic(
@@ -577,12 +578,12 @@ export function TemplateSettingsDialog({
                 aria-labelledby="settings-tab-media"
                 hidden={tab !== "media"}
               >
-                <h4>Звонки и Media E2EE</h4>
-                <p>Параметры голосовых комнат (Go-SFU), P2P-звонков и устройств.</p>
+                <h4>{t("settings.media.title")}</h4>
+                <p>{t("settings.media.description")}</p>
                 <label className="pref">
                   <span>
-                    <strong>Дополнительное Media E2EE v4</strong>
-                    <small>Сквозное шифрование RTP-кадров с динамической ротацией ключей.</small>
+                    <strong>{t("settings.media.e2ee")}</strong>
+                    <small>{t("settings.media.e2ee.help")}</small>
                   </span>
                   <input
                     type="checkbox"
@@ -592,8 +593,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Встроенный Go-SFU</strong>
-                    <small>Многопользовательские голосовые каналы до 10 участников.</small>
+                    <strong>{t("settings.media.sfu")}</strong>
+                    <small>{t("settings.media.sfu.help")}</small>
                   </span>
                   <input
                     type="checkbox"
@@ -603,17 +604,17 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Push-to-Talk (рация)</strong>
-                    <small>Передача голоса только при удержании клавиши.</small>
+                    <strong>{t("settings.media.ptt")}</strong>
+                    <small>{t("settings.media.ptt.help")}</small>
                   </span>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                     <button
                       type="button"
                       className="secondary"
                       onClick={() => setCapturingPtt(true)}
-                      title="Нажмите для смены клавиши"
+                      title={t("settings.media.ptt.changeKey")}
                     >
-                      {capturingPtt ? "Нажмите клавишу…" : formatPttKeyLabel(clientSettings.pttKey || "KeyV")}
+                      {capturingPtt ? t("settings.media.ptt.capture") : formatPttKeyLabel(clientSettings.pttKey || "KeyV", t("settings.media.ptt.space"))}
                     </button>
                     <input
                       type="checkbox"
@@ -624,62 +625,62 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Микрофон</strong>
-                    <small>Источник аудио для звонков.</small>
+                    <strong>{t("settings.media.microphone")}</strong>
+                    <small>{t("settings.media.microphone.help")}</small>
                   </span>
                   <select
                     className="settings-select"
                     value={clientSettings.audioInputId}
                     onChange={(e) => commitClient({ audioInputId: e.target.value })}
                   >
-                    <option value="">По умолчанию</option>
+                    <option value="">{t("settings.media.device.default")}</option>
                     {audioInputs.map((d, i) => (
                       <option key={d.deviceId || i} value={d.deviceId}>
-                        {d.label || `Микрофон ${i + 1}`}
+                        {d.label || formatNumberedDeviceLabel(t, "settings.media.device.microphone", i + 1)}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Устройство вывода</strong>
-                    <small>Динамики или наушники.</small>
+                    <strong>{t("settings.media.output")}</strong>
+                    <small>{t("settings.media.output.help")}</small>
                   </span>
                   <select
                     className="settings-select"
                     value={clientSettings.audioOutputId}
                     onChange={(e) => commitClient({ audioOutputId: e.target.value })}
                   >
-                    <option value="">По умолчанию</option>
+                    <option value="">{t("settings.media.device.default")}</option>
                     {audioOutputs.map((d, i) => (
                       <option key={d.deviceId || i} value={d.deviceId}>
-                        {d.label || `Выход ${i + 1}`}
+                        {d.label || formatNumberedDeviceLabel(t, "settings.media.device.output", i + 1)}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Камера</strong>
-                    <small>Источник видео для видеозвонков.</small>
+                    <strong>{t("settings.media.camera")}</strong>
+                    <small>{t("settings.media.camera.help")}</small>
                   </span>
                   <select
                     className="settings-select"
                     value={clientSettings.videoInputId}
                     onChange={(e) => commitClient({ videoInputId: e.target.value })}
                   >
-                    <option value="">По умолчанию</option>
+                    <option value="">{t("settings.media.device.default")}</option>
                     {videoInputs.map((d, i) => (
                       <option key={d.deviceId || i} value={d.deviceId}>
-                        {d.label || `Камера ${i + 1}`}
+                        {d.label || formatNumberedDeviceLabel(t, "settings.media.device.camera", i + 1)}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Эхоподавление и шумоподавление</strong>
-                    <small>Автоматическая фильтрация микрофона (AEC / NS / AGC).</small>
+                    <strong>{t("settings.media.echo")}</strong>
+                    <small>{t("settings.media.echo.help")}</small>
                   </span>
                   <input
                     type="checkbox"
@@ -695,8 +696,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Видеокодек</strong>
-                    <small>Приоритетный кодек WebRTC.</small>
+                    <strong>{t("settings.media.codec")}</strong>
+                    <small>{t("settings.media.codec.help")}</small>
                   </span>
                   <select
                     className="settings-select"
@@ -707,7 +708,7 @@ export function TemplateSettingsDialog({
                       })
                     }
                   >
-                    <option value="auto">Авто</option>
+                    <option value="auto">{t("settings.media.codec.auto")}</option>
                     <option value="AV1">AV1</option>
                     <option value="H264">H.264</option>
                     <option value="VP9">VP9</option>
@@ -716,8 +717,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Звук при демонстрации экрана</strong>
-                    <small>Захватывать системный звук при шаринге вкладки или экрана.</small>
+                    <strong>{t("settings.media.screenAudio")}</strong>
+                    <small>{t("settings.media.screenAudio.help")}</small>
                   </span>
                   <input
                     type="checkbox"

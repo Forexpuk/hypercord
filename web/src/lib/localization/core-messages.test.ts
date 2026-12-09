@@ -1,9 +1,39 @@
 import { describe, expect, it } from "vitest";
-import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, type CoreMessageKey } from "./core-messages";
+import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(45);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(73);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.media.")).sort()).toEqual([
+      "settings.media.camera",
+      "settings.media.camera.help",
+      "settings.media.codec",
+      "settings.media.codec.auto",
+      "settings.media.codec.help",
+      "settings.media.description",
+      "settings.media.device.camera",
+      "settings.media.device.default",
+      "settings.media.device.microphone",
+      "settings.media.device.output",
+      "settings.media.e2ee",
+      "settings.media.e2ee.help",
+      "settings.media.echo",
+      "settings.media.echo.help",
+      "settings.media.microphone",
+      "settings.media.microphone.help",
+      "settings.media.output",
+      "settings.media.output.help",
+      "settings.media.ptt",
+      "settings.media.ptt.capture",
+      "settings.media.ptt.changeKey",
+      "settings.media.ptt.help",
+      "settings.media.ptt.space",
+      "settings.media.screenAudio",
+      "settings.media.screenAudio.help",
+      "settings.media.sfu",
+      "settings.media.sfu.help",
+      "settings.media.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.shell.")).sort()).toEqual([
       "settings.shell.autosave",
       "settings.shell.categories",
@@ -47,6 +77,15 @@ describe("Embedded Core settings catalog", () => {
       expect(createCoreMessageLookup("en")(key)).toBe(CORE_ENGLISH[key]);
     }
     expect(Object.isFrozen(CORE_ENGLISH)).toBe(true);
+  });
+  it("formats numbered device labels with a strict single placeholder and English fallback", () => {
+    const key = "settings.media.device.microphone";
+    expect(formatNumberedDeviceLabel(createCoreMessageLookup("en"), key, 2)).toBe("Microphone 2");
+    expect(formatNumberedDeviceLabel(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN}), key, 2)).toBe("Микрофон 2");
+    expect(formatNumberedDeviceLabel(createCoreMessageLookup("ja", {ja: {[key]: "{number} 番のマイク"}}), key, 2)).toBe("2 番のマイク");
+    for (const invalid of ["Missing", "{number} {number}", "{other}", "{number} {other}"]) {
+      expect(formatNumberedDeviceLabel(createCoreMessageLookup("ja", {ja: {[key]: invalid}}), key, 2)).toBe("Microphone 2");
+    }
   });
   it("resolves settings shell status and accessibility labels independently", () => {
     const t = createCoreMessageLookup("ja", {ja: {"settings.shell.close": "設定を閉じる", "settings.shell.saved": "保存済み"}});

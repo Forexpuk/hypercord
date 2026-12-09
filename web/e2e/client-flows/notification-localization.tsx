@@ -14,8 +14,21 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
   const previousSizes = localStorage.getItem(LAYOUT_SIZES_STORAGE_KEY);
   localStorage.setItem(LAYOUT_SIZES_STORAGE_KEY, JSON.stringify({nav: 300}));
   let choose: (locale: string) => void = () => {};
+  const devices = navigator.mediaDevices;
+  const previousEnumerate = Object.getOwnPropertyDescriptor(devices, "enumerateDevices");
+  let enumerationCount = 0;
+  const deviceFixture = [
+    {kind:"audioinput", deviceId:"fixture-mic", label:"Микрофон USB", groupId:"fixture"},
+    {kind:"audioinput", deviceId:"fixture-mic2", label:"", groupId:"fixture"},
+    {kind:"audiooutput", deviceId:"fixture-output", label:"", groupId:"fixture"},
+    {kind:"videoinput", deviceId:"fixture-camera", label:"", groupId:"fixture"},
+  ];
   const japanese = { ja: {
     "settings.notifications.title": "通知",
+    "settings.media.title": "通話とメディア E2EE",
+    "settings.media.device.microphone": "{number} 番のマイク",
+    "settings.media.ptt.capture": "キーを押してください…",
+    "settings.media.ptt.space": "スペース",
     "settings.shell.title": "設定",
     "settings.shell.close": "設定を閉じる",
     "settings.shell.categories": "設定カテゴリ",
@@ -53,6 +66,7 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
   const panel=()=>host.querySelector<HTMLElement>("#settings-panel-notifications:not([hidden])");
   const sound=()=>host.querySelector<HTMLInputElement>("#settings-panel-notifications #profile-sounds");
   try {
+    Object.defineProperty(devices, "enumerateDevices", {configurable:true, value: async () => { enumerationCount++; return deviceFixture; }});
     root.render(<Fixture/>);
     await wait(()=>Boolean(panel()?.textContent?.includes("Notification sounds")),"English panel");
     const initial=panel();
@@ -141,11 +155,43 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
     choose("en");
     await wait(() => heading?.textContent === "Settings", "English shell restored");
     if (document.activeElement !== messagesTab || !quiet()?.checked || close?.getAttribute("aria-label") !== "Close settings") throw new Error("Shell restore lost focus, preference or label");
+    const mediaTab = host.querySelector<HTMLButtonElement>("#settings-tab-media")!;
+    const media = () => host.querySelector<HTMLElement>("#settings-panel-media:not([hidden])");
+    mediaTab.click();
+    await wait(() => Boolean(media()?.querySelector('option[value="fixture-mic2"]')), "Media panel enumerates fixture devices");
+    const initialMedia = media()!;
+    const selects = Array.from(initialMedia.querySelectorAll<HTMLSelectElement>("select"));
+    const [mic, output, camera, codec] = selects;
+    const numberedMicLabel = () => mic.options[2].text;
+    if (selects.length !== 4 || mic.options[0].text !== "Default" || mic.options[1].text !== "Микрофон USB" || numberedMicLabel() !== "Microphone 2" || output.options[1].text !== "Output 1" || camera.options[1].text !== "Camera 1" || codec.options[0].text !== "Auto") throw new Error("Media labels or OS device names incorrect");
+    const ownedText = initialMedia.cloneNode(true) as HTMLElement;
+    ownedText.querySelector('option[value="fixture-mic"]')?.remove();
+    if (/[А-Яа-яЁё]/u.test(ownedText.textContent ?? "")) throw new Error("Unlocalized application-owned Media text");
+    mic.value = "fixture-mic2"; mic.dispatchEvent(new Event("change", {bubbles:true}));
+    await wait(() => mic.value === "fixture-mic2", "Microphone selected");
+    const ptt = initialMedia.querySelector<HTMLButtonElement>("button.secondary")!;
+    if (ptt.title !== "Click to change the key") throw new Error("Missing PTT accessible tooltip");
+    ptt.click();
+    await wait(() => ptt.textContent === "Press a key…", "English PTT capture");
+    choose("ja");
+    await wait(() => ptt.textContent === "キーを押してください…", "Japanese active PTT capture");
+    if (media() !== initialMedia || mic.value !== "fixture-mic2" || numberedMicLabel() !== "2 番のマイク" || mic.options[1].text !== "Микрофон USB" || output.options[1].text !== "Output 1" || enumerationCount !== 1) throw new Error("Locale switch changed device names, choice or enumeration");
+    window.dispatchEvent(new KeyboardEvent("keydown", {code:"Space", key:" ", bubbles:true, cancelable:true}));
+    await wait(() => ptt.textContent === "スペース", "Japanese captured Space label");
+    choose("en");
+    await wait(() => ptt.textContent === "Space", "English captured Space label");
+    if (media() !== initialMedia || mic.value !== "fixture-mic2" || enumerationCount !== 1 || numberedMicLabel() !== "Microphone 2") throw new Error("English restore lost Media state");
+    ptt.click();
+    await wait(() => ptt.textContent === "Press a key…", "Second capture");
+    window.dispatchEvent(new KeyboardEvent("keydown", {code:"Escape", key:"Escape", bubbles:true, cancelable:true}));
+    await wait(() => ptt.textContent === "Space", "Cancel capture preserves key");
     close!.click();
     await wait(() => dialog.open === false, "Translated close button closes actual dialog");
-    return ["notification-catalog-english","notification-catalog-live-japanese-per-key-fallback","notification-catalog-state-preserved", "messages-catalog-english", "messages-catalog-live-japanese-per-key-fallback", "messages-catalog-state-preserved", "appearance-catalog-english", "appearance-catalog-live-japanese-per-key-fallback", "appearance-real-layout-reset-and-live-status", "appearance-catalog-state-preserved", "settings-shell-english-accessible-names", "settings-shell-live-autosave-and-fallback", "settings-shell-keyboard-focus-and-close"];
+    return ["notification-catalog-english","notification-catalog-live-japanese-per-key-fallback","notification-catalog-state-preserved", "messages-catalog-english", "messages-catalog-live-japanese-per-key-fallback", "messages-catalog-state-preserved", "appearance-catalog-english", "appearance-catalog-live-japanese-per-key-fallback", "appearance-real-layout-reset-and-live-status", "appearance-catalog-state-preserved", "settings-shell-english-accessible-names", "settings-shell-live-autosave-and-fallback", "settings-shell-keyboard-focus-and-close", "media-catalog-device-labels-and-fallback", "media-catalog-live-ptt-capture", "media-catalog-device-state-preserved"];
   } finally {
     root.unmount();host.remove();
+    if (previousEnumerate) Object.defineProperty(devices, "enumerateDevices", previousEnumerate);
+    else Reflect.deleteProperty(devices, "enumerateDevices");
     if (previousSizes === null) localStorage.removeItem(LAYOUT_SIZES_STORAGE_KEY);
     else localStorage.setItem(LAYOUT_SIZES_STORAGE_KEY, previousSizes);
   }
