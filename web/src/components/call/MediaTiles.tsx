@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Maximize2 } from "lucide-react";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
 
 export function VideoTile({
   stream,
@@ -22,6 +23,7 @@ export function VideoTile({
   audioOutputId?: string;
   onFullscreen?: () => void;
 }) {
+  const t = useCoreMessages();
   const ref = useRef<HTMLVideoElement | null>(null);
   useEffect(() => {
     const el = ref.current;
@@ -75,7 +77,7 @@ export function VideoTile({
       {onFullscreen && (
         <button
           onClick={onFullscreen}
-          title="На весь экран"
+          title={t("mediaTile.fullscreen")}
           className="absolute right-2 top-2 rounded bg-black/60 p-1.5 text-white hover:bg-black/80"
         >
           <Maximize2 className="h-4 w-4" />
@@ -102,6 +104,7 @@ export function AudioStreamTile({
   label: string;
   onContextMenu?: (e: React.MouseEvent) => void;
 }) {
+  const t = useCoreMessages();
   const ref = useRef<HTMLAudioElement | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -184,10 +187,10 @@ export function AudioStreamTile({
           speaking ? "ring-4 ring-emerald-400 shadow-[0_0_20px_rgba(52,211,153,0.75)] scale-105" : "ring-2 ring-zinc-700"
         }`}
       >
-        {avatarUrl ? <img src={avatarUrl} alt="" className="h-full w-full object-cover" /> : (label[0]?.toUpperCase() || "С")}
+        {avatarUrl ? <img src={avatarUrl} alt="" className="h-full w-full object-cover" /> : (label[0]?.toUpperCase() || t("mediaTile.peerInitial"))}
       </div>
       <div className="mt-2 text-sm font-semibold text-white">{label}</div>
-      <div className="text-[11px] text-emerald-400">{muted ? "Звук выключен" : "Голос подключён"}</div>
+      <div className="text-[11px] text-emerald-400">{muted ? t("workspace.nav.soundOff") : t("mediaTile.connected")}</div>
       {blocked && (
         <button
           onClick={() => {
@@ -195,7 +198,7 @@ export function AudioStreamTile({
           }}
           className="mt-2 rounded bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-500"
         >
-          🔊 Включить звук
+          🔊 {t("call.controls.soundOn")}
         </button>
       )}
     </div>

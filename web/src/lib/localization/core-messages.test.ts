@@ -4,7 +4,12 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(714);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(717);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("mediaTile.")).sort()).toEqual([
+      "mediaTile.connected",
+      "mediaTile.fullscreen",
+      "mediaTile.peerInitial",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("onboarding.")).sort()).toEqual([
       "onboarding.back",
       "onboarding.captcha.action",

@@ -94,3 +94,19 @@ test('real source scanner finds injected Go and TS violations, ignores tests, an
     ]);
   } finally { rmSync(repo,{recursive:true,force:true}); }
 });
+
+
+test('localization SDK cannot depend on Core or any module; each module owns its catalog', () => {
+  const sdk = 'web/src/module-sdk/localization.ts';
+  const moduleCatalog = 'web/src/features/server-monitor/localization.ts';
+  const coreCatalog = 'web/src/lib/localization/core-messages.ts';
+  assert.equal(owner(sdk), 'sdk');
+  assert.equal(owner(moduleCatalog), 'module:server-monitor');
+  assert(violation(sdk, coreCatalog));
+  assert(violation(sdk, moduleCatalog));
+  assert(violation(moduleCatalog, coreCatalog));
+  assert(violation(coreCatalog, moduleCatalog));
+  assert(!violation(moduleCatalog, sdk));
+  assert(!violation(coreCatalog, sdk));
+  assert(!violation('web/src/components/ServerMonitorModal.tsx', moduleCatalog));
+});

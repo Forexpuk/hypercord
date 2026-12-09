@@ -30,6 +30,7 @@ import { OnboardingView } from "@/components/OnboardingView";
 import type { ClientSettings } from "@/components/SettingsModal";
 import type { BoardStroke } from "@/components/WhiteboardModal";
 import { VideoTile } from "@/components/call/MediaTiles";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
 import { TotpResetSetupModal } from "@/components/auth/TotpResetSetupModal";
 import { ServerMonitorModal, type TelemetryPoint } from "@/components/ServerMonitorModal";
 import { TemplateWorkspace } from "@/components/template/TemplateWorkspace";
@@ -60,6 +61,7 @@ const KanbanBoardModal = dynamic(
 );
 
 export default function HyperCordPage() {
+  const { locale: effectiveLocale } = useCoreMessages();
   const wsRef = useRef<WebSocket | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const forceReconnectRef = useRef<(() => void) | null>(null);
@@ -816,6 +818,7 @@ export default function HyperCordPage() {
       />
 
       <ServerMonitorModal
+        locale={effectiveLocale}
         isOpen={showServerMonitor}
         onClose={() => setShowServerMonitor(false)}
         wsConnected={wsConnected}

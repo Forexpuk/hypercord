@@ -4,6 +4,7 @@ import React from "react";
 import { RefreshCw, ShieldAlert, X } from "lucide-react";
 import type { ServerMetricsState } from "@/hooks/useWebSocketConnection";
 import { isServerVersionNewer, normalizeVersionStr } from "@/module-sdk/version-display";
+import { createMonitorLookup, formatMonitorMessage, type MonitorLookup } from "@/features/server-monitor/localization";
 
 export interface TelemetryPoint {
   ts: number;
@@ -21,6 +22,7 @@ function SparklineChart({
   fill,
   maxHint,
   testId,
+  t,
 }: {
   title: string;
   unit: string;
@@ -30,6 +32,7 @@ function SparklineChart({
   fill: string;
   maxHint?: number;
   testId: string;
+  t: MonitorLookup;
 }) {
   const safeVals = values.length > 0 ? values : [0];
   const latest = safeVals[safeVals.length - 1];
@@ -54,7 +57,7 @@ function SparklineChart({
       <div className="mb-1.5 flex items-center justify-between text-[11px]">
         <span className="font-semibold text-zinc-300">{title}</span>
         <span className="font-mono text-zinc-400">
-          тек: <strong className="text-white">{latest.toFixed(unit === "ms" ? 0 : 1)}{unit}</strong> • ср: {avg.toFixed(unit === "ms" ? 0 : 1)}{unit}
+          {t("monitor.modal.latest")} <strong className="text-white">{latest.toFixed(unit === "ms" ? 0 : 1)}{unit}</strong> • {t("monitor.modal.average")} {avg.toFixed(unit === "ms" ? 0 : 1)}{unit}
         </span>
       </div>
       <svg viewBox={`0 0 ${w} ${h}`} className="h-12 w-full overflow-visible">
@@ -67,6 +70,7 @@ function SparklineChart({
 
 export function ServerMonitorModal({
   isOpen,
+  locale = "ru",
   onClose,
   wsConnected,
   pingMs,
@@ -77,6 +81,7 @@ export function ServerMonitorModal({
   formatDuration,
 }: {
   isOpen: boolean;
+  locale?: string;
   onClose: () => void;
   wsConnected: boolean;
   pingMs: number;
@@ -86,6 +91,7 @@ export function ServerMonitorModal({
   telemetryHistory: TelemetryPoint[];
   formatDuration: (sec: number) => string;
 }) {
+  const t = createMonitorLookup(locale);
   if (!isOpen) return null;
 
   const normClient = normalizeVersionStr(clientVersion);
@@ -100,7 +106,7 @@ export function ServerMonitorModal({
     availSeries.length > 0 ? availSeries.reduce((a, b) => a + b, 0) / availSeries.length : wsConnected ? 100 : 0;
 
   const formatRAMSize = (mb: number) =>
-    mb >= 1024 ? `${(mb / 1024).toFixed(2)} ГБ` : `${mb.toFixed(0)} МБ`;
+    mb >= 1024 ? formatMonitorMessage(t, "monitor.modal.gib", {value: (mb / 1024).toFixed(2)}) : formatMonitorMessage(t, "monitor.modal.mib", {value: mb.toFixed(0)});
   const hasHostRAM = Boolean(
     serverMetrics?.ram_available &&
       typeof serverMetrics.ram_total_mb === "number" &&
@@ -121,8 +127,8 @@ export function ServerMonitorModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
-          <h3 className="text-base font-bold text-white">Мониторинг сервера и связи</h3>
-          <button type="button" aria-label="Закрыть мониторинг" onClick={onClose} className="text-zinc-400 hover:text-white">
+          <h3 className="text-base font-bold text-white">{t("monitor.modal.title")}</h3>
+          <button type="button" aria-label={t("monitor.modal.close")} onClick={onClose} className="text-zinc-400 hover:text-white">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -134,9 +140,9 @@ export function ServerMonitorModal({
             className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/60 bg-amber-500/15 px-3.5 py-2.5 text-xs text-amber-200"
           >
             <div>
-              <div className="font-bold text-amber-300">Сервер обновлён до v{normServer}</div>
+              <div className="font-bold text-amber-300">{formatMonitorMessage(t, "monitor.modal.versionUpdated", {version: normServer})}</div>
               <div className="text-[11px] text-amber-200/80">
-                Текущая вкладка работает на v{normClient}. Обновите страницу, чтобы переключиться на новую версию.
+                {formatMonitorMessage(t, "monitor.modal.versionHint", {version: normClient})}
               </div>
             </div>
             <button
@@ -146,7 +152,7 @@ export function ServerMonitorModal({
               className="flex items-center gap-1.5 rounded-lg bg-amber-400 px-3 py-1.5 text-xs font-bold text-zinc-950 hover:bg-amber-300"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              Обновить
+              {t("monitor.modal.reload")}
             </button>
           </div>
         )}
@@ -154,8 +160,9 @@ export function ServerMonitorModal({
         {/* Real-time Telemetry Sparklines */}
         <div className="space-y-2.5">
           <SparklineChart
+            t={t}
             testId="chart-ping"
-            title="Пинг (RTT)"
+            title={t("monitor.modal.ping")}
             unit="ms"
             values={pingSeries.length ? pingSeries : [pingMs]}
             avgValues={connectedPings.length ? connectedPings : undefined}
@@ -164,8 +171,9 @@ export function ServerMonitorModal({
             maxHint={120}
           />
           <SparklineChart
+            t={t}
             testId="chart-availability"
-            title={`Доступность связи (${uptimePct.toFixed(1)}%)`}
+            title={formatMonitorMessage(t, "monitor.modal.availability", {percent: uptimePct.toFixed(1)})}
             unit="%"
             values={availSeries.length ? availSeries : [wsConnected ? 100 : 0]}
             stroke="#818cf8"
@@ -173,8 +181,9 @@ export function ServerMonitorModal({
             maxHint={100}
           />
           <SparklineChart
+            t={t}
             testId="chart-packet-loss"
-            title="Потеря пакетов (WebRTC)"
+            title={t("monitor.modal.loss")}
             unit="%"
             values={lossSeries.length ? lossSeries : [packetLossPct]}
             stroke="#fb7185"
@@ -187,12 +196,12 @@ export function ServerMonitorModal({
         <div className="grid grid-cols-2 gap-2.5 text-xs">
           <div className="col-span-2 rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3" data-testid="monitor-ram-usage">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-zinc-400">Нагрузка RAM сервера</span>
+              <span className="text-zinc-400">{t("monitor.modal.ram")}</span>
               <span className={`font-mono text-sm font-bold ${hasHostRAM ? ramTextColor : "text-white"}`}>
                 {hasHostRAM
                   ? `${formatRAMSize(serverMetrics?.ram_used_mb ?? 0)} / ${formatRAMSize(serverMetrics?.ram_total_mb ?? 0)} (${ramPct.toFixed(1)}%)`
                   : serverMetrics
-                    ? `Go: ${serverMetrics.alloc_mb} / ${serverMetrics.sys_mb} МБ`
+                    ? `Go: ${formatMonitorMessage(t, "monitor.modal.memoryPair", {alloc: serverMetrics.alloc_mb, sys: serverMetrics.sys_mb})}`
                     : "—"}
               </span>
             </div>
@@ -212,13 +221,13 @@ export function ServerMonitorModal({
             </div>
           </div>
           <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-            <div className="text-zinc-400">Пинг (RTT) / WS</div>
+            <div className="text-zinc-400">{t("monitor.modal.pingWs")}</div>
             <div className={`mt-1 text-base font-bold ${!wsConnected || pingMs > 300 ? "text-rose-400" : "text-emerald-400"}`}>
-              {wsConnected ? `${pingMs} ms • OK` : "Обрыв"}
+              {wsConnected ? `${pingMs} ms • OK` : t("monitor.modal.disconnected")}
             </div>
           </div>
           <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-            <div className="text-zinc-400">Потеря пакетов (WebRTC)</div>
+            <div className="text-zinc-400">{t("monitor.modal.loss")}</div>
             <div
               data-testid="monitor-packet-loss"
               className={`mt-1 text-base font-bold ${packetLossPct > 2 ? "text-rose-400" : "text-emerald-400"}`}
@@ -227,33 +236,33 @@ export function ServerMonitorModal({
             </div>
           </div>
           <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-            <div className="text-zinc-400">Память Go (Alloc / Sys)</div>
+            <div className="text-zinc-400">{t("monitor.modal.goMemory")}</div>
             <div className="mt-1 text-sm font-bold text-white">
-              {serverMetrics ? `${serverMetrics.alloc_mb} / ${serverMetrics.sys_mb} МБ` : "—"}
+              {serverMetrics ? formatMonitorMessage(t, "monitor.modal.memoryPair", {alloc: serverMetrics.alloc_mb, sys: serverMetrics.sys_mb}) : "—"}
             </div>
           </div>
           <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-            <div className="text-zinc-400">Горутины / CPU</div>
+            <div className="text-zinc-400">{t("monitor.modal.cpu")}</div>
             <div className="mt-1 text-sm font-bold text-white">
-              {serverMetrics ? `${serverMetrics.goroutines} / ${serverMetrics.num_cpu} ядер` : "—"}
+              {serverMetrics ? formatMonitorMessage(t, "monitor.modal.cores", {goroutines: serverMetrics.goroutines, cores: serverMetrics.num_cpu}) : "—"}
             </div>
           </div>
           <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-            <div className="text-zinc-400">Онлайн-устройств / Сообщений</div>
+            <div className="text-zinc-400">{t("monitor.modal.activity")}</div>
             <div className="mt-1 text-sm font-bold text-white">
               {serverMetrics ? `${serverMetrics.ws_clients} / ${serverMetrics.db_messages}` : "—"}
             </div>
           </div>
           <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-            <div className="text-zinc-400">Аптайм / Голос SFU</div>
+            <div className="text-zinc-400">{t("monitor.modal.uptime")}</div>
             <div className="mt-1 text-sm font-bold text-white">
               {serverMetrics
-                ? `${formatDuration(serverMetrics.uptime_sec)}${typeof serverMetrics.sfu_peers === "number" ? ` • SFU ${serverMetrics.sfu_peers} уч.` : ""}`
+                ? `${formatDuration(serverMetrics.uptime_sec)}${typeof serverMetrics.sfu_peers === "number" ? ` • ${formatMonitorMessage(t, "monitor.modal.sfuPeers", {count: serverMetrics.sfu_peers})}` : ""}`
                 : "—"}
             </div>
           </div>
           <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3">
-            <div className="text-zinc-400">Версия (клиент / сервер)</div>
+            <div className="text-zinc-400">{t("monitor.modal.versions")}</div>
             <div data-testid="monitor-app-version" className="mt-1 text-sm font-bold font-mono text-white">
               v{normClient} {normServer ? `/ v${normServer}` : ""}
             </div>
@@ -261,7 +270,7 @@ export function ServerMonitorModal({
           <div className="rounded-xl border border-zinc-700/70 bg-[#1e1f22] p-3" data-testid="monitor-ssh-failed">
             <div className="flex items-center gap-1 text-zinc-400">
               <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
-              <span>Неудачные SSH (запуск / всего)</span>
+              <span>{t("monitor.modal.sshFailed")}</span>
             </div>
             <div className="mt-1 text-sm font-bold font-mono text-amber-300">
               {serverMetrics
@@ -269,7 +278,7 @@ export function ServerMonitorModal({
                 : "—"}
             </div>
             {serverMetrics && serverMetrics.ssh_log_available === false && (
-              <div className="mt-0.5 text-[10px] text-zinc-500">Лог хоста auth.log не смонтирован</div>
+              <div className="mt-0.5 text-[10px] text-zinc-500">{t("monitor.modal.sshLogUnavailable")}</div>
             )}
           </div>
         </div>

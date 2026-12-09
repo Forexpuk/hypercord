@@ -2,21 +2,17 @@
 // with server/internal/localization/catalog.go; neither establishes provenance,
 // authorization, resource ownership or permission to activate a package.
 import type { MessageCatalog } from "./locale-resolution";
+import { matchingMessagePlaceholders } from "@/module-sdk/localization";
 
 export const MAX_CATALOG_BYTES = 256 * 1024;
 export const MAX_CATALOG_ENTRIES = 4096;
 export const MAX_MESSAGE_BYTES = 4096;
 export const MAX_KEY_BYTES = 128;
 const KEY = /^[A-Za-z][A-Za-z0-9]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)+$/u;
-const PLACEHOLDER = /\{([A-Za-z][A-Za-z0-9]*)\}/gu;
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff\ufffd<>]/u;
 const encoder = new TextEncoder();
 const own = (value: object, key: string) => Object.prototype.hasOwnProperty.call(value, key);
 
-function placeholders(value: string): string[] | null {
-  const names = [...value.matchAll(PLACEHOLDER)].map(match => match[1]).sort();
-  return /[{}]/u.test(value.replace(PLACEHOLDER, "")) ? null : names;
-}
 function validMessage(value: string): boolean {
   if (!value.trim() || UNSAFE.test(value) || encoder.encode(value).length > MAX_MESSAGE_BYTES) return false;
   // JSON.parse preserves unmatched escaped surrogates; TextEncoder would
@@ -61,9 +57,7 @@ export function validateCatalog(data: Uint8Array, english: MessageCatalog, requi
       expect(":");
       const value = readString();
       if (!validMessage(value)) throw new Error("invalid catalog message");
-      const expected = placeholders(english[key]);
-      const actual = placeholders(value);
-      if (!expected || !actual || expected.length !== actual.length || expected.some((name, i) => name !== actual[i])) throw new Error("invalid catalog placeholders");
+      if (!matchingMessagePlaceholders(english[key], value)) throw new Error("invalid catalog placeholders");
       result[key] = value; count++;
       whitespace();
       if (text[pos] === "}") break;

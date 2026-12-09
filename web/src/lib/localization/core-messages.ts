@@ -1,8 +1,12 @@
 import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-resolution";
+import { formatMessagePattern } from "@/module-sdk/localization";
 
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "mediaTile.connected": "Voice connected",
+  "mediaTile.fullscreen": "Full screen",
+  "mediaTile.peerInitial": "P",
   "onboarding.back": "Back",
   "onboarding.captcha.action": "Complete security verification",
   "onboarding.captcha.completed": "Verification complete. Repeat the action.",
@@ -726,6 +730,9 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "mediaTile.connected": "Голос подключён",
+  "mediaTile.fullscreen": "На весь экран",
+  "mediaTile.peerInitial": "С",
   "onboarding.back": "Назад",
   "onboarding.captcha.action": "Пройти проверку безопасности",
   "onboarding.captcha.completed": "Проверка пройдена. Повторите действие.",
@@ -1544,16 +1551,7 @@ type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
 
 // Compare the restricted placeholder grammar used by the current formatter.
 // This helper is not a language-pack admission validator.
-export function corePlaceholderNames(pattern: string): string[] | null {
-  const tokens = [...pattern.matchAll(/\{([A-Za-z][A-Za-z0-9]*)\}/gu)].map(match => match[1]).sort();
-  return /[{}]/u.test(pattern.replace(/\{[A-Za-z][A-Za-z0-9]*\}/gu, "")) ? null : tokens;
-}
-
-export function matchingCorePlaceholders(reference: string, candidate: string): boolean {
-  const expected = corePlaceholderNames(reference);
-  const actual = corePlaceholderNames(candidate);
-  return expected !== null && actual !== null && actual.length === expected.length && actual.every((name, i) => name === expected[i]);
-}
+export { messagePlaceholderNames as corePlaceholderNames, matchingMessagePlaceholders as matchingCorePlaceholders } from "@/module-sdk/localization";
 
 // Keep the TypeScript parameter contract in sync with embedded English literals.
 type PlaceholderNames<S extends string> = S extends `${string}{${infer P}}${infer Rest}` ? P | PlaceholderNames<Rest> : never;
@@ -1568,9 +1566,7 @@ type CoreParameterContract = AssertNever<ParameterContractErrors>;
 export function formatCoreMessage<K extends keyof CoreMessageParams>(t: CoreMessageLookup, key: K, params: CoreMessageParams[K]): string {
   const reference = CORE_ENGLISH[key];
   const candidate = t(key);
-  const valid = matchingCorePlaceholders(reference, candidate);
-  const values = params as Record<string, string | number>;
-  return (valid ? candidate : reference).replace(/\{([A-Za-z][A-Za-z0-9]*)\}/gu, (_, name: string) => String(values[name]));
+  return formatMessagePattern(reference, candidate, params as Record<string, string | number>);
 }
 
 export function formatNumberedDeviceLabel(t: CoreMessageLookup, key: NumberedDeviceKey, number: number): string {

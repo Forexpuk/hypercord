@@ -1,21 +1,6 @@
-// Initial pure localization contract. Only verified, compatible Core locale
-// inventories may be supplied by the future catalog admission/delivery layer.
-// No language-pack loading, persistence or UI activation occurs here.
-export const ENGLISH_LOCALE = "en";
-
-// Initial candidate grammar: language, optional script and region. No
-// variants, extensions, private-use tags, paths or locale negotiation.
-const supportedShape = /^(?:[A-Za-z]{2,3}|[A-Za-z]{5,8})(?:-[A-Za-z]{4})?(?:-(?:[A-Za-z]{2}|[0-9]{3}))?$/;
-
-export function canonicalLocale(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > 32 || !supportedShape.test(value)) return null;
-  try {
-    const [canonical] = Intl.getCanonicalLocales(value);
-    return canonical && supportedShape.test(canonical) ? canonical : null;
-  } catch {
-    return null;
-  }
-}
+// Core policy over a verified locale inventory. Shared lookup lives in the SDK.
+import { canonicalLocale, ENGLISH_LOCALE } from "@/module-sdk/localization";
+export { canonicalLocale, ENGLISH_LOCALE, resolveMessage, type MessageCatalog } from "@/module-sdk/localization";
 
 export interface LocaleResolution {
   readonly availableLocales: readonly string[];
@@ -53,27 +38,4 @@ export function resolveLocale(
     showSelector: available.size > 1,
     preferenceUnavailable,
   });
-}
-
-export type MessageCatalog = Readonly<Record<string, string>>;
-
-// Callers supply only one owner's already validated catalogs. This helper
-// does not parse a pack, verify provenance, validate placeholders or perform
-// formatting; it must not be used as a package admission check.
-export function resolveMessage(
-  key: string,
-  english: MessageCatalog,
-  optionalCatalogs: Readonly<Record<string, MessageCatalog>>,
-  effectiveLocale: string,
-): string {
-  const has = (obj: object, field: string) => Object.prototype.hasOwnProperty.call(obj, field);
-  const englishValue = has(english, key) ? english[key] : undefined;
-  if (typeof englishValue !== "string" || englishValue.trim() === "") {
-    throw new Error("Missing required English message");
-  }
-  const locale = canonicalLocale(effectiveLocale);
-  const catalog = locale && locale !== ENGLISH_LOCALE && has(optionalCatalogs, locale)
-    ? optionalCatalogs[locale] : undefined;
-  const translated = catalog && has(catalog, key) ? catalog[key] : undefined;
-  return typeof translated === "string" && translated.trim() !== "" ? translated : englishValue;
 }
