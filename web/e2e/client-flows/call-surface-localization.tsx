@@ -40,6 +40,7 @@ export async function runCallSurfaceLocalizationFlow(): Promise<string[]> {
       "dialogs.voiceRoom.self": "{name} (あなた)",
     },
   };
+  const connectedAt = Date.now() - 60_000;
   let detachedClicks = 0;
   let micClicks = 0;
   let showPipClicks = 0;
@@ -67,7 +68,7 @@ export async function runCallSurfaceLocalizationFlow(): Promise<string[]> {
           peerMember={peerMember}
           selfMember={selfMember}
           members={[selfMember, peerMember]}
-          callConnectedAt={Date.now() - 3000}
+          callConnectedAt={connectedAt}
           iceState="connected"
           mediaE2eeActive={true}
           micOn={true}
@@ -127,9 +128,17 @@ export async function runCallSurfaceLocalizationFlow(): Promise<string[]> {
     if (el("#call-p2p-self-indicator span").textContent !== "You · mic on") throw new Error("English self indicator mismatch");
     const surface = el("#call-surface");
     const clock = el("#call-clock");
+    const elapsedSeconds = () => {
+      const [minutes, seconds] = (clock.textContent ?? "").split(":").map(Number);
+      return minutes * 60 + seconds;
+    };
+    await wait(() => elapsedSeconds() >= 60, "initial call duration");
+    const elapsedBeforeLocaleChange = elapsedSeconds();
     choose("ja");
     await wait(() => el("#demo-call-title").textContent === "P2P音声通話", "Japanese call title");
     if (el("#call-surface") !== surface || el("#call-clock") !== clock) throw new Error("Locale switch remounted call surface");
+    if (elapsedSeconds() < elapsedBeforeLocaleChange) throw new Error("Locale switch reset call duration");
+    await wait(() => elapsedSeconds() > elapsedBeforeLocaleChange, "call duration keeps advancing after locale switch");
     if (el("#call-scope-caption").textContent !== "Bob {count} と直接P2P · E2EE v4 · 18 ミリ秒") throw new Error("Japanese P2P scope caption mismatch");
     if (el("#call-clock").getAttribute("aria-label") !== "通話時間") throw new Error("Japanese duration label mismatch");
     if (el("#call-peer-caption").textContent !== "Direct P2P connection") throw new Error("Japanese English fallback failed");
@@ -145,7 +154,7 @@ export async function runCallSurfaceLocalizationFlow(): Promise<string[]> {
     if (!host.querySelector('span[title="Микрофон выключен"]')) throw new Error("Russian muted tooltip missing");
     if (!el("#call-audio-diagnostic").textContent?.includes("Звук отключён вами")) throw new Error("Russian diagnostic notice missing");
     choose("ja");
-    await wait(() => el("#call-audio-diagnostic").textContent?.includes("音声がミュートされています。"), "Japanese diagnostic notice");
+    await wait(() => Boolean(el("#call-audio-diagnostic").textContent?.includes("音声がミュートされています。")), "Japanese diagnostic notice");
     if (el(".call-controls").getAttribute("aria-label") !== "通話コントロール") throw new Error("Japanese controls label mismatch");
     el<HTMLButtonElement>("#call-mute").click();
     if (micClicks !== 1) throw new Error("Mic callback failed");
