@@ -370,14 +370,33 @@ type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
   "settings.securityV2.pqc.http": {status: number};
 };
 
+// Compare the restricted placeholder grammar used by the current formatter.
+// This helper is not a language-pack admission validator.
+export function corePlaceholderNames(pattern: string): string[] | null {
+  const tokens = [...pattern.matchAll(/\{([A-Za-z][A-Za-z0-9]*)\}/gu)].map(match => match[1]).sort();
+  return /[{}]/u.test(pattern.replace(/\{[A-Za-z][A-Za-z0-9]*\}/gu, "")) ? null : tokens;
+}
+
+export function matchingCorePlaceholders(reference: string, candidate: string): boolean {
+  const expected = corePlaceholderNames(reference);
+  const actual = corePlaceholderNames(candidate);
+  return expected !== null && actual !== null && actual.length === expected.length && actual.every((name, i) => name === expected[i]);
+}
+
+// Keep the TypeScript parameter contract in sync with embedded English literals.
+type PlaceholderNames<S extends string> = S extends `${string}{${infer P}}${infer Rest}` ? P | PlaceholderNames<Rest> : never;
+type ExpectedParamKeys = {[K in CoreMessageKey]: PlaceholderNames<(typeof CORE_ENGLISH)[K]> extends never ? never : K}[CoreMessageKey];
+type ParameterContractErrors = Exclude<ExpectedParamKeys, keyof CoreMessageParams> | Exclude<keyof CoreMessageParams, ExpectedParamKeys> | {
+  [K in keyof CoreMessageParams & CoreMessageKey]: Exclude<keyof CoreMessageParams[K], PlaceholderNames<(typeof CORE_ENGLISH)[K]>> | Exclude<PlaceholderNames<(typeof CORE_ENGLISH)[K]>, keyof CoreMessageParams[K]>
+}[keyof CoreMessageParams & CoreMessageKey];
+type AssertNever<T extends never> = T;
+// Type-only regression guard, verified by the standard typecheck.
+type CoreParameterContract = AssertNever<ParameterContractErrors>;
+
 export function formatCoreMessage<K extends keyof CoreMessageParams>(t: CoreMessageLookup, key: K, params: CoreMessageParams[K]): string {
   const reference = CORE_ENGLISH[key];
-  const tokens = (pattern: string) => [...pattern.matchAll(/\{([A-Za-z][A-Za-z0-9]*)\}/gu)].map(match => match[1]).sort();
-  const expected = tokens(reference);
   const candidate = t(key);
-  const actual = tokens(candidate);
-  const valid = !/[{}]/u.test(candidate.replace(/\{[A-Za-z][A-Za-z0-9]*\}/gu, "")) &&
-    actual.length === expected.length && actual.every((name, i) => name === expected[i]);
+  const valid = matchingCorePlaceholders(reference, candidate);
   const values = params as Record<string, string | number>;
   return (valid ? candidate : reference).replace(/\{([A-Za-z][A-Za-z0-9]*)\}/gu, (_, name: string) => String(values[name]));
 }

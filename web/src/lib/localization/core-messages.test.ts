@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, formatCoreDateTime, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
+import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderNames, matchingCorePlaceholders, formatCoreDateTime, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
@@ -170,6 +170,25 @@ describe("Embedded Core settings catalog", () => {
       expect(createCoreMessageLookup("en")(key)).toBe(CORE_ENGLISH[key]);
     }
     expect(Object.isFrozen(CORE_ENGLISH)).toBe(true);
+  });
+  it("checks every embedded message against the restricted placeholder grammar", () => {
+    for (const key of Object.keys(CORE_ENGLISH) as CoreMessageKey[]) {
+      const english = CORE_ENGLISH[key];
+      const names = corePlaceholderNames(english);
+      expect(names, key).not.toBeNull();
+      expect(new Set(names).size, key).toBe(names?.length);
+      expect(matchingCorePlaceholders(english, LEGACY_RUSSIAN[key]), key).toBe(true);
+    }
+  });
+  it("distinguishes malformed, missing, additional and repeated placeholders", () => {
+    const reference = "{first} of {total}";
+    expect(matchingCorePlaceholders(reference, "{total} / {first}")).toBe(true);
+    expect(matchingCorePlaceholders("Plain", "Text")).toBe(true);
+    for (const invalid of ["{first}", "{first} {total} {total}", "{first} {unknown}", "{{first}} {total}", "{first} {total", "{first} {total} }", "{first} { total }", "{first} {total} {0}"]) {
+      expect(matchingCorePlaceholders(reference, invalid), invalid).toBe(false);
+    }
+    expect(matchingCorePlaceholders("{broken", "{broken")).toBe(false);
+    expect(matchingCorePlaceholders("Plain", "{unexpected}")).toBe(false);
   });
   it("localizes resize values and reset tooltip without changing the numeric value", () => {
     const t = createCoreMessageLookup("ja", {ja: {"layout.grip.nav": "チャット幅", "layout.grip.pixels": "{value} ピクセル"}});
