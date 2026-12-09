@@ -3,7 +3,22 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(288);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(301);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.gif.")).sort()).toEqual([
+      "dialogs.gif.close",
+      "dialogs.gif.description",
+      "dialogs.gif.dismiss",
+      "dialogs.gif.empty",
+      "dialogs.gif.error",
+      "dialogs.gif.fallbackTitle",
+      "dialogs.gif.footer",
+      "dialogs.gif.list",
+      "dialogs.gif.loading",
+      "dialogs.gif.local",
+      "dialogs.gif.placeholder",
+      "dialogs.gif.search",
+      "dialogs.gif.send",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.createChannel.")).sort()).toEqual([
       "dialogs.createChannel.cancel",
       "dialogs.createChannel.capacity",
