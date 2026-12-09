@@ -8,6 +8,7 @@ import (
 
 	"hypercord/server/internal/kanban"
 	"hypercord/server/internal/store"
+	"hypercord/server/internal/whiteboard"
 )
 
 func (s *Server) handleGetWhiteboard(w http.ResponseWriter, r *http.Request) {
@@ -15,12 +16,13 @@ func (s *Server) handleGetWhiteboard(w http.ResponseWriter, r *http.Request) {
 	if boardID == "" || len(boardID) > 64 {
 		boardID = "default"
 	}
-	items, err := s.store.ListWhiteboardElements(boardID)
+	service := whiteboard.NewService(s.store)
+	items, err := service.Elements(boardID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db error")
 		return
 	}
-	boards, _ := s.store.ListWhiteboardBoards()
+	boards, _ := service.Boards()
 	writeJSON(w, http.StatusOK, map[string]any{"elements": items, "boards": boards, "board_id": boardID})
 }
 
