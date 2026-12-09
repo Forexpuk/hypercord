@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BUILTIN_MODULE_IDS,
   CORE_API_VERSION,
+  MODULE_DISCOVERY_PATH,
+  isMonitorModuleId,
   ModulePermissionError,
   type AdapterLifecycleState,
   type ClientModuleAdapter,
@@ -111,6 +113,12 @@ function readLocalClientPlugins(userId: string | null): LocalPluginSnapshot {
   }
 }
 
+// Keep the pre-existing local preference key across upgrades and rollback.
+// This is a UI preference only, never a module authority or storage alias.
+function localDisabledPreferenceId(id: string): string {
+  return isMonitorModuleId(id) ? BUILTIN_MODULE_IDS.TAMAGOTCHI : id;
+}
+
 function readClientDisabledModules(): Set<string> {
   if (typeof window === "undefined") return new Set();
   try {
@@ -118,7 +126,7 @@ function readClientDisabledModules(): Set<string> {
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return new Set(parsed.filter((v): v is string => typeof v === "string" && v.length > 0));
+      return new Set(parsed.filter((v): v is string => typeof v === "string" && v.length > 0).map(localDisabledPreferenceId));
     }
   } catch {}
   return new Set();
@@ -537,7 +545,8 @@ export class ModuleRuntimeController {
     for (const [k, v] of this.lifecycle.entries()) adapterStates[k] = v;
     return {
       modules: this.modules,
-      localDisabledIds: Array.from(this.localDisabledIds),
+      localDisabledIds: Array.from(this.localDisabledIds).flatMap(id =>
+        id === BUILTIN_MODULE_IDS.TAMAGOTCHI ? [id, BUILTIN_MODULE_IDS.SERVER_MONITOR] : [id]),
       registryState: this.registryState,
       registryError: this.registryError,
       localRegistryIssue: this.token && this.localPluginSnapshot && !this.localPluginSnapshot.complete
@@ -550,14 +559,15 @@ export class ModuleRuntimeController {
   }
 
   isModuleLocallyDisabled(moduleId: string): boolean {
-    return this.localDisabledIds.has(moduleId);
+    return this.localDisabledIds.has(localDisabledPreferenceId(moduleId));
   }
 
   setModuleLocallyDisabled(moduleId: string, disabled: boolean): void {
-    if (this.localDisabledIds.has(moduleId) === disabled) return;
+    const preferenceId = localDisabledPreferenceId(moduleId);
+    if (this.localDisabledIds.has(preferenceId) === disabled) return;
     const next = new Set(this.localDisabledIds);
-    if (disabled) next.add(moduleId);
-    else next.delete(moduleId);
+    if (disabled) next.add(preferenceId);
+    else next.delete(preferenceId);
     this.localDisabledIds = next;
     this.contributionRevision++;
     writeClientDisabledModules(next);
@@ -640,7 +650,7 @@ export class ModuleRuntimeController {
           state.enabled &&
           state.status === "active" &&
           !state.widget_package &&
-          !this.localDisabledIds.has(adapter.id),
+          !this.isModuleLocallyDisabled(adapter.id),
       );
       this.desiredActive.set(adapter.id, shouldBeActive);
       const cur = this.lifecycle.get(adapter.id) ?? "idle";
@@ -723,10 +733,18 @@ export class ModuleRuntimeController {
     }
     this.notify();
     try {
-      const res = await this.apiFetch("/api/modules", undefined, authTok);
+      const res = await this.apiFetch(MODULE_DISCOVERY_PATH, undefined, authTok);
       if (this.disposed || this.token !== authTok) return;
       const list = Array.isArray(res.modules) ? (res.modules as ModuleState[]) : [];
-      this.serverModules = list;
+      // Never activate two monitoring owners, or reinterpret an inconsistent
+      // reserved identity as a third-party widget. Keep unrelated modules.
+      const monitorRows = list.filter(m => isMonitorModuleId(m.module_id));
+      const validMonitor = monitorRows.length === 1 && monitorRows[0].builtin === true &&
+        monitorRows[0].kind === "hybrid" && monitorRows[0].manifest?.builtin === true &&
+        monitorRows[0].manifest.id === monitorRows[0].module_id &&
+        monitorRows[0].manifest.kind === "hybrid" && !monitorRows[0].widget_package;
+      this.serverModules = monitorRows.length && !validMonitor
+        ? list.filter(m => !isMonitorModuleId(m.module_id)) : list;
       this.recomputeModules();
       this.registryState = "ready";
       this.registryError = null;
@@ -761,13 +779,13 @@ export class ModuleRuntimeController {
     if (this.registryState === "loading") return "loading";
     if (this.registryState !== "ready") return "unknown";
     const m = this.modules.find((item) => item.module_id === moduleId);
-    return m && m.enabled && m.status === "active" && !this.localDisabledIds.has(moduleId) ? "enabled" : "disabled";
+    return m && m.enabled && m.status === "active" && !this.isModuleLocallyDisabled(moduleId) ? "enabled" : "disabled";
   }
 
   isModuleEnabled(moduleId: string): boolean {
     if (this.registryState !== "ready") return false;
     const m = this.modules.find((item) => item.module_id === moduleId);
-    return Boolean(m && m.enabled && m.status === "active" && !this.localDisabledIds.has(moduleId));
+    return Boolean(m && m.enabled && m.status === "active" && !this.isModuleLocallyDisabled(moduleId));
   }
 
   resolveContributions(ctx: ModuleContributionContext): ModuleContributions[] {
@@ -775,7 +793,7 @@ export class ModuleRuntimeController {
     const adapterMap = new Map(this.adapters.map((a) => [a.id, a]));
     const out: ModuleContributions[] = [];
     for (const mod of this.modules) {
-      if (!mod.enabled || mod.status !== "active" || this.localDisabledIds.has(mod.module_id)) continue;
+      if (!mod.enabled || mod.status !== "active" || this.isModuleLocallyDisabled(mod.module_id)) continue;
       if (mod.widget_package) {
         const session = this.managedProjections.get(mod.module_id);
         if (session?.canSelect()) out.push({moduleId:mod.module_id,
@@ -999,7 +1017,7 @@ export class ModuleRuntimeController {
       if(!allowed()) throw new Error("Widget activation unavailable");
       const mod = this.modules.find(m=>m.module_id===id);
       if (!mod || !matchesWidgetActivation(consent,reviewWidgetActivation(mod,consent.pin,consent.accountId)) ||
-          this.localDisabledIds.has(id) || this.adapters.some(a=>a.id===id)) throw new Error("Widget activation unavailable");
+          this.isModuleLocallyDisabled(id) || this.adapters.some(a=>a.id===id)) throw new Error("Widget activation unavailable");
       return mod;
     };
     if (this.pendingWidgetActivations.has(id) || typeof consent.allowOpen !== "boolean") throw new Error("Widget activation unavailable");

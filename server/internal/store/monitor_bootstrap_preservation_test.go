@@ -121,7 +121,7 @@ func TestMonitorBootstrapRetainsUnreadableSettings(t *testing.T) {
 
 func TestPendingMonitorIdentityDoesNotReseedOrGrantAuthority(t *testing.T) {
 	for _, both := range []bool{false, true} {
-		name := "renamed-only"
+		name := "unrecognized-target"
 		if both {
 			name = "collision"
 		}
@@ -138,6 +138,25 @@ func TestPendingMonitorIdentityDoesNotReseedOrGrantAuthority(t *testing.T) {
 			}
 			if both {
 				if err := st.UpsertModule(old); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				row, err := st.GetModule(newMonitorID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Canonical but different manifest is not approved for activation.
+				var m modules.Manifest
+				if err := json.Unmarshal([]byte(row.ManifestJSON), &m); err != nil {
+					t.Fatal(err)
+				}
+				m.Name = "Unreviewed monitor"
+				raw, err := json.Marshal(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				row.ManifestJSON = string(raw)
+				if err := st.UpsertModule(row); err != nil {
 					t.Fatal(err)
 				}
 			}

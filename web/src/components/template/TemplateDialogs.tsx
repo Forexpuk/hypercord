@@ -630,9 +630,9 @@ export function PluginsDialog({
     setTimeout(() => searchInputRef.current?.focus({ preventScroll: true }), 25);
   }, [open]);
 
-  // A3: Hide Tamagotchi from Plugin Catalog UI while preserving DB data/tables
+  // A3: Hide built-in monitoring navigation from the Plugin Catalog.
   const visibleModules = useMemo(
-    () => modules.filter((m) => m.module_id !== BUILTIN_MODULE_IDS.TAMAGOTCHI),
+    () => modules.filter((m) => m.module_id !== BUILTIN_MODULE_IDS.TAMAGOTCHI && m.module_id !== BUILTIN_MODULE_IDS.SERVER_MONITOR),
     [modules],
   );
 

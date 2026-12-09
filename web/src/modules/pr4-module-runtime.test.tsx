@@ -207,7 +207,7 @@ describe("PR 4 Modular Runtime, Lifecycle, Storage, EventBus, and Architecture B
     };
 
     const apiFetch = vi.fn(async (reqPath: string) => {
-      if (reqPath === "/api/modules") {
+      if (reqPath === "/api/modules?monitor_identity=canonical") {
         if (failFetch) throw new Error("503 service unavailable");
         return { modules: currentModules };
       }

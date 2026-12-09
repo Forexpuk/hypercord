@@ -26,6 +26,7 @@ import (
 	"hypercord/server/internal/api"
 	"hypercord/server/internal/auth"
 	"hypercord/server/internal/config"
+	"hypercord/server/internal/modules"
 	"hypercord/server/internal/store"
 	"hypercord/server/internal/totp"
 	"hypercord/server/internal/ws"
@@ -37,12 +38,38 @@ func strconvFormatInt(v int64) string {
 
 func startE2EServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
+	return startE2EServerWithMonitor(t, false)
+}
+
+func startE2EServerWithMonitor(t *testing.T, migrated bool) (*httptest.Server, string) {
+	t.Helper()
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	if migrated {
+		var m modules.Manifest
+		for _, manifest := range modules.BuiltinManifests() {
+			if manifest.ID == modules.BuiltinTamagotchiID {
+				m = manifest
+			}
+		}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := modules.PersistedModule{ModuleID: m.ID, Kind: string(m.Kind), Version: m.Version,
+			Builtin: true, Enabled: true, ManifestJSON: string(raw),
+			SettingsJSON: `{"poll_interval_sec":17,"show_ssh_counter":false,"historical":"e2e-fixture"}`}
+		if err := st.UpsertModule(row); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.RenameBuiltinModuleIdentity(context.Background(), row, "builtin.server-monitor"); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	webDir := filepath.Join("..", "..", "web", "out")
 	cfg := config.Config{
@@ -60,6 +87,15 @@ func startE2EServer(t *testing.T) (*httptest.Server, string) {
 	am := auth.NewManager()
 	hub := ws.NewHub(st, log)
 	srv := api.NewServer(cfg, st, am, hub, log)
+	if migrated {
+		row, err := st.GetModule("builtin.server-monitor")
+		if err != nil || !row.Enabled || !strings.Contains(row.ManifestJSON, `"builtin_view":"server-monitor"`) {
+			t.Fatal("canonical monitor not seeded on migrated fixture")
+		}
+		if _, err := st.GetModule(modules.BuiltinTamagotchiID); err != modules.ErrModuleNotFound {
+			t.Fatal("legacy monitor reseeded on migrated fixture")
+		}
+	}
 	ts := httptest.NewServer(srv.Routes())
 	t.Cleanup(ts.Close)
 	return ts, webDir

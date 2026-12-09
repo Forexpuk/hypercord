@@ -12,7 +12,15 @@ export const BUILTIN_MODULE_IDS = {
   /** Official removable Soundpad plugin ID (migrated from legacy builtin.soundpad in v2.3.0). */
   SOUNDPAD: "plugin.soundpad",
   TAMAGOTCHI: "builtin.tamagotchi",
+  SERVER_MONITOR: "builtin.server-monitor",
 } as const;
+
+export function isMonitorModuleId(id: string): boolean {
+  return id === BUILTIN_MODULE_IDS.TAMAGOTCHI || id === BUILTIN_MODULE_IDS.SERVER_MONITOR;
+}
+
+// HTTP discovery preference; older servers ignore the query parameter.
+export const MODULE_DISCOVERY_PATH = "/api/modules?monitor_identity=canonical";
 
 export const PLUGIN_MODULE_IDS = {
   SOUNDPAD: "plugin.soundpad",

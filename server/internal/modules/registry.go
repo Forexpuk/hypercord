@@ -263,18 +263,23 @@ func (r *Registry) Bootstrap(ctx context.Context) error {
 	}
 
 	r.mu.Lock()
-	// An offline identity move is not yet a supported runtime cutover.
-	// Keep both identities unavailable if the reserved target is present;
-	// preserve their persisted data and continue booting unrelated modules.
-	_, monitorTransitionPending := existing[PendingServerMonitorID]
+	// Select one owner on startup. A conflicting or unrecognized migration
+	// target remains fenced. No automatic rename or fresh target creation.
+	_, monitorTransitionPending := existing[BuiltinServerMonitorID]
 	if monitorTransitionPending {
-		r.log.Warn("monitor identity transition pending; monitor unavailable")
 		delete(r.entries, BuiltinTamagotchiID)
-		delete(r.entries, PendingServerMonitorID)
+		delete(r.entries, BuiltinServerMonitorID)
+		if manifest, ok := canonicalMonitorForExisting(existing); ok {
+			delete(r.builtins, BuiltinTamagotchiID)
+			r.builtins[BuiltinServerMonitorID] = manifest
+			monitorTransitionPending = false
+		} else {
+			r.log.Warn("monitor identity transition pending; monitor unavailable")
+		}
 	}
 	// Ensure all built-in modules exist and carry the latest Core manifest while preserving user enabled/settings state.
 	for id, bm := range r.builtins {
-		if monitorTransitionPending && id == BuiltinTamagotchiID {
+		if monitorTransitionPending && (id == BuiltinTamagotchiID || id == BuiltinServerMonitorID) {
 			continue
 		}
 		enabled := true
@@ -283,7 +288,7 @@ func (r *Registry) Bootstrap(ctx context.Context) error {
 		installedBy := "system"
 		var retainedMonitorSettings *string
 		if prev, ok := existing[id]; ok {
-			if id == BuiltinTamagotchiID {
+			if id == BuiltinTamagotchiID || id == BuiltinServerMonitorID {
 				raw := prev.SettingsJSON
 				retainedMonitorSettings = &raw
 			}
@@ -438,8 +443,8 @@ func (r *Registry) Bootstrap(ctx context.Context) error {
 
 	// Restore third-party installed modules safely; broken/incompatible manifests are marked "error" without crashing Core.
 	for id, row := range existing {
-		if id == PendingServerMonitorID {
-			continue // reserved migration target is not a third-party module
+		if id == BuiltinServerMonitorID || id == BuiltinTamagotchiID {
+			continue // monitor identities are exclusively owned by builtin seeding
 		}
 		if _, isBuiltin := r.builtins[id]; isBuiltin {
 			continue

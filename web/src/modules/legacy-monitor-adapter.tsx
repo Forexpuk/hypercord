@@ -3,10 +3,10 @@ import { BUILTIN_MODULE_IDS, type ClientModuleAdapter, type ModuleWidgetSnapshot
 import { normalizeVersionStr, isServerVersionNewer } from "@/module-sdk/version-display";
 
 // Compatibility navigation only. No pet artwork, package loader or new
-// telemetry authority. The old server module ID remains until its separate
-// data/metrics migration. Installed signed packages use the generic Runtime.
-export function LegacyMonitorButton({snapshot,onOpen,compact=true}:{
-  snapshot:ModuleWidgetSnapshot;onOpen:()=>void;compact?:boolean;
+// telemetry authority. Each adapter is bound to the exact discovered owner.
+// Installed signed packages use the generic Runtime.
+export function LegacyMonitorButton({snapshot,onOpen,compact=true,moduleId}:{
+  snapshot:ModuleWidgetSnapshot;onOpen:()=>void;compact?:boolean;moduleId?:string;
 }) {
   const client=normalizeVersionStr(snapshot.clientVersion),server=normalizeVersionStr(snapshot.serverVersion);
   const update=isServerVersionNewer(server,client);
@@ -19,7 +19,7 @@ export function LegacyMonitorButton({snapshot,onOpen,compact=true}:{
       : "Нет связи с сервером (нажмите для мониторинга)";
   const state=!snapshot.connected||snapshot.latencyMs>300?"dead":snapshot.loadHigh?"hot":"ok";
   return <button type="button" className={compact?"icon legacy-monitor-button":"legacy-monitor-button flex w-full items-center gap-2 rounded-xl border border-zinc-700 px-3 py-2"}
-    data-testid="legacy-monitor-button" data-monitor-state={state} data-monitor-update={String(update)}
+    data-testid="legacy-monitor-button" data-monitor-owner={moduleId} data-monitor-state={state} data-monitor-update={String(update)}
     aria-label="Мониторинг сервера" title={title} onClick={onOpen}>
     <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor">
       <path d="M3 12h4l2.5-7 5 14 2.5-7H21"/>
@@ -29,9 +29,10 @@ export function LegacyMonitorButton({snapshot,onOpen,compact=true}:{
   </button>;
 }
 
-export function createLegacyMonitorAdapter(openMonitor:()=>void):ClientModuleAdapter {
+export function createLegacyMonitorAdapter(openMonitor:()=>void,
+  id:typeof BUILTIN_MODULE_IDS.TAMAGOTCHI|typeof BUILTIN_MODULE_IDS.SERVER_MONITOR=BUILTIN_MODULE_IDS.TAMAGOTCHI):ClientModuleAdapter {
   return {
-    id:BUILTIN_MODULE_IDS.TAMAGOTCHI,
+    id,
     getContributions(state,ctx){
       const snapshot=ctx.widgetSnapshot;
       if(!snapshot)return {moduleId:state.module_id};
@@ -40,7 +41,7 @@ export function createLegacyMonitorAdapter(openMonitor:()=>void):ClientModuleAda
         widgets:[{
           id:"monitor",moduleId:state.module_id,slot:"rail-footer",
           onOpen:openMonitor,mobile:{label:"Монитор",icon:"activity"},
-          render:onOpen=><LegacyMonitorButton snapshot={snapshot} onOpen={onOpen}/>,
+          render:onOpen=><LegacyMonitorButton snapshot={snapshot} onOpen={onOpen} moduleId={state.module_id}/>,
         }],
       };
     },
