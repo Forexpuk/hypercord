@@ -3,6 +3,32 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "palette.group.actions": "Quick actions",
+  "palette.group.plugins": "Plugins",
+  "palette.group.text": "Text channels",
+  "palette.group.voice": "Voice channels",
+  "palette.group.dm": "Direct messages",
+  "palette.action.search.title": "Search conversation",
+  "palette.action.search.detail": "Find a message in the open channel",
+  "palette.action.settings.title": "Open settings",
+  "palette.action.settings.detail": "Interface, messages, notifications and E2EE",
+  "palette.action.profile.detail": "Avatar, name, status and security",
+  "palette.action.files.title": "File manager",
+  "palette.action.files.detail": "View and download E2EE attachments",
+  "palette.action.plugins.title": "Plugin catalog",
+  "palette.action.plugins.detail": "Built-in and third-party modules",
+  "palette.action.gif.title": "Choose GIF",
+  "palette.action.gif.detail": "Send a GIF to the current conversation",
+  "palette.action.quiet.off": "Disable silent sending",
+  "palette.action.quiet.on": "Enable silent sending",
+  "palette.action.quiet.detail": "Send without notification in the open chat",
+  "palette.action.invite.title": "Invite member",
+  "palette.action.invite.detail": "Create a one-time invitation code",
+  "palette.action.shortcuts.detail": "List keyboard shortcuts",
+  "palette.channel.text.detail": "Go to text channel",
+  "palette.channel.voice.join": "Join voice channel (SFU)",
+  "palette.channel.voice.count": "In the room now: {count}",
+  "palette.channel.dm.detail": "Open a secure direct conversation",
   "dialogs.palette.title": "Command palette",
   "dialogs.palette.query": "Search actions, channels and modules",
   "dialogs.palette.placeholder": "Action, channel, voice or module…",
@@ -229,6 +255,32 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "palette.group.actions": "Быстрые действия",
+  "palette.group.plugins": "Плагины",
+  "palette.group.text": "Текстовые каналы",
+  "palette.group.voice": "Голосовые каналы",
+  "palette.group.dm": "Личные сообщения",
+  "palette.action.search.title": "Поиск по переписке",
+  "palette.action.search.detail": "Найти сообщение в открытом канале",
+  "palette.action.settings.title": "Открыть настройки",
+  "palette.action.settings.detail": "Интерфейс, сообщения, уведомления и E2EE",
+  "palette.action.profile.detail": "Аватар, имя, статус и безопасность",
+  "palette.action.files.title": "Менеджер файлов",
+  "palette.action.files.detail": "Просмотреть и скачать вложения E2EE",
+  "palette.action.plugins.title": "Каталог плагинов",
+  "palette.action.plugins.detail": "Встроенные и сторонние модули",
+  "palette.action.gif.title": "Выбрать GIF",
+  "palette.action.gif.detail": "Отправить GIF в текущую переписку",
+  "palette.action.quiet.off": "Выключить тихую отправку",
+  "palette.action.quiet.on": "Включить тихую отправку",
+  "palette.action.quiet.detail": "Отправка без уведомления в открытом чате",
+  "palette.action.invite.title": "Пригласить участника",
+  "palette.action.invite.detail": "Создать одноразовый код приглашения",
+  "palette.action.shortcuts.detail": "Список клавиатурных сочетаний",
+  "palette.channel.text.detail": "Перейти в текстовый канал",
+  "palette.channel.voice.join": "Войти в голосовой канал (SFU)",
+  "palette.channel.voice.count": "В комнате сейчас: {count}",
+  "palette.channel.dm.detail": "Открыть защищённую личную переписку",
   "dialogs.palette.title": "Командная палитра",
   "dialogs.palette.query": "Поиск действий, каналов и модулей",
   "dialogs.palette.placeholder": "Действие, канал, голос или модуль…",
@@ -462,6 +514,7 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "palette.channel.voice.count": {count: number};
   "dialogs.palette.count": {count: number};
   "dialogs.search.count": {count: number};
   "settings.security.roomKey": {epoch: number};

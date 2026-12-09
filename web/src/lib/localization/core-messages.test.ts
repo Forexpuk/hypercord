@@ -3,7 +3,35 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(217);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(243);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("palette.")).sort()).toEqual([
+      "palette.action.files.detail",
+      "palette.action.files.title",
+      "palette.action.gif.detail",
+      "palette.action.gif.title",
+      "palette.action.invite.detail",
+      "palette.action.invite.title",
+      "palette.action.plugins.detail",
+      "palette.action.plugins.title",
+      "palette.action.profile.detail",
+      "palette.action.quiet.detail",
+      "palette.action.quiet.off",
+      "palette.action.quiet.on",
+      "palette.action.search.detail",
+      "palette.action.search.title",
+      "palette.action.settings.detail",
+      "palette.action.settings.title",
+      "palette.action.shortcuts.detail",
+      "palette.channel.dm.detail",
+      "palette.channel.text.detail",
+      "palette.channel.voice.count",
+      "palette.channel.voice.join",
+      "palette.group.actions",
+      "palette.group.dm",
+      "palette.group.plugins",
+      "palette.group.text",
+      "palette.group.voice",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.palette.")).sort()).toEqual([
       "dialogs.palette.close",
       "dialogs.palette.count",
@@ -338,4 +366,12 @@ it("formats palette counts with strict placeholders and English fallback", () =>
   expect(formatCoreMessage(ja, "dialogs.palette.count", {count: 18})).toBe("18 件");
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"dialogs.palette.count": "{invalid}"}}), "dialogs.palette.count", {count: 2})).toBe("Found: 2");
   expect(formatCoreMessage(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN}), "dialogs.palette.count", {count: 1})).toBe("Найдено: 1");
+});
+
+
+it("formats palette voice occupancy using the active locale and exact fallback", () => {
+  const ja = createCoreMessageLookup("ja", {ja: {"palette.channel.voice.count": "{count} 人"}});
+  expect(formatCoreMessage(ja, "palette.channel.voice.count", {count: 2})).toBe("2 人");
+  expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"palette.channel.voice.count": "{invalid}"}}), "palette.channel.voice.count", {count: 2})).toBe("In the room now: 2");
+  expect(formatCoreMessage(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN}), "palette.channel.voice.count", {count: 2})).toBe("В комнате сейчас: 2");
 });
