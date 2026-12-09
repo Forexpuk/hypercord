@@ -181,6 +181,7 @@ export function LanguageSettingsPanel({
 
   const effectiveOrigin = serverOrigin ?? locState.instanceOrigin;
   const { resolution, packs, revision, offlineFallback } = locState;
+  const inventoryReady = revision >= 0;
 
   const selectedPreferenceValue =
     resolution.preference && !resolution.preferenceUnavailable ? resolution.preference : "";
@@ -205,6 +206,10 @@ export function LanguageSettingsPanel({
 
   const handleServerDefaultChange = useCallback(
     async (e: React.ChangeEvent<HTMLSelectElement>) => {
+      if (revision < 0) {
+        setErrorMessage("Localization inventory is not loaded yet. Please retry after it finishes loading.");
+        return;
+      }
       const nextLocale = e.target.value;
       setBusy(true);
       setErrorMessage(null);
@@ -234,6 +239,10 @@ export function LanguageSettingsPanel({
 
   const handleDeletePack = useCallback(
     async (locale: string) => {
+      if (revision < 0) {
+        setErrorMessage("Localization inventory is not loaded yet. Please retry after it finishes loading.");
+        return;
+      }
       setBusy(true);
       setErrorMessage(null);
       setStatusMessage(null);
@@ -275,6 +284,10 @@ export function LanguageSettingsPanel({
   const handleInstallPack = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
+      if (revision < 0) {
+        setErrorMessage("Localization inventory is not loaded yet. Please retry after it finishes loading.");
+        return;
+      }
       if (!rawPackJson.trim()) {
         setErrorMessage("Select or paste a language pack JSON file first.");
         return;
@@ -402,6 +415,11 @@ export function LanguageSettingsPanel({
           <h3 style={{ margin: "0 0 8px", fontSize: "14px", color: "var(--ink)" }}>
             Server Language Packs (Admin)
           </h3>
+          {!inventoryReady && (
+            <p data-testid="localization-inventory-loading" role="status" style={{ fontSize: "12px", color: "var(--muted)" }}>
+              Load the server localization inventory before changing the default locale or packs.
+            </p>
+          )}
 
           <div className="settings-row" style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "14px" }}>
             <label htmlFor="hc-server-default-locale" style={{ fontSize: "13px", color: "var(--ink)" }}>
@@ -412,7 +430,7 @@ export function LanguageSettingsPanel({
               data-testid="server-default-locale-select"
               aria-label="Server default language"
               value={resolution.serverDefault}
-              disabled={busy}
+              disabled={busy || !inventoryReady}
               onChange={handleServerDefaultChange}
               style={{
                 padding: "6px 10px",
@@ -469,7 +487,7 @@ export function LanguageSettingsPanel({
                     <button
                       type="button"
                       data-testid={`delete-pack-${pack.locale}`}
-                      disabled={busy}
+                      disabled={busy || !inventoryReady}
                       onClick={() => handleDeletePack(pack.locale)}
                       style={{
                         padding: "4px 10px",
@@ -497,7 +515,7 @@ export function LanguageSettingsPanel({
               type="file"
               accept=".json,application/json"
               aria-label="Language pack JSON file"
-              disabled={busy}
+              disabled={busy || !inventoryReady}
               onChange={handleFileSelected}
             />
             <textarea
@@ -505,7 +523,7 @@ export function LanguageSettingsPanel({
               rows={4}
               placeholder='{"schema_version": 1, "package_id": "...", "locale": "ja", ...}'
               value={rawPackJson}
-              disabled={busy}
+              disabled={busy || !inventoryReady}
               onChange={(e) => setRawPackJson(e.target.value)}
               style={{
                 width: "100%",
@@ -522,7 +540,7 @@ export function LanguageSettingsPanel({
               <input
                 type="checkbox"
                 checked={approveLocalOrigin}
-                disabled={busy}
+                disabled={busy || !inventoryReady}
                 onChange={(e) => setApproveLocalOrigin(e.target.checked)}
               />
               Approve local-origin pack
@@ -531,7 +549,7 @@ export function LanguageSettingsPanel({
               <input
                 type="checkbox"
                 checked={replaceExisting}
-                disabled={busy}
+                disabled={busy || !inventoryReady}
                 onChange={(e) => setReplaceExisting(e.target.checked)}
               />
               Replace existing pack for this locale
@@ -539,7 +557,7 @@ export function LanguageSettingsPanel({
             <div>
               <button
                 type="submit"
-                disabled={busy || !rawPackJson.trim()}
+                disabled={busy || !inventoryReady || !rawPackJson.trim()}
                 style={{
                   padding: "6px 14px",
                   borderRadius: "6px",
