@@ -3,7 +3,30 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, formatCoreDateTi
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(122);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(143);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.monitor.")).sort()).toEqual([
+      "settings.monitor.availability",
+      "settings.monitor.description",
+      "settings.monitor.empty",
+      "settings.monitor.export",
+      "settings.monitor.logLevel.debug",
+      "settings.monitor.logLevel.production",
+      "settings.monitor.logLevel.verbose",
+      "settings.monitor.logs",
+      "settings.monitor.online",
+      "settings.monitor.packetLoss",
+      "settings.monitor.reconnecting",
+      "settings.monitor.rtt",
+      "settings.monitor.sparkline.ms",
+      "settings.monitor.sparkline.percent",
+      "settings.monitor.title",
+      "settings.monitor.uptime",
+      "settings.monitor.uptime.days",
+      "settings.monitor.uptime.hours",
+      "settings.monitor.uptime.minutes",
+      "settings.monitor.version",
+      "settings.monitor.versions",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.securityV2.")).sort()).toEqual([
       "settings.securityV2.audit.empty",
       "settings.securityV2.audit.hide",
@@ -130,6 +153,12 @@ describe("Embedded Core settings catalog", () => {
       expect(createCoreMessageLookup("en")(key)).toBe(CORE_ENGLISH[key]);
     }
     expect(Object.isFrozen(CORE_ENGLISH)).toBe(true);
+  });
+  it("preserves monitor values and falls back on invalid localized telemetry templates", () => {
+    const t = createCoreMessageLookup("ja", {ja: {"settings.monitor.sparkline.ms": "平均 {average}、現在 {latest} ms", "settings.monitor.versions": "{server}"}});
+    expect(formatCoreMessage(t, "settings.monitor.sparkline.ms", {latest: "23", average: "18"})).toBe("平均 18、現在 23 ms");
+    expect(formatCoreMessage(t, "settings.monitor.versions", {server: "3.0.0-rc.1", client: "2.3.0"})).toBe("v3.0.0-rc.1 (client v2.3.0)");
+    expect(formatCoreMessage(t, "settings.monitor.uptime.days", {days: 1, hours: 2})).toBe("1d 2h");
   });
   it("binds date formatting to the effective canonical locale", () => {
     const date = new Date("2026-12-09T12:34:56Z");

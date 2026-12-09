@@ -14,7 +14,7 @@ import { formatBytes, type UnifiedSettingsTab } from "@/lib/app-types";
 import { StudioDialog, type TemplateUIPrefs } from "./TemplateDialogs";
 import { TIcon } from "./TemplateIcons";
 import type { LayoutResetStatus } from "@/hooks/useResizableLayout";
-import { formatCoreMessage, formatNumberedDeviceLabel } from "@/lib/localization/core-messages";
+import { formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageLookup } from "@/lib/localization/core-messages";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
 
 const SecurityV2Panel = dynamic(
@@ -67,17 +67,19 @@ export interface TemplateSettingsDialogProps {
   telemetryHistory?: TelemetryPoint[];
 }
 
-function formatUptime(sec: number): string {
+function formatUptime(t: CoreMessageLookup, sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
   const m = Math.floor((s % 3600) / 60);
-  if (d > 0) return `${d}д ${h}ч`;
-  if (h > 0) return `${h}ч ${m}м`;
-  return `${m}м ${s % 60}с`;
+  if (d > 0) return formatCoreMessage(t, "settings.monitor.uptime.days", {days: d, hours: h});
+  if (h > 0) return formatCoreMessage(t, "settings.monitor.uptime.hours", {hours: h, minutes: m});
+  return formatCoreMessage(t, "settings.monitor.uptime.minutes", {minutes: m, seconds: s % 60});
 }
 
-function MiniSparkline({ title, unit, values, stroke }: { title: string; unit: string; values: number[]; stroke: string }) {
+function MiniSparkline({ title, unit, values, stroke }: { title: string; unit: "ms" | "percent"; values: number[]; stroke: string }) {
+  const t = useCoreMessages();
+  const digits = unit === "ms" ? 0 : 1;
   const safe = values.length > 0 ? values : [0];
   const latest = safe[safe.length - 1];
   const avg = safe.reduce((a, b) => a + b, 0) / safe.length;
@@ -96,7 +98,7 @@ function MiniSparkline({ title, unit, values, stroke }: { title: string; unit: s
       <div className="settings-row" style={{ fontSize: "11.5px", marginBottom: "6px" }}>
         <strong style={{ color: "var(--ink)" }}>{title}</strong>
         <span style={{ color: "var(--sub)", fontFamily: '"Geist Mono Local", monospace' }}>
-          {latest.toFixed(unit === "мс" ? 0 : 1)} {unit} · ср {avg.toFixed(unit === "мс" ? 0 : 1)}
+          {formatCoreMessage(t, unit === "ms" ? "settings.monitor.sparkline.ms" : "settings.monitor.sparkline.percent", {latest: latest.toFixed(digits), average: avg.toFixed(digits)})}
         </span>
       </div>
       <svg viewBox={`0 0 ${w} ${h}`} style={{ width: "100%", height: "40px", overflow: "visible" }}>
@@ -856,52 +858,52 @@ export function TemplateSettingsDialog({
                   aria-labelledby="settings-tab-monitor"
                   hidden={tab !== "monitor"}
                 >
-                  <h4>Монитор сервера и диагностика</h4>
-                  <p>Телеметрия соединения, нагрузка сервера и локальные клиентские логи.</p>
+                  <h4>{t("settings.monitor.title")}</h4>
+                  <p>{t("settings.monitor.description")}</p>
 
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "8px", marginBottom: "8px" }}>
                     <div className="settings-card" style={{ marginBottom: 0 }}>
                       <small style={{ color: "var(--sub)", display: "block" }}>WebSocket</small>
                       <strong style={{ fontSize: "13px", color: wsConnected ? "#78cdb3" : "#f18a8e" }}>
-                        {wsConnected ? `Онлайн (${pingMs ?? 0} мс)` : "Переподключение…"}
+                        {wsConnected ? formatCoreMessage(t, "settings.monitor.online", {ping: pingMs ?? 0}) : t("settings.monitor.reconnecting")}
                       </strong>
                     </div>
                     <div className="settings-card" style={{ marginBottom: 0 }}>
-                      <small style={{ color: "var(--sub)", display: "block" }}>Версия</small>
+                      <small style={{ color: "var(--sub)", display: "block" }}>{t("settings.monitor.version")}</small>
                       <strong style={{ fontSize: "13px" }}>
-                        v{serverMetrics?.version || clientVersion} (клиент v{clientVersion})
+                        {formatCoreMessage(t, "settings.monitor.versions", {server: serverMetrics?.version || clientVersion, client: clientVersion})}
                       </strong>
                     </div>
                     <div className="settings-card" style={{ marginBottom: 0 }}>
-                      <small style={{ color: "var(--sub)", display: "block" }}>Потери WebRTC</small>
+                      <small style={{ color: "var(--sub)", display: "block" }}>{t("settings.monitor.packetLoss")}</small>
                       <strong style={{ fontSize: "13px" }}>{packetLossPct.toFixed(1)}%</strong>
                     </div>
                     {serverMetrics && (
                       <div className="settings-card" style={{ marginBottom: 0 }}>
-                        <small style={{ color: "var(--sub)", display: "block" }}>Аптайм / Горутины</small>
+                        <small style={{ color: "var(--sub)", display: "block" }}>{t("settings.monitor.uptime")}</small>
                         <strong style={{ fontSize: "13px" }}>
-                          {formatUptime(serverMetrics.uptime_sec || 0)} · {serverMetrics.goroutines || 0}
+                          {formatUptime(t, serverMetrics.uptime_sec || 0)} · {serverMetrics.goroutines || 0}
                         </strong>
                       </div>
                     )}
                   </div>
 
                   <MiniSparkline
-                    title="Задержка WebSocket (RTT)"
-                    unit="мс"
+                    title={t("settings.monitor.rtt")}
+                    unit="ms"
                     values={telemetryHistory.map((p) => p.pingMs)}
                     stroke="#89acd7"
                   />
                   <MiniSparkline
-                    title="Доступность канала"
-                    unit="%"
+                    title={t("settings.monitor.availability")}
+                    unit="percent"
                     values={telemetryHistory.map((p) => p.available)}
                     stroke="#78cdb3"
                   />
 
                   <div className="settings-card">
                     <div className="settings-row" style={{ marginBottom: "8px" }}>
-                      <strong style={{ fontSize: "12.5px" }}>Клиентский журнал ({logEntries.length})</strong>
+                      <strong style={{ fontSize: "12.5px" }}>{formatCoreMessage(t, "settings.monitor.logs", {count: logEntries.length})}</strong>
                       <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                         {(["production", "debug", "verbose"] as LogLevel[]).map((lvl) => (
                           <button
@@ -914,7 +916,7 @@ export function TemplateSettingsDialog({
                               commitClient({ logLevel: lvl });
                             }}
                           >
-                            {lvl}
+                            {t(`settings.monitor.logLevel.${lvl}`)}
                           </button>
                         ))}
                         <button
@@ -930,7 +932,7 @@ export function TemplateSettingsDialog({
                             URL.revokeObjectURL(url);
                           }}
                         >
-                          Экспорт
+                          {t("settings.monitor.export")}
                         </button>
                       </div>
                     </div>
@@ -949,7 +951,7 @@ export function TemplateSettingsDialog({
                       }}
                     >
                       {logEntries.length === 0
-                        ? "Записей пока нет…"
+                        ? t("settings.monitor.empty")
                         : logEntries
                             .slice(-60)
                             .map((e) => `${e.ts.slice(11, 23)} [${e.level.toUpperCase()}] [${e.category}] ${e.message}`)

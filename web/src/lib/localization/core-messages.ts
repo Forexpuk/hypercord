@@ -3,6 +3,27 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "settings.monitor.title": "Server monitor and diagnostics",
+  "settings.monitor.description": "Connection telemetry, server load and local client logs.",
+  "settings.monitor.online": "Online ({ping} ms)",
+  "settings.monitor.reconnecting": "Reconnecting…",
+  "settings.monitor.version": "Version",
+  "settings.monitor.versions": "v{server} (client v{client})",
+  "settings.monitor.packetLoss": "WebRTC packet loss",
+  "settings.monitor.uptime": "Uptime / Goroutines",
+  "settings.monitor.uptime.days": "{days}d {hours}h",
+  "settings.monitor.uptime.hours": "{hours}h {minutes}m",
+  "settings.monitor.uptime.minutes": "{minutes}m {seconds}s",
+  "settings.monitor.rtt": "WebSocket latency (RTT)",
+  "settings.monitor.availability": "Connection availability",
+  "settings.monitor.sparkline.ms": "{latest} ms · avg {average}",
+  "settings.monitor.sparkline.percent": "{latest} % · avg {average}",
+  "settings.monitor.logs": "Client log ({count})",
+  "settings.monitor.logLevel.production": "Production",
+  "settings.monitor.logLevel.debug": "Debug",
+  "settings.monitor.logLevel.verbose": "Verbose",
+  "settings.monitor.export": "Export",
+  "settings.monitor.empty": "No log entries yet…",
   "settings.securityV2.recovery.title": "TOTP recovery codes",
   "settings.securityV2.recovery.count": "Unused codes: {remaining} of {total}",
   "settings.securityV2.recovery.help": "One-time sign-in codes if you lose your authenticator phone",
@@ -134,6 +155,27 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "settings.monitor.title": "Монитор сервера и диагностика",
+  "settings.monitor.description": "Телеметрия соединения, нагрузка сервера и локальные клиентские логи.",
+  "settings.monitor.online": "Онлайн ({ping} мс)",
+  "settings.monitor.reconnecting": "Переподключение…",
+  "settings.monitor.version": "Версия",
+  "settings.monitor.versions": "v{server} (клиент v{client})",
+  "settings.monitor.packetLoss": "Потери WebRTC",
+  "settings.monitor.uptime": "Аптайм / Горутины",
+  "settings.monitor.uptime.days": "{days}д {hours}ч",
+  "settings.monitor.uptime.hours": "{hours}ч {minutes}м",
+  "settings.monitor.uptime.minutes": "{minutes}м {seconds}с",
+  "settings.monitor.rtt": "Задержка WebSocket (RTT)",
+  "settings.monitor.availability": "Доступность канала",
+  "settings.monitor.sparkline.ms": "{latest} мс · ср {average}",
+  "settings.monitor.sparkline.percent": "{latest} % · ср {average}",
+  "settings.monitor.logs": "Клиентский журнал ({count})",
+  "settings.monitor.logLevel.production": "production",
+  "settings.monitor.logLevel.debug": "debug",
+  "settings.monitor.logLevel.verbose": "verbose",
+  "settings.monitor.export": "Экспорт",
+  "settings.monitor.empty": "Записей пока нет…",
   "settings.securityV2.recovery.title": "Резервные коды восстановления TOTP",
   "settings.securityV2.recovery.count": "Осталось неиспользованных: {remaining} из {total}",
   "settings.securityV2.recovery.help": "Одноразовые коды для входа при потере телефона с аутентификатором",
@@ -278,6 +320,14 @@ type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
   "settings.security.sessions": {count: number; id: string};
   "settings.security.account": {username: string};
   "settings.security.error.http": {status: number};
+  "settings.monitor.online": {ping: number};
+  "settings.monitor.versions": {server: string; client: string};
+  "settings.monitor.uptime.days": {days: number; hours: number};
+  "settings.monitor.uptime.hours": {hours: number; minutes: number};
+  "settings.monitor.uptime.minutes": {minutes: number; seconds: number};
+  "settings.monitor.sparkline.ms": {latest: string; average: string};
+  "settings.monitor.sparkline.percent": {latest: string; average: string};
+  "settings.monitor.logs": {count: number};
   "settings.securityV2.recovery.count": {remaining: number; total: number};
   "settings.securityV2.recovery.http": {status: number};
   "settings.securityV2.passkey.details": {algorithm: string; count: number};
