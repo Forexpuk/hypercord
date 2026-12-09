@@ -11,7 +11,8 @@ export async function runSearchLocalizationFlow(): Promise<string[]> {
   const root = createRoot(host);
   const base: ChatMessage = { seq: 1, message_id: "text", channel_id: "fixture", sender_user_id: "unknown", sender_device_id: "fixture", key_epoch: 1, text: "Report {name} 日本語", created_at: 1700000000 };
   const attachment: ChatMessage = { ...base, seq: 2, message_id: "file", text: "", file_name: "report 日本語.txt", file_blob_id: "fixture-file" };
-  const catalogs = { ru: LEGACY_RUSSIAN, ja: { "dialogs.search.title": "メッセージ検索", "dialogs.search.filter.attachment": "添付ファイル", "dialogs.search.count": "{count} 件" } };
+  const call: ChatMessage = {...base, seq: 3, message_id: "call", text: "📞CALL:::peer-日本語:::01:23"};
+  const catalogs = { ru: LEGACY_RUSSIAN, ja: { "preview.call": "{duration} · {peer}", "dialogs.search.title": "メッセージ検索", "dialogs.search.filter.attachment": "添付ファイル", "dialogs.search.count": "{count} 件" } };
   let choose: (locale: string) => void = () => {};
   const jumps: ChatMessage[] = [];
   function Fixture() {
@@ -20,7 +21,7 @@ export async function runSearchLocalizationFlow(): Promise<string[]> {
     choose = setLocale;
     return <CoreMessageProvider value={createCoreMessageLookup(locale, catalogs)}>
       <button data-testid="search-trigger" onClick={() => setOpen(true)}>Open fixture</button>
-      <MessageSearchDialog open={open} onClose={() => setOpen(false)} scopeLabel="Проект 日本語" messages={[base, attachment]} members={[]} onJumpToMessage={message => jumps.push(message)} />
+      <MessageSearchDialog open={open} onClose={() => setOpen(false)} scopeLabel="Проект 日本語" messages={[base, attachment, call]} members={[]} onJumpToMessage={message => jumps.push(message)} />
     </CoreMessageProvider>;
   }
   const wait = async (condition: () => boolean, label: string) => {
@@ -52,7 +53,7 @@ export async function runSearchLocalizationFlow(): Promise<string[]> {
     const original = input()!;
     setQuery("REPORT");
     await wait(() => rows().length === 2 && summary() === "Found: 2", "case-insensitive results and count");
-    if (!rows()[0].textContent?.includes("report 日本語.txt") || !rows()[1].textContent?.includes("Report {name} 日本語")) throw new Error("Search order or user text changed");
+    if (rows()[0].querySelector("small")?.textContent !== "📎 report 日本語.txt" || !rows()[1].textContent?.includes("Report {name} 日本語")) throw new Error("Search order or user text changed");
     filters()[2].click();
     await wait(() => rows().length === 1 && summary() === "Found: 1", "attachment filter");
     original.focus(); choose("ja");
@@ -68,6 +69,18 @@ export async function runSearchLocalizationFlow(): Promise<string[]> {
     setQuery("no match");
     await wait(() => summary() === "Ничего не найдено" && go()?.disabled === true, "empty result");
     if (jumps.length !== 1) throw new Error("Unexpected jump");
-    return ["search-catalog-filter-and-live-locale", "search-jump-reopen-and-empty-result"];
+    setQuery("Звонок с");
+    await wait(() => rows().length === 1 && rows()[0].querySelector("small")?.textContent === "Звонок с peer-日本語 · 01:23", "legacy generated preview query");
+    const callRow = rows()[0];
+    choose("en");
+    await wait(() => rows()[0]?.querySelector("small")?.textContent === "Call with peer-日本語 · 01:23", "English generated preview");
+    if (rows()[0] !== callRow || input()?.value !== "Звонок с") throw new Error("Locale changed search results or query");
+    choose("ja");
+    await wait(() => rows()[0]?.querySelector("small")?.textContent === "01:23 · peer-日本語", "Japanese reordered preview");
+    if (rows()[0] !== callRow || rows().length !== 1 || input()?.value !== "Звонок с") throw new Error("Locale changed search identity");
+    go()!.click();
+    await wait(() => dialog()?.open === false && jumps.length === 2, "localized preview jump");
+    if (jumps[1] !== call) throw new Error("Localized preview changed jump object");
+    return ["search-catalog-filter-and-live-locale", "search-jump-reopen-and-empty-result", "search-localized-preview-and-legacy-matching"];
   } finally { root.unmount(); host.remove(); }
 }

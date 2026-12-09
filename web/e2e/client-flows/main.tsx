@@ -19,6 +19,8 @@ import { runProfileLocalizationFlow } from "./profile-localization";
 import { runSearchLocalizationFlow } from "./search-localization";
 import { runPaletteLocalizationFlow } from "./palette-localization";
 import { runWorkspacePaletteLocalizationFlow } from "./workspace-palette-localization";
+import { runThreadLocalizationFlow } from "./thread-localization";
+import { runMediaViewerLocalizationFlow } from "./media-viewer-localization";
 
 import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar";
 import { CallDurationTimer } from "../../src/components/call/CallDurationTimer";
@@ -106,6 +108,8 @@ function App() {
       checks.push(...await runSearchLocalizationFlow());
       checks.push(...await runPaletteLocalizationFlow());
       checks.push(...await runWorkspacePaletteLocalizationFlow());
+      checks.push(...await runThreadLocalizationFlow());
+      checks.push(...await runMediaViewerLocalizationFlow());
 
       // 1. Typing indicator bar renders active typers and hides when cleared
       stateRef.current.setTypingNames(["alice"]);
