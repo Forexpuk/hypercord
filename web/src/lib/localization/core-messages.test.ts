@@ -4,12 +4,16 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(449);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(454);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.body.")).sort()).toEqual(["workspace.body.call", "workspace.body.poll"]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.receipt.") || key.startsWith("workspace.message.")).sort()).toEqual([
       "workspace.message.actions",
       "workspace.message.deleteFailed",
       "workspace.message.edited",
+      "workspace.message.openImage",
       "workspace.message.pinned",
+      "workspace.message.replyFallback",
+      "workspace.message.replyLine",
       "workspace.message.retry",
       "workspace.receipt.failed",
       "workspace.receipt.read",

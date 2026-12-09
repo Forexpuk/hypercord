@@ -2673,7 +2673,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 // Unified typed message parsing (HC-03 / ARCH-09)
                 const callPeerName =
                   parsedContent.kind === "call"
-                    ? resolveCallPeerDisplayName(parsedContent.peerId, members)
+                    ? resolveCallPeerDisplayName(parsedContent.peerId, members, t)
                     : undefined;
                 const showFileCaption =
                   Boolean(m.file_blob_id && m.file_name) &&
@@ -2822,11 +2822,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                               style={{ cursor: "pointer" }}
                               onClick={() => jumpToMessage(replyMsg)}
                             >
-                              {memberDisplayName(
-                                members.find((u) => u.user_id === replyMsg.sender_user_id),
-                                "Ответ",
-                              )}
-                              : {formatMessagePreview(replyMsg, members, t).slice(0, 90)}
+                              {formatCoreMessage(t, "workspace.message.replyLine", {
+                                name: memberDisplayName(members.find((u) => u.user_id === replyMsg.sender_user_id), t("workspace.message.replyFallback")),
+                                preview: formatMessagePreview(replyMsg, members, t).slice(0, 90),
+                              })}
                             </div>
                           )}
 
@@ -2836,10 +2835,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                               <button
                                 type="button"
                                 className="media-open"
-                                aria-label={`Открыть изображение: ${m.file_name}`}
+                                aria-label={formatCoreMessage(t, "workspace.message.openImage", {name: m.file_name || t("dialogs.files.preview.image")})}
                                 onClick={() => setMediaViewer({ url: imgUrl, name: m.file_name || "Изображение" })}
                               >
-                                <img src={imgUrl} alt={m.file_name || "Изображение"} draggable={false} />
+                                <img src={imgUrl} alt={m.file_name || t("dialogs.files.preview.image")} draggable={false} />
                               </button>
                               {showFileCaption && (
                                 <ChatMessageBody
