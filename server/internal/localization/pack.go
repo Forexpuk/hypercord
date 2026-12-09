@@ -1,0 +1,479 @@
+package localization
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode/utf8"
+)
+
+const (
+	// PackSchemaVersion is the v1 data-only language-pack schema version.
+	PackSchemaVersion = 1
+	// MaxPackBytes caps raw language-pack JSON uploads at 512 KiB.
+	MaxPackBytes = 512 * 1024
+	// MaxMessageCount caps the number of message entries in a single catalog.
+	MaxMessageCount = 5000
+	// MaxMessageKeyLen caps message key byte length.
+	MaxMessageKeyLen = 128
+	// MaxMessageValueRunes caps translated string length in Unicode code points.
+	MaxMessageValueRunes = 2048
+	// MaxDisplayNameRunes caps the autonym display name length.
+	MaxDisplayNameRunes = 64
+	// MaxPackageIDLen caps the package identifier length.
+	MaxPackageIDLen = 96
+	// MaxPublisherRunes caps the publisher string length.
+	MaxPublisherRunes = 128
+)
+
+var (
+	packageIDShape   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,95}$`)
+	semverShape      = regexp.MustCompile(`^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)$`)
+	messageKeyShape  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	placeholderShape = regexp.MustCompile(`\{([A-Za-z][A-Za-z0-9]*)\}`)
+	utf8BOM          = []byte{0xEF, 0xBB, 0xBF}
+)
+
+// PackMetadata holds the validated non-executable metadata of a language pack.
+type PackMetadata struct {
+	SchemaVersion     int    `json:"schema_version"`
+	PackageID         string `json:"package_id"`
+	Version           string `json:"version"`
+	Locale            string `json:"locale"`
+	DisplayName       string `json:"display_name"`
+	Direction         string `json:"direction"`
+	CoreSchemaVersion int    `json:"core_schema_version"`
+	Publisher         string `json:"publisher,omitempty"`
+	LocalOrigin       bool   `json:"local_origin,omitempty"`
+}
+
+// PackDocument is the canonical JSON wire shape for a data-only language pack.
+type PackDocument struct {
+	SchemaVersion     int               `json:"schema_version"`
+	PackageID         string            `json:"package_id"`
+	Version           string            `json:"version"`
+	Locale            string            `json:"locale"`
+	DisplayName       string            `json:"display_name"`
+	Direction         string            `json:"direction"`
+	CoreSchemaVersion int               `json:"core_schema_version"`
+	Publisher         string            `json:"publisher,omitempty"`
+	LocalOrigin       bool              `json:"local_origin,omitempty"`
+	Messages          map[string]string `json:"messages"`
+}
+
+// ValidatedPack is the immutable, verified result of ParseAndValidatePack.
+type ValidatedPack struct {
+	Metadata       PackMetadata
+	Messages       map[string]string
+	CanonicalJSON  []byte
+	ContentDigest  string
+	TranslatedKeys int
+	ReferenceKeys  int
+}
+
+// ParseAndValidatePack validates a bounded UTF-8 JSON data-only language pack.
+// If reference is non-nil, every message key must exist in reference and its
+// placeholder multiset must match reference[key].
+// If requiredCoreSchemaVersion > 0, core_schema_version must match it.
+func ParseAndValidatePack(raw []byte, reference map[string]string, requiredCoreSchemaVersion int) (*ValidatedPack, error) {
+	if len(raw) == 0 {
+		return nil, errors.New("language pack payload is empty")
+	}
+	if len(raw) > MaxPackBytes {
+		return nil, fmt.Errorf("language pack exceeds maximum size of %d bytes", MaxPackBytes)
+	}
+	if bytes.HasPrefix(raw, utf8BOM) {
+		return nil, errors.New("language pack must not contain a UTF-8 BOM")
+	}
+	if !utf8.Valid(raw) {
+		return nil, errors.New("language pack must be valid UTF-8")
+	}
+
+	doc, err := decodeStrictPackDocument(raw)
+	if err != nil {
+		return nil, err
+	}
+
+	if doc.SchemaVersion != PackSchemaVersion {
+		return nil, fmt.Errorf("unsupported language pack schema_version %d", doc.SchemaVersion)
+	}
+	if len(doc.PackageID) == 0 || len(doc.PackageID) > MaxPackageIDLen || !packageIDShape.MatchString(doc.PackageID) {
+		return nil, errors.New("invalid package_id")
+	}
+	if !semverShape.MatchString(doc.Version) {
+		return nil, errors.New("invalid version (expected MAJOR.MINOR.PATCH)")
+	}
+	canonicalLoc, ok := CanonicalLocale(doc.Locale)
+	if !ok {
+		return nil, errors.New("invalid BCP 47 locale tag")
+	}
+	if canonicalLoc == EnglishLocale {
+		return nil, errors.New("embedded English (en) locale cannot be overridden by a language pack")
+	}
+	if err := validateSafeText("display_name", doc.DisplayName, MaxDisplayNameRunes, false); err != nil {
+		return nil, err
+	}
+	if doc.Direction != "ltr" && doc.Direction != "rtl" {
+		return nil, errors.New("direction must be \"ltr\" or \"rtl\"")
+	}
+	if doc.CoreSchemaVersion <= 0 {
+		return nil, errors.New("core_schema_version must be positive")
+	}
+	if requiredCoreSchemaVersion > 0 && doc.CoreSchemaVersion != requiredCoreSchemaVersion {
+		return nil, fmt.Errorf("incompatible core_schema_version %d (expected %d)", doc.CoreSchemaVersion, requiredCoreSchemaVersion)
+	}
+
+	publisher := strings.TrimSpace(doc.Publisher)
+	if doc.LocalOrigin {
+		if publisher != "" {
+			return nil, errors.New("local_origin packs must not claim an external publisher")
+		}
+	} else {
+		if publisher == "" {
+			return nil, errors.New("publisher is required unless local_origin is true")
+		}
+		if err := validateSafeText("publisher", publisher, MaxPublisherRunes, false); err != nil {
+			return nil, err
+		}
+	}
+
+	if len(doc.Messages) == 0 {
+		return nil, errors.New("messages catalog must not be empty")
+	}
+	if len(doc.Messages) > MaxMessageCount {
+		return nil, fmt.Errorf("messages catalog exceeds maximum of %d keys", MaxMessageCount)
+	}
+
+	cleanMessages := make(map[string]string, len(doc.Messages))
+	for k, v := range doc.Messages {
+		if len(k) == 0 || len(k) > MaxMessageKeyLen || !messageKeyShape.MatchString(k) {
+			return nil, fmt.Errorf("invalid message key %q", k)
+		}
+		if err := validateSafeText("message "+k, v, MaxMessageValueRunes, true); err != nil {
+			return nil, err
+		}
+		actualPlaceholders, ok := ExtractPlaceholderNames(v)
+		if !ok {
+			return nil, fmt.Errorf("invalid placeholder syntax in message %q", k)
+		}
+		if reference != nil {
+			refVal, exists := reference[k]
+			if !exists {
+				return nil, fmt.Errorf("unknown message key %q", k)
+			}
+			expectedPlaceholders, refOK := ExtractPlaceholderNames(refVal)
+			if !refOK || !equalStringSlices(expectedPlaceholders, actualPlaceholders) {
+				return nil, fmt.Errorf("placeholder mismatch for message %q", k)
+			}
+		}
+		cleanMessages[k] = v
+	}
+
+	canonicalDoc := PackDocument{
+		SchemaVersion:     doc.SchemaVersion,
+		PackageID:         doc.PackageID,
+		Version:           doc.Version,
+		Locale:            canonicalLoc,
+		DisplayName:       strings.TrimSpace(doc.DisplayName),
+		Direction:         doc.Direction,
+		CoreSchemaVersion: doc.CoreSchemaVersion,
+		Publisher:         publisher,
+		LocalOrigin:       doc.LocalOrigin,
+		Messages:          cleanMessages,
+	}
+
+	canonicalJSON, err := json.Marshal(canonicalDoc)
+	if err != nil {
+		return nil, fmt.Errorf("marshal canonical pack: %w", err)
+	}
+	sum := sha256.Sum256(canonicalJSON)
+
+	return &ValidatedPack{
+		Metadata: PackMetadata{
+			SchemaVersion:     canonicalDoc.SchemaVersion,
+			PackageID:         canonicalDoc.PackageID,
+			Version:           canonicalDoc.Version,
+			Locale:            canonicalDoc.Locale,
+			DisplayName:       canonicalDoc.DisplayName,
+			Direction:         canonicalDoc.Direction,
+			CoreSchemaVersion: canonicalDoc.CoreSchemaVersion,
+			Publisher:         canonicalDoc.Publisher,
+			LocalOrigin:       canonicalDoc.LocalOrigin,
+		},
+		Messages:       cleanMessages,
+		CanonicalJSON:  canonicalJSON,
+		ContentDigest:  hex.EncodeToString(sum[:]),
+		TranslatedKeys: len(cleanMessages),
+		ReferenceKeys:  len(reference),
+	}, nil
+}
+
+// ExtractPlaceholderNames returns the sorted placeholder names for the restricted
+// {name} grammar. It returns (nil, false) if any stray '{' or '}' remains.
+func ExtractPlaceholderNames(pattern string) ([]string, bool) {
+	stripped := placeholderShape.ReplaceAllString(pattern, "")
+	if strings.ContainsAny(stripped, "{}") {
+		return nil, false
+	}
+	matches := placeholderShape.FindAllStringSubmatch(pattern, -1)
+	if len(matches) == 0 {
+		return nil, true
+	}
+	names := make([]string, 0, len(matches))
+	for _, m := range matches {
+		names = append(names, m[1])
+	}
+	sort.Strings(names)
+	return names, true
+}
+
+func equalStringSlices(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func validateSafeText(field, value string, maxRunes int, allowNewlineTab bool) error {
+	if strings.TrimSpace(value) == "" {
+		return fmt.Errorf("%s must not be empty or whitespace-only", field)
+	}
+	if utf8.RuneCountInString(value) > maxRunes {
+		return fmt.Errorf("%s exceeds maximum length of %d characters", field, maxRunes)
+	}
+	for _, r := range value {
+		if isUnsafeRune(r, allowNewlineTab) {
+			return fmt.Errorf("%s contains disallowed control or bidi character U+%04X", field, r)
+		}
+	}
+	return nil
+}
+
+func isUnsafeRune(r rune, allowNewlineTab bool) bool {
+	if r == '\n' || r == '\t' {
+		return !allowNewlineTab
+	}
+	// Disallow C0 controls, DEL, C1 controls.
+	if r < 0x20 || r == 0x7F || (r >= 0x80 && r <= 0x9F) {
+		return true
+	}
+	// Disallow Unicode bidirectional override, embedding, isolate, and mark controls.
+	switch {
+	case r >= 0x202A && r <= 0x202E:
+		return true
+	case r >= 0x2066 && r <= 0x2069:
+		return true
+	case r == 0x061C || r == 0x200E || r == 0x200F:
+		return true
+	}
+	return false
+}
+
+// decodeStrictPackDocument parses a JSON object while rejecting duplicate keys
+// at both top level and inside "messages", unknown top-level fields, trailing tokens,
+// and non-string message values.
+func decodeStrictPackDocument(raw []byte) (*PackDocument, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("invalid JSON: %w", err)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return nil, errors.New("language pack must be a JSON object")
+	}
+
+	doc := &PackDocument{}
+	seenTop := make(map[string]struct{}, 12)
+
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("invalid JSON key: %w", err)
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, errors.New("expected string key in language pack object")
+		}
+		if _, dup := seenTop[key]; dup {
+			return nil, fmt.Errorf("duplicate top-level key %q", key)
+		}
+		seenTop[key] = struct{}{}
+
+		switch key {
+		case "schema_version":
+			v, err := decodeStrictInt(dec, key)
+			if err != nil {
+				return nil, err
+			}
+			doc.SchemaVersion = v
+		case "core_schema_version":
+			v, err := decodeStrictInt(dec, key)
+			if err != nil {
+				return nil, err
+			}
+			doc.CoreSchemaVersion = v
+		case "package_id":
+			v, err := decodeStrictString(dec, key)
+			if err != nil {
+				return nil, err
+			}
+			doc.PackageID = v
+		case "version":
+			v, err := decodeStrictString(dec, key)
+			if err != nil {
+				return nil, err
+			}
+			doc.Version = v
+		case "locale":
+			v, err := decodeStrictString(dec, key)
+			if err != nil {
+				return nil, err
+			}
+			doc.Locale = v
+		case "display_name":
+			v, err := decodeStrictString(dec, key)
+			if err != nil {
+				return nil, err
+			}
+			doc.DisplayName = v
+		case "direction":
+			v, err := decodeStrictString(dec, key)
+			if err != nil {
+				return nil, err
+			}
+			doc.Direction = v
+		case "publisher":
+			v, err := decodeStrictString(dec, key)
+			if err != nil {
+				return nil, err
+			}
+			doc.Publisher = v
+		case "local_origin":
+			v, err := decodeStrictBool(dec, key)
+			if err != nil {
+				return nil, err
+			}
+			doc.LocalOrigin = v
+		case "messages":
+			msgs, err := decodeStrictStringMap(dec)
+			if err != nil {
+				return nil, err
+			}
+			doc.Messages = msgs
+		default:
+			return nil, fmt.Errorf("unknown field %q", key)
+		}
+	}
+
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("invalid JSON object terminator: %w", err)
+	}
+	if d, ok := endTok.(json.Delim); !ok || d != '}' {
+		return nil, errors.New("expected closing brace for language pack object")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, errors.New("unexpected trailing data after language pack JSON")
+	}
+	return doc, nil
+}
+
+func decodeStrictString(dec *json.Decoder, field string) (string, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return "", fmt.Errorf("invalid %s: %w", field, err)
+	}
+	s, ok := tok.(string)
+	if !ok {
+		return "", fmt.Errorf("%s must be a string", field)
+	}
+	return s, nil
+}
+
+func decodeStrictBool(dec *json.Decoder, field string) (bool, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return false, fmt.Errorf("invalid %s: %w", field, err)
+	}
+	b, ok := tok.(bool)
+	if !ok {
+		return false, fmt.Errorf("%s must be a boolean", field)
+	}
+	return b, nil
+}
+
+func decodeStrictInt(dec *json.Decoder, field string) (int, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return 0, fmt.Errorf("invalid %s: %w", field, err)
+	}
+	num, ok := tok.(json.Number)
+	if !ok {
+		return 0, fmt.Errorf("%s must be an integer", field)
+	}
+	n, err := num.Int64()
+	if err != nil {
+		return 0, fmt.Errorf("%s must be an integer", field)
+	}
+	return int(n), nil
+}
+
+func decodeStrictStringMap(dec *json.Decoder) (map[string]string, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("invalid messages: %w", err)
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return nil, errors.New("messages must be a JSON object")
+	}
+	out := make(map[string]string)
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("invalid message key token: %w", err)
+		}
+		k, ok := keyTok.(string)
+		if !ok {
+			return nil, errors.New("message key must be a string")
+		}
+		if _, dup := out[k]; dup {
+			return nil, fmt.Errorf("duplicate message key %q", k)
+		}
+		if len(out) >= MaxMessageCount {
+			return nil, fmt.Errorf("messages catalog exceeds maximum of %d keys", MaxMessageCount)
+		}
+		valTok, err := dec.Token()
+		if err != nil {
+			return nil, fmt.Errorf("invalid message value for %q: %w", k, err)
+		}
+		v, ok := valTok.(string)
+		if !ok {
+			return nil, fmt.Errorf("message value for %q must be a string", k)
+		}
+		out[k] = v
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, fmt.Errorf("invalid messages terminator: %w", err)
+	}
+	if d, ok := endTok.(json.Delim); !ok || d != '}' {
+		return nil, errors.New("expected closing brace for messages object")
+	}
+	return out, nil
+}

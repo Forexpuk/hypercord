@@ -1,0 +1,319 @@
+package localization
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func TestCanonicalLocale(t *testing.T) {
+	valid := map[string]string{
+		"en":           "en",
+		"EN":           "en",
+		"ja":           "ja",
+		"ru":           "ru",
+		"pt-br":        "pt-BR",
+		"zh-hant-tw":   "zh-Hant-TW",
+		"es-419":       "es-419",
+		"sr-latn-rs":   "sr-Latn-RS",
+		"ast":          "ast",
+		"ast-es":       "ast-ES",
+		"qaa-latn-001": "qaa-Latn-001",
+	}
+	for input, want := range valid {
+		got, ok := CanonicalLocale(input)
+		if !ok || got != want {
+			t.Errorf("CanonicalLocale(%q) = (%q, %v), want (%q, true)", input, got, ok, want)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"e",
+		"123",
+		"en_US",
+		"en-US-u-ca-gregory",
+		"en-x-private",
+		"../en",
+		"en/us",
+		"en-1234",
+		"abcd",
+		"zh-Hans-CN-variant",
+		strings.Repeat("a", 33),
+	}
+	for _, input := range invalid {
+		if got, ok := CanonicalLocale(input); ok {
+			t.Errorf("CanonicalLocale(%q) = (%q, true), want (_, false)", input, got)
+		}
+	}
+}
+
+func TestResolveLocaleMatrix(t *testing.T) {
+	tests := []struct {
+		name         string
+		installed    []string
+		serverDef    string
+		userPref     string
+		wantEff      string
+		wantDef      string
+		wantSelector bool
+		wantUnavail  bool
+	}{
+		{
+			name:         "zero packs defaults to en without selector",
+			installed:    nil,
+			serverDef:    "en",
+			userPref:     "",
+			wantEff:      "en",
+			wantDef:      "en",
+			wantSelector: false,
+			wantUnavail:  false,
+		},
+		{
+			name:         "follower uses installed server default",
+			installed:    []string{"ja"},
+			serverDef:    "ja",
+			userPref:     "",
+			wantEff:      "ja",
+			wantDef:      "ja",
+			wantSelector: true,
+			wantUnavail:  false,
+		},
+		{
+			name:         "explicit en overrides non-English server default",
+			installed:    []string{"ja"},
+			serverDef:    "ja",
+			userPref:     "en",
+			wantEff:      "en",
+			wantDef:      "ja",
+			wantSelector: true,
+			wantUnavail:  false,
+		},
+		{
+			name:         "explicit installed locale overrides en server default",
+			installed:    []string{"JA"},
+			serverDef:    "en",
+			userPref:     "ja",
+			wantEff:      "ja",
+			wantDef:      "en",
+			wantSelector: true,
+			wantUnavail:  false,
+		},
+		{
+			name:         "unavailable preference preserves dormant intent and falls back to server default",
+			installed:    []string{"fr"},
+			serverDef:    "fr",
+			userPref:     "ja",
+			wantEff:      "fr",
+			wantDef:      "fr",
+			wantSelector: true,
+			wantUnavail:  true,
+		},
+		{
+			name:         "unavailable server default falls back to en",
+			installed:    nil,
+			serverDef:    "ja",
+			userPref:     "ja",
+			wantEff:      "en",
+			wantDef:      "en",
+			wantSelector: false,
+			wantUnavail:  true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			res := ResolveLocale(tc.installed, tc.serverDef, tc.userPref)
+			if res.EffectiveLocale != tc.wantEff {
+				t.Errorf("EffectiveLocale = %q, want %q", res.EffectiveLocale, tc.wantEff)
+			}
+			if res.ServerDefault != tc.wantDef {
+				t.Errorf("ServerDefault = %q, want %q", res.ServerDefault, tc.wantDef)
+			}
+			if res.ShowSelector != tc.wantSelector {
+				t.Errorf("ShowSelector = %v, want %v", res.ShowSelector, tc.wantSelector)
+			}
+			if res.PreferenceUnavailable != tc.wantUnavail {
+				t.Errorf("PreferenceUnavailable = %v, want %v", res.PreferenceUnavailable, tc.wantUnavail)
+			}
+		})
+	}
+}
+
+func TestParseAndValidatePackSuccessAndDigestDeterminism(t *testing.T) {
+	ref := map[string]string{
+		"settings.title":   "Settings",
+		"dialogs.greeting": "Hello, {name} ({count})",
+	}
+	rawA := []byte(`{
+		"schema_version": 1,
+		"package_id": "community.ja-core",
+		"version": "1.0.0",
+		"locale": "JA",
+		"display_name": "日本語",
+		"direction": "ltr",
+		"core_schema_version": 1,
+		"local_origin": true,
+		"messages": {
+			"dialogs.greeting": "{count}件: こんにちは、{name}",
+			"settings.title": "設定"
+		}
+	}`)
+	rawB := []byte(`{
+		"messages": {
+			"settings.title": "設定",
+			"dialogs.greeting": "{count}件: こんにちは、{name}"
+		},
+		"local_origin": true,
+		"core_schema_version": 1,
+		"direction": "ltr",
+		"display_name": "日本語",
+		"locale": "ja",
+		"version": "1.0.0",
+		"package_id": "community.ja-core",
+		"schema_version": 1
+	}`)
+
+	packA, err := ParseAndValidatePack(rawA, ref, 1)
+	if err != nil {
+		t.Fatalf("ParseAndValidatePack(rawA) failed: %v", err)
+	}
+	packB, err := ParseAndValidatePack(rawB, ref, 1)
+	if err != nil {
+		t.Fatalf("ParseAndValidatePack(rawB) failed: %v", err)
+	}
+	if packA.Metadata.Locale != "ja" {
+		t.Fatalf("expected canonical locale ja, got %q", packA.Metadata.Locale)
+	}
+	if packA.ContentDigest != packB.ContentDigest {
+		t.Fatalf("expected deterministic canonical digest, got %s vs %s", packA.ContentDigest, packB.ContentDigest)
+	}
+	if packA.TranslatedKeys != 2 || packA.ReferenceKeys != 2 {
+		t.Fatalf("unexpected coverage: %d/%d", packA.TranslatedKeys, packA.ReferenceKeys)
+	}
+}
+
+func TestParseAndValidatePackRejections(t *testing.T) {
+	ref := map[string]string{
+		"settings.title":   "Settings",
+		"dialogs.greeting": "Hello, {name}",
+	}
+
+	cases := []struct {
+		name string
+		raw  []byte
+	}{
+		{
+			name: "empty payload",
+			raw:  nil,
+		},
+		{
+			name: "oversize payload",
+			raw:  bytes.Repeat([]byte(" "), MaxPackBytes+1),
+		},
+		{
+			name: "UTF-8 BOM rejected",
+			raw:  append([]byte{0xEF, 0xBB, 0xBF}, []byte(`{"schema_version":1}`)...),
+		},
+		{
+			name: "invalid UTF-8 rejected",
+			raw:  []byte{0x7B, 0xFF, 0x7D},
+		},
+		{
+			name: "duplicate top-level key",
+			raw:  []byte(`{"schema_version":1,"schema_version":1}`),
+		},
+		{
+			name: "duplicate message key",
+			raw: []byte(`{
+				"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja",
+				"display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,
+				"messages":{"settings.title":"A","settings.title":"B"}
+			}`),
+		},
+		{
+			name: "unknown top-level field",
+			raw: []byte(`{
+				"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja",
+				"display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,
+				"extra":true,"messages":{"settings.title":"設定"}
+			}`),
+		},
+		{
+			name: "cannot override embedded English",
+			raw: []byte(`{
+				"schema_version":1,"package_id":"community.en","version":"1.0.0","locale":"en",
+				"display_name":"English","direction":"ltr","core_schema_version":1,"local_origin":true,
+				"messages":{"settings.title":"Settings"}
+			}`),
+		},
+		{
+			name: "unknown message key rejected against reference",
+			raw: []byte(`{
+				"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja",
+				"display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,
+				"messages":{"unknown.key":"X"}
+			}`),
+		},
+		{
+			name: "placeholder mismatch rejected",
+			raw: []byte(`{
+				"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja",
+				"display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,
+				"messages":{"dialogs.greeting":"こんにちは、{other}"}
+			}`),
+		},
+		{
+			name: "stray brace rejected",
+			raw: []byte(`{
+				"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja",
+				"display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,
+				"messages":{"settings.title":"設定 {broken"}
+			}`),
+		},
+		{
+			name: "whitespace-only message rejected",
+			raw: []byte(`{
+				"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja",
+				"display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,
+				"messages":{"settings.title":"   \t\n  "}
+			}`),
+		},
+		{
+			name: "bidi override injection rejected",
+			raw:  []byte("{\"schema_version\":1,\"package_id\":\"community.ja\",\"version\":\"1.0.0\",\"locale\":\"ja\",\"display_name\":\"\u202Eevil\",\"direction\":\"ltr\",\"core_schema_version\":1,\"local_origin\":true,\"messages\":{\"settings.title\":\"設定\"}}"),
+		},
+		{
+			name: "invalid direction rejected",
+			raw: []byte(`{
+				"schema_version":1,"package_id":"community.ar","version":"1.0.0","locale":"ar",
+				"display_name":"العربية","direction":"auto","core_schema_version":1,"local_origin":true,
+				"messages":{"settings.title":"الإعدادات"}
+			}`),
+		},
+		{
+			name: "local_origin with external publisher rejected",
+			raw: []byte(`{
+				"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja",
+				"display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,
+				"publisher":"ext.org","messages":{"settings.title":"設定"}
+			}`),
+		},
+		{
+			name: "incompatible core_schema_version rejected",
+			raw: []byte(`{
+				"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja",
+				"display_name":"日本語","direction":"ltr","core_schema_version":2,"local_origin":true,
+				"messages":{"settings.title":"設定"}
+			}`),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseAndValidatePack(tc.raw, ref, 1); err == nil {
+				t.Fatalf("expected ParseAndValidatePack to reject %s, but it succeeded", tc.name)
+			}
+		})
+	}
+}
