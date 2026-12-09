@@ -220,7 +220,7 @@ jobs:
           dependency-graph: disabled
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build_mode }}
@@ -232,7 +232,7 @@ jobs:
         run: ./gradlew --dependency-verification=strict :app:assembleDebug --no-daemon
 
       - name: Analyze and save SARIF without requiring GitHub Advanced Security
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:${{ matrix.language }}
           output: sarif-results
@@ -262,7 +262,7 @@ jobs:
           dotnet-version: 10.0.x
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: csharp
           build-mode: manual
@@ -281,7 +281,7 @@ jobs:
         run: dotnet build windows/HyperCord.Tests/HyperCord.Tests.csproj --configuration Release --no-restore
 
       - name: Analyze and save SARIF without requiring GitHub Advanced Security
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: /language:csharp
           output: sarif-results
