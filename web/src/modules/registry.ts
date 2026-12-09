@@ -2,10 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BUILTIN_MODULE_IDS,
   CORE_API_VERSION,
-  MODULE_DISCOVERY_PATH,
-  isMonitorModuleId,
   ModulePermissionError,
   type AdapterLifecycleState,
   type ClientModuleAdapter,
@@ -25,6 +22,7 @@ import {
 } from "./contracts";
 import { ModuleEventBus } from "./event-bus";
 import { selectCatalogModules } from "./catalog-projection";
+import { DEFAULT_REGISTRY_COMPATIBILITY, type RegistryCompatibility } from "./registry-compatibility";
 import { describeDeclarativeWidget } from "./declarative-widget";
 import { bindPresentationForHost, type WidgetPresentationBinding, type WidgetPresentationPolicy } from "./widget-presentation-capability";
 import { createWidgetPresentationSession, presentationView, MAX_WIDGET_APPROVAL_MS, type WidgetPresentationOwner, type WidgetPresentationSession } from "./widget-presentation-session";
@@ -114,20 +112,14 @@ function readLocalClientPlugins(userId: string | null): LocalPluginSnapshot {
   }
 }
 
-// Keep the pre-existing local preference key across upgrades and rollback.
-// This is a UI preference only, never a module authority or storage alias.
-function localDisabledPreferenceId(id: string): string {
-  return isMonitorModuleId(id) ? BUILTIN_MODULE_IDS.TAMAGOTCHI : id;
-}
-
-function readClientDisabledModules(): Set<string> {
+function readClientDisabledModules(compatibility: RegistryCompatibility): Set<string> {
   if (typeof window === "undefined") return new Set();
   try {
     const raw = window.localStorage.getItem(CLIENT_DISABLED_MODULES_PREF);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed)) {
-      return new Set(parsed.filter((v): v is string => typeof v === "string" && v.length > 0).map(localDisabledPreferenceId));
+      return new Set(parsed.filter((v): v is string => typeof v === "string" && v.length > 0).map(compatibility.preferenceId));
     }
   } catch {}
   return new Set();
@@ -381,7 +373,7 @@ export class ModuleRuntimeController {
   private localModules: ModuleState[] = [];
   private localPluginSnapshot: LocalPluginSnapshot | null = null;
   private modules: ModuleState[] = [];
-  private localDisabledIds: Set<string> = readClientDisabledModules();
+  private localDisabledIds: Set<string>;
   private registryState: ModuleRegistryState = "idle";
   private registryError: string | null = null;
   private loading = false;
@@ -397,7 +389,9 @@ export class ModuleRuntimeController {
   private activeAdapters = new Map<string, ClientModuleAdapter>();
   private pendingDeactivations = new Map<string, number>();
 
-  constructor(apiFetch: ApiFetchFn, adapters: ClientModuleAdapter[] = []) {
+  constructor(apiFetch: ApiFetchFn, adapters: ClientModuleAdapter[] = [],
+    private readonly compatibility: RegistryCompatibility = DEFAULT_REGISTRY_COMPATIBILITY) {
+    this.localDisabledIds = readClientDisabledModules(compatibility);
     this.apiFetch = apiFetch;
     this.adapters = adapters;
     this.bus = new ModuleEventBus((modId, topic, err) => {
@@ -548,8 +542,7 @@ export class ModuleRuntimeController {
     return {
       modules: this.modules,
       catalogModules: selectCatalogModules(this.modules, this.adapters),
-      localDisabledIds: Array.from(this.localDisabledIds).flatMap(id =>
-        id === BUILTIN_MODULE_IDS.TAMAGOTCHI ? [id, BUILTIN_MODULE_IDS.SERVER_MONITOR] : [id]),
+      localDisabledIds: Array.from(this.localDisabledIds).flatMap(this.compatibility.expandPreferenceId),
       registryState: this.registryState,
       registryError: this.registryError,
       localRegistryIssue: this.token && this.localPluginSnapshot && !this.localPluginSnapshot.complete
@@ -562,11 +555,11 @@ export class ModuleRuntimeController {
   }
 
   isModuleLocallyDisabled(moduleId: string): boolean {
-    return this.localDisabledIds.has(localDisabledPreferenceId(moduleId));
+    return this.localDisabledIds.has(this.compatibility.preferenceId(moduleId));
   }
 
   setModuleLocallyDisabled(moduleId: string, disabled: boolean): void {
-    const preferenceId = localDisabledPreferenceId(moduleId);
+    const preferenceId = this.compatibility.preferenceId(moduleId);
     if (this.localDisabledIds.has(preferenceId) === disabled) return;
     const next = new Set(this.localDisabledIds);
     if (disabled) next.add(preferenceId);
@@ -736,18 +729,10 @@ export class ModuleRuntimeController {
     }
     this.notify();
     try {
-      const res = await this.apiFetch(MODULE_DISCOVERY_PATH, undefined, authTok);
+      const res = await this.apiFetch(this.compatibility.discoveryPath, undefined, authTok);
       if (this.disposed || this.token !== authTok) return;
       const list = Array.isArray(res.modules) ? (res.modules as ModuleState[]) : [];
-      // Never activate two monitoring owners, or reinterpret an inconsistent
-      // reserved identity as a third-party widget. Keep unrelated modules.
-      const monitorRows = list.filter(m => isMonitorModuleId(m.module_id));
-      const validMonitor = monitorRows.length === 1 && monitorRows[0].builtin === true &&
-        monitorRows[0].kind === "hybrid" && monitorRows[0].manifest?.builtin === true &&
-        monitorRows[0].manifest.id === monitorRows[0].module_id &&
-        monitorRows[0].manifest.kind === "hybrid" && !monitorRows[0].widget_package;
-      this.serverModules = monitorRows.length && !validMonitor
-        ? list.filter(m => !isMonitorModuleId(m.module_id)) : list;
+      this.serverModules = this.compatibility.filterServerModules(list);
       this.recomputeModules();
       this.registryState = "ready";
       this.registryError = null;
@@ -1327,12 +1312,16 @@ export interface UseModulesParams {
   userId?: string | null;
   apiFetch: ApiFetchFn;
   adapters?: ClientModuleAdapter[];
+  // Fixed trusted policy for the lifetime of this controller. Changing
+  // composition policy requires a new controller, not a package update.
+  compatibility?: RegistryCompatibility;
 }
 
-export function useModules({ token, userId = null, apiFetch, adapters = [] }: UseModulesParams) {
+export function useModules({ token, userId = null, apiFetch, adapters = [],
+  compatibility = DEFAULT_REGISTRY_COMPATIBILITY }: UseModulesParams) {
   const controllerRef = useRef<ModuleRuntimeController | null>(null);
   if (!controllerRef.current) {
-    controllerRef.current = new ModuleRuntimeController(apiFetch, adapters);
+    controllerRef.current = new ModuleRuntimeController(apiFetch, adapters, compatibility);
   }
   const ctrl = controllerRef.current;
   ctrl.setApiFetch(apiFetch);
@@ -1455,7 +1444,7 @@ export function useModules({ token, userId = null, apiFetch, adapters = [] }: Us
   };
 }
 
-export { BUILTIN_MODULE_IDS };
+export { BUILTIN_MODULE_IDS } from "./contracts";
 export type {
   AdapterLifecycleState,
   ClientModuleAdapter,

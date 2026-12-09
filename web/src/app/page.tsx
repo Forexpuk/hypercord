@@ -36,6 +36,7 @@ import { TemplateWorkspace } from "@/components/template/TemplateWorkspace";
 import { BUILTIN_MODULE_IDS, useModules } from "@/modules/registry";
 import { createBuiltinClientAdapters } from "@/modules/builtin-adapters";
 import { createLegacyMonitorAdapter } from "@/modules/legacy-monitor-adapter";
+import { monitorRegistryCompatibility } from "@/composition/monitor-compatibility";
 import { useTypingIndicator } from "@/hooks/useTypingIndicator";
 import { useOutboxAndSync } from "@/hooks/useOutboxAndSync";
 import { useAuthSession } from "@/hooks/useAuthSession";
@@ -153,6 +154,7 @@ export default function HyperCordPage() {
     userId: auth.session?.userId ?? null,
     apiFetch: auth.apiFetch,
     adapters: builtinAdapters,
+    compatibility: monitorRegistryCompatibility,
   });
 
   const typing = useTypingIndicator();

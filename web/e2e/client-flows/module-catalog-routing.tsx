@@ -21,7 +21,7 @@ export async function runModuleCatalogRoutingFlow(): Promise<string[]> {
   const failed = state("community.catalog-failed", "client");
   const unknown = state("community.catalog-unknown", "client");
   const server = state("community.catalog-server", "server");
-  const apiFetch = async (path: string) => path === "/api/modules?monitor_identity=canonical" ? {modules: [failed, unknown, server]} : {};
+  const apiFetch = async (path: string) => path === "/api/modules" ? {modules: [failed, unknown, server]} : {};
   const adapter: ClientModuleAdapter = {
     id: failed.module_id,
     onActivate() { throw new Error("Synthetic activation failure"); },
