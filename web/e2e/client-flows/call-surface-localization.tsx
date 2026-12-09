@@ -125,7 +125,8 @@ export async function runCallSurfaceLocalizationFlow(): Promise<string[]> {
     if (el("#call-stage-label").textContent !== "Connected") throw new Error("English stage label mismatch");
     if (el("#call-clock").getAttribute("aria-label") !== "Call duration") throw new Error("English duration label mismatch");
     if (el("#call-peer-caption").textContent !== "Direct P2P connection") throw new Error("English peer caption mismatch");
-    if (el("#call-p2p-self-indicator span").textContent !== "You · mic on") throw new Error("English self indicator mismatch");
+    const selfIndicator = el("#call-p2p-self-indicator > span:not([aria-hidden=true])");
+    if (selfIndicator.textContent !== "You · mic on") throw new Error(`English self indicator mismatch: ${selfIndicator.textContent}`);
     const surface = el("#call-surface");
     const clock = el("#call-clock");
     const elapsedSeconds = () => {
