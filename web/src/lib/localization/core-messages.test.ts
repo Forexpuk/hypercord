@@ -4,7 +4,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(613);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(631);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
       "call.controls.camOff",
       "call.controls.camOn",
@@ -60,6 +60,17 @@ describe("Embedded Core settings catalog", () => {
       "call.peer.directP2p",
       "call.peer.fallback",
       "call.peer.fallbackLower",
+      "call.popover.allSettings",
+      "call.popover.audioBitrate",
+      "call.popover.audioOutput",
+      "call.popover.cameraRes",
+      "call.popover.close",
+      "call.popover.peerVolume",
+      "call.popover.screenFps",
+      "call.popover.screenRes",
+      "call.popover.speakerNumber",
+      "call.popover.title",
+      "call.popover.videoBitrate",
       "call.scope.p2p",
       "call.scope.sfu",
       "call.screen.fullscreenHint",
@@ -74,9 +85,16 @@ describe("Embedded Core settings catalog", () => {
       "call.stage.failed",
       "call.stage.reconnecting",
       "call.stream.number",
+      "call.telemetry.bitrate",
+      "call.telemetry.codec",
+      "call.telemetry.loss",
+      "call.telemetry.ping",
+      "call.telemetry.resolution",
       "call.title.p2pVideo",
       "call.title.p2pVoice",
       "call.title.voiceChannel",
+      "call.units.kbps",
+      "call.units.mbps",
       "call.units.ms",
     ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.notice.")).sort()).toEqual([
@@ -857,4 +875,6 @@ it("formats call-surface scope, stream and ms templates with strict placeholders
   expect(formatCoreMessage(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN}), "call.scope.sfu", {count: 2})).toBe("Go-SFU · 2 уч.");
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.diag.e2eeDecryptFailures": "E2EE復号エラー ({count})"}}), "call.diag.e2eeDecryptFailures", {count: 4})).toBe("E2EE復号エラー (4)");
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.footer.packetLoss": "{invalid}"}}), "call.footer.packetLoss", {percent: 3})).toBe("loss 3%");
+  expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.units.kbps": "{value} キロbps", "call.popover.speakerNumber": "{number} 番スピーカー"}}), "call.units.kbps", {value: "128"})).toBe("128 キロbps");
+  expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.popover.speakerNumber": "{number} 番スピーカー"}}), "call.popover.speakerNumber", {number: 2})).toBe("2 番スピーカー");
 });

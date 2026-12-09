@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { TemplateCallSurface, type TemplateCallSurfaceProps } from "../TemplateCallSurface";
 import { CoreMessageProvider } from "@/lib/localization/core-message-context";
 import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
+import { DEFAULT_CLIENT_SETTINGS } from "@/lib/app-types";
 import type { Member } from "@/lib/chat-types";
 
 const SELF: Member = {
@@ -244,5 +245,66 @@ describe("TemplateCallSurface header, captions and participant localization", ()
     expect(ruHiddenHtml).toContain("Выкл.");
     expect(ruHiddenHtml).toContain('aria-label="Показать окно PIP"');
     expect(ruHiddenHtml).toContain("Завершить");
+  });
+
+  it("localizes telemetry HUD and inline call settings popover while keeping OS device labels literal", () => {
+    const popoverProps = makeCallProps({
+      camOn: true,
+      showStreamSettings: true,
+      setShowStreamSettings: () => {},
+      clientSettings: DEFAULT_CLIENT_SETTINGS,
+      callInputDevices: [
+        { kind: "audioinput", deviceId: "mic-1", label: "USB Mic", groupId: "g1", toJSON: () => ({}) },
+        { kind: "audioinput", deviceId: "mic-2", label: "", groupId: "g1", toJSON: () => ({}) },
+        { kind: "audiooutput", deviceId: "out-1", label: "", groupId: "g2", toJSON: () => ({}) },
+      ],
+      streamStats: {
+        rttMs: 22,
+        outBitrateMbps: "1.5",
+        inBitrateMbps: "0.5",
+        outFps: 30,
+        inFps: 30,
+        outRes: "1280x720",
+        inRes: "1280x720",
+        outCodec: "VP9",
+        inCodec: "VP9",
+        encoder: "",
+      },
+      packetLossPct: 1,
+    });
+    const enHtml = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("en")}>
+        <TemplateCallSurface {...popoverProps} />
+      </CoreMessageProvider>,
+    );
+    expect(enHtml).toContain("Ping:");
+    expect(enHtml).toContain("22 ms");
+    expect(enHtml).toContain("Loss:");
+    expect(enHtml).toContain("Bitrate:");
+    expect(enHtml).toContain("1.5 Mbps");
+    expect(enHtml).toContain("500 kbps");
+    expect(enHtml).toContain("Resolution:");
+    expect(enHtml).toContain("Codec:");
+    expect(enHtml).toContain("Call settings");
+    expect(enHtml).toContain("All settings…");
+    expect(enHtml).toContain("USB Mic");
+    expect(enHtml).toContain("Microphone 2");
+    expect(enHtml).toContain("Speaker 1");
+    expect(enHtml).toContain("Video bitrate");
+    expect(enHtml).toContain("Audio bitrate");
+
+    const ruHtml = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>
+        <TemplateCallSurface {...popoverProps} />
+      </CoreMessageProvider>,
+    );
+    expect(ruHtml).toContain("Пинг:");
+    expect(ruHtml).toContain("22 мс");
+    expect(ruHtml).toContain("1.5 Мбит/с");
+    expect(ruHtml).toContain("500 кбит/с");
+    expect(ruHtml).toContain("Настройки звонка");
+    expect(ruHtml).toContain("Микрофон 2");
+    expect(ruHtml).toContain("Динамик 1");
+    expect(ruHtml).toContain("Битрейт видео");
   });
 });

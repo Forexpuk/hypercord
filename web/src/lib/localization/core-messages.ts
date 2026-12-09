@@ -3,6 +3,24 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "call.units.kbps": "{value} kbps",
+  "call.units.mbps": "{value} Mbps",
+  "call.telemetry.ping": "Ping:",
+  "call.telemetry.loss": "Loss:",
+  "call.telemetry.bitrate": "Bitrate:",
+  "call.telemetry.resolution": "Resolution:",
+  "call.telemetry.codec": "Codec:",
+  "call.popover.title": "Call settings",
+  "call.popover.allSettings": "All settings…",
+  "call.popover.close": "Hide call settings",
+  "call.popover.audioOutput": "Audio output",
+  "call.popover.speakerNumber": "Speaker {number}",
+  "call.popover.screenRes": "Screen: resolution",
+  "call.popover.screenFps": "Screen: FPS",
+  "call.popover.videoBitrate": "Video bitrate",
+  "call.popover.cameraRes": "Camera: resolution",
+  "call.popover.audioBitrate": "Audio bitrate",
+  "call.popover.peerVolume": "Participant volume",
   "call.diag.audioBlocked": "The browser blocked remote audio playback.",
   "call.diag.deafened": "Audio is muted by you (Deafened mode).",
   "call.diag.e2eeDecryptFailures": "Media E2EE decryption errors ({count}) — waiting for key sync.",
@@ -625,6 +643,24 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "call.units.kbps": "{value} кбит/с",
+  "call.units.mbps": "{value} Мбит/с",
+  "call.telemetry.ping": "Пинг:",
+  "call.telemetry.loss": "Потери:",
+  "call.telemetry.bitrate": "Битрейт:",
+  "call.telemetry.resolution": "Разрешение:",
+  "call.telemetry.codec": "Кодек:",
+  "call.popover.title": "Настройки звонка",
+  "call.popover.allSettings": "Все настройки…",
+  "call.popover.close": "Скрыть настройки звонка",
+  "call.popover.audioOutput": "Вывод звука",
+  "call.popover.speakerNumber": "Динамик {number}",
+  "call.popover.screenRes": "Экран: разрешение",
+  "call.popover.screenFps": "Экран: FPS",
+  "call.popover.videoBitrate": "Битрейт видео",
+  "call.popover.cameraRes": "Камера: разрешение",
+  "call.popover.audioBitrate": "Битрейт аудио",
+  "call.popover.peerVolume": "Громкость собеседников",
   "call.diag.audioBlocked": "Браузер заблокировал воспроизведение звука собеседников.",
   "call.diag.deafened": "Звук отключён вами (режим «Без звука»).",
   "call.diag.e2eeDecryptFailures": "Ошибки расшифровки Media E2EE ({count}) — ожидание синхронизации ключа.",
@@ -1254,6 +1290,9 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "call.units.kbps": {value: string};
+  "call.units.mbps": {value: string};
+  "call.popover.speakerNumber": {number: number};
   "call.diag.e2eeDecryptFailures": {count: number};
   "call.footer.packetLoss": {percent: number};
   "call.scope.sfu": {count: number};

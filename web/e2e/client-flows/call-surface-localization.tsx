@@ -34,6 +34,9 @@ export async function runCallSurfaceLocalizationFlow(): Promise<string[]> {
       "call.diag.deafened": "音声がミュートされています。",
       "call.hiddenBar.region": "アクティブな通話（折りたたみ）",
       "call.hiddenBar.micShort": "マイク",
+      "call.telemetry.ping": "ピン:",
+      "call.units.kbps": "{value} キロbps",
+      "call.popover.title": "通話設定",
       "dialogs.voiceRoom.self": "{name} (あなた)",
     },
   };
@@ -146,6 +149,10 @@ export async function runCallSurfaceLocalizationFlow(): Promise<string[]> {
     if (el(".call-controls").getAttribute("aria-label") !== "通話コントロール") throw new Error("Japanese controls label mismatch");
     el<HTMLButtonElement>("#call-mute").click();
     if (micClicks !== 1) throw new Error("Mic callback failed");
+    el<HTMLButtonElement>("#call-stats-toggle").click();
+    await wait(() => Boolean(el("#call-telemetry-hud")?.textContent?.includes("ピン:")), "Japanese telemetry HUD");
+    el<HTMLButtonElement>("#call-settings-toggle").click();
+    await wait(() => Boolean(el("#call-settings-popover")?.textContent?.includes("通話設定")), "Japanese settings popover");
     setHiddenMode(true);
     await wait(() => Boolean(el("#call-hidden-bar")), "hidden bar mounted");
     if (el("#call-hidden-bar").getAttribute("aria-label") !== "アクティブな通話（折りたたみ）") throw new Error("Japanese hidden bar label mismatch");

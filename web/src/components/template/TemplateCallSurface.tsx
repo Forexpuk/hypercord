@@ -16,7 +16,7 @@ import type { IncomingFileP2PConsent } from "@/lib/p2p-signal-guard";
 import { soundManager } from "@/lib/sound";
 import type { ModuleCallActionContribution } from "@/modules/contracts";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
-import { formatCoreMessage } from "@/lib/localization/core-messages";
+import { formatCoreMessage, formatNumberedDeviceLabel } from "@/lib/localization/core-messages";
 import { TemplateAvatar, memberDisplayName } from "./TemplateAvatar";
 import { TIcon } from "./TemplateIcons";
 
@@ -558,9 +558,9 @@ export function TemplateCallSurface({
 
   const formatRate = (mbpsStr: string) => {
     const val = Number(mbpsStr);
-    if (!Number.isFinite(val) || val <= 0) return "0 кбит/с";
-    if (val < 1) return `${Math.round(val * 1000)} кбит/с`;
-    return `${val.toFixed(1)} Мбит/с`;
+    if (!Number.isFinite(val) || val <= 0) return formatCoreMessage(t, "call.units.kbps", { value: "0" });
+    if (val < 1) return formatCoreMessage(t, "call.units.kbps", { value: String(Math.round(val * 1000)) });
+    return formatCoreMessage(t, "call.units.mbps", { value: val.toFixed(1) });
   };
 
   const applyCallQualityChange = (patch: Partial<ClientSettings>) => {
@@ -925,13 +925,13 @@ export function TemplateCallSurface({
         {showTelemetryHud && (
           <div className="call-telemetry-hud" id="call-telemetry-hud" data-testid="call-telemetry-hud">
             <span className="call-telemetry-item">
-              Пинг: <strong>{streamStats.rttMs !== null ? `${streamStats.rttMs} мс` : "—"}</strong>
+              {t("call.telemetry.ping")} <strong>{streamStats.rttMs !== null ? formatCoreMessage(t, "call.units.ms", { value: streamStats.rttMs }) : "—"}</strong>
             </span>
             <span className="call-telemetry-item">
-              Потери: <strong>{packetLossPct}%</strong>
+              {t("call.telemetry.loss")} <strong>{packetLossPct}%</strong>
             </span>
             <span className="call-telemetry-item">
-              Битрейт:{" "}
+              {t("call.telemetry.bitrate")}{" "}
               <strong>
                 ↑{formatRate(streamStats.outBitrateMbps)} / ↓{formatRate(streamStats.inBitrateMbps)}
               </strong>
@@ -943,7 +943,7 @@ export function TemplateCallSurface({
             )}
             {(streamStats.outRes || streamStats.inRes) && (
               <span className="call-telemetry-item">
-                Разрешение:{" "}
+                {t("call.telemetry.resolution")}{" "}
                 <strong>
                   {streamStats.outRes ? `↑${streamStats.outRes}` : ""}
                   {streamStats.outRes && streamStats.inRes ? " · " : ""}
@@ -953,7 +953,7 @@ export function TemplateCallSurface({
             )}
             {(streamStats.outCodec || streamStats.inCodec) && (
               <span className="call-telemetry-item">
-                Кодек:{" "}
+                {t("call.telemetry.codec")}{" "}
                 <strong>
                   {streamStats.outCodec && streamStats.inCodec && streamStats.outCodec !== streamStats.inCodec
                     ? `${streamStats.outCodec}/${streamStats.inCodec}`
@@ -985,7 +985,7 @@ export function TemplateCallSurface({
         {settingsPopoverOpen && (
           <div className="call-settings-popover" id="call-settings-popover" data-testid="call-settings-popover">
             <div className="call-settings-popover-head">
-              <span>Настройки звонка</span>
+              <span>{t("call.popover.title")}</span>
               <div style={{ display: "flex", gap: "6px" }}>
                 <button
                   type="button"
@@ -995,12 +995,12 @@ export function TemplateCallSurface({
                     onOpenStreamSettings();
                   }}
                 >
-                  Все настройки…
+                  {t("call.popover.allSettings")}
                 </button>
                 <button
                   type="button"
                   className="call-hidden-btn"
-                  aria-label="Скрыть настройки звонка"
+                  aria-label={t("call.popover.close")}
                   onClick={toggleSettingsPopover}
                 >
                   ×
@@ -1010,7 +1010,7 @@ export function TemplateCallSurface({
             {callDeviceError && <div style={{ color: "#f69da1", fontSize: "11px" }}>{callDeviceError}</div>}
             <div className="call-settings-grid">
               <div className="call-settings-field">
-                <label htmlFor="call-set-mic">Микрофон</label>
+                <label htmlFor="call-set-mic">{t("call.controls.mic")}</label>
                 <select
                   id="call-set-mic"
                   value={clientSettings?.audioInputId || ""}
@@ -1020,16 +1020,16 @@ export function TemplateCallSurface({
                     else applyCallQualityChange({ audioInputId: id });
                   }}
                 >
-                  <option value="">По умолчанию</option>
+                  <option value="">{t("settings.media.device.default")}</option>
                   {audioInputDevices.map((d, idx) => (
                     <option key={d.deviceId || idx} value={d.deviceId}>
-                      {d.label || `Микрофон ${idx + 1}`}
+                      {d.label || formatNumberedDeviceLabel(t, "settings.media.device.microphone", idx + 1)}
                     </option>
                   ))}
                 </select>
               </div>
               <div className="call-settings-field">
-                <label htmlFor="call-set-cam">Камера</label>
+                <label htmlFor="call-set-cam">{t("call.controls.camera")}</label>
                 <select
                   id="call-set-cam"
                   value={clientSettings?.videoInputId || ""}
@@ -1039,26 +1039,26 @@ export function TemplateCallSurface({
                     else applyCallQualityChange({ videoInputId: id });
                   }}
                 >
-                  <option value="">По умолчанию</option>
+                  <option value="">{t("settings.media.device.default")}</option>
                   {videoInputDevices.map((d, idx) => (
                     <option key={d.deviceId || idx} value={d.deviceId}>
-                      {d.label || `Камера ${idx + 1}`}
+                      {d.label || formatNumberedDeviceLabel(t, "settings.media.device.camera", idx + 1)}
                     </option>
                   ))}
                 </select>
               </div>
               {audioOutputDevices.length > 0 && (
                 <div className="call-settings-field">
-                  <label htmlFor="call-set-out">Вывод звука</label>
+                  <label htmlFor="call-set-out">{t("call.popover.audioOutput")}</label>
                   <select
                     id="call-set-out"
                     value={clientSettings?.audioOutputId || ""}
                     onChange={(e) => applyCallQualityChange({ audioOutputId: e.target.value })}
                   >
-                    <option value="">По умолчанию</option>
+                    <option value="">{t("settings.media.device.default")}</option>
                     {audioOutputDevices.map((d, idx) => (
                       <option key={d.deviceId || idx} value={d.deviceId}>
-                        {d.label || `Динамик ${idx + 1}`}
+                        {d.label || formatCoreMessage(t, "call.popover.speakerNumber", { number: idx + 1 })}
                       </option>
                     ))}
                   </select>
@@ -1067,7 +1067,7 @@ export function TemplateCallSurface({
               {clientSettings && (
                 <>
                   <div className="call-settings-field">
-                    <label htmlFor="call-set-scr-res">Экран: разрешение</label>
+                    <label htmlFor="call-set-scr-res">{t("call.popover.screenRes")}</label>
                     <select
                       id="call-set-scr-res"
                       value={clientSettings.screenResolution}
@@ -1084,7 +1084,7 @@ export function TemplateCallSurface({
                     </select>
                   </div>
                   <div className="call-settings-field">
-                    <label htmlFor="call-set-scr-fps">Экран: FPS</label>
+                    <label htmlFor="call-set-scr-fps">{t("call.popover.screenFps")}</label>
                     <select
                       id="call-set-scr-fps"
                       value={clientSettings.screenFps}
@@ -1101,7 +1101,7 @@ export function TemplateCallSurface({
                     </select>
                   </div>
                   <div className="call-settings-field">
-                    <label htmlFor="call-set-scr-br">Битрейт видео</label>
+                    <label htmlFor="call-set-scr-br">{t("call.popover.videoBitrate")}</label>
                     <select
                       id="call-set-scr-br"
                       value={clientSettings.screenBitrateKbps}
@@ -1111,14 +1111,14 @@ export function TemplateCallSurface({
                         })
                       }
                     >
-                      <option value="2500">2.5 Мбит/с</option>
-                      <option value="6000">6 Мбит/с</option>
-                      <option value="15000">15 Мбит/с</option>
-                      <option value="30000">30 Мбит/с</option>
+                      <option value="2500">{formatCoreMessage(t, "call.units.mbps", { value: "2.5" })}</option>
+                      <option value="6000">{formatCoreMessage(t, "call.units.mbps", { value: "6" })}</option>
+                      <option value="15000">{formatCoreMessage(t, "call.units.mbps", { value: "15" })}</option>
+                      <option value="30000">{formatCoreMessage(t, "call.units.mbps", { value: "30" })}</option>
                     </select>
                   </div>
                   <div className="call-settings-field">
-                    <label htmlFor="call-set-cam-res">Камера: разрешение</label>
+                    <label htmlFor="call-set-cam-res">{t("call.popover.cameraRes")}</label>
                     <select
                       id="call-set-cam-res"
                       value={clientSettings.cameraResolution}
@@ -1135,7 +1135,7 @@ export function TemplateCallSurface({
                     </select>
                   </div>
                   <div className="call-settings-field">
-                    <label htmlFor="call-set-audio-br">Битрейт аудио</label>
+                    <label htmlFor="call-set-audio-br">{t("call.popover.audioBitrate")}</label>
                     <select
                       id="call-set-audio-br"
                       value={clientSettings.audioBitrateKbps}
@@ -1145,10 +1145,10 @@ export function TemplateCallSurface({
                         })
                       }
                     >
-                      <option value="32">32 кбит/с</option>
-                      <option value="64">64 кбит/с</option>
-                      <option value="128">128 кбит/с</option>
-                      <option value="256">256 кбит/с</option>
+                      <option value="32">{formatCoreMessage(t, "call.units.kbps", { value: "32" })}</option>
+                      <option value="64">{formatCoreMessage(t, "call.units.kbps", { value: "64" })}</option>
+                      <option value="128">{formatCoreMessage(t, "call.units.kbps", { value: "128" })}</option>
+                      <option value="256">{formatCoreMessage(t, "call.units.kbps", { value: "256" })}</option>
                     </select>
                   </div>
                 </>
@@ -1156,11 +1156,11 @@ export function TemplateCallSurface({
             </div>
             {remoteStreams.length > 0 && setStreamAudioPrefs && (
               <div style={{ display: "grid", gap: "5px", borderTop: "1px solid rgba(255,255,255,0.08)", paddingTop: "7px" }}>
-                <span style={{ fontSize: "11px", color: "var(--sub)" }}>Громкость собеседников</span>
+                <span style={{ fontSize: "11px", color: "var(--sub)" }}>{t("call.popover.peerVolume")}</span>
                 {remoteStreams.map((rs, idx) => {
                   const meta = remoteStreamMeta[rs.id];
                   const m = meta?.userId ? members.find((mem) => mem.user_id === meta.userId) : peerMember;
-                  const label = memberDisplayName(m, `Поток ${idx + 1}`);
+                  const label = memberDisplayName(m, formatCoreMessage(t, "call.stream.number", { number: idx + 1 }));
                   const pref = streamAudioPrefs[rs.id] || { volume: 1, muted: false };
                   return (
                     <div key={`vol-${rs.id}`} className="call-volume-row">
