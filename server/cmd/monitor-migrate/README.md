@@ -70,7 +70,26 @@ configuration require independent recovery validation. Do not start an
 unverified old server on a canonical database. After staging, verify the
 compatible release in isolation before any separately approved installation.
 
-Current scope: source-built CLI; not yet packaged in the distributed
-container or release artifacts. Linux synthetic SQLite and the reviewed
-monitor manifest versions only; no real service or arbitrary old-version
-migration is established.
+## Packaged command
+
+The candidate release workflow builds Linux amd64 and arm64 binaries named
+`hypercord-monitor-migrate-linux-amd64` and
+`hypercord-monitor-migrate-linux-arm64` for the immutable versioned release.
+Check the published release's SHA256SUMS and applicable build provenance
+before use. The matching server container includes
+`/app/hypercord-monitor-migrate`; its ordinary server entrypoint is unchanged.
+Use a release matching the reviewed monitor manifest and maintenance policy.
+This describes the packaging contract, not a claim that a release has
+already been published.
+
+The container CI exercises the actual packaged operator command on private
+synthetic snapshots, with the network disabled, read-only root filesystem,
+no capabilities and a non-root user. Never bind an active service data
+directory as the migration source. The output must go to a new private
+directory writable by the selected container user. No new service
+permissions are required for an offline copy.
+
+Current scope: Linux amd64/arm64 packaging candidate, synthetic SQLite and
+reviewed monitor manifest versions only. Full service backup and recovery,
+deployment authorization and arbitrary old-version migration are separate
+gates.

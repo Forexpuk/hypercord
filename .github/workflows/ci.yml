@@ -114,12 +114,13 @@ jobs:
         working-directory: server
         run: go test -race -coverprofile=coverage.out ./cmd/... ./internal/...
 
-      - name: Verify MCP CLI and Kanban bot binaries build cleanly
+      - name: Verify server and operator binaries build cleanly
         working-directory: server
         run: |
           CGO_ENABLED=0 go build -o /dev/null ./cmd/server
           CGO_ENABLED=0 go build -o /dev/null ./cmd/mcp
           CGO_ENABLED=0 go build -o /dev/null ./cmd/kanban-bot
+          CGO_ENABLED=0 go build -o /dev/null ./cmd/monitor-migrate
 
       - name: Print total coverage
         working-directory: server
@@ -472,6 +473,9 @@ jobs:
           docker inspect --format '{{json .HostConfig.CapDrop}}' "$name" | grep -F '"ALL"'
           docker inspect --format '{{json .HostConfig.SecurityOpt}}' "$name" | grep -F 'no-new-privileges'
           docker inspect --format '{{json .HostConfig.Tmpfs}}' "$name" | grep -F 'noexec'
+
+      - name: Test offline monitor staging with the built container
+        run: bash scripts/tests/e2e/monitor-container-maintenance.sh hypercord:ci
 
       - name: Scan complete HyperCord image
         shell: bash

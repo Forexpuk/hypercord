@@ -277,7 +277,7 @@ jobs:
           retention-days: 14
 
   mcp-cli-release:
-    name: Build cross-platform hypercord-mcp CLI binaries
+    name: Build cross-platform MCP and Linux operator CLI binaries
     needs: [validate-tag, ci, security]
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -295,7 +295,7 @@ jobs:
           cache: true
           cache-dependency-path: server/go.sum
 
-      - name: Cross-compile hypercord-mcp binaries
+      - name: Cross-compile MCP and monitor migration binaries
         working-directory: server
         shell: bash
         run: |
@@ -304,8 +304,10 @@ jobs:
           CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../release/hypercord-mcp-linux-arm64 ./cmd/mcp
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../release/hypercord-mcp-windows-amd64.exe ./cmd/mcp
           CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../release/hypercord-mcp-darwin-arm64 ./cmd/mcp
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../release/hypercord-monitor-migrate-linux-amd64 ./cmd/monitor-migrate
+          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../release/hypercord-monitor-migrate-linux-arm64 ./cmd/monitor-migrate
 
-      - name: Upload hypercord-mcp CLI binaries
+      - name: Upload MCP and monitor migration CLI binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hypercord-mcp-cli-release
@@ -314,6 +316,8 @@ jobs:
             release/hypercord-mcp-linux-arm64
             release/hypercord-mcp-windows-amd64.exe
             release/hypercord-mcp-darwin-arm64
+            release/hypercord-monitor-migrate-linux-amd64
+            release/hypercord-monitor-migrate-linux-arm64
           if-no-files-found: error
           retention-days: 14
 
@@ -354,7 +358,7 @@ jobs:
           name: hypercord-linux-release
           path: release
 
-      - name: Download hypercord-mcp CLI artifacts
+      - name: Download MCP and monitor migration CLI artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: hypercord-mcp-cli-release
@@ -404,6 +408,8 @@ jobs:
             hypercord-mcp-linux-arm64 \
             hypercord-mcp-windows-amd64.exe \
             hypercord-mcp-darwin-arm64 \
+            hypercord-monitor-migrate-linux-amd64 \
+            hypercord-monitor-migrate-linux-arm64 \
             hypercord-sbom.cdx.json > SHA256SUMS
 
       - name: Attest release artifacts
@@ -418,6 +424,8 @@ jobs:
             release/hypercord-mcp-linux-arm64
             release/hypercord-mcp-windows-amd64.exe
             release/hypercord-mcp-darwin-arm64
+            release/hypercord-monitor-migrate-linux-amd64
+            release/hypercord-monitor-migrate-linux-arm64
             release/HyperCord-android.apk.sha256
             release/HyperCord-win-x64.exe.sha256
             release/HyperCord-linux-x86_64.tar.gz.sha256
@@ -498,6 +506,8 @@ jobs:
             release/hypercord-mcp-linux-arm64
             release/hypercord-mcp-windows-amd64.exe
             release/hypercord-mcp-darwin-arm64
+            release/hypercord-monitor-migrate-linux-amd64
+            release/hypercord-monitor-migrate-linux-arm64
             release/HyperCord-android.apk.sha256
             release/HyperCord-win-x64.exe.sha256
             release/HyperCord-linux-x86_64.tar.gz.sha256

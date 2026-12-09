@@ -20,7 +20,7 @@ IMAGE_MANIFEST_MEDIA_TYPES = {
     "application/vnd.oci.image.manifest.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
 }
-GO_BINARY_PATHS = ("app/hypercord-server", "app/hypercord-mcp", "app/hypercord-kanban-bot")
+GO_BINARY_PATHS = ("app/hypercord-server", "app/hypercord-mcp", "app/hypercord-kanban-bot", "app/hypercord-monitor-migrate")
 ELF_MACHINES = {"amd64": 62, "arm64": 183}
 MAX_INDEX_DEPTH = 4
 MAX_DESCRIPTORS = 10_000
@@ -196,7 +196,7 @@ def _elf_machine(header: bytes, *, binary: str, platform: str) -> int:
 
 
 def verify_oci_binaries(path: Path, required: set[str]) -> dict[str, dict[str, int]]:
-    """Verify each required Linux image contains both Go binaries for its declared CPU arch."""
+    """Verify each required Linux image contains all required Go binaries for its declared CPU arch."""
     if not required:
         raise ValueError("At least one required platform must be supplied")
     for platform in required:
