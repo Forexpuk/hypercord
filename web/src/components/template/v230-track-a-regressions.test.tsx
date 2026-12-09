@@ -8,6 +8,8 @@ import { TemplateSettingsDialog } from "./TemplateSettingsDialog";
 import { TemplateFilesDialog } from "./TemplateFilesDialog";
 import { PluginsDialog, type TemplateUIPrefs } from "./TemplateDialogs";
 import { MarkdownMessage } from "@/components/MarkdownMessage";
+import { CoreMessageProvider } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup } from "@/lib/localization/core-messages";
 import {
   PLUGIN_MODULE_IDS,
   SOUNDPAD_PLUGIN_MANIFEST,
@@ -337,4 +339,17 @@ describe("v2.3.0 Track A regressions (permissions & immutable system call-ended 
     );
     expect(html).toContain("https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
   });
+});
+
+
+it("localizes initial GIF loading and YouTube link labels without changing their destinations", () => {
+  const gif = "https://example.invalid/fixture.gif";
+  const video = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+  const catalog = createCoreMessageLookup("ja", {ja: {"markdown.gif.loading": "GIF 読み込み中", "markdown.youtube.open": "開く"}});
+  const html = renderToStaticMarkup(<CoreMessageProvider value={catalog}><MarkdownMessage text={`${gif} ${video}`} token="" /></CoreMessageProvider>);
+  expect(html).toContain('aria-label="GIF 読み込み中"');
+  expect(html).toContain(`src="${gif}"`);
+  expect(html).toContain(`href="${video}"`);
+  expect(html).toContain("開く");
+  expect(html).toContain('referrerPolicy="no-referrer"');
 });

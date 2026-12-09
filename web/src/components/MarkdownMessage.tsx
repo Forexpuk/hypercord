@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Check, Copy, ExternalLink, Play } from "lucide-react";
 import { copyToClipboard } from "@/lib/sound";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
 
 interface LinkPreviewData {
   url: string;
@@ -27,6 +28,7 @@ function isGifUrl(url: string): boolean {
 }
 
 function GifBubble({ url }: { url: string }) {
+  const t = useCoreMessages();
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -38,7 +40,7 @@ function GifBubble({ url }: { url: string }) {
         rel="noreferrer"
         className="mt-1 inline-block rounded-lg border border-zinc-700/60 bg-zinc-800/60 px-3 py-2 text-xs text-indigo-400 hover:underline"
       >
-        GIF (открыть)
+        {t("markdown.gif.open")}
       </a>
     );
   }
@@ -46,7 +48,7 @@ function GifBubble({ url }: { url: string }) {
   return (
     <div className="relative mt-1 inline-block max-w-full overflow-hidden rounded-lg border border-zinc-700/60 bg-zinc-800/60">
       {!loaded && (
-        <div className="h-44 w-56 animate-pulse bg-zinc-800/90" aria-label="Загрузка GIF" />
+        <div className="h-44 w-56 animate-pulse bg-zinc-800/90" aria-label={t("markdown.gif.loading")} />
       )}
       <img
         src={url}
@@ -100,6 +102,7 @@ export const MarkdownMessage = React.memo(function MarkdownMessage({
 });
 
 function CodeBlock({ code, lang }: { code: string; lang: string }) {
+  const t = useCoreMessages();
   const [copied, setCopied] = useState(false);
 
   const onCopy = async () => {
@@ -116,7 +119,7 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
       <pre className="overflow-x-auto pr-8 whitespace-pre-wrap">{code}</pre>
       <button
         onClick={onCopy}
-        title="Копировать код"
+        title={t("markdown.copyCode")}
         className="absolute right-2 top-2 rounded bg-zinc-800 p-1.5 text-zinc-300 hover:bg-zinc-700 hover:text-white"
       >
         {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
@@ -126,6 +129,7 @@ function CodeBlock({ code, lang }: { code: string; lang: string }) {
 }
 
 function YouTubePreview({ videoId, url, token }: { videoId: string; url: string; token: string }) {
+  const t = useCoreMessages();
   const [playing, setPlaying] = useState(false);
   const [title, setTitle] = useState<string>("");
 
@@ -152,7 +156,7 @@ function YouTubePreview({ videoId, url, token }: { videoId: string; url: string;
           {title || "YouTube"}
         </span>
         <a href={url} target="_blank" rel="noreferrer" className="ml-2 flex shrink-0 items-center gap-1 text-indigo-400 hover:underline">
-          Открыть <ExternalLink className="h-3 w-3" />
+          {t("markdown.youtube.open")} <ExternalLink className="h-3 w-3" />
         </a>
       </div>
       {playing ? (

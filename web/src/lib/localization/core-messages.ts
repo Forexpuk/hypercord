@@ -3,6 +3,31 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.context.open": "Open",
+  "workspace.context.search": "Search chat",
+  "workspace.context.pins": "Pinned messages",
+  "workspace.context.mute": "Disable notifications",
+  "workspace.context.copyName": "Copy name",
+  "workspace.context.copyDisplayName": "Copy display name",
+  "workspace.context.joinVoice": "Join call",
+  "workspace.context.leaveVoice": "Leave voice channel",
+  "workspace.context.participants": "Participants",
+  "workspace.context.channelNoticeEnabled": "Channel notifications enabled",
+  "workspace.context.channelNoticeDisabled": "Channel notifications disabled",
+  "workspace.context.actions": "Actions",
+  "workspace.context.reactions": "Reactions",
+  "workspace.context.reaction": "Reaction {emoji}",
+  "workspace.context.reply": "Reply",
+  "workspace.context.replyThread": "Reply in thread",
+  "workspace.context.copyText": "Copy text",
+  "workspace.context.pin": "Pin",
+  "workspace.context.unpin": "Unpin",
+  "workspace.context.edit": "Edit",
+  "workspace.context.delete": "Delete",
+  "markdown.gif.open": "GIF (open)",
+  "markdown.gif.loading": "Loading GIF",
+  "markdown.copyCode": "Copy code",
+  "markdown.youtube.open": "Open",
   "workspace.body.call": "Call with {peer} • duration {duration}",
   "workspace.body.poll": "E2EE poll • {count}",
   "workspace.message.replyLine": "{name}: {preview}",
@@ -466,6 +491,31 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.context.open": "Открыть",
+  "workspace.context.search": "Поиск в переписке",
+  "workspace.context.pins": "Закреплённые сообщения",
+  "workspace.context.mute": "Отключить уведомления",
+  "workspace.context.copyName": "Копировать название",
+  "workspace.context.copyDisplayName": "Копировать имя",
+  "workspace.context.joinVoice": "Присоединиться к звонку",
+  "workspace.context.leaveVoice": "Покинуть голосовой канал",
+  "workspace.context.participants": "Список участников",
+  "workspace.context.channelNoticeEnabled": "Уведомления канала включены",
+  "workspace.context.channelNoticeDisabled": "Уведомления канала отключены",
+  "workspace.context.actions": "Действия",
+  "workspace.context.reactions": "Реакции",
+  "workspace.context.reaction": "Реакция {emoji}",
+  "workspace.context.reply": "Ответить",
+  "workspace.context.replyThread": "Ответить в тред",
+  "workspace.context.copyText": "Копировать текст",
+  "workspace.context.pin": "Закрепить",
+  "workspace.context.unpin": "Открепить",
+  "workspace.context.edit": "Редактировать",
+  "workspace.context.delete": "Удалить",
+  "markdown.gif.open": "GIF (открыть)",
+  "markdown.gif.loading": "Загрузка GIF",
+  "markdown.copyCode": "Копировать код",
+  "markdown.youtube.open": "Открыть",
   "workspace.body.call": "Звонок с {peer} • длительность {duration}",
   "workspace.body.poll": "E2EE опрос • {count}",
   "workspace.message.replyLine": "{name}: {preview}",
@@ -936,6 +986,7 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.context.reaction": {emoji: string};
   "workspace.body.call": {peer: string; duration: string};
   "workspace.body.poll": {count: number};
   "workspace.message.replyLine": {name: string; preview: string};
