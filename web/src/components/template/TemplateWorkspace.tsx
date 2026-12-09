@@ -516,7 +516,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const [emojiPopupOpen, setEmojiPopupOpen] = useState(false);
   const [callDetached, setCallDetached] = useState(false);
   const [callPipHidden, setCallPipHidden] = useState(false);
-  const [noticeText, setNoticeText] = useState<string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled"} | null>(null);
+  const [noticeText, setNoticeText] = useState<string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled" | "workspace.notice.copied"} | null>(null);
   const [composerState, setComposerState] = useState<ChannelComposerState>(EMPTY_CHANNEL_COMPOSER_STATE);
   const [dragOverExternal, setDragOverExternal] = useState(false);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
@@ -744,7 +744,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     [activeChannelId],
   );
 
-  const showNotice = useCallback((msg: string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled"}) => {
+  const showNotice = useCallback((msg: string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled" | "workspace.notice.copied"}) => {
     setNoticeText(msg);
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = setTimeout(() => setNoticeText(null), 3200);
@@ -754,7 +754,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     async (text: string) => {
       const ok = await copyToClipboard(text);
       if (ok) {
-        showNotice("Скопировано");
+        showNotice({key: "workspace.notice.copied"});
       } else {
         setCopyFallbackText(text);
       }
@@ -1751,6 +1751,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const peerTitle = isDMChannel
     ? memberDisplayName(dmPeerMember, "Личные сообщения")
     : activeChannel?.name || "общий";
+  const displayPeerTitle = isDMChannel
+    ? memberDisplayName(dmPeerMember, t("workspace.dm.direct"))
+    : activeChannel?.name || t("workspace.header.general");
 
   const shellClass = [
     "shell",
@@ -1959,7 +1962,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         </nav>
 
         {/* NAVIGATION SIDEBAR */}
-        <aside id="sidebar" className="sidebar" aria-label="Навигация">
+        <aside id="sidebar" className="sidebar" aria-label={t("workspace.nav.label")}>
           <div className="brand">
             <div className="account-status">
               <button
@@ -1967,19 +1970,19 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 className="status-button"
                 id="status-toggle"
                 data-value={wsConnected ? myPresenceStatus : "invisible"}
-                aria-label="Изменить статус"
+                aria-label={t("workspace.nav.changeStatus")}
                 aria-controls="status-popup"
                 aria-expanded={statusPopupOpen}
                 onClick={() => setStatusPopupOpen((v) => !v)}
               >
                 <i className="account-dot" aria-hidden="true" />
               </button>
-              <div id="status-popup" className="mock-popup" aria-label="Статус" hidden={!statusPopupOpen}>
+              <div id="status-popup" className="mock-popup" aria-label={t("workspace.nav.status")} hidden={!statusPopupOpen}>
                 {(
                   [
-                    ["online", "В сети"],
-                    ["dnd", "Не беспокоить"],
-                    ["idle", "Отошёл"],
+                    ["online", t("workspace.presence.online")],
+                    ["dnd", t("workspace.presence.dnd")],
+                    ["idle", t("workspace.nav.statusIdle")],
                   ] as const
                 ).map(([st, label]) => (
                   <button
@@ -2012,7 +2015,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <button
               className="icon mobile-plugins"
               type="button"
-              aria-label="Файлы"
+              aria-label={t("workspace.nav.files")}
               onClick={() => {
                 setNavOpenMobile(false);
                 openUnifiedFiles(null, null);
@@ -2023,7 +2026,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <button
               className="icon mobile-plugins"
               type="button"
-              aria-label="Плагины"
+              aria-label={t("workspace.nav.plugins")}
               onClick={() => {
                 setNavOpenMobile(false);
                 setPluginsOpen(true);
@@ -2035,7 +2038,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               type="button"
               className="icon"
               id="search-toggle"
-              aria-label="Поиск по списку"
+              aria-label={t("workspace.nav.search")}
               aria-expanded={showSidebarFilter}
               onClick={() => {
                 setShowSidebarFilter((v) => {
@@ -2046,7 +2049,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             >
               <TIcon id="search" />
             </button>
-            <button type="button" className="icon" aria-label="Свернуть меню" onClick={handleSideToggle}>
+            <button type="button" className="icon" aria-label={t("workspace.nav.collapse")} onClick={handleSideToggle}>
               <TIcon id="pane" />
             </button>
           </div>
@@ -2056,26 +2059,26 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               className="search"
               id="filter"
               type="search"
-              placeholder="Поиск…"
-              aria-label="Найти чат"
+              placeholder={t("workspace.nav.placeholder")}
+              aria-label={t("workspace.nav.filter")}
               hidden={!showSidebarFilter}
               value={sidebarQuery}
               onChange={(e) => setSidebarQuery(e.target.value)}
             />
           </div>
 
-          <nav className="nav-scroll" aria-label="Каналы и участники">
+          <nav className="nav-scroll" aria-label={t("workspace.nav.channels")}>
             {/* TEXT CHANNELS */}
             <section className="nav-group" id="channels">
               <h2 style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <span>ТЕКСТОВЫЕ КАНАЛЫ</span>
+                <span>{t("workspace.nav.text")}</span>
                 {(session.role === "admin" || selfMember?.permissions?.can_create_channels) && (
                   <button
                     type="button"
                     className="icon"
                     style={{ width: "20px", height: "20px" }}
-                    title="Создать текстовый канал"
-                    aria-label="Создать текстовый канал"
+                    title={t("workspace.nav.createText")}
+                    aria-label={t("workspace.nav.createText")}
                     onClick={() => setCreateChannelMode("text")}
                   >
                     <TIcon id="plus" />
@@ -2125,14 +2128,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             {/* VOICE CHANNELS (DISCORD-STYLE MULTI-USER GO-SFU DIRECTLY UNDER TEXT CHANNELS) */}
             <section className="nav-group voice-channels" id="voice-channels" aria-labelledby="voice-heading">
               <h2 id="voice-heading" style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                <span>ГОЛОСОВЫЕ КАНАЛЫ</span>
+                <span>{t("workspace.nav.voice")}</span>
                 {(session.role === "admin" || selfMember?.permissions?.can_create_channels) && (
                   <button
                     type="button"
                     className="icon"
                     style={{ width: "20px", height: "20px" }}
-                    title="Создать голосовой канал"
-                    aria-label="Создать голосовой канал"
+                    title={t("workspace.nav.createVoice")}
+                    aria-label={t("workspace.nav.createVoice")}
                     onClick={() => setCreateChannelMode("voice")}
                   >
                     <TIcon id="plus" />
@@ -2160,7 +2163,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                           data-voice-join={room.channel_id}
                           data-joined={String(isJoined)}
                           aria-current={isJoined ? "true" : undefined}
-                          title={isJoined ? "Открыть голосовую комнату" : `Войти в ${room.name}`}
+                          title={isJoined ? t("workspace.nav.voiceOpen") : formatCoreMessage(t, "workspace.nav.voiceJoin", {name: room.name})}
                           onClick={() => {
                             setNavOpenMobile(false);
                             setCallDetached(false);
@@ -2191,7 +2194,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                           type="button"
                           className="icon voice-expand"
                           aria-expanded={isExpanded}
-                          aria-label={`${isExpanded ? "Свернуть" : "Раскрыть"} список: ${room.name}`}
+                          aria-label={formatCoreMessage(t, isExpanded ? "workspace.nav.voiceCollapse" : "workspace.nav.voiceExpand", {name: room.name})}
                           onClick={(e) => {
                             e.stopPropagation();
                             setExpandedVoiceIds((prev) => ({
@@ -2207,7 +2210,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       </div>
 
                       {!isExpanded && participants.length > 0 && (
-                        <div className="voice-stack" role="group" aria-label={`В комнате: ${participants.length}`}>
+                        <div className="voice-stack" role="group" aria-label={formatCoreMessage(t, "workspace.nav.voiceCount", {count: participants.length})}>
                           {participants.slice(0, 5).map((p) => {
                             const mem = members.find((m) => m.user_id === p.user_id);
                             return (
@@ -2235,7 +2238,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       <div className="voice-detail-list" hidden={!isExpanded} role="list">
                         {participants.length === 0 ? (
                           <div className="voice-detail-empty" role="listitem">
-                            Сейчас никого нет
+                            {t("dialogs.voiceRoom.empty")}
                           </div>
                         ) : (
                           participants.map((p) => {
@@ -2244,13 +2247,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                               <div key={p.device_id} className="voice-detail-item" role="listitem">
                                 <TemplateAvatar member={mem} className="voice-avatar" speaking={p.speaking} />
                                 <span>
-                                  {memberDisplayName(mem, p.user_id.slice(0, 8))}
-                                  {p.user_id === session.userId ? " (Вы)" : ""}
+                                  {p.user_id === session.userId
+                                    ? formatCoreMessage(t, "dialogs.voiceRoom.self", {name: memberDisplayName(mem, p.user_id.slice(0, 8))})
+                                    : memberDisplayName(mem, p.user_id.slice(0, 8))}
                                 </span>
                                 <span style={{ marginLeft: "auto", fontSize: "10px", opacity: 0.72, display: "flex", gap: "3px" }}>
-                                  {p.muted && <span title="Микрофон выключен">🔇</span>}
-                                  {p.deafened && <span title="Звук выключен">🔕</span>}
-                                  {p.screen_on && <span title="Демонстрация экрана">🖥️</span>}
+                                  {p.muted && <span title={t("workspace.nav.microphoneOff")}>🔇</span>}
+                                  {p.deafened && <span title={t("workspace.nav.soundOff")}>🔕</span>}
+                                  {p.screen_on && <span title={t("workspace.nav.screenSharing")}>🖥️</span>}
                                 </span>
                               </div>
                             );
@@ -2265,7 +2269,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
             {/* DIRECT MESSAGES (UNDER VOICE CHANNELS) */}
             <section className="nav-group" id="direct-chats" aria-labelledby="direct-heading">
-              <h2 id="direct-heading">ЛИЧНЫЕ СООБЩЕНИЯ</h2>
+              <h2 id="direct-heading">{t("workspace.nav.direct")}</h2>
               <div id="direct-list">
                 {filteredHumanPeers.map((peer) => {
                   const existingDm = dmChannels.find(
@@ -2390,7 +2394,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         <button
           type="button"
           className="overlay"
-          aria-label="Закрыть меню"
+          aria-label={t("workspace.header.closeMenu")}
           onClick={() => setNavOpenMobile(false)}
         />
 
@@ -2400,14 +2404,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <button
               type="button"
               className="icon open-nav"
-              aria-label="Открыть меню"
+              aria-label={t("workspace.header.openMenu")}
               onClick={handleSideToggle}
             >
               <TIcon id="pane" />
             </button>
             <div className="peer">
               <span className="peer-name" id="peer">
-                {peerTitle}
+                {displayPeerTitle}
               </span>
             </div>
             {/* A2 / HC-05 / HC-17: Canonical order люди -> закрепы -> поиск, zero duplicate DM phone button, dynamic aria-expanded */}
@@ -2449,8 +2453,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <button
                 type="button"
                 className="icon"
-                aria-label="Закреплённые сообщения"
-                title="Закреплённые сообщения"
+                aria-label={t("workspace.context.pins")}
+                title={t("workspace.context.pins")}
                 id="ctx-pins-button"
                 onClick={() => setPinsOpen(true)}
               >
@@ -2460,8 +2464,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 className="icon"
                 type="button"
                 id="chat-search"
-                title="Поиск по сообщениям"
-                aria-label="Поиск по сообщениям"
+                title={t("dialogs.search.title")}
+                aria-label={t("dialogs.search.title")}
                 onClick={() => setSearchOpen(true)}
               >
                 <TIcon id="search" />
@@ -2470,7 +2474,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           </header>
 
           {/* Top channel strip for "tabs" layout mode */}
-          <nav id="channel-strip" aria-label="Вкладки каналов" hidden={uiPrefs.layout !== "tabs"}>
+          <nav id="channel-strip" aria-label={t("workspace.header.tabs")} hidden={uiPrefs.layout !== "tabs"}>
             {textChannels.map((ch) => (
               <button
                 key={ch.channel_id}
@@ -3382,7 +3386,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         </main>
 
         {/* RIGHT TEAM / DM PANE */}
-        <aside id="team-pane" aria-label="Правая панель" hidden={!rightPaneVisibleDesktop}>
+        <aside id="team-pane" aria-label={t("workspace.header.rightPane")} hidden={!rightPaneVisibleDesktop}>
           {isDMChannel ? renderDmCardContent() : renderRosterContent()}
         </aside>
       </div>
@@ -3902,7 +3906,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       <MessageSearchDialog
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
-        scopeLabel={isDMChannel ? `Личные сообщения: ${peerTitle}` : `Текущий канал: #${peerTitle}`}
+        scopeLabel={formatCoreMessage(t, isDMChannel ? "workspace.header.searchDM" : "workspace.header.searchChannel", {name: displayPeerTitle})}
         messages={messages}
         members={members}
         onJumpToMessage={jumpToMessage}
@@ -3954,17 +3958,17 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <div className="modal-heading">
               <span className="item-icon"><TIcon id="pin" /></span>
               <div>
-                <h3 id="ctx-sheet-title">Закреплённые сообщения</h3>
-                <p>{pinnedMessages.length} в текущей переписке</p>
+                <h3 id="ctx-sheet-title">{t("workspace.context.pins")}</h3>
+                <p>{formatCoreMessage(t, "dialogs.pins.count", {count: pinnedMessages.length})}</p>
               </div>
             </div>
-            <button type="button" className="x" aria-label="Закрыть окно" onClick={() => setPinsOpen(false)}>
+            <button type="button" className="x" aria-label={t("workspace.dm.close")} onClick={() => setPinsOpen(false)}>
               <TIcon id="studio-x" />
             </button>
           </header>
           <div className="modal-body">
             <div className="ctx-sheet-list">
-              {pinnedMessages.length === 0 && <p className="empty">Закреплённых сообщений нет.</p>}
+              {pinnedMessages.length === 0 && <p className="empty">{t("dialogs.pins.empty")}</p>}
               {pinnedMessages.map((pm) => (
                 <button
                   key={pm.message_id}
@@ -3977,17 +3981,17 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 >
                   <div>{formatMessagePreview(pm, members, t)}</div>
                   <small>
-                    {memberDisplayName(members.find((u) => u.user_id === pm.sender_user_id), "Участник")}
+                    {memberDisplayName(members.find((u) => u.user_id === pm.sender_user_id), t("dialogs.search.member"))}
                   </small>
                 </button>
               ))}
             </div>
           </div>
           <footer className="modal-foot">
-            <p>Закреплённые</p>
+            <p>{t("dialogs.pins.footer")}</p>
             <div className="actions">
               <button type="button" className="secondary" onClick={() => setPinsOpen(false)}>
-                Закрыть
+                {t("workspace.dm.dismiss")}
               </button>
             </div>
           </footer>
@@ -4078,14 +4082,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <div className="modal-heading">
                 <span className="item-icon"><TIcon id="hash" /></span>
                 <div>
-                  <h3 id="delete-confirm-heading">Удалить сообщение?</h3>
-                  <p>Действие нельзя отменить.</p>
+                  <h3 id="delete-confirm-heading">{t("dialogs.deleteMessage.title")}</h3>
+                  <p>{t("dialogs.deleteMessage.description")}</p>
                 </div>
               </div>
               <button
                 type="button"
                 className="x"
-                aria-label="Отменить удаление"
+                aria-label={t("dialogs.deleteMessage.close")}
                 onClick={() => setPendingDeleteMsg(null)}
               >
                 <TIcon id="studio-x" />
@@ -4107,10 +4111,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               </p>
             </div>
             <footer className="modal-foot">
-              <p>Права проверяются на сервере</p>
+              <p>{t("dialogs.deleteMessage.footer")}</p>
               <div className="actions">
                 <button type="button" className="secondary" onClick={() => setPendingDeleteMsg(null)}>
-                  Отмена
+                  {t("dialogs.deleteMessage.cancel")}
                 </button>
                 <button
                   type="button"
@@ -4123,7 +4127,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     onDeleteMessage(id);
                   }}
                 >
-                  Удалить
+                  {t("workspace.context.delete")}
                 </button>
               </div>
             </footer>
@@ -4145,14 +4149,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <div className="modal-heading">
                 <span className="item-icon"><TIcon id="hash" /></span>
                 <div>
-                  <h3 id="copy-fallback-heading">Скопируйте текст вручную</h3>
-                  <p>Системный буфер обмена недоступен в этом контексте.</p>
+                  <h3 id="copy-fallback-heading">{t("dialogs.copyFallback.title")}</h3>
+                  <p>{t("dialogs.copyFallback.description")}</p>
                 </div>
               </div>
               <button
                 type="button"
                 className="x"
-                aria-label="Закрыть окно копирования"
+                aria-label={t("dialogs.copyFallback.close")}
                 onClick={() => setCopyFallbackText(null)}
               >
                 <TIcon id="studio-x" />
@@ -4163,7 +4167,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 ref={copyFallbackRef}
                 readOnly
                 rows={4}
-                aria-label="Текст для копирования"
+                aria-label={t("dialogs.copyFallback.label")}
                 value={copyFallbackText}
                 style={{
                   width: "100%",
@@ -4178,10 +4182,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               />
             </div>
             <footer className="modal-foot">
-              <p>Нажмите Ctrl+C / Cmd+C</p>
+              <p>{t("dialogs.copyFallback.footer")}</p>
               <div className="actions">
                 <button type="button" className="primary modal-close-mobile" onClick={() => setCopyFallbackText(null)}>
-                  Закрыть
+                  {t("workspace.dm.dismiss")}
                 </button>
               </div>
             </footer>
