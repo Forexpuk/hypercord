@@ -84,6 +84,10 @@ import {
   type TemplateUIPrefs,
 } from "./TemplateDialogs";
 
+type WorkspaceNotice = string
+  | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled" | "workspace.notice.copied" | "workspace.notice.settingsSaved"}
+  | {key: "workspace.notice.channelCreated" | "workspace.notice.voiceCreated"; params: {name: string}};
+
 const UI_PREFS_STORAGE_KEY = "hc_template_ui_prefs_v2";
 const PINNED_MODULES_STORAGE_KEY = "hc_pinned_modules_v2";
 const ROSTER_COLLAPSED_PREF = "hc_roster_collapsed";
@@ -516,7 +520,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const [emojiPopupOpen, setEmojiPopupOpen] = useState(false);
   const [callDetached, setCallDetached] = useState(false);
   const [callPipHidden, setCallPipHidden] = useState(false);
-  const [noticeText, setNoticeText] = useState<string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled" | "workspace.notice.copied"} | null>(null);
+  const [noticeText, setNoticeText] = useState<WorkspaceNotice | null>(null);
   const [composerState, setComposerState] = useState<ChannelComposerState>(EMPTY_CHANNEL_COMPOSER_STATE);
   const [dragOverExternal, setDragOverExternal] = useState(false);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
@@ -744,7 +748,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     [activeChannelId],
   );
 
-  const showNotice = useCallback((msg: string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled" | "workspace.notice.copied"}) => {
+  const showNotice = useCallback((msg: WorkspaceNotice) => {
     setNoticeText(msg);
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = setTimeout(() => setNoticeText(null), 3200);
@@ -1743,10 +1747,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   };
 
   const activeBanner =
-    (typeof noticeText === "string" ? noticeText : noticeText ? t(noticeText.key) : null) ||
+    (typeof noticeText === "string" ? noticeText : noticeText ? ("params" in noticeText ? formatCoreMessage(t, noticeText.key, noticeText.params) : t(noticeText.key)) : null) ||
     voiceNotice ||
     callError ||
-    (showReconnectingBanner ? "Переподключение к серверу HyperCord…" : null);
+    (showReconnectingBanner ? t("workspace.notice.reconnecting") : null);
 
   const peerTitle = isDMChannel
     ? memberDisplayName(dmPeerMember, "Личные сообщения")
@@ -2526,7 +2530,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 fontWeight: 600,
               }}
             >
-              Отпустите файл для сквозного E2EE шифрования и отправки
+              {t("workspace.notice.drop")}
             </div>
           )}
 
@@ -3776,7 +3780,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         uiPrefs={uiPrefs}
         onSaveUiPrefs={(next) => {
           setUiPrefs(next);
-          showNotice("Настройки сохранены");
+          showNotice({key: "workspace.notice.settingsSaved"});
         }}
         clientSettings={clientSettings}
         onUpdateClientSettings={onUpdateClientSettings}
@@ -3947,7 +3951,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         onClose={() => setCreateChannelMode(null)}
         onCreate={async (name, kind, maxP) => {
           await onCreateChannel(name, kind, maxP);
-          showNotice(kind === "voice" ? `Голосовой канал «${name}» создан` : `Канал #${name} создан`);
+          showNotice({key: kind === "voice" ? "workspace.notice.voiceCreated" : "workspace.notice.channelCreated", params: {name}});
         }}
       />
 
