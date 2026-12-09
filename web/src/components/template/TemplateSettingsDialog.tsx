@@ -7,12 +7,15 @@ import type { TelemetryPoint } from "@/components/ServerMonitorModal";
 import type { ServerMetricsState } from "@/hooks/useWebSocketConnection";
 import type { AdminChannelOption, AdminMemberOption } from "@/lib/mcp-admin";
 import type { UserPermissions } from "@/lib/chat-types";
-import { fetchActiveDevices, type ActiveDevice } from "@/lib/device-sessions";
+import { DeviceListError, fetchActiveDevices, type ActiveDevice } from "@/lib/device-sessions";
 import { logger, type LogLevel } from "@/lib/logger";
 import { formatPttKeyLabel } from "@/lib/push-to-talk";
 import { formatBytes, type UnifiedSettingsTab } from "@/lib/app-types";
 import { StudioDialog, type TemplateUIPrefs } from "./TemplateDialogs";
 import { TIcon } from "./TemplateIcons";
+import type { LayoutResetStatus } from "@/hooks/useResizableLayout";
+import { formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageLookup } from "@/lib/localization/core-messages";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
 
 const SecurityV2Panel = dynamic(
   () => import("@/components/SecurityV2Panel").then((m) => m.SecurityV2Panel),
@@ -38,7 +41,7 @@ export interface TemplateSettingsDialogProps {
   clientSettings: ClientSettings;
   onUpdateClientSettings: (next: ClientSettings) => void;
   onResetLayoutSizes: () => void;
-  layoutResetStatus: string;
+  layoutResetStatus: LayoutResetStatus;
   // Security / Devices / Admin context
   token?: string;
   userId: string;
@@ -64,17 +67,19 @@ export interface TemplateSettingsDialogProps {
   telemetryHistory?: TelemetryPoint[];
 }
 
-function formatUptime(sec: number): string {
+function formatUptime(t: CoreMessageLookup, sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   const d = Math.floor(s / 86400);
   const h = Math.floor((s % 86400) / 3600);
   const m = Math.floor((s % 3600) / 60);
-  if (d > 0) return `${d}д ${h}ч`;
-  if (h > 0) return `${h}ч ${m}м`;
-  return `${m}м ${s % 60}с`;
+  if (d > 0) return formatCoreMessage(t, "settings.monitor.uptime.days", {days: d, hours: h});
+  if (h > 0) return formatCoreMessage(t, "settings.monitor.uptime.hours", {hours: h, minutes: m});
+  return formatCoreMessage(t, "settings.monitor.uptime.minutes", {minutes: m, seconds: s % 60});
 }
 
-function MiniSparkline({ title, unit, values, stroke }: { title: string; unit: string; values: number[]; stroke: string }) {
+function MiniSparkline({ title, unit, values, stroke }: { title: string; unit: "ms" | "percent"; values: number[]; stroke: string }) {
+  const t = useCoreMessages();
+  const digits = unit === "ms" ? 0 : 1;
   const safe = values.length > 0 ? values : [0];
   const latest = safe[safe.length - 1];
   const avg = safe.reduce((a, b) => a + b, 0) / safe.length;
@@ -93,7 +98,7 @@ function MiniSparkline({ title, unit, values, stroke }: { title: string; unit: s
       <div className="settings-row" style={{ fontSize: "11.5px", marginBottom: "6px" }}>
         <strong style={{ color: "var(--ink)" }}>{title}</strong>
         <span style={{ color: "var(--sub)", fontFamily: '"Geist Mono Local", monospace' }}>
-          {latest.toFixed(unit === "мс" ? 0 : 1)} {unit} · ср {avg.toFixed(unit === "мс" ? 0 : 1)}
+          {formatCoreMessage(t, unit === "ms" ? "settings.monitor.sparkline.ms" : "settings.monitor.sparkline.percent", {latest: latest.toFixed(digits), average: avg.toFixed(digits)})}
         </span>
       </div>
       <svg viewBox={`0 0 ${w} ${h}`} style={{ width: "100%", height: "40px", overflow: "visible" }}>
@@ -143,17 +148,18 @@ export function TemplateSettingsDialog({
   telemetryHistory = [],
 }: TemplateSettingsDialogProps) {
   const isAdmin = role === "admin";
+  const t = useCoreMessages();
 
   const visibleTabs = [
-    { id: "appearance" as const, label: "Интерфейс", icon: "tiles", group: "core" },
-    { id: "messages" as const, label: "Сообщения", icon: "hash", group: "core" },
-    { id: "notifications" as const, label: "Уведомления", icon: "bell", group: "core" },
-    { id: "media" as const, label: "Звонки и E2EE", icon: "mic", group: "app" },
-    { id: "security" as const, label: "Безопасность", icon: "pin", group: "app" },
+    { id: "appearance" as const, label: t("settings.appearance.title"), icon: "tiles", group: "core" },
+    { id: "messages" as const, label: t("settings.messages.title"), icon: "hash", group: "core" },
+    { id: "notifications" as const, label: t("settings.notifications.title"), icon: "bell", group: "core" },
+    { id: "media" as const, label: t("settings.shell.tab.media"), icon: "mic", group: "app" },
+    { id: "security" as const, label: t("settings.shell.tab.security"), icon: "pin", group: "app" },
     ...(isAdmin
       ? [
-          { id: "monitor" as const, label: "Монитор сервера", icon: "tune", group: "admin" },
-          { id: "mcp" as const, label: "MCP и боты", icon: "puzzle", group: "admin" },
+          { id: "monitor" as const, label: t("settings.shell.tab.monitor"), icon: "tune", group: "admin" },
+          { id: "mcp" as const, label: t("settings.shell.tab.mcp"), icon: "puzzle", group: "admin" },
         ]
       : []),
   ];
@@ -210,7 +216,7 @@ export function TemplateSettingsDialog({
   // Devices & Security
   const [activeDevices, setActiveDevices] = useState<ActiveDevice[]>([]);
   const [devicesLoading, setDevicesLoading] = useState(false);
-  const [devicesError, setDevicesError] = useState<string | null>(null);
+  const [devicesError, setDevicesError] = useState<{kind: "http"; status: number} | {kind: "invalid" | "load"} | null>(null);
   const [revokingId, setRevokingId] = useState("");
   const [reissuing, setReissuing] = useState(false);
 
@@ -264,7 +270,9 @@ export function TemplateSettingsDialog({
     try {
       setActiveDevices(await fetchActiveDevices(token));
     } catch (err) {
-      setDevicesError(err instanceof Error ? err.message : "Не удалось загрузить устройства");
+      setDevicesError(err instanceof DeviceListError
+        ? err.kind === "http" && err.status !== undefined ? {kind: "http", status: err.status} : {kind: "invalid"}
+        : {kind: "load"});
     } finally {
       setDevicesLoading(false);
     }
@@ -338,8 +346,8 @@ export function TemplateSettingsDialog({
               <TIcon id="tune" />
             </span>
             <div>
-              <h3 id="settings-title">Настройки</h3>
-              <p>Интерфейс, сообщения, уведомления и параметры HyperCord. Сохраняются в этом браузере автоматически.</p>
+              <h3 id="settings-title">{t("settings.shell.title")}</h3>
+              <p>{t("settings.shell.description")}</p>
             </div>
           </div>
           <div className="modal-head-actions">
@@ -349,9 +357,9 @@ export function TemplateSettingsDialog({
               role="status"
               aria-live="polite"
             >
-              {savedNotice ? "Сохранено" : "Автосохранение"}
+              {t(savedNotice ? "settings.shell.saved" : "settings.shell.autosave")}
             </span>
-            <button type="button" className="x" aria-label="Закрыть настройки" onClick={onClose}>
+            <button type="button" className="x" aria-label={t("settings.shell.close")} onClick={onClose}>
               <TIcon id="studio-x" />
             </button>
           </div>
@@ -359,7 +367,7 @@ export function TemplateSettingsDialog({
 
         <div id="settings-form">
           <div className="modal-body settings-layout">
-            <div className="settings-nav" role="tablist" aria-label="Категории настроек">
+            <div className="settings-nav" role="tablist" aria-label={t("settings.shell.categories")}>
               {visibleTabs.map((item, idx) => {
                 const prevGroup = idx > 0 ? visibleTabs[idx - 1].group : item.group;
                 return (
@@ -396,12 +404,12 @@ export function TemplateSettingsDialog({
                 aria-labelledby="settings-tab-appearance"
                 hidden={tab !== "appearance"}
               >
-                <h4>Интерфейс</h4>
-                <p>Плотность ленты и оформление переписки.</p>
+                <h4>{t("settings.appearance.title")}</h4>
+                <p>{t("settings.appearance.description")}</p>
                 <label className="pref">
                   <span>
-                    <strong>Компактная лента</strong>
-                    <small>Уменьшает расстояние между строками.</small>
+                    <strong>{t("settings.appearance.compact")}</strong>
+                    <small>{t("settings.appearance.compact.help")}</small>
                   </span>
                   <input
                     id="profile-compact"
@@ -412,8 +420,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Сезонные эффекты</strong>
-                    <small>Лёгкий снег и иней вокруг поля ввода.</small>
+                    <strong>{t("settings.appearance.seasonal")}</strong>
+                    <small>{t("settings.appearance.seasonal.help")}</small>
                   </span>
                   <input
                     id="profile-seasonal"
@@ -424,8 +432,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Плавная прокрутка</strong>
-                    <small>Прокрутка колёсиком и переходы без рывков. Системное уменьшение движения имеет приоритет.</small>
+                    <strong>{t("settings.appearance.smoothScroll")}</strong>
+                    <small>{t("settings.appearance.smoothScroll.help")}</small>
                   </span>
                   <input
                     id="profile-smooth"
@@ -436,13 +444,13 @@ export function TemplateSettingsDialog({
                 </label>
                 <div className="settings-layout-reset">
                   <span>
-                    <strong>Размеры панелей</strong>
+                    <strong>{t("settings.appearance.layout.title")}</strong>
                     <small id="layout-reset-status" aria-live="polite">
-                      {layoutResetStatus}
+                      {t(layoutResetStatus === "restored" ? "settings.appearance.layout.restored" : "settings.appearance.layout.hint")}
                     </small>
                   </span>
                   <button type="button" className="secondary" id="layout-reset" onClick={onResetLayoutSizes}>
-                    Сбросить все
+                    {t("settings.appearance.layout.reset")}
                   </button>
                 </div>
               </section>
@@ -455,12 +463,12 @@ export function TemplateSettingsDialog({
                 aria-labelledby="settings-tab-messages"
                 hidden={tab !== "messages"}
               >
-                <h4>Сообщения</h4>
-                <p>Управление отправкой в чатах.</p>
+                <h4>{t("settings.messages.title")}</h4>
+                <p>{t("settings.messages.description")}</p>
                 <label className="pref">
                   <span>
-                    <strong>Отправлять по Enter</strong>
-                    <small>Shift + Enter оставляет перенос строки.</small>
+                    <strong>{t("settings.messages.enterToSend")}</strong>
+                    <small>{t("settings.messages.enterToSend.help")}</small>
                   </span>
                   <input
                     id="profile-enter"
@@ -471,8 +479,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Отправлять без уведомления по умолчанию</strong>
-                    <small>Колокольчик в поле ввода меняет режим только для открытого чата.</small>
+                    <strong>{t("settings.messages.quietByDefault")}</strong>
+                    <small>{t("settings.messages.quietByDefault.help")}</small>
                   </span>
                   <input
                     id="profile-quiet"
@@ -491,12 +499,12 @@ export function TemplateSettingsDialog({
                 aria-labelledby="settings-tab-notifications"
                 hidden={tab !== "notifications"}
               >
-                <h4>Уведомления</h4>
-                <p>Предпочтения для входящих уведомлений и звуков.</p>
+                <h4>{t("settings.notifications.title")}</h4>
+                <p>{t("settings.notifications.description")}</p>
                 <label className="pref">
                   <span>
-                    <strong>Звуки уведомлений</strong>
-                    <small>Воспроизводить звук при новых сообщениях.</small>
+                    <strong>{t("settings.notifications.messageSounds")}</strong>
+                    <small>{t("settings.notifications.messageSounds.help")}</small>
                   </span>
                   <input
                     id="profile-sounds"
@@ -507,8 +515,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Рингтон входящих звонков</strong>
-                    <small>Звуковое оповещение при входящем P2P-вызове.</small>
+                    <strong>{t("settings.notifications.callSounds")}</strong>
+                    <small>{t("settings.notifications.callSounds.help")}</small>
                   </span>
                   <input
                     type="checkbox"
@@ -518,8 +526,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Режим уведомлений о звонках</strong>
-                    <small>Когда показывать системное оповещение о звонке.</small>
+                    <strong>{t("settings.notifications.callMode")}</strong>
+                    <small>{t("settings.notifications.callMode.help")}</small>
                   </span>
                   <select
                     className="settings-select"
@@ -530,22 +538,22 @@ export function TemplateSettingsDialog({
                       })
                     }
                   >
-                    <option value="always">Всегда</option>
-                    <option value="foreground_only">Только в открытой вкладке</option>
-                    <option value="never">Отключено</option>
+                    <option value="always">{t("settings.notifications.callMode.always")}</option>
+                    <option value="foreground_only">{t("settings.notifications.callMode.foreground")}</option>
+                    <option value="never">{t("settings.notifications.callMode.never")}</option>
                   </select>
                 </label>
                 <div className="settings-card">
                   <div className="settings-row">
                     <div>
-                      <strong style={{ display: "block", fontSize: "12.5px" }}>Системные push-уведомления</strong>
+                      <strong style={{ display: "block", fontSize: "12.5px" }}>{t("settings.notifications.push")}</strong>
                       <small style={{ color: "var(--sub)", fontSize: "11.5px" }}>
-                        Статус браузера:{" "}
+                        {t("settings.notifications.permissionStatus")}{" "}
                         {notifyPerm === "granted"
-                          ? "разрешены"
+                          ? t("settings.notifications.permission.granted")
                           : notifyPerm === "denied"
-                            ? "заблокированы в браузере"
-                            : "не запрошены"}
+                            ? t("settings.notifications.permission.denied")
+                            : t("settings.notifications.permission.default")}
                       </small>
                     </div>
                     {notifyPerm !== "granted" && (
@@ -559,7 +567,7 @@ export function TemplateSettingsDialog({
                           }
                         }}
                       >
-                        Разрешить
+                        {t("settings.notifications.permission.request")}
                       </button>
                     )}
                   </div>
@@ -574,12 +582,12 @@ export function TemplateSettingsDialog({
                 aria-labelledby="settings-tab-media"
                 hidden={tab !== "media"}
               >
-                <h4>Звонки и Media E2EE</h4>
-                <p>Параметры голосовых комнат (Go-SFU), P2P-звонков и устройств.</p>
+                <h4>{t("settings.media.title")}</h4>
+                <p>{t("settings.media.description")}</p>
                 <label className="pref">
                   <span>
-                    <strong>Дополнительное Media E2EE v4</strong>
-                    <small>Сквозное шифрование RTP-кадров с динамической ротацией ключей.</small>
+                    <strong>{t("settings.media.e2ee")}</strong>
+                    <small>{t("settings.media.e2ee.help")}</small>
                   </span>
                   <input
                     type="checkbox"
@@ -589,8 +597,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Встроенный Go-SFU</strong>
-                    <small>Многопользовательские голосовые каналы до 10 участников.</small>
+                    <strong>{t("settings.media.sfu")}</strong>
+                    <small>{t("settings.media.sfu.help")}</small>
                   </span>
                   <input
                     type="checkbox"
@@ -600,17 +608,17 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Push-to-Talk (рация)</strong>
-                    <small>Передача голоса только при удержании клавиши.</small>
+                    <strong>{t("settings.media.ptt")}</strong>
+                    <small>{t("settings.media.ptt.help")}</small>
                   </span>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                     <button
                       type="button"
                       className="secondary"
                       onClick={() => setCapturingPtt(true)}
-                      title="Нажмите для смены клавиши"
+                      title={t("settings.media.ptt.changeKey")}
                     >
-                      {capturingPtt ? "Нажмите клавишу…" : formatPttKeyLabel(clientSettings.pttKey || "KeyV")}
+                      {capturingPtt ? t("settings.media.ptt.capture") : formatPttKeyLabel(clientSettings.pttKey || "KeyV", t("settings.media.ptt.space"))}
                     </button>
                     <input
                       type="checkbox"
@@ -621,62 +629,62 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Микрофон</strong>
-                    <small>Источник аудио для звонков.</small>
+                    <strong>{t("settings.media.microphone")}</strong>
+                    <small>{t("settings.media.microphone.help")}</small>
                   </span>
                   <select
                     className="settings-select"
                     value={clientSettings.audioInputId}
                     onChange={(e) => commitClient({ audioInputId: e.target.value })}
                   >
-                    <option value="">По умолчанию</option>
+                    <option value="">{t("settings.media.device.default")}</option>
                     {audioInputs.map((d, i) => (
                       <option key={d.deviceId || i} value={d.deviceId}>
-                        {d.label || `Микрофон ${i + 1}`}
+                        {d.label || formatNumberedDeviceLabel(t, "settings.media.device.microphone", i + 1)}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Устройство вывода</strong>
-                    <small>Динамики или наушники.</small>
+                    <strong>{t("settings.media.output")}</strong>
+                    <small>{t("settings.media.output.help")}</small>
                   </span>
                   <select
                     className="settings-select"
                     value={clientSettings.audioOutputId}
                     onChange={(e) => commitClient({ audioOutputId: e.target.value })}
                   >
-                    <option value="">По умолчанию</option>
+                    <option value="">{t("settings.media.device.default")}</option>
                     {audioOutputs.map((d, i) => (
                       <option key={d.deviceId || i} value={d.deviceId}>
-                        {d.label || `Выход ${i + 1}`}
+                        {d.label || formatNumberedDeviceLabel(t, "settings.media.device.output", i + 1)}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Камера</strong>
-                    <small>Источник видео для видеозвонков.</small>
+                    <strong>{t("settings.media.camera")}</strong>
+                    <small>{t("settings.media.camera.help")}</small>
                   </span>
                   <select
                     className="settings-select"
                     value={clientSettings.videoInputId}
                     onChange={(e) => commitClient({ videoInputId: e.target.value })}
                   >
-                    <option value="">По умолчанию</option>
+                    <option value="">{t("settings.media.device.default")}</option>
                     {videoInputs.map((d, i) => (
                       <option key={d.deviceId || i} value={d.deviceId}>
-                        {d.label || `Камера ${i + 1}`}
+                        {d.label || formatNumberedDeviceLabel(t, "settings.media.device.camera", i + 1)}
                       </option>
                     ))}
                   </select>
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Эхоподавление и шумоподавление</strong>
-                    <small>Автоматическая фильтрация микрофона (AEC / NS / AGC).</small>
+                    <strong>{t("settings.media.echo")}</strong>
+                    <small>{t("settings.media.echo.help")}</small>
                   </span>
                   <input
                     type="checkbox"
@@ -692,8 +700,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Видеокодек</strong>
-                    <small>Приоритетный кодек WebRTC.</small>
+                    <strong>{t("settings.media.codec")}</strong>
+                    <small>{t("settings.media.codec.help")}</small>
                   </span>
                   <select
                     className="settings-select"
@@ -704,7 +712,7 @@ export function TemplateSettingsDialog({
                       })
                     }
                   >
-                    <option value="auto">Авто</option>
+                    <option value="auto">{t("settings.media.codec.auto")}</option>
                     <option value="AV1">AV1</option>
                     <option value="H264">H.264</option>
                     <option value="VP9">VP9</option>
@@ -713,8 +721,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Звук при демонстрации экрана</strong>
-                    <small>Захватывать системный звук при шаринге вкладки или экрана.</small>
+                    <strong>{t("settings.media.screenAudio")}</strong>
+                    <small>{t("settings.media.screenAudio.help")}</small>
                   </span>
                   <input
                     type="checkbox"
@@ -732,17 +740,17 @@ export function TemplateSettingsDialog({
                 aria-labelledby="settings-tab-security"
                 hidden={tab !== "security"}
               >
-                <h4>Безопасность и устройства</h4>
-                <p>Ключи E2EE, активные сессии, Passkey и коды восстановления.</p>
+                <h4>{t("settings.security.title")}</h4>
+                <p>{t("settings.security.description")}</p>
 
                 <div className="settings-card">
                   <div className="settings-row">
                     <div>
                       <strong style={{ display: "block", fontSize: "12.5px" }}>
-                        Ключ комнаты (Epoch #{currentEpoch})
+                        {formatCoreMessage(t, "settings.security.roomKey", {epoch: currentEpoch})}
                       </strong>
                       <small style={{ color: "var(--sub)", fontFamily: '"Geist Mono Local", monospace', fontSize: "11px" }}>
-                        {safetyCodeStr || "Локальный E2EE ключ активен"}
+                        {safetyCodeStr || t("settings.security.localKey")}
                       </small>
                     </div>
                     {isAdmin && onReissueRoomKey && (
@@ -759,7 +767,7 @@ export function TemplateSettingsDialog({
                           }
                         }}
                       >
-                        {reissuing ? "Ротация…" : "Перевыпустить ключ"}
+                        {t(reissuing ? "settings.security.rotating" : "settings.security.rotate")}
                       </button>
                     )}
                   </div>
@@ -767,12 +775,12 @@ export function TemplateSettingsDialog({
 
                 <div className="settings-card">
                   <div className="settings-row" style={{ marginBottom: "6px" }}>
-                    <strong style={{ fontSize: "12.5px" }}>Активные устройства ({activeDevices.length})</strong>
+                    <strong style={{ fontSize: "12.5px" }}>{formatCoreMessage(t, "settings.security.devices", {count: activeDevices.length})}</strong>
                     <button type="button" className="secondary" disabled={devicesLoading} onClick={() => void loadDevices()}>
-                      Обновить
+                      {t("settings.security.refresh")}
                     </button>
                   </div>
-                  {devicesError && <p className="empty" style={{ color: "#f3a8aa" }}>{devicesError}</p>}
+                  {devicesError && <p className="empty" style={{ color: "#f3a8aa" }}>{devicesError.kind === "http" ? formatCoreMessage(t, "settings.security.error.http", {status: devicesError.status}) : t(devicesError.kind === "invalid" ? "settings.security.error.invalid" : "settings.security.error.load")}</p>}
                   {activeDevices.map((dev) => (
                     <div
                       key={dev.device_id}
@@ -781,11 +789,10 @@ export function TemplateSettingsDialog({
                     >
                       <div style={{ minWidth: 0 }}>
                         <strong style={{ display: "block" }}>
-                          {dev.device_name || "Устройство"}
-                          {dev.is_current ? " (текущее)" : ""}
+                          {dev.is_current ? formatCoreMessage(t, "settings.security.current", {name: dev.device_name || t("settings.security.device")}) : dev.device_name || t("settings.security.device")}
                         </strong>
                         <small style={{ color: "var(--sub)" }}>
-                          Сессий: {dev.active_sessions} · {dev.device_id.slice(0, 12)}
+                          {formatCoreMessage(t, "settings.security.sessions", {count: dev.active_sessions, id: dev.device_id.slice(0, 12)})}
                         </small>
                       </div>
                       {!dev.is_current && token && (
@@ -806,7 +813,7 @@ export function TemplateSettingsDialog({
                             }
                           }}
                         >
-                          Отозвать
+                          {t("settings.security.revoke")}
                         </button>
                       )}
                     </div>
@@ -823,8 +830,8 @@ export function TemplateSettingsDialog({
                   <div className="settings-card">
                     <div className="settings-row">
                       <div>
-                        <strong style={{ display: "block", fontSize: "12.5px" }}>Текущий аккаунт: @{username}</strong>
-                        <small style={{ color: "var(--sub)", fontSize: "11.5px" }}>Завершить сессию в этом браузере.</small>
+                        <strong style={{ display: "block", fontSize: "12.5px" }}>{formatCoreMessage(t, "settings.security.account", {username})}</strong>
+                        <small style={{ color: "var(--sub)", fontSize: "11.5px" }}>{t("settings.security.logout.help")}</small>
                       </div>
                       <button
                         type="button"
@@ -835,7 +842,7 @@ export function TemplateSettingsDialog({
                           onLogout();
                         }}
                       >
-                        Выйти
+                        {t("settings.security.logout")}
                       </button>
                     </div>
                   </div>
@@ -851,52 +858,52 @@ export function TemplateSettingsDialog({
                   aria-labelledby="settings-tab-monitor"
                   hidden={tab !== "monitor"}
                 >
-                  <h4>Монитор сервера и диагностика</h4>
-                  <p>Телеметрия соединения, нагрузка сервера и локальные клиентские логи.</p>
+                  <h4>{t("settings.monitor.title")}</h4>
+                  <p>{t("settings.monitor.description")}</p>
 
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "8px", marginBottom: "8px" }}>
                     <div className="settings-card" style={{ marginBottom: 0 }}>
                       <small style={{ color: "var(--sub)", display: "block" }}>WebSocket</small>
                       <strong style={{ fontSize: "13px", color: wsConnected ? "#78cdb3" : "#f18a8e" }}>
-                        {wsConnected ? `Онлайн (${pingMs ?? 0} мс)` : "Переподключение…"}
+                        {wsConnected ? formatCoreMessage(t, "settings.monitor.online", {ping: pingMs ?? 0}) : t("settings.monitor.reconnecting")}
                       </strong>
                     </div>
                     <div className="settings-card" style={{ marginBottom: 0 }}>
-                      <small style={{ color: "var(--sub)", display: "block" }}>Версия</small>
+                      <small style={{ color: "var(--sub)", display: "block" }}>{t("settings.monitor.version")}</small>
                       <strong style={{ fontSize: "13px" }}>
-                        v{serverMetrics?.version || clientVersion} (клиент v{clientVersion})
+                        {formatCoreMessage(t, "settings.monitor.versions", {server: serverMetrics?.version || clientVersion, client: clientVersion})}
                       </strong>
                     </div>
                     <div className="settings-card" style={{ marginBottom: 0 }}>
-                      <small style={{ color: "var(--sub)", display: "block" }}>Потери WebRTC</small>
+                      <small style={{ color: "var(--sub)", display: "block" }}>{t("settings.monitor.packetLoss")}</small>
                       <strong style={{ fontSize: "13px" }}>{packetLossPct.toFixed(1)}%</strong>
                     </div>
                     {serverMetrics && (
                       <div className="settings-card" style={{ marginBottom: 0 }}>
-                        <small style={{ color: "var(--sub)", display: "block" }}>Аптайм / Горутины</small>
+                        <small style={{ color: "var(--sub)", display: "block" }}>{t("settings.monitor.uptime")}</small>
                         <strong style={{ fontSize: "13px" }}>
-                          {formatUptime(serverMetrics.uptime_sec || 0)} · {serverMetrics.goroutines || 0}
+                          {formatUptime(t, serverMetrics.uptime_sec || 0)} · {serverMetrics.goroutines || 0}
                         </strong>
                       </div>
                     )}
                   </div>
 
                   <MiniSparkline
-                    title="Задержка WebSocket (RTT)"
-                    unit="мс"
+                    title={t("settings.monitor.rtt")}
+                    unit="ms"
                     values={telemetryHistory.map((p) => p.pingMs)}
                     stroke="#89acd7"
                   />
                   <MiniSparkline
-                    title="Доступность канала"
-                    unit="%"
+                    title={t("settings.monitor.availability")}
+                    unit="percent"
                     values={telemetryHistory.map((p) => p.available)}
                     stroke="#78cdb3"
                   />
 
                   <div className="settings-card">
                     <div className="settings-row" style={{ marginBottom: "8px" }}>
-                      <strong style={{ fontSize: "12.5px" }}>Клиентский журнал ({logEntries.length})</strong>
+                      <strong style={{ fontSize: "12.5px" }}>{formatCoreMessage(t, "settings.monitor.logs", {count: logEntries.length})}</strong>
                       <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
                         {(["production", "debug", "verbose"] as LogLevel[]).map((lvl) => (
                           <button
@@ -909,7 +916,7 @@ export function TemplateSettingsDialog({
                               commitClient({ logLevel: lvl });
                             }}
                           >
-                            {lvl}
+                            {t(`settings.monitor.logLevel.${lvl}`)}
                           </button>
                         ))}
                         <button
@@ -925,7 +932,7 @@ export function TemplateSettingsDialog({
                             URL.revokeObjectURL(url);
                           }}
                         >
-                          Экспорт
+                          {t("settings.monitor.export")}
                         </button>
                       </div>
                     </div>
@@ -944,7 +951,7 @@ export function TemplateSettingsDialog({
                       }}
                     >
                       {logEntries.length === 0
-                        ? "Записей пока нет…"
+                        ? t("settings.monitor.empty")
                         : logEntries
                             .slice(-60)
                             .map((e) => `${e.ts.slice(11, 23)} [${e.level.toUpperCase()}] [${e.category}] ${e.message}`)

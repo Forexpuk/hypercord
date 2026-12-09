@@ -10,6 +10,8 @@ describe("push-to-talk helpers", () => {
 
     expect(formatPttKeyLabel("KeyV")).toBe("V");
     expect(formatPttKeyLabel("Space")).toBe("Пробел");
+    expect(formatPttKeyLabel("Space", "Space")).toBe("Space");
+    expect(formatPttKeyLabel("KeyV", "Space")).toBe("V");
     expect(matchesPttKey({ code: "KeyV", key: "v" }, "KeyV")).toBe(true);
     expect(matchesPttKey({ code: "KeyA", key: "a" }, "KeyV")).toBe(false);
   });

@@ -15,9 +15,9 @@ export function normalizePttKeyCode(code: string | undefined): string {
   return trimmed || DEFAULT_PTT_KEY;
 }
 
-export function formatPttKeyLabel(code: string | undefined): string {
+export function formatPttKeyLabel(code: string | undefined, spaceLabel = "Пробел"): string {
   const norm = normalizePttKeyCode(code);
-  if (norm === "Space") return "Пробел";
+  if (norm === "Space") return spaceLabel;
   if (norm.startsWith("Key")) return norm.slice(3);
   if (norm.startsWith("Digit")) return norm.slice(5);
   return norm;

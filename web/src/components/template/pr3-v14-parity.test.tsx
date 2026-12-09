@@ -9,6 +9,8 @@ import { createLegacyMonitorAdapter } from "@/modules/legacy-monitor-adapter";
 import { clampLayoutSize, computeSideBounds, sanitizeLayoutSizes } from "@/hooks/useResizableLayout";
 import { classifyFileCategory, TemplateFilesDialog } from "./TemplateFilesDialog";
 import { TemplateSettingsDialog } from "./TemplateSettingsDialog";
+import { CoreMessageProvider } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup } from "@/lib/localization/core-messages";
 import { GifDialog, PluginsDialog } from "./TemplateDialogs";
 import { TemplateWorkspace } from "./TemplateWorkspace";
 import { OnboardingView } from "@/components/OnboardingView";
@@ -371,7 +373,7 @@ describe("PR 3 v14 Resizable UI, Unified Graphite Dialogs & Parity Regressions",
       clientSettings: DEFAULT_CLIENT_SETTINGS,
       onUpdateClientSettings: () => {},
       onResetLayoutSizes: () => {},
-      layoutResetStatus: "Потяните границу.",
+      layoutResetStatus: "hint" as const,
       userId: "u-1",
       username: "alice",
     };
@@ -391,6 +393,18 @@ describe("PR 3 v14 Resizable UI, Unified Graphite Dialogs & Parity Regressions",
     const adminHtml = renderToStaticMarkup(<TemplateSettingsDialog {...commonProps} role="admin" />);
     expect(adminHtml).toContain('id="settings-tab-monitor"');
     expect(adminHtml).toContain('id="settings-tab-mcp"');
+
+    const lookup = createCoreMessageLookup("ja", {ja: {"settings.shell.tab.monitor": "サーバーモニター", "settings.shell.tab.mcp": "MCP とボット"}});
+    const translatedMember = renderToStaticMarkup(<CoreMessageProvider value={lookup}><TemplateSettingsDialog {...commonProps} role="member" /></CoreMessageProvider>);
+    const translatedAdmin = renderToStaticMarkup(<CoreMessageProvider value={lookup}><TemplateSettingsDialog {...commonProps} role="admin" /></CoreMessageProvider>);
+    expect(translatedMember).not.toContain('id="settings-tab-monitor"');
+    expect(translatedMember).not.toContain('id="settings-tab-mcp"');
+    expect(translatedMember).not.toContain("サーバーモニター");
+    expect(translatedMember).not.toContain("MCP とボット");
+    expect(translatedAdmin).toContain('id="settings-tab-monitor"');
+    expect(translatedAdmin).toContain('id="settings-tab-mcp"');
+    expect(translatedAdmin).toContain("サーバーモニター");
+    expect(translatedAdmin).toContain("MCP とボット");
   });
 
   it("HC-16 / HC-19 / HC-20: two-column Plugins catalog hides Tamagotchi, compact GIF keeps footer, and Auth uses Graphite tokens", () => {

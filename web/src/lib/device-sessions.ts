@@ -7,6 +7,14 @@ export interface ActiveDevice {
   is_current: boolean;
 }
 
+// Preserve legacy error messages for existing callers; new UI uses semantic metadata.
+export class DeviceListError extends Error {
+  constructor(readonly kind: "http" | "invalid", readonly status?: number) {
+    super(kind === "http" ? `Не удалось загрузить список устройств (${status}).` : "Сервер вернул некорректный список устройств.");
+    this.name = "DeviceListError";
+  }
+}
+
 function isActiveDevice(value: unknown): value is ActiveDevice {
   if (!value || typeof value !== "object") return false;
   const device = value as Record<string, unknown>;
@@ -28,7 +36,7 @@ export async function fetchActiveDevices(
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!response.ok) {
-    throw new Error(`Не удалось загрузить список устройств (${response.status}).`);
+    throw new DeviceListError("http", response.status);
   }
 
   const payload: unknown = await response.json();
@@ -38,7 +46,7 @@ export async function fetchActiveDevices(
     !Array.isArray((payload as { devices?: unknown }).devices) ||
     !(payload as { devices: unknown[] }).devices.every(isActiveDevice)
   ) {
-    throw new Error("Сервер вернул некорректный список устройств.");
+    throw new DeviceListError("invalid");
   }
 
   return (payload as { devices: ActiveDevice[] }).devices;

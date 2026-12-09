@@ -1,0 +1,295 @@
+import { describe, expect, it } from "vitest";
+import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderNames, matchingCorePlaceholders, formatCoreDateTime, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
+
+describe("Embedded Core settings catalog", () => {
+  it("defines non-empty matching English and transitional Russian coverage", () => {
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(191);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.profile.")).sort()).toEqual([
+      "dialogs.profile.bio",
+      "dialogs.profile.bio.placeholder",
+      "dialogs.profile.cancel",
+      "dialogs.profile.close",
+      "dialogs.profile.description",
+      "dialogs.profile.group",
+      "dialogs.profile.name",
+      "dialogs.profile.presence.dnd",
+      "dialogs.profile.presence.idle",
+      "dialogs.profile.presence.online",
+      "dialogs.profile.role.admin",
+      "dialogs.profile.role.member",
+      "dialogs.profile.save",
+      "dialogs.profile.saving",
+      "dialogs.profile.security",
+      "dialogs.profile.status",
+      "dialogs.profile.status.placeholder",
+      "dialogs.profile.title",
+    ]);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.shortcuts.")).sort()).toEqual([
+      "dialogs.shortcuts.close",
+      "dialogs.shortcuts.context",
+      "dialogs.shortcuts.description",
+      "dialogs.shortcuts.desktop",
+      "dialogs.shortcuts.dismiss",
+      "dialogs.shortcuts.escape",
+      "dialogs.shortcuts.palette",
+      "dialogs.shortcuts.pip",
+      "dialogs.shortcuts.pip.keys",
+      "dialogs.shortcuts.ptt",
+      "dialogs.shortcuts.ptt.keys",
+      "dialogs.shortcuts.resize",
+      "dialogs.shortcuts.resize.keys",
+      "dialogs.shortcuts.send",
+      "dialogs.shortcuts.title",
+    ]);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("layout.grip.")).sort()).toEqual([
+      "layout.grip.call",
+      "layout.grip.dm",
+      "layout.grip.draft",
+      "layout.grip.files",
+      "layout.grip.nav",
+      "layout.grip.percent",
+      "layout.grip.pixels",
+      "layout.grip.rail",
+      "layout.grip.roster",
+      "layout.grip.settings",
+      "layout.grip.tooltip",
+      "layout.grip.window.bottom",
+      "layout.grip.window.east",
+      "layout.grip.window.top",
+      "layout.grip.window.west",
+    ]);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.monitor.")).sort()).toEqual([
+      "settings.monitor.availability",
+      "settings.monitor.description",
+      "settings.monitor.empty",
+      "settings.monitor.export",
+      "settings.monitor.logLevel.debug",
+      "settings.monitor.logLevel.production",
+      "settings.monitor.logLevel.verbose",
+      "settings.monitor.logs",
+      "settings.monitor.online",
+      "settings.monitor.packetLoss",
+      "settings.monitor.reconnecting",
+      "settings.monitor.rtt",
+      "settings.monitor.sparkline.ms",
+      "settings.monitor.sparkline.percent",
+      "settings.monitor.title",
+      "settings.monitor.uptime",
+      "settings.monitor.uptime.days",
+      "settings.monitor.uptime.hours",
+      "settings.monitor.uptime.minutes",
+      "settings.monitor.version",
+      "settings.monitor.versions",
+    ]);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.securityV2.")).sort()).toEqual([
+      "settings.securityV2.audit.empty",
+      "settings.securityV2.audit.hide",
+      "settings.securityV2.audit.show",
+      "settings.securityV2.passkey.add",
+      "settings.securityV2.passkey.added",
+      "settings.securityV2.passkey.cancelled",
+      "settings.securityV2.passkey.delete",
+      "settings.securityV2.passkey.deleteHttp",
+      "settings.securityV2.passkey.details",
+      "settings.securityV2.passkey.error",
+      "settings.securityV2.passkey.http",
+      "settings.securityV2.passkey.name",
+      "settings.securityV2.passkey.noSpki",
+      "settings.securityV2.passkey.title",
+      "settings.securityV2.passkey.unsupported",
+      "settings.securityV2.pqc.activate",
+      "settings.securityV2.pqc.error",
+      "settings.securityV2.pqc.help",
+      "settings.securityV2.pqc.http",
+      "settings.securityV2.pqc.registered",
+      "settings.securityV2.pqc.saved",
+      "settings.securityV2.pqc.title",
+      "settings.securityV2.recovery.copied",
+      "settings.securityV2.recovery.copy",
+      "settings.securityV2.recovery.count",
+      "settings.securityV2.recovery.error",
+      "settings.securityV2.recovery.generate",
+      "settings.securityV2.recovery.help",
+      "settings.securityV2.recovery.http",
+      "settings.securityV2.recovery.title",
+      "settings.securityV2.recovery.warning",
+    ]);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.security.")).sort()).toEqual([
+      "settings.security.account",
+      "settings.security.current",
+      "settings.security.description",
+      "settings.security.device",
+      "settings.security.devices",
+      "settings.security.error.http",
+      "settings.security.error.invalid",
+      "settings.security.error.load",
+      "settings.security.localKey",
+      "settings.security.logout",
+      "settings.security.logout.help",
+      "settings.security.refresh",
+      "settings.security.revoke",
+      "settings.security.roomKey",
+      "settings.security.rotate",
+      "settings.security.rotating",
+      "settings.security.sessions",
+      "settings.security.title",
+    ]);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.media.")).sort()).toEqual([
+      "settings.media.camera",
+      "settings.media.camera.help",
+      "settings.media.codec",
+      "settings.media.codec.auto",
+      "settings.media.codec.help",
+      "settings.media.description",
+      "settings.media.device.camera",
+      "settings.media.device.default",
+      "settings.media.device.microphone",
+      "settings.media.device.output",
+      "settings.media.e2ee",
+      "settings.media.e2ee.help",
+      "settings.media.echo",
+      "settings.media.echo.help",
+      "settings.media.microphone",
+      "settings.media.microphone.help",
+      "settings.media.output",
+      "settings.media.output.help",
+      "settings.media.ptt",
+      "settings.media.ptt.capture",
+      "settings.media.ptt.changeKey",
+      "settings.media.ptt.help",
+      "settings.media.ptt.space",
+      "settings.media.screenAudio",
+      "settings.media.screenAudio.help",
+      "settings.media.sfu",
+      "settings.media.sfu.help",
+      "settings.media.title",
+    ]);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.shell.")).sort()).toEqual([
+      "settings.shell.autosave",
+      "settings.shell.categories",
+      "settings.shell.close",
+      "settings.shell.description",
+      "settings.shell.saved",
+      "settings.shell.tab.mcp",
+      "settings.shell.tab.media",
+      "settings.shell.tab.monitor",
+      "settings.shell.tab.security",
+      "settings.shell.title",
+    ]);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.appearance.")).sort()).toEqual([
+      "settings.appearance.compact",
+      "settings.appearance.compact.help",
+      "settings.appearance.description",
+      "settings.appearance.layout.hint",
+      "settings.appearance.layout.reset",
+      "settings.appearance.layout.restored",
+      "settings.appearance.layout.title",
+      "settings.appearance.seasonal",
+      "settings.appearance.seasonal.help",
+      "settings.appearance.smoothScroll",
+      "settings.appearance.smoothScroll.help",
+      "settings.appearance.title",
+    ]);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.notifications."))).toHaveLength(17);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.messages.")).sort()).toEqual([
+      "settings.messages.description",
+      "settings.messages.enterToSend",
+      "settings.messages.enterToSend.help",
+      "settings.messages.quietByDefault",
+      "settings.messages.quietByDefault.help",
+      "settings.messages.title",
+    ]);
+    expect(Object.keys(LEGACY_RUSSIAN).sort()).toEqual(Object.keys(CORE_ENGLISH).sort());
+    for (const key of Object.keys(CORE_ENGLISH) as CoreMessageKey[]) {
+      expect(CORE_ENGLISH[key].trim()).not.toBe("");
+      expect(CORE_ENGLISH[key]).not.toMatch(/[А-Яа-яЁё]/u);
+      expect(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN})(key)).toBe(LEGACY_RUSSIAN[key]);
+      expect(createCoreMessageLookup("en")(key)).toBe(CORE_ENGLISH[key]);
+    }
+    expect(Object.isFrozen(CORE_ENGLISH)).toBe(true);
+  });
+  it("checks every embedded message against the restricted placeholder grammar", () => {
+    for (const key of Object.keys(CORE_ENGLISH) as CoreMessageKey[]) {
+      const english = CORE_ENGLISH[key];
+      const names = corePlaceholderNames(english);
+      expect(names, key).not.toBeNull();
+      expect(new Set(names).size, key).toBe(names?.length);
+      expect(matchingCorePlaceholders(english, LEGACY_RUSSIAN[key]), key).toBe(true);
+    }
+  });
+  it("distinguishes malformed, missing, additional and repeated placeholders", () => {
+    const reference = "{first} of {total}";
+    expect(matchingCorePlaceholders(reference, "{total} / {first}")).toBe(true);
+    expect(matchingCorePlaceholders("Plain", "Text")).toBe(true);
+    for (const invalid of ["{first}", "{first} {total} {total}", "{first} {unknown}", "{{first}} {total}", "{first} {total", "{first} {total} }", "{first} { total }", "{first} {total} {0}"]) {
+      expect(matchingCorePlaceholders(reference, invalid), invalid).toBe(false);
+    }
+    expect(matchingCorePlaceholders("{broken", "{broken")).toBe(false);
+    expect(matchingCorePlaceholders("Plain", "{unexpected}")).toBe(false);
+  });
+  it("localizes resize values and reset tooltip without changing the numeric value", () => {
+    const t = createCoreMessageLookup("ja", {ja: {"layout.grip.nav": "チャット幅", "layout.grip.pixels": "{value} ピクセル"}});
+    expect(formatCoreMessage(t, "layout.grip.pixels", {value: 300})).toBe("300 ピクセル");
+    expect(formatCoreMessage(t, "layout.grip.percent", {value: 46})).toBe("46%");
+    expect(formatCoreMessage(t, "layout.grip.tooltip", {label: t("layout.grip.nav")})).toBe("チャット幅 · Double-click to reset");
+  });
+  it("preserves monitor values and falls back on invalid localized telemetry templates", () => {
+    const t = createCoreMessageLookup("ja", {ja: {"settings.monitor.sparkline.ms": "平均 {average}、現在 {latest} ms", "settings.monitor.versions": "{server}"}});
+    expect(formatCoreMessage(t, "settings.monitor.sparkline.ms", {latest: "23", average: "18"})).toBe("平均 18、現在 23 ms");
+    expect(formatCoreMessage(t, "settings.monitor.versions", {server: "3.0.0-rc.1", client: "2.3.0"})).toBe("v3.0.0-rc.1 (client v2.3.0)");
+    expect(formatCoreMessage(t, "settings.monitor.uptime.days", {days: 1, hours: 2})).toBe("1d 2h");
+  });
+  it("binds date formatting to the effective canonical locale", () => {
+    const date = new Date("2026-12-09T12:34:56Z");
+    const ja = createCoreMessageLookup("JA-jp");
+    expect(ja.locale).toBe("ja-JP");
+    expect(formatCoreDateTime(ja, date)).toBe(date.toLocaleString("ja-JP"));
+    expect(formatCoreDateTime(createCoreMessageLookup("ru"), date)).toBe(date.toLocaleString("ru-RU"));
+    expect(formatCoreDateTime(createCoreMessageLookup("bad/path"), date)).toBe(date.toLocaleString("en"));
+    expect(formatCoreDateTime(createCoreMessageLookup("zz"), date)).toBe(date.toLocaleString("en"));
+  });
+  it("preserves every required security parameter and does not recursively interpolate user text", () => {
+    const key = "settings.security.sessions";
+    const params = {count: 2, id: "device-{count}"};
+    const lookup = (pattern: string) => createCoreMessageLookup("ja", {ja: {[key]: pattern}});
+    expect(formatCoreMessage(lookup("{id} · {count} セッション"), key, params)).toBe("device-{count} · 2 セッション");
+    for (const invalid of ["{id}", "{count} {count} {id}", "{id} {count} {other}", "{{id}} {count}"]) {
+      expect(formatCoreMessage(lookup(invalid), key, params)).toBe("Sessions: 2 · device-{count}");
+    }
+    expect(formatCoreMessage(createCoreMessageLookup("en"), "settings.security.account", {username: "{count}"})).toBe("Current account: @{count}");
+  });
+  it("formats numbered device labels with a strict single placeholder and English fallback", () => {
+    const key = "settings.media.device.microphone";
+    expect(formatNumberedDeviceLabel(createCoreMessageLookup("en"), key, 2)).toBe("Microphone 2");
+    expect(formatNumberedDeviceLabel(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN}), key, 2)).toBe("Микрофон 2");
+    expect(formatNumberedDeviceLabel(createCoreMessageLookup("ja", {ja: {[key]: "{number} 番のマイク"}}), key, 2)).toBe("2 番のマイク");
+    for (const invalid of ["Missing", "{number} {number}", "{other}", "{number} {other}"]) {
+      expect(formatNumberedDeviceLabel(createCoreMessageLookup("ja", {ja: {[key]: invalid}}), key, 2)).toBe("Microphone 2");
+    }
+  });
+  it("resolves settings shell status and accessibility labels independently", () => {
+    const t = createCoreMessageLookup("ja", {ja: {"settings.shell.close": "設定を閉じる", "settings.shell.saved": "保存済み"}});
+    expect(t("settings.shell.close")).toBe("設定を閉じる");
+    expect(t("settings.shell.saved")).toBe("保存済み");
+    expect(t("settings.shell.autosave")).toBe("Autosave");
+    expect(t("settings.shell.categories")).toBe("Settings categories");
+  });
+  it("resolves both layout reset states with per-key fallback", () => {
+    const t = createCoreMessageLookup("ja", {ja: {"settings.appearance.layout.restored": "既定のサイズに戻しました。"}});
+    expect(t("settings.appearance.layout.hint")).toBe("Drag a boundary. Double-click to restore its default size.");
+    expect(t("settings.appearance.layout.restored")).toBe("既定のサイズに戻しました。");
+  });
+  it("resolves Messages translations independently with English fallback", () => {
+    const t = createCoreMessageLookup("ja", {ja: {"settings.messages.title": "メッセージ"}});
+    expect(t("settings.messages.title")).toBe("メッセージ");
+    expect(t("settings.messages.quietByDefault")).toBe("Send silently by default");
+    expect(t("settings.messages.enterToSend.help")).toBe("Shift + Enter inserts a line break.");
+  });
+  it("uses only the supplied Core catalog, with per-key English fallback", () => {
+    const t = createCoreMessageLookup("ja", {ja: {"settings.notifications.title":"通知"}});
+    expect(t("settings.notifications.title")).toBe("通知");
+    expect(t("settings.notifications.callMode.always")).toBe("Always");
+    expect(createCoreMessageLookup("ja-JP", {ja: {"settings.notifications.title":"通知"}})("settings.notifications.title")).toBe("Notifications");
+    expect(() => t("plugin.example" as CoreMessageKey)).toThrow("Missing required English message");
+  });
+});
