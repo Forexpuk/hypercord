@@ -3,6 +3,40 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.header.openMenu": "Open menu",
+  "workspace.header.closeMenu": "Close menu",
+  "workspace.header.tabs": "Channel tabs",
+  "workspace.header.rightPane": "Right panel",
+  "workspace.header.general": "general",
+  "workspace.header.searchChannel": "Current channel: #{name}",
+  "workspace.header.searchDM": "Direct messages: {name}",
+  "dialogs.pins.count": "{count} in this conversation",
+  "dialogs.pins.empty": "No pinned messages.",
+  "dialogs.pins.footer": "Pinned",
+  "workspace.nav.label": "Navigation",
+  "workspace.nav.changeStatus": "Change status",
+  "workspace.nav.status": "Status",
+  "workspace.nav.statusIdle": "Away",
+  "workspace.nav.files": "Files",
+  "workspace.nav.plugins": "Plugins",
+  "workspace.nav.search": "Search list",
+  "workspace.nav.collapse": "Collapse menu",
+  "workspace.nav.placeholder": "Search…",
+  "workspace.nav.filter": "Find a chat",
+  "workspace.nav.channels": "Channels and members",
+  "workspace.nav.text": "TEXT CHANNELS",
+  "workspace.nav.createText": "Create text channel",
+  "workspace.nav.voice": "VOICE CHANNELS",
+  "workspace.nav.createVoice": "Create voice channel",
+  "workspace.nav.voiceOpen": "Open voice room",
+  "workspace.nav.voiceJoin": "Join {name}",
+  "workspace.nav.voiceExpand": "Expand list: {name}",
+  "workspace.nav.voiceCollapse": "Collapse list: {name}",
+  "workspace.nav.voiceCount": "In room: {count}",
+  "workspace.nav.microphoneOff": "Microphone off",
+  "workspace.nav.soundOff": "Sound off",
+  "workspace.nav.screenSharing": "Screen sharing",
+  "workspace.nav.direct": "DIRECT MESSAGES",
   "dialogs.deleteMessage.title": "Delete message?",
   "dialogs.deleteMessage.description": "This action cannot be undone.",
   "dialogs.deleteMessage.close": "Cancel deletion",
@@ -502,6 +536,40 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.header.openMenu": "Открыть меню",
+  "workspace.header.closeMenu": "Закрыть меню",
+  "workspace.header.tabs": "Вкладки каналов",
+  "workspace.header.rightPane": "Правая панель",
+  "workspace.header.general": "общий",
+  "workspace.header.searchChannel": "Текущий канал: #{name}",
+  "workspace.header.searchDM": "Личные сообщения: {name}",
+  "dialogs.pins.count": "{count} в текущей переписке",
+  "dialogs.pins.empty": "Закреплённых сообщений нет.",
+  "dialogs.pins.footer": "Закреплённые",
+  "workspace.nav.label": "Навигация",
+  "workspace.nav.changeStatus": "Изменить статус",
+  "workspace.nav.status": "Статус",
+  "workspace.nav.statusIdle": "Отошёл",
+  "workspace.nav.files": "Файлы",
+  "workspace.nav.plugins": "Плагины",
+  "workspace.nav.search": "Поиск по списку",
+  "workspace.nav.collapse": "Свернуть меню",
+  "workspace.nav.placeholder": "Поиск…",
+  "workspace.nav.filter": "Найти чат",
+  "workspace.nav.channels": "Каналы и участники",
+  "workspace.nav.text": "ТЕКСТОВЫЕ КАНАЛЫ",
+  "workspace.nav.createText": "Создать текстовый канал",
+  "workspace.nav.voice": "ГОЛОСОВЫЕ КАНАЛЫ",
+  "workspace.nav.createVoice": "Создать голосовой канал",
+  "workspace.nav.voiceOpen": "Открыть голосовую комнату",
+  "workspace.nav.voiceJoin": "Войти в {name}",
+  "workspace.nav.voiceExpand": "Раскрыть список: {name}",
+  "workspace.nav.voiceCollapse": "Свернуть список: {name}",
+  "workspace.nav.voiceCount": "В комнате: {count}",
+  "workspace.nav.microphoneOff": "Микрофон выключен",
+  "workspace.nav.soundOff": "Звук выключен",
+  "workspace.nav.screenSharing": "Демонстрация экрана",
+  "workspace.nav.direct": "ЛИЧНЫЕ СООБЩЕНИЯ",
   "dialogs.deleteMessage.title": "Удалить сообщение?",
   "dialogs.deleteMessage.description": "Действие нельзя отменить.",
   "dialogs.deleteMessage.close": "Отменить удаление",
@@ -1008,6 +1076,13 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.header.searchChannel": {name: string};
+  "workspace.header.searchDM": {name: string};
+  "dialogs.pins.count": {count: number};
+  "workspace.nav.voiceJoin": {name: string};
+  "workspace.nav.voiceExpand": {name: string};
+  "workspace.nav.voiceCollapse": {name: string};
+  "workspace.nav.voiceCount": {count: number};
   "workspace.context.reaction": {emoji: string};
   "workspace.body.call": {peer: string; duration: string};
   "workspace.body.poll": {count: number};

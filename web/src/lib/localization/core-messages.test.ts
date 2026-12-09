@@ -4,7 +4,45 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(490);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(524);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.header.") || key.startsWith("dialogs.pins.")).sort()).toEqual([
+      "dialogs.pins.count",
+      "dialogs.pins.empty",
+      "dialogs.pins.footer",
+      "workspace.header.closeMenu",
+      "workspace.header.general",
+      "workspace.header.openMenu",
+      "workspace.header.rightPane",
+      "workspace.header.searchChannel",
+      "workspace.header.searchDM",
+      "workspace.header.tabs",
+    ]);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.nav.")).sort()).toEqual([
+      "workspace.nav.changeStatus",
+      "workspace.nav.channels",
+      "workspace.nav.collapse",
+      "workspace.nav.createText",
+      "workspace.nav.createVoice",
+      "workspace.nav.direct",
+      "workspace.nav.files",
+      "workspace.nav.filter",
+      "workspace.nav.label",
+      "workspace.nav.microphoneOff",
+      "workspace.nav.placeholder",
+      "workspace.nav.plugins",
+      "workspace.nav.screenSharing",
+      "workspace.nav.search",
+      "workspace.nav.soundOff",
+      "workspace.nav.status",
+      "workspace.nav.statusIdle",
+      "workspace.nav.text",
+      "workspace.nav.voice",
+      "workspace.nav.voiceCollapse",
+      "workspace.nav.voiceCount",
+      "workspace.nav.voiceExpand",
+      "workspace.nav.voiceJoin",
+      "workspace.nav.voiceOpen",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.deleteMessage.") || key.startsWith("dialogs.copyFallback.") || key === "workspace.notice.copied").sort()).toEqual([
       "dialogs.copyFallback.close",
       "dialogs.copyFallback.description",
