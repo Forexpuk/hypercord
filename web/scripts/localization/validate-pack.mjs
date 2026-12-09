@@ -86,6 +86,10 @@ function validateSafeText(fieldName, value, maxRunes, allowNewlineTab) {
 }
 
 function extractPlaceholders(str) {
+  PLACEHOLDER_SHAPE.lastIndex = 0;
+  const stripped = str.replace(PLACEHOLDER_SHAPE, "");
+  if (/[{}]/u.test(stripped)) return null;
+
   const counts = new Map();
   let match;
   PLACEHOLDER_SHAPE.lastIndex = 0;
@@ -99,11 +103,23 @@ function extractPlaceholders(str) {
 function placeholdersMatch(a, b) {
   const ca = extractPlaceholders(a);
   const cb = extractPlaceholders(b);
-  if (ca.size !== cb.size) return false;
+  if (!ca || !cb || ca.size !== cb.size) return false;
   for (const [k, v] of ca.entries()) {
     if (cb.get(k) !== v) return false;
   }
   return true;
+}
+
+function marshalCanonicalJSON(value) {
+  // Match Go encoding/json's default HTML-safe escaping so the CLI digest is
+  // byte-for-byte compatible with server/internal/localization/pack.go.
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/gu, (ch) => ({
+    "<": "\\u003c",
+    ">": "\\u003e",
+    "&": "\\u0026",
+    "\u2028": "\\u2028",
+    "\u2029": "\\u2029",
+  })[ch]);
 }
 
 /**
@@ -299,6 +315,9 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
   }
 
   const localOrigin = Boolean(parsed.local_origin);
+  if (parsed.publisher !== undefined && typeof parsed.publisher !== "string") {
+    errors.push("publisher must be a string");
+  }
   const publisher = typeof parsed.publisher === "string" ? parsed.publisher.trim() : "";
   if (parsed.local_origin !== undefined && typeof parsed.local_origin !== "boolean") {
     errors.push("local_origin must be a boolean");
@@ -339,11 +358,11 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
         continue;
       }
       if (reference) {
-        if (!(k in reference)) {
+        if (!Object.prototype.hasOwnProperty.call(reference, k)) {
           errors.push(`unknown message key "${k}" not present in reference catalog`);
           continue;
         }
-        if (!placeholdersMatch(reference[k], v)) {
+        if (typeof reference[k] !== "string" || !placeholdersMatch(reference[k], v)) {
           errors.push(`placeholder mismatch for message key "${k}"`);
           continue;
         }
@@ -366,17 +385,17 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
     package_id: parsed.package_id,
     version: parsed.version,
     locale: canonicalLoc,
-    display_name: parsed.display_name,
+    display_name: parsed.display_name.trim(),
     direction: parsed.direction,
     core_schema_version: parsed.core_schema_version,
     ...(publisher ? { publisher } : {}),
     ...(localOrigin ? { local_origin: true } : {}),
     messages: sortedMessages,
   };
-  const canonicalJson = JSON.stringify(canonicalDoc);
+  const canonicalJson = marshalCanonicalJSON(canonicalDoc);
   const contentDigest = crypto.createHash("sha256").update(canonicalJson, "utf8").digest("hex");
   const translatedKeys = Object.keys(sortedMessages).length;
-  const referenceKeys = reference ? Object.keys(reference).length : translatedKeys;
+  const referenceKeys = reference ? Object.keys(reference).length : 0;
 
   return {
     ok: true,
@@ -394,7 +413,7 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
     },
     translatedKeys,
     referenceKeys,
-    coveragePct: referenceKeys > 0 ? Math.round((translatedKeys / referenceKeys) * 1000) / 10 : 0,
+    coveragePct: referenceKeys > 0 ? Math.round((translatedKeys / referenceKeys) * 1000) / 10 : null,
     contentDigest,
     canonicalJson,
   };
@@ -436,7 +455,8 @@ function runCli(argv) {
   } else if (result.ok) {
     console.log(`OK: ${result.metadata.display_name} (${result.metadata.locale}) v${result.metadata.version} [${result.metadata.direction}]`);
     console.log(`    package_id: ${result.metadata.package_id}`);
-    console.log(`    keys:       ${result.translatedKeys}/${result.referenceKeys} (${result.coveragePct}%)`);
+    const coverage = result.coveragePct === null ? "unavailable (no reference catalog)" : `${result.coveragePct}%`;
+    console.log(`    keys:       ${result.translatedKeys}/${result.referenceKeys || "?"} (${coverage})`);
     console.log(`    sha256:     ${result.contentDigest}`);
   } else {
     console.error(`INVALID language pack (${resolvedPack}):`);
