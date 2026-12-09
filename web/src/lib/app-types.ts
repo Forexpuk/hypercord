@@ -168,8 +168,8 @@ export function dayKeyFromUnix(unix: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-export function formatDayLabel(unix: number): string {
-  return new Date(unix * 1000).toLocaleDateString("ru-RU", {
+export function formatDayLabel(unix: number, locale = "ru-RU"): string {
+  return new Date(unix * 1000).toLocaleDateString(locale, {
     day: "numeric",
     month: "long",
     year: "numeric",

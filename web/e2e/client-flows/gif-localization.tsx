@@ -25,7 +25,9 @@ export async function runGifLocalizationFlow(): Promise<string[]> {
   try{
     root.render(<Fixture/>);await wait(()=>!!host.querySelector('[data-testid="gif-trigger"]'),"fixture ready");const trigger=host.querySelector<HTMLButtonElement>('[data-testid="gif-trigger"]')!;
     trigger.focus();trigger.click();await wait(()=>dlg().open&&requests.length===1,"initial request");
-    if(query().placeholder!=="Find GIF…"||query().getAttribute("aria-label")!=="Search GIFs"||!dlg().textContent?.includes("Loading…"))throw new Error("English GIF dialog missing");
+    if(query().placeholder!=="Find GIF…"||query().getAttribute("aria-label")!=="Search GIFs")throw new Error("English GIF dialog missing");
+    // API invocation precedes the React commit of the loading state.
+    await wait(()=>!!dlg().textContent?.includes("Loading…"),"initial loading presentation");
     const original=query();setQuery("  猫 & dog  ");await wait(()=>requests.length===2,"search request");
     if(requests[1].path!=="/api/giphy?q="+encodeURIComponent("猫 & dog"))throw new Error("Query encoding changed");
     original.focus();choose("ja");await wait(()=>query().getAttribute("aria-label")==="GIF検索","Japanese search");
