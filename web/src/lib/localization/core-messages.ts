@@ -3,6 +3,14 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.voiceRoom.title": "{name} · {count}",
+  "dialogs.voiceRoom.description": "Voice channel participants (max. {max}).",
+  "dialogs.voiceRoom.close": "Close window",
+  "dialogs.voiceRoom.empty": "No one is here right now",
+  "dialogs.voiceRoom.self": "{name} (You)",
+  "dialogs.voiceRoom.footer": "Go-SFU voice channel",
+  "dialogs.voiceRoom.dismiss": "Close",
+  "dialogs.voiceRoom.join": "Join room",
   "dialogs.mediaViewer.title": "View attachment",
   "dialogs.mediaViewer.description": "Decrypted E2EE image.",
   "dialogs.mediaViewer.close": "Close window",
@@ -276,6 +284,14 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.voiceRoom.title": "{name} · {count}",
+  "dialogs.voiceRoom.description": "Участники голосового канала (макс. {max}).",
+  "dialogs.voiceRoom.close": "Закрыть окно",
+  "dialogs.voiceRoom.empty": "Сейчас никого нет",
+  "dialogs.voiceRoom.self": "{name} (Вы)",
+  "dialogs.voiceRoom.footer": "Go-SFU голосовой канал",
+  "dialogs.voiceRoom.dismiss": "Закрыть",
+  "dialogs.voiceRoom.join": "Войти в комнату",
   "dialogs.mediaViewer.title": "Просмотр вложения",
   "dialogs.mediaViewer.description": "Расшифрованное E2EE изображение.",
   "dialogs.mediaViewer.close": "Закрыть окно",
@@ -556,6 +572,9 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "dialogs.voiceRoom.title": {name: string; count: number};
+  "dialogs.voiceRoom.description": {max: number};
+  "dialogs.voiceRoom.self": {name: string};
   "dialogs.thread.title": {count: number};
   "preview.call": {peer: string; duration: string};
   "preview.todo": {title: string; done: number; total: number};

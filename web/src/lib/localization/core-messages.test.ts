@@ -3,7 +3,17 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(264);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(272);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.voiceRoom.")).sort()).toEqual([
+      "dialogs.voiceRoom.close",
+      "dialogs.voiceRoom.description",
+      "dialogs.voiceRoom.dismiss",
+      "dialogs.voiceRoom.empty",
+      "dialogs.voiceRoom.footer",
+      "dialogs.voiceRoom.join",
+      "dialogs.voiceRoom.self",
+      "dialogs.voiceRoom.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.mediaViewer.")).sort()).toEqual([
       "dialogs.mediaViewer.close",
       "dialogs.mediaViewer.description",
@@ -408,4 +418,11 @@ it("formats thread title counts with strict placeholders and English fallback", 
   const ja = createCoreMessageLookup("ja", {ja: {"dialogs.thread.title": "スレッド ({count})"}});
   expect(formatCoreMessage(ja, "dialogs.thread.title", {count: 1})).toBe("スレッド (1)");
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"dialogs.thread.title": "{wrong}"}}), "dialogs.thread.title", {count: 0})).toBe("Thread (0)");
+});
+
+
+it("formats voice room counts and user-owned names without recursively substituting placeholders", () => {
+  const ja = createCoreMessageLookup("ja", {ja: {"dialogs.voiceRoom.title": "{count} · {name}", "dialogs.voiceRoom.description": "{invalid}"}});
+  expect(formatCoreMessage(ja, "dialogs.voiceRoom.title", {name: "Room {count}", count: 2})).toBe("2 · Room {count}");
+  expect(formatCoreMessage(ja, "dialogs.voiceRoom.description", {max: 10})).toBe("Voice channel participants (max. 10).");
 });

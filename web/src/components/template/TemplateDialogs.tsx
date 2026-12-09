@@ -2086,6 +2086,7 @@ export function VoiceRoomDialog({
   onJoin: (channelId: string) => void;
   onClose: () => void;
 }) {
+  const t = useCoreMessages();
   return (
     <StudioDialog id="voice-dialog" open={Boolean(room)} onClose={onClose} compact labelledBy="voice-dialog-heading">
       {room && (
@@ -2096,27 +2097,27 @@ export function VoiceRoomDialog({
               <div>
                 <h3 id="voice-dialog-heading">
                   <span id="voice-dialog-title">
-                    {room.name} · {participants.length}
+                    {formatCoreMessage(t, "dialogs.voiceRoom.title", {name: room.name, count: participants.length})}
                   </span>
                 </h3>
-                <p>Участники голосового канала (макс. {room.max_participants || 10}).</p>
+                <p>{formatCoreMessage(t, "dialogs.voiceRoom.description", {max: room.max_participants || 10})}</p>
               </div>
             </div>
-            <button type="button" className="x" aria-label="Закрыть окно" onClick={onClose}>
+            <button type="button" className="x" aria-label={t("dialogs.voiceRoom.close")} onClick={onClose}>
               <TIcon id="studio-x" />
             </button>
           </header>
           <div className="modal-body">
             <ul id="voice-dialog-list">
-              {participants.length === 0 && <li>Сейчас никого нет</li>}
+              {participants.length === 0 && <li>{t("dialogs.voiceRoom.empty")}</li>}
               {participants.map((p) => {
                 const mem = members.find((m) => m.user_id === p.user_id);
+                const name = memberDisplayName(mem, p.user_id.slice(0, 8));
                 return (
                   <li key={p.device_id}>
                     <TemplateAvatar member={mem} className="voice-avatar" speaking={p.speaking} />
                     <span>
-                      {memberDisplayName(mem, p.user_id.slice(0, 8))}
-                      {p.user_id === selfUserId ? " (Вы)" : ""}
+                      {p.user_id === selfUserId ? formatCoreMessage(t, "dialogs.voiceRoom.self", {name}) : name}
                     </span>
                   </li>
                 );
@@ -2124,10 +2125,10 @@ export function VoiceRoomDialog({
             </ul>
           </div>
           <footer className="modal-foot">
-            <p>Go-SFU голосовой канал</p>
+            <p>{t("dialogs.voiceRoom.footer")}</p>
             <div className="actions">
               <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
-                Закрыть
+                {t("dialogs.voiceRoom.dismiss")}
               </button>
               <button
                 type="button"
@@ -2137,7 +2138,7 @@ export function VoiceRoomDialog({
                   onClose();
                 }}
               >
-                Войти в комнату
+                {t("dialogs.voiceRoom.join")}
               </button>
             </div>
           </footer>
