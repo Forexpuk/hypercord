@@ -82,7 +82,11 @@ export function StudioDialog({
       className={`studio-window example-dialog${compact ? " studio-compact" : ""}`}
       data-theme="graphite"
       aria-labelledby={labelledBy}
-      onClose={onClose}
+      onClose={(e) => {
+        // Prop-driven close has already been acknowledged by the parent.
+        // Ignore its native event, including one queued before a reopen.
+        if (open && !e.currentTarget.open) onClose();
+      }}
       onClick={(e) => {
         if (e.target === ref.current) onClose();
       }}
