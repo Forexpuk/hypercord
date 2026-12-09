@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+import {
+  createScopedModuleTranslator,
+  validateModuleCatalogBundle,
+} from "./localization";
+
+describe("LOC-06 Plugin SDK module localization contract", () => {
+  it("resolves exact module locale with per-key fallback to module English and handles en-only modules", () => {
+    const bilingual = validateModuleCatalogBundle("community.notes", {
+      en: {
+        title: "Notes",
+        count: "{count} notes",
+        empty: "No notes yet",
+      },
+      locales: {
+        JA: {
+          title: "メモ",
+          count: "メモ {count}件",
+          // "empty" intentionally omitted to verify per-key English fallback
+        },
+      },
+    });
+
+    const ja = createScopedModuleTranslator(bilingual, "ja");
+    expect(ja.locale).toBe("ja");
+    expect(ja.t("title")).toBe("メモ");
+    expect(ja.format("count", { count: 5 })).toBe("メモ 5件");
+    expect(ja.t("empty")).toBe("No notes yet");
+
+    const fr = createScopedModuleTranslator(bilingual, "fr");
+    expect(fr.locale).toBe("en");
+    expect(fr.t("title")).toBe("Notes");
+
+    const enOnly = validateModuleCatalogBundle("community.timer", {
+      en: { title: "Timer" },
+    });
+    const timerJa = createScopedModuleTranslator(enOnly, "ja");
+    expect(timerJa.locale).toBe("en");
+    expect(timerJa.t("title")).toBe("Timer");
+  });
+
+  it("rejects missing en, cross-namespace keys, unknown optional keys, placeholder mismatch, duplicate locales, and bidi injection", () => {
+    expect(() => validateModuleCatalogBundle("community.x", {})).toThrow(/missing mandatory English/i);
+    expect(() => validateModuleCatalogBundle("community.x", { en: {} })).toThrow(/must not be empty/i);
+    expect(() =>
+      validateModuleCatalogBundle("community.x", {
+        en: { "core.title": "Hijack" },
+      }),
+    ).toThrow(/reserved Core namespace/i);
+    expect(() =>
+      validateModuleCatalogBundle("community.x", {
+        en: { title: "Demo" },
+        locales: { ja: { unknownKey: "X" } },
+      }),
+    ).toThrow(/unknown key/i);
+    expect(() =>
+      validateModuleCatalogBundle("community.x", {
+        en: { greeting: "Hello {name}" },
+        locales: { ja: { greeting: "こんにちは {other}" } },
+      }),
+    ).toThrow(/placeholder mismatch/i);
+    expect(() =>
+      validateModuleCatalogBundle("community.x", {
+        en: { title: "Demo" },
+        locales: { ja: { title: "A" }, JA: { title: "B" } },
+      }),
+    ).toThrow(/duplicate canonical locale/i);
+    expect(() =>
+      validateModuleCatalogBundle("community.x", {
+        en: { title: "Demo \u202Ertl" },
+      }),
+    ).toThrow(/control or bidi/i);
+  });
+});
