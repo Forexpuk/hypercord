@@ -13,6 +13,7 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
   let choose: (locale: string) => void = () => {};
   const japanese = { ja: {
     "settings.notifications.title": "通知",
+    "settings.messages.title": "メッセージ",
     "settings.notifications.messageSounds": "通知音",
   }};
   function Fixture() {
@@ -56,6 +57,27 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
     choose("en");
     await wait(()=>Boolean(panel()?.textContent?.includes("Notification sounds")),"English fallback restored");
     if(panel()!==initial||sound()?.checked!==false)throw new Error("Locale switch lost settings");
-    return ["notification-catalog-english","notification-catalog-live-japanese-per-key-fallback","notification-catalog-state-preserved"];
+    const messagesTab = host.querySelector<HTMLButtonElement>("#settings-tab-messages");
+    const messages = () => host.querySelector<HTMLElement>("#settings-panel-messages:not([hidden])");
+    const quiet = () => host.querySelector<HTMLInputElement>("#settings-panel-messages #profile-quiet");
+    if (!messagesTab || !messagesTab.textContent?.includes("Messages")) throw new Error("Missing English Messages tab");
+    messagesTab.click();
+    await wait(() => Boolean(messages()?.textContent?.includes("Send silently by default")), "English Messages panel");
+    const initialMessages = messages();
+    const english = initialMessages?.textContent ?? "";
+    for (const label of ["Messages", "Manage message sending in chats.", "Send with Enter", "Shift + Enter inserts a line break.", "Send silently by default", "The bell in the composer changes the mode for the open chat only."]) {
+      if (!english.includes(label)) throw new Error("Missing English Messages text: " + label);
+    }
+    if (/[А-Яа-яЁё]/u.test(english)) throw new Error("Hardcoded Russian in English Messages panel");
+    if (!quiet() || quiet()!.checked) throw new Error("Unexpected initial quiet preference");
+    quiet()!.click();
+    await wait(() => quiet()?.checked === true, "saved quiet preference");
+    choose("ja");
+    await wait(() => Boolean(messages()?.textContent?.includes("メッセージ")), "Japanese Messages title");
+    if (messages() !== initialMessages || quiet()?.checked !== true || !messagesTab.textContent?.includes("メッセージ") || !messages()?.textContent?.includes("Send with Enter")) throw new Error("Messages locale switch lost state or fallback");
+    choose("en");
+    await wait(() => Boolean(messagesTab.textContent?.includes("Messages")), "English Messages restored");
+    if (messages() !== initialMessages || quiet()?.checked !== true || !messages()?.textContent?.includes("Send silently by default")) throw new Error("Messages locale restore lost state");
+    return ["notification-catalog-english","notification-catalog-live-japanese-per-key-fallback","notification-catalog-state-preserved", "messages-catalog-english", "messages-catalog-live-japanese-per-key-fallback", "messages-catalog-state-preserved"];
   } finally {root.unmount();host.remove();}
 }

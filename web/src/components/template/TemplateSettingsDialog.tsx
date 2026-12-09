@@ -148,7 +148,7 @@ export function TemplateSettingsDialog({
 
   const visibleTabs = [
     { id: "appearance" as const, label: "Интерфейс", icon: "tiles", group: "core" },
-    { id: "messages" as const, label: "Сообщения", icon: "hash", group: "core" },
+    { id: "messages" as const, label: t("settings.messages.title"), icon: "hash", group: "core" },
     { id: "notifications" as const, label: t("settings.notifications.title"), icon: "bell", group: "core" },
     { id: "media" as const, label: "Звонки и E2EE", icon: "mic", group: "app" },
     { id: "security" as const, label: "Безопасность", icon: "pin", group: "app" },
@@ -457,12 +457,12 @@ export function TemplateSettingsDialog({
                 aria-labelledby="settings-tab-messages"
                 hidden={tab !== "messages"}
               >
-                <h4>Сообщения</h4>
-                <p>Управление отправкой в чатах.</p>
+                <h4>{t("settings.messages.title")}</h4>
+                <p>{t("settings.messages.description")}</p>
                 <label className="pref">
                   <span>
-                    <strong>Отправлять по Enter</strong>
-                    <small>Shift + Enter оставляет перенос строки.</small>
+                    <strong>{t("settings.messages.enterToSend")}</strong>
+                    <small>{t("settings.messages.enterToSend.help")}</small>
                   </span>
                   <input
                     id="profile-enter"
@@ -473,8 +473,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Отправлять без уведомления по умолчанию</strong>
-                    <small>Колокольчик в поле ввода меняет режим только для открытого чата.</small>
+                    <strong>{t("settings.messages.quietByDefault")}</strong>
+                    <small>{t("settings.messages.quietByDefault.help")}</small>
                   </span>
                   <input
                     id="profile-quiet"

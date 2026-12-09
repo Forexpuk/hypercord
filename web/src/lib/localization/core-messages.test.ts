@@ -1,9 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, type CoreMessageKey } from "./core-messages";
 
-describe("Embedded notification catalog", () => {
+describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(17);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(23);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.notifications."))).toHaveLength(17);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.messages.")).sort()).toEqual([
+      "settings.messages.description",
+      "settings.messages.enterToSend",
+      "settings.messages.enterToSend.help",
+      "settings.messages.quietByDefault",
+      "settings.messages.quietByDefault.help",
+      "settings.messages.title",
+    ]);
     expect(Object.keys(LEGACY_RUSSIAN).sort()).toEqual(Object.keys(CORE_ENGLISH).sort());
     for (const key of Object.keys(CORE_ENGLISH) as CoreMessageKey[]) {
       expect(CORE_ENGLISH[key].trim()).not.toBe("");
@@ -12,6 +21,12 @@ describe("Embedded notification catalog", () => {
       expect(createCoreMessageLookup("en")(key)).toBe(CORE_ENGLISH[key]);
     }
     expect(Object.isFrozen(CORE_ENGLISH)).toBe(true);
+  });
+  it("resolves Messages translations independently with English fallback", () => {
+    const t = createCoreMessageLookup("ja", {ja: {"settings.messages.title": "メッセージ"}});
+    expect(t("settings.messages.title")).toBe("メッセージ");
+    expect(t("settings.messages.quietByDefault")).toBe("Send silently by default");
+    expect(t("settings.messages.enterToSend.help")).toBe("Shift + Enter inserts a line break.");
   });
   it("uses only the supplied Core catalog, with per-key English fallback", () => {
     const t = createCoreMessageLookup("ja", {ja: {"settings.notifications.title":"通知"}});
