@@ -4,7 +4,19 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(514);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(524);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.header.") || key.startsWith("dialogs.pins.")).sort()).toEqual([
+      "dialogs.pins.count",
+      "dialogs.pins.empty",
+      "dialogs.pins.footer",
+      "workspace.header.closeMenu",
+      "workspace.header.general",
+      "workspace.header.openMenu",
+      "workspace.header.rightPane",
+      "workspace.header.searchChannel",
+      "workspace.header.searchDM",
+      "workspace.header.tabs",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.nav.")).sort()).toEqual([
       "workspace.nav.changeStatus",
       "workspace.nav.channels",

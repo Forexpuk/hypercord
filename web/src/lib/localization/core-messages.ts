@@ -3,6 +3,16 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.header.openMenu": "Open menu",
+  "workspace.header.closeMenu": "Close menu",
+  "workspace.header.tabs": "Channel tabs",
+  "workspace.header.rightPane": "Right panel",
+  "workspace.header.general": "general",
+  "workspace.header.searchChannel": "Current channel: #{name}",
+  "workspace.header.searchDM": "Direct messages: {name}",
+  "dialogs.pins.count": "{count} in this conversation",
+  "dialogs.pins.empty": "No pinned messages.",
+  "dialogs.pins.footer": "Pinned",
   "workspace.nav.label": "Navigation",
   "workspace.nav.changeStatus": "Change status",
   "workspace.nav.status": "Status",
@@ -526,6 +536,16 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.header.openMenu": "Открыть меню",
+  "workspace.header.closeMenu": "Закрыть меню",
+  "workspace.header.tabs": "Вкладки каналов",
+  "workspace.header.rightPane": "Правая панель",
+  "workspace.header.general": "общий",
+  "workspace.header.searchChannel": "Текущий канал: #{name}",
+  "workspace.header.searchDM": "Личные сообщения: {name}",
+  "dialogs.pins.count": "{count} в текущей переписке",
+  "dialogs.pins.empty": "Закреплённых сообщений нет.",
+  "dialogs.pins.footer": "Закреплённые",
   "workspace.nav.label": "Навигация",
   "workspace.nav.changeStatus": "Изменить статус",
   "workspace.nav.status": "Статус",
@@ -1056,6 +1076,9 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.header.searchChannel": {name: string};
+  "workspace.header.searchDM": {name: string};
+  "dialogs.pins.count": {count: number};
   "workspace.nav.voiceJoin": {name: string};
   "workspace.nav.voiceExpand": {name: string};
   "workspace.nav.voiceCollapse": {name: string};

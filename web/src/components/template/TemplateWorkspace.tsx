@@ -1751,6 +1751,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const peerTitle = isDMChannel
     ? memberDisplayName(dmPeerMember, "Личные сообщения")
     : activeChannel?.name || "общий";
+  const displayPeerTitle = isDMChannel
+    ? memberDisplayName(dmPeerMember, t("workspace.dm.direct"))
+    : activeChannel?.name || t("workspace.header.general");
 
   const shellClass = [
     "shell",
@@ -2391,7 +2394,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         <button
           type="button"
           className="overlay"
-          aria-label="Закрыть меню"
+          aria-label={t("workspace.header.closeMenu")}
           onClick={() => setNavOpenMobile(false)}
         />
 
@@ -2401,14 +2404,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <button
               type="button"
               className="icon open-nav"
-              aria-label="Открыть меню"
+              aria-label={t("workspace.header.openMenu")}
               onClick={handleSideToggle}
             >
               <TIcon id="pane" />
             </button>
             <div className="peer">
               <span className="peer-name" id="peer">
-                {peerTitle}
+                {displayPeerTitle}
               </span>
             </div>
             {/* A2 / HC-05 / HC-17: Canonical order люди -> закрепы -> поиск, zero duplicate DM phone button, dynamic aria-expanded */}
@@ -2450,8 +2453,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <button
                 type="button"
                 className="icon"
-                aria-label="Закреплённые сообщения"
-                title="Закреплённые сообщения"
+                aria-label={t("workspace.context.pins")}
+                title={t("workspace.context.pins")}
                 id="ctx-pins-button"
                 onClick={() => setPinsOpen(true)}
               >
@@ -2461,8 +2464,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 className="icon"
                 type="button"
                 id="chat-search"
-                title="Поиск по сообщениям"
-                aria-label="Поиск по сообщениям"
+                title={t("dialogs.search.title")}
+                aria-label={t("dialogs.search.title")}
                 onClick={() => setSearchOpen(true)}
               >
                 <TIcon id="search" />
@@ -2471,7 +2474,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           </header>
 
           {/* Top channel strip for "tabs" layout mode */}
-          <nav id="channel-strip" aria-label="Вкладки каналов" hidden={uiPrefs.layout !== "tabs"}>
+          <nav id="channel-strip" aria-label={t("workspace.header.tabs")} hidden={uiPrefs.layout !== "tabs"}>
             {textChannels.map((ch) => (
               <button
                 key={ch.channel_id}
@@ -3383,7 +3386,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         </main>
 
         {/* RIGHT TEAM / DM PANE */}
-        <aside id="team-pane" aria-label="Правая панель" hidden={!rightPaneVisibleDesktop}>
+        <aside id="team-pane" aria-label={t("workspace.header.rightPane")} hidden={!rightPaneVisibleDesktop}>
           {isDMChannel ? renderDmCardContent() : renderRosterContent()}
         </aside>
       </div>
@@ -3903,7 +3906,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       <MessageSearchDialog
         open={searchOpen}
         onClose={() => setSearchOpen(false)}
-        scopeLabel={isDMChannel ? `Личные сообщения: ${peerTitle}` : `Текущий канал: #${peerTitle}`}
+        scopeLabel={formatCoreMessage(t, isDMChannel ? "workspace.header.searchDM" : "workspace.header.searchChannel", {name: displayPeerTitle})}
         messages={messages}
         members={members}
         onJumpToMessage={jumpToMessage}
@@ -3955,17 +3958,17 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <div className="modal-heading">
               <span className="item-icon"><TIcon id="pin" /></span>
               <div>
-                <h3 id="ctx-sheet-title">Закреплённые сообщения</h3>
-                <p>{pinnedMessages.length} в текущей переписке</p>
+                <h3 id="ctx-sheet-title">{t("workspace.context.pins")}</h3>
+                <p>{formatCoreMessage(t, "dialogs.pins.count", {count: pinnedMessages.length})}</p>
               </div>
             </div>
-            <button type="button" className="x" aria-label="Закрыть окно" onClick={() => setPinsOpen(false)}>
+            <button type="button" className="x" aria-label={t("workspace.dm.close")} onClick={() => setPinsOpen(false)}>
               <TIcon id="studio-x" />
             </button>
           </header>
           <div className="modal-body">
             <div className="ctx-sheet-list">
-              {pinnedMessages.length === 0 && <p className="empty">Закреплённых сообщений нет.</p>}
+              {pinnedMessages.length === 0 && <p className="empty">{t("dialogs.pins.empty")}</p>}
               {pinnedMessages.map((pm) => (
                 <button
                   key={pm.message_id}
@@ -3978,17 +3981,17 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 >
                   <div>{formatMessagePreview(pm, members, t)}</div>
                   <small>
-                    {memberDisplayName(members.find((u) => u.user_id === pm.sender_user_id), "Участник")}
+                    {memberDisplayName(members.find((u) => u.user_id === pm.sender_user_id), t("dialogs.search.member"))}
                   </small>
                 </button>
               ))}
             </div>
           </div>
           <footer className="modal-foot">
-            <p>Закреплённые</p>
+            <p>{t("dialogs.pins.footer")}</p>
             <div className="actions">
               <button type="button" className="secondary" onClick={() => setPinsOpen(false)}>
-                Закрыть
+                {t("workspace.dm.dismiss")}
               </button>
             </div>
           </footer>
