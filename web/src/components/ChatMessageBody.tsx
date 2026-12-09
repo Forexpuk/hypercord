@@ -6,6 +6,8 @@ import { BarChart3, Check, Phone } from "lucide-react";
 import { MarkdownMessage } from "@/components/MarkdownMessage";
 import { getChatMessageContent } from "@/lib/chat-message-content";
 import type { ChatMessage } from "@/lib/chat-types";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { CORE_ENGLISH, formatCoreMessage, matchingCorePlaceholders } from "@/lib/localization/core-messages";
 
 interface ChatMessageBodyProps {
   message: Pick<ChatMessage, "message_id" | "text" | "todo_checks" | "poll" | "poll_votes">;
@@ -26,13 +28,19 @@ export const ChatMessageBody = memo(function ChatMessageBody({
   onVotePoll,
   onOpenKanbanTask,
 }: ChatMessageBodyProps) {
+  const t = useCoreMessages();
   const content = getChatMessageContent(message);
 
   if (content.kind === "call") {
+    const template = t("workspace.body.call");
+    const validTemplate = matchingCorePlaceholders(CORE_ENGLISH["workspace.body.call"], template) ? template : CORE_ENGLISH["workspace.body.call"];
     return (
       <div data-testid="call-history-card" className="mt-1 inline-flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-950/20 px-3 py-1.5 text-xs text-emerald-300">
         <Phone className="h-3.5 w-3.5" />
-        <span>Звонок с <strong>{callPeerName || content.peerId}</strong> • длительность <strong>{content.duration}</strong></span>
+        <span>{validTemplate.split(/(\{peer\}|\{duration\})/g).map((part, index) =>
+          part === "{peer}" ? <strong key={index}>{callPeerName || content.peerId}</strong>
+            : part === "{duration}" ? <strong key={index}>{content.duration}</strong> : part,
+        )}</span>
       </div>
     );
   }
@@ -76,7 +84,7 @@ export const ChatMessageBody = memo(function ChatMessageBody({
             <BarChart3 className="h-3.5 w-3.5" />
             {content.question}
           </span>
-          <span className="text-[11px] font-normal text-zinc-400">E2EE опрос • {totalVotes}</span>
+          <span className="text-[11px] font-normal text-zinc-400">{formatCoreMessage(t, "workspace.body.poll", {count: totalVotes})}</span>
         </div>
         <div className="space-y-1.5">
           {content.options.map((opt, idx) => {
