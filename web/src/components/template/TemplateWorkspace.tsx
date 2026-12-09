@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
-import { createCoreMessageLookup, formatCoreBytes, formatCoreMessage, LEGACY_RUSSIAN, type CoreMessageKey } from "@/lib/localization/core-messages";
+import { createCoreMessageLookup, describeCoreSlashCommand, formatCoreBytes, formatCoreMessage, LEGACY_RUSSIAN, type CoreMessageKey } from "@/lib/localization/core-messages";
 import {
   dayKeyFromUnix,
   filterSlashCommands,
@@ -3103,7 +3103,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     }}
                   >
                     <code className="slash-cmd-name">{item.cmd}</code>
-                    <span className="slash-cmd-desc">{item.desc}</span>
+                    <span className="slash-cmd-desc">{describeCoreSlashCommand(t, item)}</span>
                   </button>
                 ))}
               </div>

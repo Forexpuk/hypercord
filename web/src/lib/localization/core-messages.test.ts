@@ -1,9 +1,29 @@
+import { SLASH_COMMANDS } from "../app-types";
 import { describe, expect, it } from "vitest";
-import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderNames, matchingCorePlaceholders, formatCoreDateTime, formatCoreBytes, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
+import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderNames, matchingCorePlaceholders, formatCoreDateTime, formatCoreBytes, describeCoreSlashCommand, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(406);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(423);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.slash.")).sort()).toEqual([
+      "workspace.slash.board",
+      "workspace.slash.cipher",
+      "workspace.slash.clear",
+      "workspace.slash.doodoo",
+      "workspace.slash.goyda",
+      "workspace.slash.help",
+      "workspace.slash.kanban",
+      "workspace.slash.megadoodoo",
+      "workspace.slash.music",
+      "workspace.slash.pee",
+      "workspace.slash.poll",
+      "workspace.slash.remind",
+      "workspace.slash.shrug",
+      "workspace.slash.silent",
+      "workspace.slash.soundpad",
+      "workspace.slash.task",
+      "workspace.slash.todo",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.dm.") || key.startsWith("workspace.presence.")).sort()).toEqual([
       "workspace.dm.about",
       "workspace.dm.allFiles",
@@ -593,4 +613,20 @@ it("preserves byte thresholds and precision with localized unit templates", () =
   expect(formatCoreBytes(ru, 1024)).toBe("1.0 КБ");
   expect(formatCoreBytes(ja, 1536)).toBe("1.5 キビバイト");
   expect(formatCoreBytes(ja, 1048576)).toBe("1.00 MiB");
+});
+
+
+it("localizes every slash description while preserving the original registry and unknown fallback", () => {
+  const en = createCoreMessageLookup("en");
+  const ru = createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN});
+  const ja = createCoreMessageLookup("ja", {ja: {"workspace.slash.poll": "投票"}});
+  for (const command of SLASH_COMMANDS) {
+    expect(describeCoreSlashCommand(ru, command)).toBe(command.desc);
+    expect(describeCoreSlashCommand(en, command)).not.toBe(command.desc);
+    expect(describeCoreSlashCommand(en, command)).toBe(CORE_ENGLISH[`workspace.slash.${command.cmd.slice(1)}` as CoreMessageKey]);
+  }
+  expect(describeCoreSlashCommand(ja, {cmd: "/poll", desc: "legacy"})).toBe("投票");
+  expect(describeCoreSlashCommand(ja, {cmd: "/task", desc: "legacy"})).toContain("/task Title [high|medium|low]");
+  expect(describeCoreSlashCommand(en, {cmd: "/unknown", desc: "Literal {name}"})).toBe("Literal {name}");
+  expect(describeCoreSlashCommand(en, {cmd: "xpoll", desc: "Literal"})).toBe("Literal");
 });
