@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { PluginsDialog } from "../TemplateDialogs";
 import { CoreMessageProvider } from "@/lib/localization/core-message-context";
-import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
+import { createCoreMessageLookup, formatCoreMessage, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
 
 describe("PluginsDialog shell localization", () => {
   it("renders English, partial Japanese fallback and legacy Russian shell, tabs and alerts", () => {
@@ -123,5 +123,34 @@ describe("PluginsDialog shell localization", () => {
     expect(ruHtml).toContain('title="Открыть My Tool {name}"');
     expect(ruHtml).toContain("личный");
     expect(ruHtml).toContain('aria-label="Удалить My Tool {name}"');
+  });
+
+  it("formats install and update feedback messages across English, partial Japanese fallback and legacy Russian", () => {
+    const en = createCoreMessageLookup("en");
+    const ja = createCoreMessageLookup("ja", {
+      ja: {
+        "dialogs.plugins.install.submitServer": "作成",
+        "dialogs.plugins.update.heading": "パッケージ更新: {id} (v{version})",
+      },
+    });
+    const ru = createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN });
+
+    expect(formatCoreMessage(en, "dialogs.plugins.install.serverInstalledFeedback", { name: "Mod {x}", kind: "hybrid" })).toBe(
+      "Module “Mod {x}” (hybrid) installed on server",
+    );
+    expect(formatCoreMessage(en, "dialogs.plugins.update.updatedFeedback", { id: "community.mod", version: "2.1.0" })).toBe(
+      "Package “community.mod” updated to v2.1.0 (compatible settings preserved)",
+    );
+    expect(ja("dialogs.plugins.install.submitServer")).toBe("作成");
+    expect(ja("dialogs.plugins.install.scopeServer")).toBe("On server (for everyone)");
+    expect(formatCoreMessage(ja, "dialogs.plugins.update.heading", { id: "community.mod", version: "2.1.0" })).toBe(
+      "パッケージ更新: community.mod (v2.1.0)",
+    );
+    expect(formatCoreMessage(ru, "dialogs.plugins.install.localInstalledFeedback", { name: "Notes" })).toBe(
+      "Личный client-плагин «Notes» установлен на это устройство",
+    );
+    expect(formatCoreMessage(ru, "dialogs.plugins.update.heading", { id: "community.mod", version: "2.1.0" })).toBe(
+      "ОБНОВЛЕНИЕ ПАКЕТА: community.mod (v2.1.0)",
+    );
   });
 });

@@ -676,7 +676,7 @@ export function PluginsDialog({
           id: cleanId,
           name: newName.trim(),
           version: newVersion.trim() || "1.0.0",
-          description: newDesc.trim() || "Сторонний модуль HyperCord",
+          description: newDesc.trim() || t("dialogs.plugins.install.defaultDescription"),
           kind: targetKind,
           api_version: CORE_API_VERSION,
           icon: "puzzle",
@@ -693,8 +693,8 @@ export function PluginsDialog({
                     slot: "modal",
                     view_type: "declarative",
                     title: newName.trim(),
-                    declarative_markdown: newDesc.trim() || "Установленный модуль работает через Core API v2.0.",
-                    actions: targetKind === "hybrid" ? [{ id: "ping", label: "Проверить сервер (ping)", server_action: "ping" }] : [],
+                    declarative_markdown: newDesc.trim() || t("dialogs.plugins.install.defaultMarkdown"),
+                    actions: targetKind === "hybrid" ? [{ id: "ping", label: t("dialogs.plugins.install.defaultPingAction"), server_action: "ping" }] : [],
                   },
                 }
               : {}),
@@ -711,13 +711,13 @@ export function PluginsDialog({
       setBusyId("install");
       if (effectiveInstallScope === "local") {
         if (!onInstallLocalModule) {
-          throw new Error("Локальная установка клиентских плагинов недоступна");
+          throw new Error(t("dialogs.plugins.install.localUnavailable"));
         }
         await onInstallLocalModule(manifest);
-        setFeedback(`Личный client-плагин «${manifest.name}» установлен на это устройство`);
+        setFeedback(formatCoreMessage(t, "dialogs.plugins.install.localInstalledFeedback", { name: manifest.name }));
       } else {
         await onInstallModule(manifest);
-        setFeedback(`Модуль «${manifest.name}» (${manifest.kind}) установлен на сервере`);
+        setFeedback(formatCoreMessage(t, "dialogs.plugins.install.serverInstalledFeedback", { name: manifest.name, kind: manifest.kind }));
       }
       setNewId("");
       setNewName("");
@@ -726,7 +726,7 @@ export function PluginsDialog({
       setShowInstallForm(false);
       setTab("personal");
     } catch (err) {
-      setFeedback(err instanceof Error ? err.message : "Ошибка установки модуля");
+      setFeedback(err instanceof Error ? err.message : t("dialogs.plugins.install.error"));
     } finally {
       setBusyId(null);
     }
@@ -1032,14 +1032,14 @@ export function PluginsDialog({
           {showInstallForm && canInstallAny && (
             <form id="new-plugin-form" className="new-plugin" onSubmit={handleInstallSubmit}>
               {isAdmin && onInstallLocalModule ? (
-                <div className="filter-row" style={{ marginBottom: "8px" }} role="radiogroup" aria-label="Область установки плагина">
+                <div className="filter-row" style={{ marginBottom: "8px" }} role="radiogroup" aria-label={t("dialogs.plugins.install.scopeAria")}>
                   <button
                     type="button"
                     className="filter-pill"
                     aria-pressed={effectiveInstallScope === "server"}
                     onClick={() => setInstallScope("server")}
                   >
-                    На сервере (для всех)
+                    {t("dialogs.plugins.install.scopeServer")}
                   </button>
                   <button
                     type="button"
@@ -1050,12 +1050,12 @@ export function PluginsDialog({
                       setNewKind("client");
                     }}
                   >
-                    Локально (client)
+                    {t("dialogs.plugins.install.scopeLocal")}
                   </button>
                 </div>
               ) : (
                 <p style={{ fontSize: "11.5px", color: "var(--muted)", margin: "0 0 8px" }}>
-                  Установка личного клиентского плагина (kind: <code>client</code>) только на ваше устройство.
+                  {t("dialogs.plugins.install.personalClientNotePrefix")}<code>client</code>{t("dialogs.plugins.install.personalClientNoteSuffix")}
                 </p>
               )}
               {isAdmin && effectiveInstallScope === "server" && !hasSoundpadInstalled && (
@@ -1069,16 +1069,16 @@ export function PluginsDialog({
                       setFeedback("");
                       try {
                         await onInstallModule(SOUNDPAD_PLUGIN_MANIFEST);
-                        setFeedback("Официальный плагин «Soundpad (Звуки)» установлен на сервере");
+                        setFeedback(t("dialogs.plugins.install.soundpadInstalledFeedback"));
                         setShowInstallForm(false);
                       } catch (err) {
-                        setFeedback(err instanceof Error ? err.message : "Ошибка установки Soundpad");
+                        setFeedback(err instanceof Error ? err.message : t("dialogs.plugins.install.soundpadError"));
                       } finally {
                         setBusyId(null);
                       }
                     }}
                   >
-                    + Установить официальный Soundpad
+                    {t("dialogs.plugins.install.soundpadButton")}
                   </button>
                 </div>
               )}
@@ -1088,11 +1088,11 @@ export function PluginsDialog({
                   checked={rawJsonMode}
                   onChange={(e) => setRawJsonMode(e.target.checked)}
                 />
-                Вставить полный JSON-манифест вручную
+                {t("dialogs.plugins.install.rawJsonToggle")}
               </label>
               {rawJsonMode ? (
                 <label className="field">
-                  Манифест модуля (JSON)
+                  {t("dialogs.plugins.install.rawJsonLabel")}
                   <textarea
                     rows={6}
                     required
@@ -1100,7 +1100,7 @@ export function PluginsDialog({
                     onChange={(e) => setRawJson(e.target.value)}
                     placeholder={
                       effectiveInstallScope === "local"
-                        ? '{"id":"community.my-notes","name":"Заметки","version":"1.0.0","kind":"client","api_version":"2.0",...}'
+                        ? `{"id":"community.my-notes","name":"${t("dialogs.plugins.install.rawJsonSampleName")}","version":"1.0.0","kind":"client","api_version":"2.0",...}`
                         : '{"id":"community.demo","name":"Demo","version":"1.0.0","kind":"hybrid","api_version":"2.0",...}'
                     }
                   />
@@ -1108,7 +1108,7 @@ export function PluginsDialog({
               ) : (
                 <>
                   <label className="field">
-                    Идентификатор (например community.notes)
+                    {t("dialogs.plugins.install.idLabel")}
                     <input
                       value={newId}
                       onChange={(e) => setNewId(e.target.value)}
@@ -1117,29 +1117,29 @@ export function PluginsDialog({
                     />
                   </label>
                   <label className="field">
-                    Название
+                    {t("dialogs.plugins.install.nameLabel")}
                     <input
                       id="new-plugin-name"
                       required
                       maxLength={64}
                       value={newName}
                       onChange={(e) => setNewName(e.target.value)}
-                      placeholder="Стендап-помощник"
+                      placeholder={t("dialogs.plugins.install.namePlaceholder")}
                     />
                   </label>
                   <label className="field">
-                    Описание
+                    {t("dialogs.plugins.install.descriptionLabel")}
                     <input
                       id="new-plugin-description"
                       maxLength={200}
                       value={newDesc}
                       onChange={(e) => setNewDesc(e.target.value)}
-                      placeholder="Что делает плагин"
+                      placeholder={t("dialogs.plugins.install.descriptionPlaceholder")}
                     />
                   </label>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
                     <label className="field">
-                      Тип архитектуры
+                      {t("dialogs.plugins.install.kindLabel")}
                       <select
                         className="control-select"
                         value={effectiveInstallScope === "local" ? "client" : newKind}
@@ -1147,16 +1147,16 @@ export function PluginsDialog({
                         onChange={(e) => setNewKind(e.target.value as "client" | "server" | "hybrid")}
                       >
                         {effectiveInstallScope === "server" && (
-                          <option value="hybrid">Hybrid (клиент + сервер)</option>
+                          <option value="hybrid">{t("dialogs.plugins.install.kindHybrid")}</option>
                         )}
-                        <option value="client">Client-side</option>
+                        <option value="client">{t("dialogs.plugins.install.kindClient")}</option>
                         {effectiveInstallScope === "server" && (
-                          <option value="server">Server-side</option>
+                          <option value="server">{t("dialogs.plugins.install.kindServer")}</option>
                         )}
                       </select>
                     </label>
                     <label className="field">
-                      Версия (SemVer)
+                      {t("dialogs.plugins.install.versionLabel")}
                       <input value={newVersion} onChange={(e) => setNewVersion(e.target.value)} />
                     </label>
                   </div>
@@ -1169,10 +1169,10 @@ export function PluginsDialog({
                   id="new-plugin-cancel"
                   onClick={() => setShowInstallForm(false)}
                 >
-                  Отмена
+                  {t("dialogs.plugins.install.cancel")}
                 </button>
                 <button type="submit" className="primary" disabled={busyId === "install"}>
-                  {busyId === "install" ? "Установка…" : effectiveInstallScope === "local" ? "Установить себе" : "Создать"}
+                  {busyId === "install" ? t("dialogs.plugins.install.submitting") : effectiveInstallScope === "local" ? t("dialogs.plugins.install.submitLocal") : t("dialogs.plugins.install.submitServer")}
                 </button>
               </div>
             </form>
@@ -1189,20 +1189,20 @@ export function PluginsDialog({
                 try {
                   const parsed = JSON.parse(updateRawJson) as ModuleManifest;
                   await onUpdateModule(updatingMod.module_id, parsed);
-                  setFeedback(`Пакет «${updatingMod.module_id}» обновлён до v${parsed.version} (совместимые настройки сохранены)`);
+                  setFeedback(formatCoreMessage(t, "dialogs.plugins.update.updatedFeedback", { id: updatingMod.module_id, version: parsed.version }));
                   setUpdatingMod(null);
                 } catch (err) {
-                  setFeedback(err instanceof Error ? err.message : "Ошибка обновления пакета");
+                  setFeedback(err instanceof Error ? err.message : t("dialogs.plugins.update.error"));
                 } finally {
                   setBusyId(null);
                 }
               }}
             >
               <p className="group-caption" style={{ marginTop: 0 }}>
-                ОБНОВЛЕНИЕ ПАКЕТА: {updatingMod.module_id} (v{updatingMod.version})
+                {formatCoreMessage(t, "dialogs.plugins.update.heading", { id: updatingMod.module_id, version: updatingMod.version })}
               </p>
               <label className="field">
-                Новый манифест пакета (JSON)
+                {t("dialogs.plugins.update.manifestLabel")}
                 <textarea
                   id="update-plugin-manifest"
                   rows={8}
@@ -1213,10 +1213,10 @@ export function PluginsDialog({
               </label>
               <div className="actions" style={{ justifyContent: "flex-end", marginTop: "6px" }}>
                 <button type="button" className="secondary" onClick={() => setUpdatingMod(null)}>
-                  Отмена
+                  {t("dialogs.plugins.update.cancel")}
                 </button>
                 <button type="submit" className="primary" disabled={busyId === updatingMod.module_id}>
-                  {busyId === updatingMod.module_id ? "Обновление…" : "Применить обновление"}
+                  {busyId === updatingMod.module_id ? t("dialogs.plugins.update.submitting") : t("dialogs.plugins.update.submit")}
                 </button>
               </div>
             </form>
