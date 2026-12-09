@@ -3,7 +3,14 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(259);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(264);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.mediaViewer.")).sort()).toEqual([
+      "dialogs.mediaViewer.close",
+      "dialogs.mediaViewer.description",
+      "dialogs.mediaViewer.dismiss",
+      "dialogs.mediaViewer.download",
+      "dialogs.mediaViewer.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.thread.")).sort()).toEqual([
       "dialogs.thread.close",
       "dialogs.thread.description",

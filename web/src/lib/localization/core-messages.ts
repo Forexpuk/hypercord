@@ -3,6 +3,11 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.mediaViewer.title": "View attachment",
+  "dialogs.mediaViewer.description": "Decrypted E2EE image.",
+  "dialogs.mediaViewer.close": "Close window",
+  "dialogs.mediaViewer.download": "Download",
+  "dialogs.mediaViewer.dismiss": "Close",
   "dialogs.thread.title": "Thread ({count})",
   "dialogs.thread.description": "Replies are linked to the selected message (E2EE).",
   "dialogs.thread.close": "Close thread",
@@ -271,6 +276,11 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.mediaViewer.title": "Просмотр вложения",
+  "dialogs.mediaViewer.description": "Расшифрованное E2EE изображение.",
+  "dialogs.mediaViewer.close": "Закрыть окно",
+  "dialogs.mediaViewer.download": "Скачать",
+  "dialogs.mediaViewer.dismiss": "Закрыть",
   "dialogs.thread.title": "Тред ({count})",
   "dialogs.thread.description": "Ответы связаны с выбранным сообщением (E2EE).",
   "dialogs.thread.close": "Закрыть тред",

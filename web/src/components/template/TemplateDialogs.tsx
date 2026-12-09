@@ -2029,6 +2029,7 @@ export function MediaViewerDialog({
   media: { url: string; name: string } | null;
   onClose: () => void;
 }) {
+  const t = useCoreMessages();
   return (
     <StudioDialog id="media-viewer" open={Boolean(media)} onClose={onClose} compact labelledBy="media-viewer-heading">
       {media && (
@@ -2037,11 +2038,11 @@ export function MediaViewerDialog({
             <div className="modal-heading">
               <span className="item-icon"><TIcon id="studio-photo" /></span>
               <div>
-                <h3 id="media-viewer-heading">Просмотр вложения</h3>
-                <p>Расшифрованное E2EE изображение.</p>
+                <h3 id="media-viewer-heading">{t("dialogs.mediaViewer.title")}</h3>
+                <p>{t("dialogs.mediaViewer.description")}</p>
               </div>
             </div>
-            <button type="button" className="x" aria-label="Закрыть окно" onClick={onClose}>
+            <button type="button" className="x" aria-label={t("dialogs.mediaViewer.close")} onClick={onClose}>
               <TIcon id="studio-x" />
             </button>
           </header>
@@ -2052,10 +2053,10 @@ export function MediaViewerDialog({
             <p id="studio-media-caption">{media.name}</p>
             <div className="actions">
               <a className="secondary" href={media.url} download={media.name} style={{ textDecoration: "none" }}>
-                Скачать
+                {t("dialogs.mediaViewer.download")}
               </a>
               <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
-                Закрыть
+                {t("dialogs.mediaViewer.dismiss")}
               </button>
             </div>
           </footer>
