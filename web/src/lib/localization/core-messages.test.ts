@@ -3,7 +3,24 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(191);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(206);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.search.")).sort()).toEqual([
+      "dialogs.search.cancel",
+      "dialogs.search.close",
+      "dialogs.search.count",
+      "dialogs.search.empty",
+      "dialogs.search.filter",
+      "dialogs.search.filter.all",
+      "dialogs.search.filter.attachment",
+      "dialogs.search.filter.text",
+      "dialogs.search.go",
+      "dialogs.search.idle",
+      "dialogs.search.member",
+      "dialogs.search.placeholder",
+      "dialogs.search.query",
+      "dialogs.search.results",
+      "dialogs.search.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.profile.")).sort()).toEqual([
       "dialogs.profile.bio",
       "dialogs.profile.bio.placeholder",
@@ -292,4 +309,12 @@ describe("Embedded Core settings catalog", () => {
     expect(createCoreMessageLookup("ja-JP", {ja: {"settings.notifications.title":"通知"}})("settings.notifications.title")).toBe("Notifications");
     expect(() => t("plugin.example" as CoreMessageKey)).toThrow("Missing required English message");
   });
+});
+
+
+it("formats search counts with exact placeholders and English fallback", () => {
+  const ja = createCoreMessageLookup("ja", {ja: {"dialogs.search.count": "{count} 件"}});
+  expect(formatCoreMessage(ja, "dialogs.search.count", {count: 40})).toBe("40 件");
+  expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"dialogs.search.count": "{other}"}}), "dialogs.search.count", {count: 0})).toBe("Found: 0");
+  expect(formatCoreMessage(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN}), "dialogs.search.count", {count: 1})).toBe("Найдено: 1");
 });

@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { formatCoreMessage } from "@/lib/localization/core-messages";
 import { formatMessagePreview } from "@/lib/chat-message-content";
 import type { Channel, SessionData, VoiceParticipant } from "@/lib/app-types";
 import type { ClientSettings } from "@/components/SettingsModal";
@@ -1586,6 +1587,8 @@ export function MessageSearchDialog({
   members: Member[];
   onJumpToMessage: (msg: ChatMessage) => void;
 }) {
+  const t = useCoreMessages();
+  const timeLocale = Intl.DateTimeFormat.supportedLocalesOf([t.locale]).length ? t.locale : "en";
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | "text" | "attachment">("all");
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -1626,11 +1629,11 @@ export function MessageSearchDialog({
           <div className="modal-heading">
             <span className="item-icon"><TIcon id="search" /></span>
             <div>
-              <h3 id="message-search-title">Поиск по сообщениям</h3>
+              <h3 id="message-search-title">{t("dialogs.search.title")}</h3>
               <p id="search-scope">{scopeLabel}</p>
             </div>
           </div>
-          <button type="button" className="x" aria-label="Закрыть поиск" onClick={onClose}>
+          <button type="button" className="x" aria-label={t("dialogs.search.close")} onClick={onClose}>
             <TIcon id="studio-x" />
           </button>
         </header>
@@ -1651,15 +1654,15 @@ export function MessageSearchDialog({
                 ref={inputRef}
                 id="message-search-input"
                 type="search"
-                aria-label="Запрос поиска"
-                placeholder="Слово, имя автора или файл…"
+                aria-label={t("dialogs.search.query")}
+                placeholder={t("dialogs.search.placeholder")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
               />
               <kbd>Enter</kbd>
             </label>
           </form>
-          <div className="filter-row" aria-label="Фильтр">
+          <div className="filter-row" aria-label={t("dialogs.search.filter")}>
             {(["all", "text", "attachment"] as const).map((k) => (
               <button
                 key={k}
@@ -1668,14 +1671,14 @@ export function MessageSearchDialog({
                 aria-pressed={kind === k}
                 onClick={() => setKind(k)}
               >
-                {k === "all" ? "Все" : k === "text" ? "Сообщения" : "Вложения"}
+                {t(`dialogs.search.filter.${k}`)}
               </button>
             ))}
           </div>
-          <div className="items dense-rows" id="message-search-results" aria-label="Результаты поиска">
+          <div className="items dense-rows" id="message-search-results" aria-label={t("dialogs.search.results")}>
             {results.map((m) => {
-              const author = memberDisplayName(members.find((u) => u.user_id === m.sender_user_id), "Участник");
-              const t = new Date(m.created_at * 1000).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+              const author = memberDisplayName(members.find((u) => u.user_id === m.sender_user_id), t("dialogs.search.member"));
+              const time = new Date(m.created_at * 1000).toLocaleTimeString(timeLocale, { hour: "2-digit", minute: "2-digit" });
               const preview = formatMessagePreview(m, members);
               return (
                 <button
@@ -1692,7 +1695,7 @@ export function MessageSearchDialog({
                     <strong>{author}</strong>
                     <small>{m.file_name ? `📎 ${m.file_name}${preview && preview !== `Файл: ${m.file_name}` ? ` — ${preview}` : ""}` : preview}</small>
                   </span>
-                  <span className="metadata">{t}</span>
+                  <span className="metadata">{time}</span>
                 </button>
               );
             })}
@@ -1701,14 +1704,14 @@ export function MessageSearchDialog({
         <footer className="modal-foot">
           <p id="message-search-summary" role="status" aria-live="polite">
             {!query.trim()
-              ? "Локальный E2EE поиск по открытой переписке"
+              ? t("dialogs.search.idle")
               : results.length
-                ? `Найдено: ${results.length}`
-                : "Ничего не найдено"}
+                ? formatCoreMessage(t, "dialogs.search.count", {count: results.length})
+                : t("dialogs.search.empty")}
           </p>
           <div className="actions">
             <button type="button" className="secondary" onClick={onClose}>
-              Отмена
+              {t("dialogs.search.cancel")}
             </button>
             <button
               type="button"
@@ -1722,7 +1725,7 @@ export function MessageSearchDialog({
                 }
               }}
             >
-              Перейти
+              {t("dialogs.search.go")}
             </button>
           </div>
         </footer>
