@@ -98,7 +98,7 @@ func RegisterWhiteboardWSModule(h *Hub) {
 		if hub.store == nil {
 			return
 		}
-		event, err := whiteboard.NewService(hub.store).Upsert(el)
+		event, err := hub.store.WhiteboardService().Upsert(el)
 		if err != nil {
 			return
 		}
@@ -122,7 +122,7 @@ func RegisterWhiteboardWSModule(h *Hub) {
 		if hub.store == nil {
 			return
 		}
-		event, err := whiteboard.NewService(hub.store).Delete(p.ID, p.BoardID, c.UserID)
+		event, err := hub.store.WhiteboardService().Delete(p.ID, p.BoardID, c.UserID)
 		if err != nil {
 			return
 		}
@@ -145,7 +145,7 @@ func RegisterWhiteboardWSModule(h *Hub) {
 		if hub.store == nil {
 			return
 		}
-		event, err := whiteboard.NewService(hub.store).Clear(p.BoardID, c.UserID)
+		event, err := hub.store.WhiteboardService().Clear(p.BoardID, c.UserID)
 		if err != nil {
 			return
 		}
