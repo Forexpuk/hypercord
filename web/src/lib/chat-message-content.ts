@@ -1,4 +1,8 @@
 import type { ChatMessage, Member, PollVote } from "./chat-types";
+import { createCoreMessageLookup, formatCoreMessage, LEGACY_RUSSIAN, type CoreMessageLookup } from "./localization/core-messages";
+
+// Default preserves the legacy search and non-presentation consumer contract.
+const legacyPreview = createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN});
 
 type MessageContentInput = Pick<ChatMessage, "text" | "todo_checks" | "poll" | "poll_votes"> & {
   file_name?: string;
@@ -9,15 +13,16 @@ const UUID_LIKE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 export function resolveCallPeerDisplayName(
   peerId: string,
   members?: readonly Pick<Member, "user_id" | "username" | "display_name">[],
+  t: CoreMessageLookup = legacyPreview,
 ): string {
   const clean = (peerId || "").trim();
-  if (!clean) return "собеседником";
+  if (!clean) return t("preview.peer.unknown");
   const matched = members?.find((m) => m.user_id === clean || m.username === clean);
   if (matched) {
-    return (matched.display_name || matched.username || "").trim() || "собеседником";
+    return (matched.display_name || matched.username || "").trim() || t("preview.peer.unknown");
   }
   if (UUID_LIKE_RE.test(clean)) {
-    return "участником";
+    return t("preview.peer.member");
   }
   return clean;
 }
@@ -29,21 +34,22 @@ export function resolveCallPeerDisplayName(
 export function formatMessagePreview(
   message: MessageContentInput,
   members?: readonly Pick<Member, "user_id" | "username" | "display_name">[],
+  t: CoreMessageLookup = legacyPreview,
 ): string {
   const content = getChatMessageContent(message);
   if (content.kind === "call") {
-    const peerLabel = resolveCallPeerDisplayName(content.peerId, members);
-    return `Звонок с ${peerLabel} · ${content.duration}`;
+    const peerLabel = resolveCallPeerDisplayName(content.peerId, members, t);
+    return formatCoreMessage(t, "preview.call", {peer: peerLabel, duration: content.duration});
   }
   if (content.kind === "todo") {
-    return `Список задач: ${content.title} (${content.doneItemIndexes.size}/${content.items.length})`;
+    return formatCoreMessage(t, "preview.todo", {title: content.title, done: content.doneItemIndexes.size, total: content.items.length});
   }
   if (content.kind === "poll") {
-    return `Опрос: ${content.question}`;
+    return formatCoreMessage(t, "preview.poll", {question: content.question});
   }
   const plain = content.text.trim();
   if (!plain && message.file_name) {
-    return `Файл: ${message.file_name}`;
+    return formatCoreMessage(t, "preview.file", {name: message.file_name});
   }
   return plain;
 }

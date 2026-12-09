@@ -3,6 +3,12 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "preview.call": "Call with {peer} · {duration}",
+  "preview.peer.unknown": "a participant",
+  "preview.peer.member": "a member",
+  "preview.todo": "Task list: {title} ({done}/{total})",
+  "preview.poll": "Poll: {question}",
+  "preview.file": "File: {name}",
   "palette.group.actions": "Quick actions",
   "palette.group.plugins": "Plugins",
   "palette.group.text": "Text channels",
@@ -255,6 +261,12 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "preview.call": "Звонок с {peer} · {duration}",
+  "preview.peer.unknown": "собеседником",
+  "preview.peer.member": "участником",
+  "preview.todo": "Список задач: {title} ({done}/{total})",
+  "preview.poll": "Опрос: {question}",
+  "preview.file": "Файл: {name}",
   "palette.group.actions": "Быстрые действия",
   "palette.group.plugins": "Плагины",
   "palette.group.text": "Текстовые каналы",
@@ -514,6 +526,10 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "preview.call": {peer: string; duration: string};
+  "preview.todo": {title: string; done: number; total: number};
+  "preview.poll": {question: string};
+  "preview.file": {name: string};
   "palette.channel.voice.count": {count: number};
   "dialogs.palette.count": {count: number};
   "dialogs.search.count": {count: number};

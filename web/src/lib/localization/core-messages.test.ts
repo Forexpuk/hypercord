@@ -3,7 +3,15 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(243);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(249);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("preview.")).sort()).toEqual([
+      "preview.call",
+      "preview.file",
+      "preview.peer.member",
+      "preview.peer.unknown",
+      "preview.poll",
+      "preview.todo",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("palette.")).sort()).toEqual([
       "palette.action.files.detail",
       "palette.action.files.title",

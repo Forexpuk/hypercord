@@ -1679,7 +1679,8 @@ export function MessageSearchDialog({
             {results.map((m) => {
               const author = memberDisplayName(members.find((u) => u.user_id === m.sender_user_id), t("dialogs.search.member"));
               const time = new Date(m.created_at * 1000).toLocaleTimeString(timeLocale, { hour: "2-digit", minute: "2-digit" });
-              const preview = formatMessagePreview(m, members);
+              const legacyPreview = formatMessagePreview(m, members);
+              const preview = formatMessagePreview(m, members, t);
               return (
                 <button
                   key={m.message_id}
@@ -1693,7 +1694,7 @@ export function MessageSearchDialog({
                   <span className="item-icon"><TIcon id={m.file_blob_id ? "file" : "hash"} /></span>
                   <span className="item-text">
                     <strong>{author}</strong>
-                    <small>{m.file_name ? `📎 ${m.file_name}${preview && preview !== `Файл: ${m.file_name}` ? ` — ${preview}` : ""}` : preview}</small>
+                    <small>{m.file_name ? `📎 ${m.file_name}${legacyPreview && legacyPreview !== `Файл: ${m.file_name}` ? ` — ${preview}` : ""}` : preview}</small>
                   </span>
                   <span className="metadata">{time}</span>
                 </button>

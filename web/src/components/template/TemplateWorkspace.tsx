@@ -1704,7 +1704,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           <section className="dm-section">
             <h3>Закреплённое</h3>
             {pinnedMessages.slice(0, 2).map((pm) => {
-              const preview = formatMessagePreview(pm, members);
+              const preview = formatMessagePreview(pm, members, t);
               return (
                 <button
                   key={pm.message_id}
@@ -2830,7 +2830,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                                 members.find((u) => u.user_id === replyMsg.sender_user_id),
                                 "Ответ",
                               )}
-                              : {formatMessagePreview(replyMsg, members).slice(0, 90)}
+                              : {formatMessagePreview(replyMsg, members, t).slice(0, 90)}
                             </div>
                           )}
 
@@ -3145,11 +3145,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 <div className="ctx-reply" id="ctx-reply-banner" aria-live="polite">
                   <span className="ctx-reply-text">
                     {editingMsg
-                      ? `Редактирование: ${formatMessagePreview(editingMsg, members).slice(0, 70)}`
+                      ? `Редактирование: ${formatMessagePreview(editingMsg, members, t).slice(0, 70)}`
                       : `Ответ для ${memberDisplayName(
                           members.find((u) => u.user_id === replyingTo?.sender_user_id),
                           "участника",
-                        )}: ${replyingTo ? formatMessagePreview(replyingTo, members).slice(0, 70) : ""}`}
+                        )}: ${replyingTo ? formatMessagePreview(replyingTo, members, t).slice(0, 70) : ""}`}
                   </span>
                   <button
                     type="button"
@@ -3979,7 +3979,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     jumpToMessage(pm);
                   }}
                 >
-                  <div>{formatMessagePreview(pm, members)}</div>
+                  <div>{formatMessagePreview(pm, members, t)}</div>
                   <small>
                     {memberDisplayName(members.find((u) => u.user_id === pm.sender_user_id), "Участник")}
                   </small>
@@ -4107,7 +4107,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                   wordBreak: "break-word",
                 }}
               >
-                {formatMessagePreview(pendingDeleteMsg, members)}
+                {formatMessagePreview(pendingDeleteMsg, members, t)}
               </p>
             </div>
             <footer className="modal-foot">
