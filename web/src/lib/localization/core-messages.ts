@@ -3,6 +3,30 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.dm.title": "About your contact",
+  "workspace.dm.call": "Call",
+  "workspace.dm.video": "Video",
+  "workspace.dm.about": "About the user",
+  "workspace.dm.bio": "Member of a private HyperCord workspace.",
+  "workspace.dm.files": "Shared files · {count}",
+  "workspace.dm.noFiles": "No attachments yet",
+  "workspace.dm.allFiles": "All files",
+  "workspace.dm.pinned": "Pinned messages",
+  "workspace.dm.mute": "Disable notifications",
+  "workspace.dm.unmute": "Enable notifications",
+  "workspace.dm.noticeEnabled": "Chat notifications enabled",
+  "workspace.dm.noticeDisabled": "Chat notifications disabled",
+  "workspace.dm.footer": "Private encrypted chat (E2EE)",
+  "workspace.dm.description": "Profile, shared files and calls.",
+  "workspace.dm.direct": "Direct messages",
+  "workspace.dm.show": "Show contact info",
+  "workspace.dm.hide": "Hide contact info",
+  "workspace.dm.close": "Close window",
+  "workspace.dm.dismiss": "Close",
+  "workspace.presence.online": "Online",
+  "workspace.presence.idle": "Away",
+  "workspace.presence.dnd": "Do not disturb",
+  "workspace.presence.offline": "Offline",
   "workspace.composer.edit": "Editing: {preview}",
   "workspace.composer.reply": "Reply to {name}: {preview}",
   "workspace.composer.replyFallback": "a member",
@@ -394,6 +418,30 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.dm.title": "О собеседнике",
+  "workspace.dm.call": "Позвонить",
+  "workspace.dm.video": "Видео",
+  "workspace.dm.about": "О пользователе",
+  "workspace.dm.bio": "Участник приватного рабочего пространства HyperCord.",
+  "workspace.dm.files": "Общие файлы · {count}",
+  "workspace.dm.noFiles": "Пока нет вложений",
+  "workspace.dm.allFiles": "Все файлы",
+  "workspace.dm.pinned": "Закреплённое",
+  "workspace.dm.mute": "Выключить уведомления",
+  "workspace.dm.unmute": "Включить уведомления",
+  "workspace.dm.noticeEnabled": "Уведомления чата включены",
+  "workspace.dm.noticeDisabled": "Уведомления чата отключены",
+  "workspace.dm.footer": "Личный зашифрованный чат E2EE",
+  "workspace.dm.description": "Профиль, общие файлы и звонки.",
+  "workspace.dm.direct": "Личные сообщения",
+  "workspace.dm.show": "Показать сведения о собеседнике",
+  "workspace.dm.hide": "Скрыть сведения о собеседнике",
+  "workspace.dm.close": "Закрыть окно",
+  "workspace.dm.dismiss": "Закрыть",
+  "workspace.presence.online": "В сети",
+  "workspace.presence.idle": "Не на месте",
+  "workspace.presence.dnd": "Не беспокоить",
+  "workspace.presence.offline": "Не в сети",
   "workspace.composer.edit": "Редактирование: {preview}",
   "workspace.composer.reply": "Ответ для {name}: {preview}",
   "workspace.composer.replyFallback": "участника",
@@ -792,6 +840,7 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.dm.files": {count: number};
   "workspace.composer.edit": {preview: string};
   "workspace.composer.reply": {name: string; preview: string};
   "workspace.attachments.remove": {name: string};
