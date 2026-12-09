@@ -4,7 +4,18 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1134);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1143);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("registry.")).sort()).toEqual([
+      "registry.alreadyInstalled",
+      "registry.cannotDeleteBuiltin",
+      "registry.loadError",
+      "registry.localChanged",
+      "registry.localIssueBanner",
+      "registry.localLimitReached",
+      "registry.localUnavailable",
+      "registry.manifestIdMismatch",
+      "registry.moduleKindFallback",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("monitor.button.") || key.startsWith("workspace.signedWidget.")).sort()).toEqual([
       "monitor.button.connectedTitle",
       "monitor.button.disconnectedTitle",

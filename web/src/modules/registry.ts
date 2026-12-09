@@ -1,6 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, formatCoreMessage, LEGACY_RUSSIAN, type CoreMessageLookup } from "@/lib/localization/core-messages";
 import {
   CORE_API_VERSION,
   ModulePermissionError,
@@ -364,6 +366,7 @@ export class ModuleRuntimeController {
   readonly deduper = new BoundedEventDeduper();
 
   private apiFetch: ApiFetchFn;
+  private messageLookup: CoreMessageLookup = createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN });
   private adapters: ClientModuleAdapter[];
   private token: string | null = null;
   private userId: string | null = null;
@@ -458,6 +461,10 @@ export class ModuleRuntimeController {
     this.apiFetch = apiFetch;
   }
 
+  setMessageLookup(lookup: CoreMessageLookup): void {
+    this.messageLookup = lookup;
+  }
+
   private recomputeModules(): void {
     const serverTagged = this.serverModules.map((m) => ({
       ...m,
@@ -495,7 +502,7 @@ export class ModuleRuntimeController {
   private commitLocalPlugins(next: ModuleState[]): void {
     const snapshot = this.localPluginSnapshot;
     if (this.disposed || !this.token || !this.userId || !snapshot?.complete || typeof window === "undefined") {
-      throw new Error("Локальный реестр плагинов недоступен или содержит несовместимые записи. Исходные данные сохранены.");
+      throw new Error(this.messageLookup("registry.localUnavailable"));
     }
     const key = localPluginsKey(this.userId);
     const raw = JSON.stringify(next);
@@ -503,7 +510,7 @@ export class ModuleRuntimeController {
     // localStorage does not provide an atomic compare-and-swap across browser tabs.
     const storage = window.localStorage;
     if (storage.getItem(key) !== snapshot.raw) {
-      throw new Error("Локальный реестр плагинов изменился. Перезагрузите приложение.");
+      throw new Error(this.messageLookup("registry.localChanged"));
     }
     storage.setItem(key, raw);
     this.localPluginSnapshot = { modules: next, raw, complete: true };
@@ -546,7 +553,7 @@ export class ModuleRuntimeController {
       registryState: this.registryState,
       registryError: this.registryError,
       localRegistryIssue: this.token && this.localPluginSnapshot && !this.localPluginSnapshot.complete
-        ? "Локальный реестр содержит несовместимые записи или недоступен. Изменения заблокированы; исходные данные сохранены."
+        ? this.messageLookup("registry.localIssueBanner")
         : null,
       loading: this.loading,
       moduleErrors: { ...this.moduleErrors },
@@ -742,7 +749,7 @@ export class ModuleRuntimeController {
       this.serverModules = [];
       this.modules = [];
       this.registryState = "error";
-      this.registryError = err instanceof Error ? err.message : "Не удалось загрузить реестр модулей";
+      this.registryError = err instanceof Error ? err.message : this.messageLookup("registry.loadError");
     } finally {
       if (!this.disposed) {
         this.loading = false;
@@ -854,9 +861,9 @@ export class ModuleRuntimeController {
               id: `mod:${mod.module_id}`,
               moduleId: mod.module_id,
               title: mod.manifest.name,
-              detail: mod.manifest.description || `Модуль (${mod.kind})`,
+              detail: mod.manifest.description || formatCoreMessage(this.messageLookup, "registry.moduleKindFallback", { kind: mod.kind }),
               icon: descriptor?.icon || mod.manifest.icon || "puzzle",
-              keys: `модуль плагин ${mod.module_id} ${mod.manifest.name}`,
+              keys: `module plugin модуль плагин ${mod.module_id} ${mod.manifest.name}`,
               onRun: openFn,
             },
           ];
@@ -1158,10 +1165,10 @@ export class ModuleRuntimeController {
   async installLocalClientModule(manifest: ModuleManifest): Promise<ModuleState> {
     const clean = validateClientPluginManifest(manifest);
     if (this.localModules.length >= MAX_LOCAL_CLIENT_PLUGINS) {
-      throw new Error(`Достигнут лимит локальных плагинов (${MAX_LOCAL_CLIENT_PLUGINS})`);
+      throw new Error(formatCoreMessage(this.messageLookup, "registry.localLimitReached", { max: MAX_LOCAL_CLIENT_PLUGINS }));
     }
     if (this.modules.some((m) => m.module_id === clean.id)) {
-      throw new Error(`Плагин с ID "${clean.id}" уже установлен`);
+      throw new Error(formatCoreMessage(this.messageLookup, "registry.alreadyInstalled", { id: clean.id }));
     }
     const now = Math.floor(Date.now() / 1000);
     const created: ModuleState = {
@@ -1200,7 +1207,7 @@ export class ModuleRuntimeController {
       if (existingLocal.widget_package) throw new Error("Signed widget requires a signed update");
       const clean = validateClientPluginManifest({ ...manifest, id: manifest.id || moduleId });
       if (clean.id !== moduleId) {
-        throw new Error(`ID манифеста "${clean.id}" не совпадает с обновляемым "${moduleId}"`);
+        throw new Error(formatCoreMessage(this.messageLookup, "registry.manifestIdMismatch", { manifestId: clean.id, moduleId }));
       }
       const updated: ModuleState = {
         ...existingLocal,
@@ -1285,7 +1292,7 @@ export class ModuleRuntimeController {
     }
     const existing = this.modules.find((m) => m.module_id === moduleId);
     if (existing?.builtin) {
-      throw new Error("Встроенные модули нельзя удалить — их можно только отключить");
+      throw new Error(this.messageLookup("registry.cannotDeleteBuiltin"));
     }
     await this.apiFetch(`/api/modules/${encodeURIComponent(moduleId)}`, { method: "DELETE" });
     this.bus.unsubscribeModule(moduleId);
@@ -1323,8 +1330,10 @@ export function useModules({ token, userId = null, apiFetch, adapters = [],
   if (!controllerRef.current) {
     controllerRef.current = new ModuleRuntimeController(apiFetch, adapters, compatibility);
   }
+  const t = useCoreMessages();
   const ctrl = controllerRef.current;
   ctrl.setApiFetch(apiFetch);
+  ctrl.setMessageLookup(t);
 
   const [snapshot, setSnapshot] = useState<ModuleRuntimeSnapshot>(() => ctrl.getSnapshot());
 

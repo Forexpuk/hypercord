@@ -3,6 +3,15 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "registry.localUnavailable": "The local plugin registry is unavailable or contains incompatible entries. Original data has been preserved.",
+  "registry.localChanged": "The local plugin registry has changed. Reload the application.",
+  "registry.localIssueBanner": "The local registry contains incompatible entries or is unavailable. Changes are blocked; original data has been preserved.",
+  "registry.loadError": "Failed to load module registry",
+  "registry.moduleKindFallback": "Module ({kind})",
+  "registry.localLimitReached": "Local plugin limit reached ({max})",
+  "registry.alreadyInstalled": "Plugin with ID “{id}” is already installed",
+  "registry.manifestIdMismatch": "Manifest ID “{manifestId}” does not match target “{moduleId}”",
+  "registry.cannotDeleteBuiltin": "Built-in modules cannot be removed — they can only be disabled",
   "workspace.signedWidget.activationUnavailable": "Activation is unavailable",
   "workspace.signedWidget.closeDetails": "Close details",
   "workspace.notice.moduleUiUnavailable": "Interface for module “{name}” is unavailable",
@@ -1146,6 +1155,15 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "registry.localUnavailable": "Локальный реестр плагинов недоступен или содержит несовместимые записи. Исходные данные сохранены.",
+  "registry.localChanged": "Локальный реестр плагинов изменился. Перезагрузите приложение.",
+  "registry.localIssueBanner": "Локальный реестр содержит несовместимые записи или недоступен. Изменения заблокированы; исходные данные сохранены.",
+  "registry.loadError": "Не удалось загрузить реестр модулей",
+  "registry.moduleKindFallback": "Модуль ({kind})",
+  "registry.localLimitReached": "Достигнут лимит локальных плагинов ({max})",
+  "registry.alreadyInstalled": "Плагин с ID \"{id}\" уже установлен",
+  "registry.manifestIdMismatch": "ID манифеста \"{manifestId}\" не совпадает с обновляемым \"{moduleId}\"",
+  "registry.cannotDeleteBuiltin": "Встроенные модули нельзя удалить — их можно только отключить",
   "workspace.signedWidget.activationUnavailable": "Активация недоступна",
   "workspace.signedWidget.closeDetails": "Закрыть сведения",
   "workspace.notice.moduleUiUnavailable": "Интерфейс модуля «{name}» недоступен",
@@ -2296,6 +2314,10 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "registry.moduleKindFallback": {kind: string};
+  "registry.localLimitReached": {max: number};
+  "registry.alreadyInstalled": {id: string};
+  "registry.manifestIdMismatch": {manifestId: string; moduleId: string};
   "workspace.notice.moduleUiUnavailable": {name: string};
   "monitor.button.updateAvailable": {server: string; client: string};
   "monitor.button.connectedTitle": {ping: number; ram: string};
