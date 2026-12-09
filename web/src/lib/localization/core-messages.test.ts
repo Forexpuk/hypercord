@@ -4,7 +4,20 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(479);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(490);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.deleteMessage.") || key.startsWith("dialogs.copyFallback.") || key === "workspace.notice.copied").sort()).toEqual([
+      "dialogs.copyFallback.close",
+      "dialogs.copyFallback.description",
+      "dialogs.copyFallback.footer",
+      "dialogs.copyFallback.label",
+      "dialogs.copyFallback.title",
+      "dialogs.deleteMessage.cancel",
+      "dialogs.deleteMessage.close",
+      "dialogs.deleteMessage.description",
+      "dialogs.deleteMessage.footer",
+      "dialogs.deleteMessage.title",
+      "workspace.notice.copied",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.context.")).sort()).toEqual([
       "workspace.context.actions",
       "workspace.context.channelNoticeDisabled",

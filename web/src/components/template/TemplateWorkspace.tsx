@@ -516,7 +516,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const [emojiPopupOpen, setEmojiPopupOpen] = useState(false);
   const [callDetached, setCallDetached] = useState(false);
   const [callPipHidden, setCallPipHidden] = useState(false);
-  const [noticeText, setNoticeText] = useState<string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled"} | null>(null);
+  const [noticeText, setNoticeText] = useState<string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled" | "workspace.notice.copied"} | null>(null);
   const [composerState, setComposerState] = useState<ChannelComposerState>(EMPTY_CHANNEL_COMPOSER_STATE);
   const [dragOverExternal, setDragOverExternal] = useState(false);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
@@ -744,7 +744,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     [activeChannelId],
   );
 
-  const showNotice = useCallback((msg: string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled"}) => {
+  const showNotice = useCallback((msg: string | {key: "workspace.dm.noticeEnabled" | "workspace.dm.noticeDisabled" | "workspace.context.channelNoticeEnabled" | "workspace.context.channelNoticeDisabled" | "workspace.notice.copied"}) => {
     setNoticeText(msg);
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     noticeTimerRef.current = setTimeout(() => setNoticeText(null), 3200);
@@ -754,7 +754,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     async (text: string) => {
       const ok = await copyToClipboard(text);
       if (ok) {
-        showNotice("Скопировано");
+        showNotice({key: "workspace.notice.copied"});
       } else {
         setCopyFallbackText(text);
       }
@@ -4078,14 +4078,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <div className="modal-heading">
                 <span className="item-icon"><TIcon id="hash" /></span>
                 <div>
-                  <h3 id="delete-confirm-heading">Удалить сообщение?</h3>
-                  <p>Действие нельзя отменить.</p>
+                  <h3 id="delete-confirm-heading">{t("dialogs.deleteMessage.title")}</h3>
+                  <p>{t("dialogs.deleteMessage.description")}</p>
                 </div>
               </div>
               <button
                 type="button"
                 className="x"
-                aria-label="Отменить удаление"
+                aria-label={t("dialogs.deleteMessage.close")}
                 onClick={() => setPendingDeleteMsg(null)}
               >
                 <TIcon id="studio-x" />
@@ -4107,10 +4107,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               </p>
             </div>
             <footer className="modal-foot">
-              <p>Права проверяются на сервере</p>
+              <p>{t("dialogs.deleteMessage.footer")}</p>
               <div className="actions">
                 <button type="button" className="secondary" onClick={() => setPendingDeleteMsg(null)}>
-                  Отмена
+                  {t("dialogs.deleteMessage.cancel")}
                 </button>
                 <button
                   type="button"
@@ -4123,7 +4123,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     onDeleteMessage(id);
                   }}
                 >
-                  Удалить
+                  {t("workspace.context.delete")}
                 </button>
               </div>
             </footer>
@@ -4145,14 +4145,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <div className="modal-heading">
                 <span className="item-icon"><TIcon id="hash" /></span>
                 <div>
-                  <h3 id="copy-fallback-heading">Скопируйте текст вручную</h3>
-                  <p>Системный буфер обмена недоступен в этом контексте.</p>
+                  <h3 id="copy-fallback-heading">{t("dialogs.copyFallback.title")}</h3>
+                  <p>{t("dialogs.copyFallback.description")}</p>
                 </div>
               </div>
               <button
                 type="button"
                 className="x"
-                aria-label="Закрыть окно копирования"
+                aria-label={t("dialogs.copyFallback.close")}
                 onClick={() => setCopyFallbackText(null)}
               >
                 <TIcon id="studio-x" />
@@ -4163,7 +4163,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 ref={copyFallbackRef}
                 readOnly
                 rows={4}
-                aria-label="Текст для копирования"
+                aria-label={t("dialogs.copyFallback.label")}
                 value={copyFallbackText}
                 style={{
                   width: "100%",
@@ -4178,10 +4178,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               />
             </div>
             <footer className="modal-foot">
-              <p>Нажмите Ctrl+C / Cmd+C</p>
+              <p>{t("dialogs.copyFallback.footer")}</p>
               <div className="actions">
                 <button type="button" className="primary modal-close-mobile" onClick={() => setCopyFallbackText(null)}>
-                  Закрыть
+                  {t("workspace.dm.dismiss")}
                 </button>
               </div>
             </footer>
