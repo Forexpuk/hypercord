@@ -3,6 +3,8 @@
 import React, { useEffect, useState } from "react";
 import { Check, Copy, Fingerprint } from "lucide-react";
 import { copyToClipboard } from "@/lib/sound";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import type { CoreMessageKey } from "@/lib/localization/core-messages";
 
 interface OnboardingProps {
   error: string | null;
@@ -27,6 +29,7 @@ export function OnboardingView({
   onCompleteCaptcha,
   onCancelTotp,
 }: OnboardingProps) {
+  const t = useCoreMessages();
   const [tab, setTab] = useState<"login" | "invite" | "setup">("login");
   const [username, setUsername] = useState("");
   const [token, setToken] = useState("");
@@ -36,10 +39,11 @@ export function OnboardingView({
   const [qrDataUrl, setQrDataUrl] = useState("");
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<{ kind: "key"; key: CoreMessageKey } | { kind: "raw"; text: string } | null>(null);
   const [captchaChallenge, setCaptchaChallenge] = useState<{ id: string; url: string } | null>(null);
   const [captchaGrant, setCaptchaGrant] = useState<string | null>(null);
   const [captchaBusy, setCaptchaBusy] = useState(false);
+  const resolvedLocalError = localError ? (localError.kind === "key" ? t(localError.key) : localError.text) : null;
 
   useEffect(() => {
     if (pendingTotp) {
@@ -67,14 +71,14 @@ export function OnboardingView({
     const url = new URL(captchaChallenge.url, window.location.origin).toString();
     window.open(url, "_blank", "noopener,noreferrer");
     setCaptchaBusy(true);
-    setLocalError("Ожидаем завершения проверки в открывшейся вкладке…");
+    setLocalError({ kind: "key", key: "auth.captcha.waiting" });
     try {
       const grant = await onCompleteCaptcha(captchaChallenge.id);
       setCaptchaGrant(grant);
       setCaptchaChallenge(null);
-      setLocalError("Проверка пройдена. Повторите действие.");
+      setLocalError({ kind: "key", key: "auth.captcha.passed" });
     } catch (e) {
-      if (!captureCaptchaRequired(e)) setLocalError((e as Error).message);
+      if (!captureCaptchaRequired(e)) setLocalError({ kind: "raw", text: (e as Error).message });
     } finally {
       setCaptchaBusy(false);
     }
@@ -86,7 +90,7 @@ export function OnboardingView({
     if (data?.captcha_required !== true || typeof data.captcha_challenge_id !== "string" || typeof data.captcha_url !== "string") return false;
     setCaptchaChallenge({ id: data.captcha_challenge_id, url: data.captcha_url });
     setCaptchaGrant(null);
-    setLocalError("Обнаружена подозрительная активность. Пройдите дополнительную проверку.");
+    setLocalError({ kind: "key", key: "auth.captcha.required" });
     return true;
   };
 
@@ -110,7 +114,7 @@ export function OnboardingView({
         }
       }
     } catch (e) {
-      if (!captureCaptchaRequired(e)) setLocalError((e as Error).message);
+      if (!captureCaptchaRequired(e)) setLocalError({ kind: "raw", text: (e as Error).message });
     } finally {
       setBusy(false);
     }
@@ -133,7 +137,7 @@ export function OnboardingView({
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } else {
-      setLocalError("Не удалось скопировать в буфер — выделите ключ вручную.");
+      setLocalError({ kind: "key", key: "auth.totp.copyFailed" });
     }
   };
 
@@ -145,8 +149,8 @@ export function OnboardingView({
             <header className="hc-auth-head">
               <span className="hc-auth-badge" aria-hidden="true">2FA</span>
               <div>
-                <h2 id="auth-heading">Привязка Google Authenticator</h2>
-                <p>Отсканируйте QR-код или введите секретный ключ вручную.</p>
+                <h2 id="auth-heading">{t("auth.totp.title")}</h2>
+                <p>{t("auth.totp.description")}</p>
               </div>
             </header>
             <div className="hc-auth-body">
@@ -154,7 +158,7 @@ export function OnboardingView({
                 <div style={{ display: "flex", justifyContent: "center" }}>
                   <img
                     src={qrDataUrl}
-                    alt="QR-код для TOTP"
+                    alt={t("auth.totp.qrAlt")}
                     style={{ borderRadius: "10px", background: "#fff", padding: "8px", width: "184px", height: "184px" }}
                   />
                 </div>
@@ -184,15 +188,15 @@ export function OnboardingView({
                 <button
                   type="button"
                   onClick={copySecret}
-                  aria-label="Скопировать секрет TOTP"
-                  title="Скопировать ключ"
+                  aria-label={t("auth.totp.copyAria")}
+                  title={t("auth.totp.copyTitle")}
                   style={{ color: "#d0d0d3", padding: "4px", borderRadius: "6px" }}
                 >
                   {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Copy className="h-4 w-4" />}
                 </button>
               </div>
               <label className="hc-auth-field">
-                Одноразовый код (6 цифр)
+                {t("auth.totp.codeLabel")}
                 <input
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
@@ -203,9 +207,9 @@ export function OnboardingView({
                   required
                 />
               </label>
-              {(localError || error) && (
+              {(resolvedLocalError || error) && (
                 <p className="hc-auth-error" role="alert">
-                  {localError || error}
+                  {resolvedLocalError || error}
                 </p>
               )}
               {captchaChallenge && (
@@ -215,7 +219,7 @@ export function OnboardingView({
                   disabled={captchaBusy}
                   className="hc-auth-secondary"
                 >
-                  {captchaBusy ? "Ожидание проверки…" : "Пройти проверку безопасности"}
+                  {captchaBusy ? t("auth.captcha.busy") : t("auth.captcha.action")}
                 </button>
               )}
               <div style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "8px", marginTop: "4px" }}>
@@ -230,10 +234,10 @@ export function OnboardingView({
                   className="hc-auth-secondary"
                   style={{ paddingInline: "14px" }}
                 >
-                  Назад
+                  {t("auth.totp.back")}
                 </button>
                 <button type="submit" disabled={busy} className="hc-auth-primary">
-                  {busy ? "Проверка…" : "Подтвердить и войти"}
+                  {busy ? t("auth.totp.verifying") : t("auth.totp.confirm")}
                 </button>
               </div>
             </div>
@@ -248,17 +252,17 @@ export function OnboardingView({
               <span className="hc-auth-badge" aria-hidden="true">HC</span>
               <div>
                 <h1 id="auth-heading">HyperCord</h1>
-                <p>Приватный E2EE-мессенджер (TOTP / Passkey)</p>
+                <p>{t("auth.subtitle")}</p>
               </div>
             </header>
 
             <div className="hc-auth-body">
-              <div className="hc-auth-tabs" role="tablist" aria-label="Способ входа">
+              <div className="hc-auth-tabs" role="tablist" aria-label={t("auth.tabs.label")}>
                 {(
                   [
-                    ["login", "Вход"],
-                    ["invite", "Инвайт"],
-                    ["setup", "Создать"],
+                    ["login", t("auth.tabs.login")],
+                    ["invite", t("auth.tabs.invite")],
+                    ["setup", t("auth.tabs.setup")],
                   ] as const
                 ).map(([k, label]) => (
                   <button
@@ -284,11 +288,11 @@ export function OnboardingView({
 
               {tab !== "login" && (
                 <label className="hc-auth-field">
-                  {tab === "invite" ? "Код приглашения" : "SETUP_TOKEN сервера"}
+                  {tab === "invite" ? t("auth.invite.label") : t("auth.setup.label")}
                   <input
                     value={token}
                     onChange={(e) => setToken(e.target.value)}
-                    placeholder={tab === "invite" ? "HC-XXXX-XXXX" : "Секретный токен первичной настройки"}
+                    placeholder={tab === "invite" ? "HC-XXXX-XXXX" : t("auth.setup.placeholder")}
                     autoComplete="off"
                     required
                   />
@@ -296,11 +300,11 @@ export function OnboardingView({
               )}
 
               <label className="hc-auth-field">
-                Имя пользователя
+                {t("auth.username.label")}
                 <input
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Логин"
+                  placeholder={t("auth.username.placeholder")}
                   autoComplete="username"
                   required
                 />
@@ -308,19 +312,19 @@ export function OnboardingView({
 
               {tab === "login" && (
                 <label className="hc-auth-field">
-                  Код Google Authenticator или код восстановления
+                  {t("auth.login.codeLabel")}
                   <input
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
-                    placeholder="6 цифр или recovery-код"
+                    placeholder={t("auth.login.codePlaceholder")}
                     autoComplete="one-time-code"
                   />
                 </label>
               )}
 
-              {(localError || error) && (
+              {(resolvedLocalError || error) && (
                 <p className="hc-auth-error" role="alert">
-                  {localError || error}
+                  {resolvedLocalError || error}
                 </p>
               )}
 
@@ -331,12 +335,12 @@ export function OnboardingView({
                   disabled={captchaBusy}
                   className="hc-auth-secondary"
                 >
-                  {captchaBusy ? "Ожидание проверки…" : "Пройти проверку безопасности"}
+                  {captchaBusy ? t("auth.captcha.busy") : t("auth.captcha.action")}
                 </button>
               )}
 
               <button type="submit" disabled={busy} className="hc-auth-primary">
-                {busy ? "Загрузка…" : tab === "login" ? "Войти" : "Создать ключ Google Auth"}
+                {busy ? t("auth.submit.loading") : tab === "login" ? t("auth.submit.login") : t("auth.submit.createTotp")}
               </button>
 
               {tab === "login" && onPasskeyLogin && (
@@ -347,10 +351,10 @@ export function OnboardingView({
                     disabled={busy || !username.trim() || passkeySupported === false}
                     title={
                       passkeySupported === false
-                        ? "Passkey требует HTTPS (или localhost) и браузер с поддержкой WebAuthn"
+                        ? t("auth.passkey.unsupportedTitle")
                         : !username.trim()
-                          ? "Сначала введите имя пользователя"
-                          : "Войти с помощью Passkey / биометрии"
+                          ? t("auth.passkey.enterUsernameTitle")
+                          : t("auth.passkey.title")
                     }
                     onClick={async () => {
                       if (busy) return;
@@ -359,7 +363,7 @@ export function OnboardingView({
                       try {
                         await onPasskeyLogin(username.trim());
                       } catch (e) {
-                        setLocalError((e as Error).message);
+                        setLocalError({ kind: "raw", text: (e as Error).message });
                       } finally {
                         setBusy(false);
                       }
@@ -367,16 +371,16 @@ export function OnboardingView({
                     className="hc-auth-secondary"
                   >
                     <Fingerprint className="h-4 w-4" />
-                    Войти через Passkey / Биометрию
+                    {t("auth.passkey.button")}
                   </button>
                   {passkeySupported === false && (
                     <p className="hc-auth-info">
-                      Passkey недоступен в этом контексте (требуется HTTPS и WebAuthn). Используйте код TOTP или код восстановления.
+                      {t("auth.passkey.unsupportedInfo")}
                     </p>
                   )}
                   {passkeySupported !== false && !username.trim() && (
                     <p className="hc-auth-info" style={{ fontSize: "11.5px", opacity: 0.85 }}>
-                      Для входа через Passkey укажите имя пользователя выше.
+                      {t("auth.passkey.enterUsernameInfo")}
                     </p>
                   )}
                 </>
@@ -384,7 +388,7 @@ export function OnboardingView({
             </div>
 
             <footer className="hc-auth-foot">
-              <span>Сквозное шифрование E2EE</span>
+              <span>{t("auth.footer.e2ee")}</span>
               <span>Graphite v14</span>
             </footer>
           </>

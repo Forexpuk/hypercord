@@ -4,7 +4,46 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(671);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(708);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("auth.")).sort()).toEqual([
+      "auth.captcha.action",
+      "auth.captcha.busy",
+      "auth.captcha.passed",
+      "auth.captcha.required",
+      "auth.captcha.waiting",
+      "auth.footer.e2ee",
+      "auth.invite.label",
+      "auth.login.codeLabel",
+      "auth.login.codePlaceholder",
+      "auth.passkey.button",
+      "auth.passkey.enterUsernameInfo",
+      "auth.passkey.enterUsernameTitle",
+      "auth.passkey.title",
+      "auth.passkey.unsupportedInfo",
+      "auth.passkey.unsupportedTitle",
+      "auth.setup.label",
+      "auth.setup.placeholder",
+      "auth.submit.createTotp",
+      "auth.submit.loading",
+      "auth.submit.login",
+      "auth.subtitle",
+      "auth.tabs.invite",
+      "auth.tabs.label",
+      "auth.tabs.login",
+      "auth.tabs.setup",
+      "auth.totp.back",
+      "auth.totp.codeLabel",
+      "auth.totp.confirm",
+      "auth.totp.copyAria",
+      "auth.totp.copyFailed",
+      "auth.totp.copyTitle",
+      "auth.totp.description",
+      "auth.totp.qrAlt",
+      "auth.totp.title",
+      "auth.totp.verifying",
+      "auth.username.label",
+      "auth.username.placeholder",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
       "call.common.decline",
       "call.common.hide",
