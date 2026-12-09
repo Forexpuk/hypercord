@@ -1738,6 +1738,7 @@ export function MessageSearchDialog({
 export interface PaletteCommand {
   id: string;
   group: string;
+  groupLabel?: string;
   title: string;
   detail: string;
   icon: string;
@@ -1756,13 +1757,13 @@ export function PaletteDialog({
 }) {
   const t = useCoreMessages();
   const [query, setQuery] = useState("");
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (open) {
       setQuery("");
-      setSelectedIdx(0);
+      setSelectedId(null);
       setTimeout(() => inputRef.current?.focus(), 20);
     }
   }, [open]);
@@ -1776,9 +1777,20 @@ export function PaletteDialog({
     });
   }, [commands, query]);
 
+  // A changed result set must not silently retarget an already selected command.
+  const selectedIdx = selectedId === null ? (filtered.length ? 0 : -1) : filtered.findIndex(cmd => cmd.id === selectedId);
   useEffect(() => {
-    setSelectedIdx(0);
-  }, [query]);
+    if (selectedId === null && filtered[0]) setSelectedId(filtered[0].id);
+  }, [filtered, selectedId]);
+
+  const moveSelection = (direction: -1 | 1) => {
+    if (!filtered.length) return;
+    setSelectedId(previous => {
+      const index = previous === null ? 0 : filtered.findIndex(cmd => cmd.id === previous);
+      const next = index < 0 ? (direction === 1 ? 0 : filtered.length - 1) : (index + direction + filtered.length) % filtered.length;
+      return filtered[next].id;
+    });
+  };
 
   const grouped = useMemo(() => {
     const map = new Map<string, Array<{ cmd: PaletteCommand; flatIdx: number }>>();
@@ -1807,14 +1819,14 @@ export function PaletteDialog({
             aria-label={t("dialogs.palette.query")}
             placeholder={t("dialogs.palette.placeholder")}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setSelectedId(null); setQuery(e.target.value); }}
             onKeyDown={(e) => {
               if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setSelectedIdx((i) => (filtered.length ? (i + 1) % filtered.length : 0));
+                moveSelection(1);
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setSelectedIdx((i) => (filtered.length ? (i - 1 + filtered.length) % filtered.length : 0));
+                moveSelection(-1);
               } else if (e.key === "Enter" && filtered[selectedIdx]) {
                 e.preventDefault();
                 const cmd = filtered[selectedIdx];
@@ -1828,16 +1840,16 @@ export function PaletteDialog({
           </button>
         </div>
         <div className="palette-rows" id="palette-rows" role="listbox" aria-label={t("dialogs.palette.results")}>
-          {grouped.map(([label, entries]) => (
-            <div key={label} className="palette-group" role="group" aria-label={label}>
-              <span className="group-caption">{label}</span>
+          {grouped.map(([group, entries]) => (
+            <div key={group} className="palette-group" role="group" aria-label={entries[0].cmd.groupLabel ?? group}>
+              <span className="group-caption">{entries[0].cmd.groupLabel ?? group}</span>
               {entries.map(({ cmd, flatIdx }) => (
                 <div
                   key={cmd.id}
                   className="palette-row"
                   role="option"
                   aria-selected={flatIdx === selectedIdx}
-                  onMouseEnter={() => setSelectedIdx(flatIdx)}
+                  onMouseEnter={() => setSelectedId(cmd.id)}
                   onClick={() => {
                     onClose();
                     cmd.run();

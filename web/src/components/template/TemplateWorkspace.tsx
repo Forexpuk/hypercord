@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatMessage, Member } from "@/lib/chat-types";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, formatCoreMessage, LEGACY_RUSSIAN, type CoreMessageKey } from "@/lib/localization/core-messages";
 import {
   dayKeyFromUnix,
   filterSlashCommands,
@@ -315,6 +317,7 @@ export interface TemplateWorkspaceProps {
 }
 
 export function TemplateWorkspace(props: TemplateWorkspaceProps) {
+  const t = useCoreMessages();
   const {
     session,
     wsConnected,
@@ -1158,68 +1161,60 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
   // Command Palette entries from the host and active module contributions.
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
+    const legacy = createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN});
+    const group = (id: "actions" | "plugins" | "text" | "voice" | "dm") => ({group: `core:${id}`, groupLabel: t(`palette.group.${id}`)});
+    // Keep the previous searchable title and description as compatibility aliases.
+    const labels = (title: CoreMessageKey, detail: CoreMessageKey, keys: string) => ({
+      title: t(title), detail: t(detail), keys: `${keys} ${legacy(title)} ${legacy(detail)}`,
+    });
     const list: PaletteCommand[] = [
       {
         id: "act-search",
-        group: "Быстрые действия",
-        title: "Поиск по переписке",
-        detail: "Найти сообщение в открытом канале",
+        ...group("actions"),
+        ...labels("palette.action.search.title", "palette.action.search.detail", "поиск сообщения search find"),
         icon: "search",
-        keys: "поиск сообщения search find",
         run: () => setSearchOpen(true),
       },
       {
         id: "act-settings",
-        group: "Быстрые действия",
-        title: "Открыть настройки",
-        detail: "Интерфейс, сообщения, уведомления и E2EE",
+        ...group("actions"),
+        ...labels("palette.action.settings.title", "palette.action.settings.detail", "settings настройки"),
         icon: "tune",
-        keys: "settings настройки",
         run: () => openUnifiedSettings("appearance"),
       },
       {
         id: "act-profile",
-        group: "Быстрые действия",
-        title: "Мой профиль",
-        detail: "Аватар, имя, статус и безопасность",
+        ...group("actions"),
+        ...labels("dialogs.profile.title", "palette.action.profile.detail", "profile account профиль"),
         icon: "people",
-        keys: "profile account профиль",
         run: () => setProfileOpen(true),
       },
       {
         id: "act-files",
-        group: "Быстрые действия",
-        title: "Менеджер файлов",
-        detail: "Просмотреть и скачать вложения E2EE",
+        ...group("actions"),
+        ...labels("palette.action.files.title", "palette.action.files.detail", "files файлы вложения загрузки"),
         icon: "folder",
-        keys: "files файлы вложения загрузки",
         run: () => openUnifiedFiles(null, null),
       },
       {
         id: "act-plugins",
-        group: "Быстрые действия",
-        title: "Каталог плагинов",
-        detail: "Встроенные и сторонние модули",
+        ...group("actions"),
+        ...labels("palette.action.plugins.title", "palette.action.plugins.detail", "plugins modules плагины модули каталог"),
         icon: "puzzle",
-        keys: "plugins modules плагины модули каталог",
         run: () => setPluginsOpen(true),
       },
       {
         id: "act-gif",
-        group: "Быстрые действия",
-        title: "Выбрать GIF",
-        detail: "Отправить GIF в текущую переписку",
+        ...group("actions"),
+        ...labels("palette.action.gif.title", "palette.action.gif.detail", "gif гиф"),
         icon: "studio-photo",
-        keys: "gif гиф",
         run: () => setGifOpen(true),
       },
       {
         id: "act-quiet",
-        group: "Быстрые действия",
-        title: resolvedQuiet ? "Выключить тихую отправку" : "Включить тихую отправку",
-        detail: "Отправка без уведомления в открытом чате",
+        ...group("actions"),
+        ...labels(resolvedQuiet ? "palette.action.quiet.off" : "palette.action.quiet.on", "palette.action.quiet.detail", "silent mute тихо бесшумно"),
         icon: "bell",
-        keys: "silent mute тихо бесшумно",
         run: () => {
           const nextQ = !resolvedQuiet;
           setComposerState((prev) => setChannelQuiet(prev, activeChannelId, nextQ));
@@ -1228,27 +1223,23 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       },
       {
         id: "act-invite",
-        group: "Быстрые действия",
-        title: "Пригласить участника",
-        detail: "Создать одноразовый код приглашения",
+        ...group("actions"),
+        ...labels("palette.action.invite.title", "palette.action.invite.detail", "invite пригласить код"),
         icon: "people",
-        keys: "invite пригласить код",
         run: () => setInviteOpen(true),
       },
       {
         id: "act-shortcuts",
-        group: "Быстрые действия",
-        title: "Горячие клавиши",
-        detail: "Список клавиатурных сочетаний",
+        ...group("actions"),
+        ...labels("dialogs.shortcuts.title", "palette.action.shortcuts.detail", "shortcuts keys горячие клавиши"),
         icon: "tune",
-        keys: "shortcuts keys горячие клавиши",
         run: () => setShortcutsOpen(true),
       },
     ];
     for (const sc of spotlightContributions) {
       list.push({
         id: sc.id,
-        group: "Плагины",
+        ...group("plugins"),
         title: sc.title,
         detail: sc.detail,
         icon: sc.icon,
@@ -1259,11 +1250,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     for (const ch of textChannels) {
       list.push({
         id: `ch-${ch.channel_id}`,
-        group: "Текстовые каналы",
+        ...group("text"),
         title: `# ${ch.name}`,
-        detail: "Перейти в текстовый канал",
+        detail: t("palette.channel.text.detail"),
         icon: "hash",
-        keys: `channel канал ${ch.name}`,
+        keys: `channel канал ${ch.name} ${legacy("palette.channel.text.detail")}`,
         run: () => onSelectChannel(ch.channel_id),
       });
     }
@@ -1271,11 +1262,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       const cnt = (voiceRooms[vc.channel_id] || []).length;
       list.push({
         id: `vc-${vc.channel_id}`,
-        group: "Голосовые каналы",
+        ...group("voice"),
         title: vc.name,
-        detail: cnt > 0 ? `В комнате сейчас: ${cnt}` : "Войти в голосовой канал (SFU)",
+        detail: cnt > 0 ? formatCoreMessage(t, "palette.channel.voice.count", {count: cnt}) : t("palette.channel.voice.join"),
         icon: "phone",
-        keys: `voice голос звонок ${vc.name}`,
+        keys: `voice голос звонок ${vc.name} ${cnt > 0 ? formatCoreMessage(legacy, "palette.channel.voice.count", {count: cnt}) : legacy("palette.channel.voice.join")}`,
         run: () => {
           onJoinVoiceChannel(vc.channel_id);
           onSelectChannel(vc.channel_id);
@@ -1286,11 +1277,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     for (const peer of humanPeers) {
       list.push({
         id: `dm-${peer.user_id}`,
-        group: "Личные сообщения",
+        ...group("dm"),
         title: memberDisplayName(peer),
-        detail: "Открыть защищённую личную переписку",
+        detail: t("palette.channel.dm.detail"),
         icon: "people",
-        keys: `dm лс ${peer.username} ${peer.display_name || ""}`,
+        keys: `dm лс ${peer.username} ${peer.display_name || ""} ${legacy("palette.channel.dm.detail")}`,
         run: () => void onOpenOrCreateDM(peer.user_id),
       });
     }
@@ -1306,6 +1297,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     resolvedQuiet,
     setSilentSend,
     spotlightContributions,
+    t,
     textChannels,
     voiceChannels,
     voiceRooms,
