@@ -59,7 +59,7 @@ describe("LOC-08 language-pack validator CLI & library", () => {
     expect(validateLanguagePackBuffer(pubConflict).ok).toBe(false);
 
     // A non-string publisher must be rejected even for local-origin packs.
-    const invalidPublisherType = Buffer.from(JSON.stringify({ ...base, publisher: 123 }));
+    const invalidPublisherType = Buffer.from(JSON.stringify({ ...base, local_origin: true, publisher: 123 }));
     expect(validateLanguagePackBuffer(invalidPublisherType).ok).toBe(false);
 
     // Bidi override injection
