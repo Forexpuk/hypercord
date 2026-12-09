@@ -18,7 +18,16 @@ import (
 // MaxMCPKeyExpiryHours caps key expiration to 10 years so hours*3600 can never overflow int64.
 const MaxMCPKeyExpiryHours = 24 * 365 * 10
 
-func (s *Server) registerPlatformTools() {
+// Only the Whiteboard domain operations are available to these handlers.
+type whiteboardToolPort interface {
+	Boards() ([]string, error)
+	Elements(string) ([]store.WhiteboardElement, error)
+	Upsert(store.WhiteboardElement) (map[string]any, error)
+	Delete(string, string, string) (map[string]any, error)
+	Clear(string, string) (map[string]any, error)
+}
+
+func (s *Server) registerWhiteboardTools(board whiteboardToolPort) {
 	s.registerTool(ToolDef{
 		Name:          "whiteboard_list_boards",
 		ModuleID:      "builtin.whiteboard",
@@ -29,7 +38,7 @@ func (s *Server) registerPlatformTools() {
 			"properties": map[string]any{},
 		},
 		Handler: func(ctx context.Context, actor *Actor, args map[string]any) (any, error) {
-			boards, err := s.store.ListWhiteboardBoards()
+			boards, err := board.Boards()
 			if err != nil {
 				return nil, err
 			}
@@ -56,7 +65,7 @@ func (s *Server) registerPlatformTools() {
 			if boardID == "" || len(boardID) > 64 {
 				boardID = "default"
 			}
-			items, err := s.store.ListWhiteboardElements(boardID)
+			items, err := board.Elements(boardID)
 			if err != nil {
 				return nil, err
 			}
@@ -119,18 +128,11 @@ func (s *Server) registerPlatformTools() {
 				UpdatedBy: actor.UserID,
 				UpdatedAt: now,
 			}
-			if err := s.store.UpsertWhiteboardElement(el); err != nil {
+			event, err := board.Upsert(el)
+			if err != nil {
 				return nil, err
 			}
-			s.broadcastEvent("wb.upsert", map[string]any{
-				"id":         el.ID,
-				"board_id":   el.BoardID,
-				"kind":       el.Kind,
-				"data":       json.RawMessage(el.DataJSON),
-				"element":    json.RawMessage(el.DataJSON),
-				"updated_by": el.UpdatedBy,
-				"updated_at": el.UpdatedAt,
-			})
+			s.broadcastEvent("wb.upsert", event)
 			return map[string]any{"element": el}, nil
 		},
 	})
@@ -160,10 +162,11 @@ func (s *Server) registerPlatformTools() {
 			if boardID == "" {
 				boardID = "default"
 			}
-			if err := s.store.DeleteWhiteboardElement(id); err != nil {
+			event, err := board.Delete(id, boardID, actor.UserID)
+			if err != nil {
 				return nil, err
 			}
-			s.broadcastEvent("wb.delete", map[string]any{"id": id, "board_id": boardID, "from_user_id": actor.UserID})
+			s.broadcastEvent("wb.delete", event)
 			return map[string]any{"ok": true, "id": id, "board_id": boardID}, nil
 		},
 	})
@@ -187,13 +190,19 @@ func (s *Server) registerPlatformTools() {
 			if boardID == "" {
 				boardID = "default"
 			}
-			if err := s.store.ClearWhiteboard(boardID); err != nil {
+			event, err := board.Clear(boardID, actor.UserID)
+			if err != nil {
 				return nil, err
 			}
-			s.broadcastEvent("wb.clear", map[string]any{"board_id": boardID, "from_user_id": actor.UserID})
+			s.broadcastEvent("wb.clear", event)
 			return map[string]any{"ok": true, "board_id": boardID}, nil
 		},
 	})
+
+}
+
+func (s *Server) registerPlatformTools() {
+	s.registerWhiteboardTools(s.store.WhiteboardService())
 
 	s.registerTool(ToolDef{
 		Name:          "files_list",
