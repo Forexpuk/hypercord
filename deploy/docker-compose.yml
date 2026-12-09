@@ -61,6 +61,16 @@ services:
     image: coturn/coturn:4.19-alpine@sha256:974824bdefa8759b7aa4508daf5066fdd9f5411e925055b6132fb2904aecca01
     restart: unless-stopped
     network_mode: host
+    read_only: true
+    cap_drop:
+      - ALL
+    # The pinned turnserver binary needs this in its bounding set to start.
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
     volumes:
       - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
       - caddy_data:/certs:ro
@@ -69,6 +79,7 @@ services:
       - /etc/coturn/turnserver.conf
       - --static-auth-secret=${TURN_SECRET}
       - --realm=${TURN_REALM}
+      - --pidfile=/tmp/turnserver.pid
 
 volumes:
   app_data:

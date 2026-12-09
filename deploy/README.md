@@ -54,6 +54,12 @@ For multi-user voice channels over the embedded Pion Go-SFU, the server uses `Bu
 
 `deploy/Caddyfile` enforces TLS 1.2–1.3 with `x25519mlkem768` post-quantum hybrid key exchange, HSTS, `Referrer-Policy`, `Permissions-Policy`, and strict `Content-Security-Policy` headers matching the Go backend.
 
+### coturn runtime hardening
+
+The pinned coturn image runs as its existing non-root user with a read-only root filesystem and `no-new-privileges`. All capabilities are dropped except `NET_BIND_SERVICE` in the bounding set: dropping that capability as well prevents the pinned binary from starting. The running process has no effective capabilities. `/tmp` is a restricted tmpfs used for its PID file; the image-provided `/var/lib/coturn` volume, host networking, TURN ports and read-only certificate mount are unchanged.
+
+`bash deploy/tests/coturn-hardening.test.sh` verifies the resolved Compose profile and actual authenticated UDP, TCP and TLS TURN relay traffic with disposable credentials and certificates on an internal Docker network. DTLS is not enabled by the existing configuration. The test does not validate production certificate permissions, public network routing or client calls; check these before and after a separately reviewed infrastructure rollout.
+
 ## One-time server setup
 
 1. Install Docker Engine, the Docker Compose v2 plugin and `flock` (provided by `util-linux`). Confirm `docker compose version` and `flock --version` work.
