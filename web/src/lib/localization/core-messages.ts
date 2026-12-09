@@ -3,6 +3,16 @@ import { resolveMessage, type MessageCatalog } from "./locale-resolution";
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "settings.shell.title": "Settings",
+  "settings.shell.description": "Appearance, messages, notifications and HyperCord preferences. Saved automatically in this browser.",
+  "settings.shell.autosave": "Autosave",
+  "settings.shell.saved": "Saved",
+  "settings.shell.close": "Close settings",
+  "settings.shell.categories": "Settings categories",
+  "settings.shell.tab.media": "Calls and E2EE",
+  "settings.shell.tab.security": "Security",
+  "settings.shell.tab.monitor": "Server monitor",
+  "settings.shell.tab.mcp": "MCP and bots",
   "settings.appearance.title": "Appearance",
   "settings.appearance.description": "Message density and chat appearance.",
   "settings.appearance.compact": "Compact message list",
@@ -47,6 +57,16 @@ export type CoreMessageLookup = (key: CoreMessageKey) => string;
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "settings.shell.title": "Настройки",
+  "settings.shell.description": "Интерфейс, сообщения, уведомления и параметры HyperCord. Сохраняются в этом браузере автоматически.",
+  "settings.shell.autosave": "Автосохранение",
+  "settings.shell.saved": "Сохранено",
+  "settings.shell.close": "Закрыть настройки",
+  "settings.shell.categories": "Категории настроек",
+  "settings.shell.tab.media": "Звонки и E2EE",
+  "settings.shell.tab.security": "Безопасность",
+  "settings.shell.tab.monitor": "Монитор сервера",
+  "settings.shell.tab.mcp": "MCP и боты",
   "settings.appearance.title": "Интерфейс",
   "settings.appearance.description": "Плотность ленты и оформление переписки.",
   "settings.appearance.compact": "Компактная лента",

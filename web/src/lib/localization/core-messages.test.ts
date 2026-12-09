@@ -3,7 +3,19 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, type CoreMessage
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(35);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(45);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.shell.")).sort()).toEqual([
+      "settings.shell.autosave",
+      "settings.shell.categories",
+      "settings.shell.close",
+      "settings.shell.description",
+      "settings.shell.saved",
+      "settings.shell.tab.mcp",
+      "settings.shell.tab.media",
+      "settings.shell.tab.monitor",
+      "settings.shell.tab.security",
+      "settings.shell.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.appearance.")).sort()).toEqual([
       "settings.appearance.compact",
       "settings.appearance.compact.help",
@@ -35,6 +47,13 @@ describe("Embedded Core settings catalog", () => {
       expect(createCoreMessageLookup("en")(key)).toBe(CORE_ENGLISH[key]);
     }
     expect(Object.isFrozen(CORE_ENGLISH)).toBe(true);
+  });
+  it("resolves settings shell status and accessibility labels independently", () => {
+    const t = createCoreMessageLookup("ja", {ja: {"settings.shell.close": "設定を閉じる", "settings.shell.saved": "保存済み"}});
+    expect(t("settings.shell.close")).toBe("設定を閉じる");
+    expect(t("settings.shell.saved")).toBe("保存済み");
+    expect(t("settings.shell.autosave")).toBe("Autosave");
+    expect(t("settings.shell.categories")).toBe("Settings categories");
   });
   it("resolves both layout reset states with per-key fallback", () => {
     const t = createCoreMessageLookup("ja", {ja: {"settings.appearance.layout.restored": "既定のサイズに戻しました。"}});

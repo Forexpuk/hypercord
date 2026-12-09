@@ -151,12 +151,12 @@ export function TemplateSettingsDialog({
     { id: "appearance" as const, label: t("settings.appearance.title"), icon: "tiles", group: "core" },
     { id: "messages" as const, label: t("settings.messages.title"), icon: "hash", group: "core" },
     { id: "notifications" as const, label: t("settings.notifications.title"), icon: "bell", group: "core" },
-    { id: "media" as const, label: "Звонки и E2EE", icon: "mic", group: "app" },
-    { id: "security" as const, label: "Безопасность", icon: "pin", group: "app" },
+    { id: "media" as const, label: t("settings.shell.tab.media"), icon: "mic", group: "app" },
+    { id: "security" as const, label: t("settings.shell.tab.security"), icon: "pin", group: "app" },
     ...(isAdmin
       ? [
-          { id: "monitor" as const, label: "Монитор сервера", icon: "tune", group: "admin" },
-          { id: "mcp" as const, label: "MCP и боты", icon: "puzzle", group: "admin" },
+          { id: "monitor" as const, label: t("settings.shell.tab.monitor"), icon: "tune", group: "admin" },
+          { id: "mcp" as const, label: t("settings.shell.tab.mcp"), icon: "puzzle", group: "admin" },
         ]
       : []),
   ];
@@ -341,8 +341,8 @@ export function TemplateSettingsDialog({
               <TIcon id="tune" />
             </span>
             <div>
-              <h3 id="settings-title">Настройки</h3>
-              <p>Интерфейс, сообщения, уведомления и параметры HyperCord. Сохраняются в этом браузере автоматически.</p>
+              <h3 id="settings-title">{t("settings.shell.title")}</h3>
+              <p>{t("settings.shell.description")}</p>
             </div>
           </div>
           <div className="modal-head-actions">
@@ -352,9 +352,9 @@ export function TemplateSettingsDialog({
               role="status"
               aria-live="polite"
             >
-              {savedNotice ? "Сохранено" : "Автосохранение"}
+              {t(savedNotice ? "settings.shell.saved" : "settings.shell.autosave")}
             </span>
-            <button type="button" className="x" aria-label="Закрыть настройки" onClick={onClose}>
+            <button type="button" className="x" aria-label={t("settings.shell.close")} onClick={onClose}>
               <TIcon id="studio-x" />
             </button>
           </div>
@@ -362,7 +362,7 @@ export function TemplateSettingsDialog({
 
         <div id="settings-form">
           <div className="modal-body settings-layout">
-            <div className="settings-nav" role="tablist" aria-label="Категории настроек">
+            <div className="settings-nav" role="tablist" aria-label={t("settings.shell.categories")}>
               {visibleTabs.map((item, idx) => {
                 const prevGroup = idx > 0 ? visibleTabs[idx - 1].group : item.group;
                 return (

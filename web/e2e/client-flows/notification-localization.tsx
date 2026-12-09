@@ -16,6 +16,10 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
   let choose: (locale: string) => void = () => {};
   const japanese = { ja: {
     "settings.notifications.title": "通知",
+    "settings.shell.title": "設定",
+    "settings.shell.close": "設定を閉じる",
+    "settings.shell.categories": "設定カテゴリ",
+    "settings.shell.saved": "保存済み",
     "settings.messages.title": "メッセージ",
     "settings.appearance.title": "外観",
     "settings.appearance.layout.restored": "既定のサイズに戻しました。",
@@ -23,6 +27,7 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
   }};
   function Fixture() {
     const [locale, setLocale] = useState("en");
+    const [open, setOpen] = useState(true);
     choose = setLocale;
     const [prefs, setPrefs] = useState<TemplateUIPrefs>({layout:"team",compact:false,seasonal:false,smoothScroll:true,enterToSend:true,quietByDefault:false,sounds:true});
     const [client, setClient] = useState(DEFAULT_CLIENT_SETTINGS);
@@ -30,7 +35,7 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
     const {resetAllLayoutSizes, resetNotice} = useResizableLayout(shellRef, "locale-fixture");
     return <CoreMessageProvider value={createCoreMessageLookup(locale, japanese)}>
       <div ref={shellRef} data-testid="locale-layout-shell" />
-      <TemplateSettingsDialog open initialTab="notifications" onClose={()=>{}}
+      <TemplateSettingsDialog open={open} initialTab="notifications" onClose={()=>setOpen(false)}
         uiPrefs={prefs} onSaveUiPrefs={setPrefs}
         clientSettings={client} onUpdateClientSettings={setClient}
         onResetLayoutSizes={resetAllLayoutSizes} layoutResetStatus={resetNotice}
@@ -112,7 +117,33 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
     choose("en");
     await wait(() => status()?.textContent?.includes("Default sizes restored.") === true, "English restored status");
     if (appearance() !== initialAppearance || !compact()?.checked) throw new Error("Appearance state lost after locale restore");
-    return ["notification-catalog-english","notification-catalog-live-japanese-per-key-fallback","notification-catalog-state-preserved", "messages-catalog-english", "messages-catalog-live-japanese-per-key-fallback", "messages-catalog-state-preserved", "appearance-catalog-english", "appearance-catalog-live-japanese-per-key-fallback", "appearance-real-layout-reset-and-live-status", "appearance-catalog-state-preserved"];
+    const dialog = host.querySelector<HTMLDialogElement>("#settings-dialog");
+    const heading = host.querySelector<HTMLElement>("#settings-title");
+    const header = host.querySelector<HTMLElement>("#settings-dialog .modal-head");
+    const nav = host.querySelector<HTMLElement>("#settings-dialog [role=tablist]");
+    const close = header?.querySelector<HTMLButtonElement>("button.x");
+    const autosave = header?.querySelector<HTMLElement>('[data-testid="settings-autosave-status"]');
+    if (!dialog?.open || dialog.getAttribute("aria-labelledby") !== heading?.id || heading?.textContent !== "Settings" || close?.getAttribute("aria-label") !== "Close settings" || nav?.getAttribute("aria-label") !== "Settings categories") throw new Error("English shell or accessible names missing");
+    if (!header?.textContent?.includes("Saved automatically in this browser.") || /[А-Яа-яЁё]/u.test(header.textContent ?? "") || /[А-Яа-яЁё]/u.test(nav?.textContent ?? "")) throw new Error("English settings shell incomplete");
+    if (!nav?.textContent?.includes("Calls and E2EE") || !nav.textContent.includes("Security") || nav.querySelector("#settings-tab-monitor, #settings-tab-mcp")) throw new Error("Member navigation labels or role gate regression");
+    if (autosave?.getAttribute("role") !== "status" || autosave.getAttribute("aria-live") !== "polite") throw new Error("Autosave live region lost");
+    await wait(() => autosave?.textContent === "Autosave", "English idle autosave status");
+    compact()!.click();
+    await wait(() => autosave?.textContent === "Saved", "English saved status");
+    appearanceTab.focus();
+    choose("ja");
+    await wait(() => heading?.textContent === "設定", "Japanese dialog title");
+    if (close?.getAttribute("aria-label") !== "設定を閉じる" || nav?.getAttribute("aria-label") !== "設定カテゴリ" || autosave?.textContent !== "保存済み" || document.activeElement !== appearanceTab || appearance() !== initialAppearance || !header.textContent?.includes("Saved automatically in this browser.")) throw new Error("Live settings shell translation, fallback or focus lost");
+    await wait(() => autosave?.textContent === "Autosave", "Japanese missing idle status falls back to English");
+    appearanceTab.dispatchEvent(new KeyboardEvent("keydown", {key:"ArrowDown", bubbles:true, cancelable:true}));
+    await wait(() => messages() !== null && document.activeElement === messagesTab, "Keyboard navigation in translated dialog");
+    if (messagesTab.getAttribute("aria-selected") !== "true" || appearanceTab.getAttribute("aria-selected") !== "false" || messagesTab.tabIndex !== 0 || appearanceTab.tabIndex !== -1) throw new Error("Translated tab semantics changed");
+    choose("en");
+    await wait(() => heading?.textContent === "Settings", "English shell restored");
+    if (document.activeElement !== messagesTab || !quiet()?.checked || close?.getAttribute("aria-label") !== "Close settings") throw new Error("Shell restore lost focus, preference or label");
+    close!.click();
+    await wait(() => dialog.open === false, "Translated close button closes actual dialog");
+    return ["notification-catalog-english","notification-catalog-live-japanese-per-key-fallback","notification-catalog-state-preserved", "messages-catalog-english", "messages-catalog-live-japanese-per-key-fallback", "messages-catalog-state-preserved", "appearance-catalog-english", "appearance-catalog-live-japanese-per-key-fallback", "appearance-real-layout-reset-and-live-status", "appearance-catalog-state-preserved", "settings-shell-english-accessible-names", "settings-shell-live-autosave-and-fallback", "settings-shell-keyboard-focus-and-close"];
   } finally {
     root.unmount();host.remove();
     if (previousSizes === null) localStorage.removeItem(LAYOUT_SIZES_STORAGE_KEY);
