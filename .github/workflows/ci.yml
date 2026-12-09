@@ -177,6 +177,16 @@ jobs:
         working-directory: web
         run: npm test
 
+      - name: Verify Firefox client-flow E2E prerequisites
+        run: |
+          firefox --version
+          geckodriver --version
+
+      - name: Run Firefox client-flow regression tests
+        working-directory: web
+        timeout-minutes: 10
+        run: npm run test:e2e:client-flows
+
       - name: Build static web client
         working-directory: web
         run: npm run build
