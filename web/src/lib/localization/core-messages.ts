@@ -3,6 +3,21 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.shortcuts.title": "Keyboard shortcuts",
+  "dialogs.shortcuts.description": "Quick navigation and keyboard controls.",
+  "dialogs.shortcuts.close": "Close keyboard shortcuts",
+  "dialogs.shortcuts.desktop": "Available on desktop",
+  "dialogs.shortcuts.dismiss": "Close",
+  "dialogs.shortcuts.palette": "Open the command palette and quick navigation",
+  "dialogs.shortcuts.send": "Send message / insert a line break",
+  "dialogs.shortcuts.context": "Open the selected item’s context menu",
+  "dialogs.shortcuts.escape": "Close a window or menu, or cancel resizing",
+  "dialogs.shortcuts.resize.keys": "Arrow keys on a separator",
+  "dialogs.shortcuts.resize": "Resize the panel (Shift: larger step; Home: reset)",
+  "dialogs.shortcuts.pip.keys": "Arrow keys on the PiP call window",
+  "dialogs.shortcuts.pip": "Move the PiP window (Shift + arrow: snap to edge; Home: reset)",
+  "dialogs.shortcuts.ptt.keys": "V (during a call)",
+  "dialogs.shortcuts.ptt": "Push-to-Talk (when enabled in settings)",
   "layout.grip.rail": "Toolbar width",
   "layout.grip.nav": "Chat list width",
   "layout.grip.roster": "Member list width",
@@ -170,6 +185,21 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.shortcuts.title": "Горячие клавиши",
+  "dialogs.shortcuts.description": "Быстрая навигация и управление с клавиатуры.",
+  "dialogs.shortcuts.close": "Закрыть горячие клавиши",
+  "dialogs.shortcuts.desktop": "Доступно на десктопе",
+  "dialogs.shortcuts.dismiss": "Закрыть",
+  "dialogs.shortcuts.palette": "Открыть командную палитру и быстрый переход",
+  "dialogs.shortcuts.send": "Отправить сообщение / перенос строки",
+  "dialogs.shortcuts.context": "Открыть контекстное меню выбранного элемента",
+  "dialogs.shortcuts.escape": "Закрыть окно, меню или отменить перетаскивание границы",
+  "dialogs.shortcuts.resize.keys": "Стрелки на разделителе",
+  "dialogs.shortcuts.resize": "Изменить ширину/высоту панели (Shift — крупный шаг, Home — сброс)",
+  "dialogs.shortcuts.pip.keys": "Стрелки на окне звонка PiP",
+  "dialogs.shortcuts.pip": "Сдвинуть PiP-окно (Shift + стрелка — примагнитить к краю, Home — сброс)",
+  "dialogs.shortcuts.ptt.keys": "V (в звонке)",
+  "dialogs.shortcuts.ptt": "Push-to-Talk (при включённой рации в настройках)",
   "layout.grip.rail": "Ширина панели инструментов",
   "layout.grip.nav": "Ширина списка чатов",
   "layout.grip.roster": "Ширина списка участников",

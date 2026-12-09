@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, Member } from "@/lib/chat-types";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
 import { formatMessagePreview } from "@/lib/chat-message-content";
 import type { Channel, SessionData, VoiceParticipant } from "@/lib/app-types";
 import type { ClientSettings } from "@/components/SettingsModal";
@@ -2460,14 +2461,15 @@ export function InviteDialog({
 
 /* ---------------- 13. KEYBOARD SHORTCUTS DIALOG (HC-14) ---------------- */
 export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const rows: Array<[string, string]> = [
-    ["Ctrl + K / ⌘ + K", "Открыть командную палитру и быстрый переход"],
-    ["Enter / Shift + Enter", "Отправить сообщение / перенос строки"],
-    ["Shift + F10", "Открыть контекстное меню выбранного элемента"],
-    ["Escape", "Закрыть окно, меню или отменить перетаскивание границы"],
-    ["Стрелки на разделителе", "Изменить ширину/высоту панели (Shift — крупный шаг, Home — сброс)"],
-    ["Стрелки на окне звонка PiP", "Сдвинуть PiP-окно (Shift + стрелка — примагнитить к краю, Home — сброс)"],
-    ["V (в звонке)", "Push-to-Talk (при включённой рации в настройках)"],
+  const t = useCoreMessages();
+  const rows: Array<[string, string, string]> = [
+    ["palette", "Ctrl + K / ⌘ + K", t("dialogs.shortcuts.palette")],
+    ["send", "Enter / Shift + Enter", t("dialogs.shortcuts.send")],
+    ["context", "Shift + F10", t("dialogs.shortcuts.context")],
+    ["escape", "Escape", t("dialogs.shortcuts.escape")],
+    ["resize", t("dialogs.shortcuts.resize.keys"), t("dialogs.shortcuts.resize")],
+    ["pip", t("dialogs.shortcuts.pip.keys"), t("dialogs.shortcuts.pip")],
+    ["ptt", t("dialogs.shortcuts.ptt.keys"), t("dialogs.shortcuts.ptt")],
   ];
   return (
     <StudioDialog id="shortcuts-dialog" open={open} onClose={onClose} compact labelledBy="shortcuts-dialog-heading">
@@ -2476,19 +2478,19 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
           <div className="modal-heading">
             <span className="item-icon"><TIcon id="tune" /></span>
             <div>
-              <h3 id="shortcuts-dialog-heading">Горячие клавиши</h3>
-              <p>Быстрая навигация и управление с клавиатуры.</p>
+              <h3 id="shortcuts-dialog-heading">{t("dialogs.shortcuts.title")}</h3>
+              <p>{t("dialogs.shortcuts.description")}</p>
             </div>
           </div>
-          <button type="button" className="x" aria-label="Закрыть горячие клавиши" onClick={onClose}>
+          <button type="button" className="x" aria-label={t("dialogs.shortcuts.close")} onClick={onClose}>
             <TIcon id="studio-x" />
           </button>
         </header>
         <div className="modal-body">
           <div className="ctx-sheet-list">
-            {rows.map(([keys, desc]) => (
+            {rows.map(([id, keys, desc]) => (
               <div
-                key={keys}
+                key={id}
                 className="ctx-sheet-item"
                 style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px" }}
               >
@@ -2501,10 +2503,10 @@ export function ShortcutsDialog({ open, onClose }: { open: boolean; onClose: () 
           </div>
         </div>
         <footer className="modal-foot">
-          <p>Доступно на десктопе</p>
+          <p>{t("dialogs.shortcuts.desktop")}</p>
           <div className="actions">
             <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
-              Закрыть
+              {t("dialogs.shortcuts.dismiss")}
             </button>
           </div>
         </footer>

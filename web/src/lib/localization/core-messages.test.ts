@@ -3,7 +3,24 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(158);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(173);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.shortcuts.")).sort()).toEqual([
+      "dialogs.shortcuts.close",
+      "dialogs.shortcuts.context",
+      "dialogs.shortcuts.description",
+      "dialogs.shortcuts.desktop",
+      "dialogs.shortcuts.dismiss",
+      "dialogs.shortcuts.escape",
+      "dialogs.shortcuts.palette",
+      "dialogs.shortcuts.pip",
+      "dialogs.shortcuts.pip.keys",
+      "dialogs.shortcuts.ptt",
+      "dialogs.shortcuts.ptt.keys",
+      "dialogs.shortcuts.resize",
+      "dialogs.shortcuts.resize.keys",
+      "dialogs.shortcuts.send",
+      "dialogs.shortcuts.title",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("layout.grip.")).sort()).toEqual([
       "layout.grip.call",
       "layout.grip.dm",
