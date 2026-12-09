@@ -20,6 +20,7 @@ import (
 	"hypercord/server/internal/kanban"
 	"hypercord/server/internal/modules"
 	"hypercord/server/internal/store"
+	"hypercord/server/internal/whiteboard"
 	"hypercord/server/internal/ws"
 )
 
@@ -65,6 +66,7 @@ func (s *Server) initModules() {
 	reg.SetWebhookCaller(s.callModuleWebhook)
 
 	// Register built-in server handlers whose actions & HTTP routes match every entrypoint declared in builtins.go.
+	board := whiteboard.NewService(s.store)
 	reg.RegisterBuiltinHandler(modules.BuiltinWhiteboardID, builtinServerHandler{
 		routes: []modules.ModuleRoute{
 			{Pattern: "GET /api/whiteboard", RequireAuth: true, Handler: s.handleGetWhiteboard},
@@ -74,7 +76,7 @@ func (s *Server) initModules() {
 			case "status":
 				return map[string]any{"module_id": modules.BuiltinWhiteboardID, "enabled": true}, nil
 			case "boards.list":
-				boards, err := s.store.ListWhiteboardBoards()
+				boards, err := board.Boards()
 				if err != nil {
 					return nil, err
 				}
@@ -84,7 +86,7 @@ func (s *Server) initModules() {
 				if strings.TrimSpace(boardID) == "" {
 					boardID = "default"
 				}
-				items, err := s.store.ListWhiteboardElements(boardID)
+				items, err := board.Elements(boardID)
 				if err != nil {
 					return nil, err
 				}
