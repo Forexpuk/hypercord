@@ -3,6 +3,21 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.search.title": "Search messages",
+  "dialogs.search.close": "Close search",
+  "dialogs.search.query": "Search query",
+  "dialogs.search.placeholder": "Word, author name or file…",
+  "dialogs.search.filter": "Filter",
+  "dialogs.search.filter.all": "All",
+  "dialogs.search.filter.text": "Messages",
+  "dialogs.search.filter.attachment": "Attachments",
+  "dialogs.search.results": "Search results",
+  "dialogs.search.member": "Member",
+  "dialogs.search.idle": "Local E2EE search in the open conversation",
+  "dialogs.search.count": "Found: {count}",
+  "dialogs.search.empty": "No results found",
+  "dialogs.search.cancel": "Cancel",
+  "dialogs.search.go": "Go to message",
   "dialogs.profile.title": "My profile",
   "dialogs.profile.description": "Avatar, name and information about you.",
   "dialogs.profile.close": "Close profile",
@@ -203,6 +218,21 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.search.title": "Поиск по сообщениям",
+  "dialogs.search.close": "Закрыть поиск",
+  "dialogs.search.query": "Запрос поиска",
+  "dialogs.search.placeholder": "Слово, имя автора или файл…",
+  "dialogs.search.filter": "Фильтр",
+  "dialogs.search.filter.all": "Все",
+  "dialogs.search.filter.text": "Сообщения",
+  "dialogs.search.filter.attachment": "Вложения",
+  "dialogs.search.results": "Результаты поиска",
+  "dialogs.search.member": "Участник",
+  "dialogs.search.idle": "Локальный E2EE поиск по открытой переписке",
+  "dialogs.search.count": "Найдено: {count}",
+  "dialogs.search.empty": "Ничего не найдено",
+  "dialogs.search.cancel": "Отмена",
+  "dialogs.search.go": "Перейти",
   "dialogs.profile.title": "Мой профиль",
   "dialogs.profile.description": "Аватар, имя и информация о себе.",
   "dialogs.profile.close": "Закрыть профиль",
@@ -410,6 +440,7 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "dialogs.search.count": {count: number};
   "settings.security.roomKey": {epoch: number};
   "settings.security.devices": {count: number};
   "settings.security.current": {name: string};
