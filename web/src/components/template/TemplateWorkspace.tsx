@@ -3,11 +3,10 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
-import { createCoreMessageLookup, formatCoreMessage, LEGACY_RUSSIAN, type CoreMessageKey } from "@/lib/localization/core-messages";
+import { createCoreMessageLookup, formatCoreBytes, formatCoreMessage, LEGACY_RUSSIAN, type CoreMessageKey } from "@/lib/localization/core-messages";
 import {
   dayKeyFromUnix,
   filterSlashCommands,
-  formatBytes,
   formatDayLabel,
   isImageName,
   QUICK_REACTIONS,
@@ -1682,7 +1681,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 >
                   <TIcon id={isImageName(f.file_name) ? "studio-photo" : "file"} />
                   <span>{f.file_name}</span>
-                  <small>{formatBytes(f.file_size)}</small>
+                  <small>{formatCoreBytes(t, f.file_size)}</small>
                 </button>
               ))}
               <button
@@ -2867,7 +2866,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                                 <TIcon id="file" />
                                 <span>
                                   {m.file_name}
-                                  {m.file_size ? ` · ${formatBytes(m.file_size)}` : ""}
+                                  {m.file_size ? ` · ${formatCoreBytes(t, m.file_size)}` : ""}
                                 </span>
                               </button>
                               {fileTransfers?.[m.message_id] && (
@@ -2882,12 +2881,12 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                                   <div className="chat-transfer-progress-head">
                                     <span className="chat-transfer-progress-name">
                                       {fileTransfers[m.message_id].phase === "decrypting"
-                                        ? "Расшифровка E2EE…"
+                                        ? t("workspace.download.decrypting")
                                         : fileTransfers[m.message_id].phase === "done"
-                                          ? "Сохранено"
+                                          ? t("workspace.download.done")
                                           : fileTransfers[m.message_id].phase === "error"
-                                            ? fileTransfers[m.message_id].error || "Ошибка скачивания"
-                                            : "Скачивание…"}
+                                            ? fileTransfers[m.message_id].error || t("workspace.download.error")
+                                            : t("workspace.download.pending")}
                                     </span>
                                     <span className="chat-transfer-progress-meta">
                                       {Math.round(fileTransfers[m.message_id].percent)}%
@@ -3037,23 +3036,23 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 <div className="chat-transfer-progress-head">
                   <span className="chat-transfer-progress-name">
                     {activeUploadProgress.phase === "encrypting"
-                      ? `Шифрование: ${activeUploadProgress.fileName}`
+                      ? formatCoreMessage(t, "transfer.label", {phase: t("transfer.phase.encrypting"), name: activeUploadProgress.fileName})
                       : activeUploadProgress.phase === "done"
-                        ? `Загружено: ${activeUploadProgress.fileName}`
+                        ? formatCoreMessage(t, "transfer.label", {phase: t("workspace.upload.done"), name: activeUploadProgress.fileName})
                         : activeUploadProgress.phase === "error"
-                          ? activeUploadProgress.error || `Ошибка загрузки: ${activeUploadProgress.fileName}`
-                          : `Загрузка: ${activeUploadProgress.fileName}`}
+                          ? activeUploadProgress.error || formatCoreMessage(t, "transfer.label", {phase: t("workspace.upload.error"), name: activeUploadProgress.fileName})
+                          : formatCoreMessage(t, "transfer.label", {phase: t("transfer.phase.uploading"), name: activeUploadProgress.fileName})}
                   </span>
                   <span className="chat-transfer-progress-meta">
                     {activeUploadProgress.totalBytes > 0
-                      ? `${formatBytes(activeUploadProgress.loadedBytes)} / ${formatBytes(activeUploadProgress.totalBytes)} · `
+                      ? `${formatCoreBytes(t, activeUploadProgress.loadedBytes)} / ${formatCoreBytes(t, activeUploadProgress.totalBytes)} · `
                       : ""}
                     {Math.round(activeUploadProgress.percent)}%
                     {onDismissUploadProgress && (activeUploadProgress.phase === "done" || activeUploadProgress.phase === "error") && (
                       <button
                         type="button"
                         style={{ marginLeft: "6px", background: "none", border: 0, color: "inherit", cursor: "pointer" }}
-                        aria-label="Скрыть статус загрузки"
+                        aria-label={t("workspace.upload.dismiss")}
                         onClick={onDismissUploadProgress}
                       >
                         ×
@@ -3111,7 +3110,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             )}
 
             {pendingFiles.length > 0 && !editingMsg && (
-              <div className="composer-attachments" data-testid="composer-attachments" aria-label="Прикреплённые файлы">
+              <div className="composer-attachments" data-testid="composer-attachments" aria-label={t("workspace.attachments.label")}>
                 {pendingFiles.map((item) => (
                   <div key={item.id} className="composer-attachment-chip">
                     {item.previewUrl ? (
@@ -3123,13 +3122,13 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     )}
                     <div className="composer-attachment-meta">
                       <strong title={item.file.name}>{item.file.name}</strong>
-                      <small>{formatBytes(item.file.size)}</small>
+                      <small>{formatCoreBytes(t, item.file.size)}</small>
                     </div>
                     <button
                       type="button"
                       className="composer-attachment-remove"
-                      aria-label={`Убрать файл ${item.file.name}`}
-                      title="Убрать вложение"
+                      aria-label={formatCoreMessage(t, "workspace.attachments.remove", {name: item.file.name})}
+                      title={t("workspace.attachments.removeTitle")}
                       disabled={uploadingFile}
                       onClick={() => removePendingFile(item.id)}
                     >
@@ -3190,8 +3189,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <button
                 className="icon"
                 type="button"
-                aria-label="Добавить файл"
-                title="Прикрепить E2EE файл"
+                aria-label={t("dialogs.files.add")}
+                title={t("workspace.attachments.attachTitle")}
                 disabled={uploadingFile}
                 onClick={() => fileInputRef.current?.click()}
               >
@@ -3258,9 +3257,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 rows={1}
                 placeholder={
                   uploadingFile
-                    ? "Шифрование и отправка файла…"
+                    ? t("workspace.attachments.sending")
                     : pendingFiles.length > 0
-                      ? "Добавить подпись к вложению…"
+                      ? t("workspace.attachments.caption")
                       : "Написать сообщение…"
                 }
                 aria-label="Сообщение"

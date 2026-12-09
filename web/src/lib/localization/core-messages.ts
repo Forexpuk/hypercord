@@ -3,6 +3,19 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.download.decrypting": "Decrypting E2EE…",
+  "workspace.download.done": "Saved",
+  "workspace.download.error": "Download failed",
+  "workspace.download.pending": "Downloading…",
+  "workspace.upload.done": "Uploaded",
+  "workspace.upload.error": "Upload failed",
+  "workspace.upload.dismiss": "Hide upload status",
+  "workspace.attachments.label": "Attached files",
+  "workspace.attachments.remove": "Remove file {name}",
+  "workspace.attachments.removeTitle": "Remove attachment",
+  "workspace.attachments.attachTitle": "Attach E2EE file",
+  "workspace.attachments.caption": "Add a caption to the attachment…",
+  "workspace.attachments.sending": "Encrypting and sending file…",
   "transfer.phase.compressing": "Compressing photo",
   "transfer.phase.encrypting": "Encrypting",
   "transfer.phase.uploading": "Uploading",
@@ -368,6 +381,19 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.download.decrypting": "Расшифровка E2EE…",
+  "workspace.download.done": "Сохранено",
+  "workspace.download.error": "Ошибка скачивания",
+  "workspace.download.pending": "Скачивание…",
+  "workspace.upload.done": "Загружено",
+  "workspace.upload.error": "Ошибка загрузки",
+  "workspace.upload.dismiss": "Скрыть статус загрузки",
+  "workspace.attachments.label": "Прикреплённые файлы",
+  "workspace.attachments.remove": "Убрать файл {name}",
+  "workspace.attachments.removeTitle": "Убрать вложение",
+  "workspace.attachments.attachTitle": "Прикрепить E2EE файл",
+  "workspace.attachments.caption": "Добавить подпись к вложению…",
+  "workspace.attachments.sending": "Шифрование и отправка файла…",
   "transfer.phase.compressing": "Сжатие фото",
   "transfer.phase.encrypting": "Шифрование",
   "transfer.phase.uploading": "Загрузка",
@@ -740,6 +766,7 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.attachments.remove": {name: string};
   "transfer.label": {phase: string; name: string};
   "units.bytes.b": {value: string};
   "units.bytes.kib": {value: string};

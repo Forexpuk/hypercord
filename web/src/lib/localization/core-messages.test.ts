@@ -3,7 +3,22 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(356);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(369);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.attachments.") || key.startsWith("workspace.download.") || key.startsWith("workspace.upload.")).sort()).toEqual([
+      "workspace.attachments.attachTitle",
+      "workspace.attachments.caption",
+      "workspace.attachments.label",
+      "workspace.attachments.remove",
+      "workspace.attachments.removeTitle",
+      "workspace.attachments.sending",
+      "workspace.download.decrypting",
+      "workspace.download.done",
+      "workspace.download.error",
+      "workspace.download.pending",
+      "workspace.upload.dismiss",
+      "workspace.upload.done",
+      "workspace.upload.error",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("transfer.") || key.startsWith("units.bytes.")).sort()).toEqual([
       "transfer.label",
       "transfer.phase.compressing",
