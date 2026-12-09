@@ -3,7 +3,35 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(301);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(327);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.files.")).sort()).toEqual([
+      "dialogs.files.add",
+      "dialogs.files.allChannels",
+      "dialogs.files.channel",
+      "dialogs.files.clearChannel",
+      "dialogs.files.close",
+      "dialogs.files.count",
+      "dialogs.files.description",
+      "dialogs.files.description.filtered",
+      "dialogs.files.description.loading",
+      "dialogs.files.dismiss",
+      "dialogs.files.download",
+      "dialogs.files.empty",
+      "dialogs.files.filter",
+      "dialogs.files.filter.all",
+      "dialogs.files.filter.archive",
+      "dialogs.files.filter.document",
+      "dialogs.files.filter.image",
+      "dialogs.files.list",
+      "dialogs.files.placeholder",
+      "dialogs.files.search",
+      "dialogs.files.sort",
+      "dialogs.files.sort.name",
+      "dialogs.files.sort.recent",
+      "dialogs.files.sort.size",
+      "dialogs.files.title",
+      "dialogs.files.uploading",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("dialogs.gif.")).sort()).toEqual([
       "dialogs.gif.close",
       "dialogs.gif.description",

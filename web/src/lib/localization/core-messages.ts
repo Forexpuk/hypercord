@@ -3,6 +3,32 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "dialogs.files.title": "File manager",
+  "dialogs.files.description.filtered": "Filter: {channel} · E2EE attachments",
+  "dialogs.files.description.loading": "Loading encrypted attachments from all channels and DMs…",
+  "dialogs.files.description": "All encrypted attachments in available channels and DMs (E2EE).",
+  "dialogs.files.close": "Close file manager",
+  "dialogs.files.search": "Search files",
+  "dialogs.files.placeholder": "Name, channel or author…",
+  "dialogs.files.filter": "Filter",
+  "dialogs.files.filter.all": "All",
+  "dialogs.files.filter.image": "Images",
+  "dialogs.files.filter.document": "Documents",
+  "dialogs.files.filter.archive": "Archives",
+  "dialogs.files.channel": "Filter by channel or direct messages",
+  "dialogs.files.allChannels": "All channels and DMs",
+  "dialogs.files.clearChannel": "Clear channel filter",
+  "dialogs.files.list": "Uploaded files",
+  "dialogs.files.empty": "No attachments match the current filter.",
+  "dialogs.files.count": "Files: {count}",
+  "dialogs.files.sort": "Sort files",
+  "dialogs.files.sort.recent": "By date",
+  "dialogs.files.sort.name": "By name",
+  "dialogs.files.sort.size": "By size",
+  "dialogs.files.uploading": "Encrypting…",
+  "dialogs.files.add": "Add file",
+  "dialogs.files.dismiss": "Close",
+  "dialogs.files.download": "Download file",
   "dialogs.gif.description": "Choose a GIF for the open conversation.",
   "dialogs.gif.close": "Close window",
   "dialogs.gif.search": "Search GIFs",
@@ -313,6 +339,32 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "dialogs.files.title": "Менеджер файлов",
+  "dialogs.files.description.filtered": "Фильтр: {channel} · зашифрованные вложения E2EE",
+  "dialogs.files.description.loading": "Загрузка зашифрованных вложений из всех каналов и ЛС…",
+  "dialogs.files.description": "Все зашифрованные вложения по доступным каналам и ЛС (E2EE).",
+  "dialogs.files.close": "Закрыть менеджер файлов",
+  "dialogs.files.search": "Поиск по файлам",
+  "dialogs.files.placeholder": "Название, канал или автор…",
+  "dialogs.files.filter": "Фильтр",
+  "dialogs.files.filter.all": "Все",
+  "dialogs.files.filter.image": "Изображения",
+  "dialogs.files.filter.document": "Документы",
+  "dialogs.files.filter.archive": "Архивы",
+  "dialogs.files.channel": "Фильтр по каналу или личным сообщениям",
+  "dialogs.files.allChannels": "Все каналы и ЛС",
+  "dialogs.files.clearChannel": "Сбросить фильтр канала",
+  "dialogs.files.list": "Загруженные файлы",
+  "dialogs.files.empty": "Вложений по текущему фильтру не найдено.",
+  "dialogs.files.count": "Файлов: {count}",
+  "dialogs.files.sort": "Сортировка файлов",
+  "dialogs.files.sort.recent": "По дате",
+  "dialogs.files.sort.name": "По имени",
+  "dialogs.files.sort.size": "По размеру",
+  "dialogs.files.uploading": "Шифрование…",
+  "dialogs.files.add": "Добавить файл",
+  "dialogs.files.dismiss": "Закрыть",
+  "dialogs.files.download": "Скачать файл",
   "dialogs.gif.description": "Выберите GIF для открытой переписки.",
   "dialogs.gif.close": "Закрыть окно",
   "dialogs.gif.search": "Поиск GIF",
@@ -630,6 +682,8 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "dialogs.files.description.filtered": {channel: string};
+  "dialogs.files.count": {count: number};
   "dialogs.gif.fallbackTitle": {number: number};
   "dialogs.gif.send": {title: string};
   "dialogs.createChannel.capacity": {min: number; max: number};

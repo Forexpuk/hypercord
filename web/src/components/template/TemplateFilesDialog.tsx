@@ -9,6 +9,8 @@ import { FileTransferBar } from "@/components/chat/MediaAttachments";
 import { memberDisplayName } from "./TemplateAvatar";
 import { StudioDialog } from "./TemplateDialogs";
 import { TIcon } from "./TemplateIcons";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { formatCoreMessage } from "@/lib/localization/core-messages";
 
 export type FileCategoryFilter = "all" | "image" | "document" | "archive";
 export type FileSortMode = "recent" | "name" | "size";
@@ -63,6 +65,7 @@ export function TemplateFilesDialog({
   onUploadFile,
   onOpenMediaViewer,
 }: TemplateFilesDialogProps) {
+  const t = useCoreMessages();
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState<FileCategoryFilter>("all");
   const [sortBy, setSortBy] = useState<FileSortMode>("recent");
@@ -270,17 +273,17 @@ export function TemplateFilesDialog({
               <TIcon id="folder" />
             </span>
             <div>
-              <h3 id="files-title">Менеджер файлов</h3>
+              <h3 id="files-title">{t("dialogs.files.title")}</h3>
               <p>
                 {channelFilter
-                  ? `Фильтр: ${channelLabel(channelFilter)} · зашифрованные вложения E2EE`
+                  ? formatCoreMessage(t, "dialogs.files.description.filtered", {channel: channelLabel(channelFilter)})
                   : loadingFiles
-                    ? "Загрузка зашифрованных вложений из всех каналов и ЛС…"
-                    : "Все зашифрованные вложения по доступным каналам и ЛС (E2EE)."}
+                    ? t("dialogs.files.description.loading")
+                    : t("dialogs.files.description")}
               </p>
             </div>
           </div>
-          <button type="button" className="x" aria-label="Закрыть менеджер файлов" onClick={onClose}>
+          <button type="button" className="x" aria-label={t("dialogs.files.close")} onClick={onClose}>
             <TIcon id="studio-x" />
           </button>
         </header>
@@ -293,20 +296,20 @@ export function TemplateFilesDialog({
               id="file-search"
               data-testid="files-search-input"
               type="search"
-              aria-label="Поиск по файлам"
-              placeholder="Название, канал или автор…"
+              aria-label={t("dialogs.files.search")}
+              placeholder={t("dialogs.files.placeholder")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
 
-          <div className="filter-row" aria-label="Фильтр">
+          <div className="filter-row" aria-label={t("dialogs.files.filter")}>
             {(
               [
-                ["all", "Все"],
-                ["image", "Изображения"],
-                ["document", "Документы"],
-                ["archive", "Архивы"],
+                ["all", t("dialogs.files.filter.all")],
+                ["image", t("dialogs.files.filter.image")],
+                ["document", t("dialogs.files.filter.document")],
+                ["archive", t("dialogs.files.filter.archive")],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -324,11 +327,11 @@ export function TemplateFilesDialog({
               id="file-channel-filter"
               data-testid="file-channel-filter"
               className="file-channel-select"
-              aria-label="Фильтр по каналу или личным сообщениям"
+              aria-label={t("dialogs.files.channel")}
               value={channelFilter || ""}
               onChange={(e) => setChannelFilter(e.target.value || null)}
             >
-              <option value="">Все каналы и ЛС</option>
+              <option value="">{t("dialogs.files.allChannels")}</option>
               {channels
                 .filter((c) => c.kind !== "voice")
                 .map((c) => (
@@ -343,7 +346,7 @@ export function TemplateFilesDialog({
                 className="filter-pill"
                 aria-pressed={true}
                 onClick={() => setChannelFilter(null)}
-                title="Сбросить фильтр канала"
+                title={t("dialogs.files.clearChannel")}
               >
                 {channelLabel(channelFilter)} ×
               </button>
@@ -351,10 +354,10 @@ export function TemplateFilesDialog({
           </div>
 
           <div className="files-split">
-            <section aria-label="Загруженные файлы">
+            <section aria-label={t("dialogs.files.list")}>
               <div className="items dense-rows" id="file-list">
                 {fileMessages.length === 0 ? (
-                  <p className="empty">Вложений по текущему фильтру не найдено.</p>
+                  <p className="empty">{t("dialogs.files.empty")}</p>
                 ) : (
                   fileMessages.map((fm) => {
                     const isSelected = selectedFile?.message_id === fm.message_id;
@@ -518,19 +521,19 @@ export function TemplateFilesDialog({
 
         <footer className="modal-foot">
           <p id="file-count" role="status">
-            Файлов: {fileMessages.length}
+            {formatCoreMessage(t, "dialogs.files.count", {count: fileMessages.length})}
           </p>
           <div className="actions">
             <select
               className="control-select"
               id="file-sort"
-              aria-label="Сортировка файлов"
+              aria-label={t("dialogs.files.sort")}
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as FileSortMode)}
             >
-              <option value="recent">По дате</option>
-              <option value="name">По имени</option>
-              <option value="size">По размеру</option>
+              <option value="recent">{t("dialogs.files.sort.recent")}</option>
+              <option value="name">{t("dialogs.files.sort.name")}</option>
+              <option value="size">{t("dialogs.files.sort.size")}</option>
             </select>
             <button
               type="button"
@@ -539,10 +542,10 @@ export function TemplateFilesDialog({
               disabled={uploading}
               onClick={() => filePickerRef.current?.click()}
             >
-              {uploading ? "Шифрование…" : "Добавить файл"}
+              {t(uploading ? "dialogs.files.uploading" : "dialogs.files.add")}
             </button>
             <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
-              Закрыть
+              {t("dialogs.files.dismiss")}
             </button>
             <button
               type="button"
@@ -553,7 +556,7 @@ export function TemplateFilesDialog({
                 if (selectedFile && !selectedIsDeleted) void onSaveFileAs(selectedFile);
               }}
             >
-              Скачать файл
+              {t("dialogs.files.download")}
             </button>
           </div>
         </footer>

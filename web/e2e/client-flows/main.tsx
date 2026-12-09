@@ -25,6 +25,7 @@ import { runStudioDialogCloseFlow } from "./studio-dialog-close";
 import { runVoiceRoomLocalizationFlow } from "./voice-room-localization";
 import { runCreateChannelLocalizationFlow } from "./create-channel-localization";
 import { runGifLocalizationFlow } from "./gif-localization";
+import { runFilesToolbarLocalizationFlow } from "./files-toolbar-localization";
 
 import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar";
 import { CallDurationTimer } from "../../src/components/call/CallDurationTimer";
@@ -118,6 +119,7 @@ function App() {
       checks.push(...await runVoiceRoomLocalizationFlow());
       checks.push(...await runCreateChannelLocalizationFlow());
       checks.push(...await runGifLocalizationFlow());
+      checks.push(...await runFilesToolbarLocalizationFlow());
 
       // 1. Typing indicator bar renders active typers and hides when cleared
       stateRef.current.setTypingNames(["alice"]);
