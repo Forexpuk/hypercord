@@ -31,6 +31,8 @@ import { runTransferLocalizationFlow } from "./transfer-localization";
 import { runWorkspaceAttachmentLocalizationFlow } from "./workspace-attachment-localization";
 import { runWorkspaceComposerLocalizationFlow } from "./workspace-composer-localization";
 import { runWorkspaceDmLocalizationFlow } from "./workspace-dm-localization";
+import { runWorkspaceSlashLocalizationFlow } from "./workspace-slash-localization";
+import { runWorkspaceRosterLocalizationFlow } from "./workspace-roster-localization";
 
 import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar";
 import { CallDurationTimer } from "../../src/components/call/CallDurationTimer";
@@ -130,6 +132,8 @@ function App() {
       checks.push(...await runWorkspaceAttachmentLocalizationFlow());
       checks.push(...await runWorkspaceComposerLocalizationFlow());
       checks.push(...await runWorkspaceDmLocalizationFlow());
+      checks.push(...await runWorkspaceSlashLocalizationFlow());
+      checks.push(...await runWorkspaceRosterLocalizationFlow());
 
       // 1. Typing indicator bar renders active typers and hides when cleared
       stateRef.current.setTypingNames(["alice"]);

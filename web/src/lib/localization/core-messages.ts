@@ -3,6 +3,34 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.roster.title": "MEMBERS ({count})",
+  "workspace.roster.hidePanel": "Hide members panel",
+  "workspace.roster.search": "Find a member",
+  "workspace.roster.group": "{status} · {count}",
+  "workspace.roster.call": "P2P call: {name}",
+  "workspace.roster.empty": "No members found",
+  "workspace.roster.hide": "Hide members",
+  "workspace.roster.show": "Show members",
+  "workspace.roster.heading": "Members",
+  "workspace.roster.description": "Workspace member list.",
+  "workspace.roster.total": "Total: {count}",
+  "workspace.slash.pee": "Start yellow rain for 3 seconds for everyone",
+  "workspace.slash.doodoo": "Start a poop rain 💩 for 4 seconds for everyone",
+  "workspace.slash.megadoodoo": "Throw a giant poop 💩 onto everyone’s screen",
+  "workspace.slash.goyda": "Show a waving tricolor flag fullscreen for 3 seconds",
+  "workspace.slash.music": "Open the shared media player (YouTube / mp3)",
+  "workspace.slash.todo": "Create a shared task list (/todo Title | Task 1 | Task 2)",
+  "workspace.slash.poll": "Create an E2EE poll (/poll Question | Option 1 | Option 2)",
+  "workspace.slash.cipher": "Show the encryption key emoji fingerprint (MITM check)",
+  "workspace.slash.soundpad": "Open the shared Soundpad (during calls only)",
+  "workspace.slash.board": "Open a collaborative whiteboard for diagrams and drawing",
+  "workspace.slash.kanban": "Open the Kanban task board or request a bot summary",
+  "workspace.slash.task": "Create a Kanban task through the bot (/task Title [high|medium|low])",
+  "workspace.slash.remind": "Set a reminder through the bot (/remind text)",
+  "workspace.slash.help": "Show available bot slash commands",
+  "workspace.slash.silent": "Send a silent message without notification (/silent text)",
+  "workspace.slash.shrug": "Send ¯\\_(ツ)_/¯ to the chat",
+  "workspace.slash.clear": "Clear the input field",
   "workspace.dm.title": "About your contact",
   "workspace.dm.call": "Call",
   "workspace.dm.video": "Video",
@@ -418,6 +446,34 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.roster.title": "УЧАСТНИКИ ({count})",
+  "workspace.roster.hidePanel": "Скрыть панель участников",
+  "workspace.roster.search": "Найти участника",
+  "workspace.roster.group": "{status} · {count}",
+  "workspace.roster.call": "Позвонить P2P: {name}",
+  "workspace.roster.empty": "Никого не найдено",
+  "workspace.roster.hide": "Скрыть участников",
+  "workspace.roster.show": "Показать участников",
+  "workspace.roster.heading": "Участники",
+  "workspace.roster.description": "Список участников рабочего пространства.",
+  "workspace.roster.total": "Всего: {count}",
+  "workspace.slash.pee": "Запустить жёлтый дождь на 3 секунды для всех участников",
+  "workspace.slash.doodoo": "Запустить дождь из какашек 💩 на 4 секунды для всех",
+  "workspace.slash.megadoodoo": "Бросить гигантскую какашку 💩 в экран всех участников",
+  "workspace.slash.goyda": "Запустить развивающийся триколор на весь экран на 3 секунды",
+  "workspace.slash.music": "Открыть общий медиа-плеер (YouTube / mp3)",
+  "workspace.slash.todo": "Создать общий список задач (/todo Заголовок | Задача 1 | Задача 2)",
+  "workspace.slash.poll": "Создать E2EE опрос (/poll Вопрос | Вариант 1 | Вариант 2)",
+  "workspace.slash.cipher": "Показать эмодзи-хеш ключей шифрования (проверка MITM)",
+  "workspace.slash.soundpad": "Открыть общий Soundpad (только в звонке)",
+  "workspace.slash.board": "Открыть совместную доску для схем и рисования",
+  "workspace.slash.kanban": "Открыть доску задач (Kanban) или запросить сводку у бота",
+  "workspace.slash.task": "Создать задачу в Kanban через бота (/task Название [high|medium|low])",
+  "workspace.slash.remind": "Зафиксировать напоминание через бота (/remind текст)",
+  "workspace.slash.help": "Показать список доступных slash-команд бота",
+  "workspace.slash.silent": "Отправить тихое сообщение без уведомления (/silent текст)",
+  "workspace.slash.shrug": "Отправить ¯\\_(ツ)_/¯ в чат",
+  "workspace.slash.clear": "Очистить поле ввода",
   "workspace.dm.title": "О собеседнике",
   "workspace.dm.call": "Позвонить",
   "workspace.dm.video": "Видео",
@@ -840,6 +896,10 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.roster.title": {count: number};
+  "workspace.roster.group": {status: string; count: number};
+  "workspace.roster.call": {name: string};
+  "workspace.roster.total": {count: number};
   "workspace.dm.files": {count: number};
   "workspace.composer.edit": {preview: string};
   "workspace.composer.reply": {name: string; preview: string};
@@ -942,4 +1002,11 @@ export function formatCoreBytes(t: CoreMessageLookup, bytes?: number): string {
   if (bytes < 1024 * 1024) return formatCoreMessage(t, "units.bytes.kib", {value: (bytes / 1024).toFixed(1)});
   if (bytes < 1024 * 1024 * 1024) return formatCoreMessage(t, "units.bytes.mib", {value: (bytes / (1024 * 1024)).toFixed(2)});
   return formatCoreMessage(t, "units.bytes.gib", {value: (bytes / (1024 * 1024 * 1024)).toFixed(2)});
+}
+
+// Localize only the description, never the command token or matcher.
+export function describeCoreSlashCommand(t: CoreMessageLookup, item: {cmd: string; desc: string}): string {
+  const key = `workspace.slash.${item.cmd.slice(1)}`;
+  if (!item.cmd.startsWith("/") || !Object.prototype.hasOwnProperty.call(CORE_ENGLISH, key)) return item.desc;
+  return t(key as CoreMessageKey);
 }
