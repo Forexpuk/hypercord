@@ -3,6 +3,17 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.roster.title": "MEMBERS ({count})",
+  "workspace.roster.hidePanel": "Hide members panel",
+  "workspace.roster.search": "Find a member",
+  "workspace.roster.group": "{status} · {count}",
+  "workspace.roster.call": "P2P call: {name}",
+  "workspace.roster.empty": "No members found",
+  "workspace.roster.hide": "Hide members",
+  "workspace.roster.show": "Show members",
+  "workspace.roster.heading": "Members",
+  "workspace.roster.description": "Workspace member list.",
+  "workspace.roster.total": "Total: {count}",
   "workspace.slash.pee": "Start yellow rain for 3 seconds for everyone",
   "workspace.slash.doodoo": "Start a poop rain 💩 for 4 seconds for everyone",
   "workspace.slash.megadoodoo": "Throw a giant poop 💩 onto everyone’s screen",
@@ -435,6 +446,17 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.roster.title": "УЧАСТНИКИ ({count})",
+  "workspace.roster.hidePanel": "Скрыть панель участников",
+  "workspace.roster.search": "Найти участника",
+  "workspace.roster.group": "{status} · {count}",
+  "workspace.roster.call": "Позвонить P2P: {name}",
+  "workspace.roster.empty": "Никого не найдено",
+  "workspace.roster.hide": "Скрыть участников",
+  "workspace.roster.show": "Показать участников",
+  "workspace.roster.heading": "Участники",
+  "workspace.roster.description": "Список участников рабочего пространства.",
+  "workspace.roster.total": "Всего: {count}",
   "workspace.slash.pee": "Запустить жёлтый дождь на 3 секунды для всех участников",
   "workspace.slash.doodoo": "Запустить дождь из какашек 💩 на 4 секунды для всех",
   "workspace.slash.megadoodoo": "Бросить гигантскую какашку 💩 в экран всех участников",
@@ -874,6 +896,10 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.roster.title": {count: number};
+  "workspace.roster.group": {status: string; count: number};
+  "workspace.roster.call": {name: string};
+  "workspace.roster.total": {count: number};
   "workspace.dm.files": {count: number};
   "workspace.composer.edit": {preview: string};
   "workspace.composer.reply": {name: string; preview: string};

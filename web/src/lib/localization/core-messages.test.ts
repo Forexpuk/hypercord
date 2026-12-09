@@ -4,7 +4,20 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(423);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(434);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.roster.")).sort()).toEqual([
+      "workspace.roster.call",
+      "workspace.roster.description",
+      "workspace.roster.empty",
+      "workspace.roster.group",
+      "workspace.roster.heading",
+      "workspace.roster.hide",
+      "workspace.roster.hidePanel",
+      "workspace.roster.search",
+      "workspace.roster.show",
+      "workspace.roster.title",
+      "workspace.roster.total",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.slash.")).sort()).toEqual([
       "workspace.slash.board",
       "workspace.slash.cipher",

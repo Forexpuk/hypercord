@@ -1537,12 +1537,12 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     <section className="nav-group" id="members">
       <div className="roster-head">
         <div className="roster-title-row">
-          <h2 id="roster-title">УЧАСТНИКИ ({members.length})</h2>
+          <h2 id="roster-title">{formatCoreMessage(t, "workspace.roster.title", {count: members.length})}</h2>
           <button
             type="button"
             className="icon roster-hide"
-            title="Скрыть панель участников"
-            aria-label="Скрыть панель участников"
+            title={t("workspace.roster.hidePanel")}
+            aria-label={t("workspace.roster.hidePanel")}
             onClick={() => setRosterCollapsed(true)}
           >
             <TIcon id="pane" />
@@ -1550,8 +1550,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         </div>
         <input
           type="search"
-          placeholder="Найти участника"
-          aria-label="Найти участника"
+          placeholder={t("workspace.roster.search")}
+          aria-label={t("workspace.roster.search")}
           value={rosterQuery}
           onChange={(e) => setRosterQuery(e.target.value)}
         />
@@ -1562,7 +1562,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           if (group.length === 0) return null;
           return (
             <React.Fragment key={String(isOnline)}>
-              <h3>{isOnline ? "В сети" : "Не в сети"} · {group.length}</h3>
+              <h3>{formatCoreMessage(t, "workspace.roster.group", {status: t(isOnline ? "workspace.presence.online" : "workspace.presence.offline"), count: group.length})}</h3>
               {group.map((m) => {
                 const isSelf = m.user_id === session.userId;
                 return (
@@ -1578,8 +1578,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     >
                       <TemplateAvatar member={m} className="member-avatar" showStatus />
                       <span>
-                        {memberDisplayName(m)}
-                        {isSelf ? " (Вы)" : ""}
+                        {isSelf ? formatCoreMessage(t, "dialogs.voiceRoom.self", {name: memberDisplayName(m)}) : memberDisplayName(m)}
                       </span>
                       {m.is_bot && <b className="bot-label">BOT</b>}
                     </button>
@@ -1588,8 +1587,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                         type="button"
                         className="icon"
                         style={{ width: "26px", height: "26px", flex: "none" }}
-                        title={`Позвонить P2P: ${memberDisplayName(m)}`}
-                        aria-label={`Позвонить P2P: ${memberDisplayName(m)}`}
+                        title={formatCoreMessage(t, "workspace.roster.call", {name: memberDisplayName(m)})}
+                        aria-label={formatCoreMessage(t, "workspace.roster.call", {name: memberDisplayName(m)})}
                         onClick={() => {
                           setMembersDrawerOpen(false);
                           onStartP2PCall(m.user_id, false);
@@ -1604,7 +1603,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             </React.Fragment>
           );
         })}
-        {rosterFiltered.length === 0 && <span className="nav-item">Никого не найдено</span>}
+        {rosterFiltered.length === 0 && <span className="nav-item">{t("workspace.roster.empty")}</span>}
       </div>
     </section>
   );
@@ -2430,8 +2429,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       ? t("workspace.dm.hide")
                       : t("workspace.dm.show")
                     : membersToggleExpanded
-                      ? "Скрыть участников"
-                      : "Показать участников"
+                      ? t("workspace.roster.hide")
+                      : t("workspace.roster.show")
                 }
                 title={
                   isDMChannel
@@ -2439,8 +2438,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       ? t("workspace.dm.hide")
                       : t("workspace.dm.show")
                     : membersToggleExpanded
-                      ? "Скрыть участников"
-                      : "Показать участников"
+                      ? t("workspace.roster.hide")
+                      : t("workspace.roster.show")
                 }
                 onClick={handleMembersToggle}
               >
@@ -4010,11 +4009,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <div className="modal-heading">
               <span className="item-icon"><TIcon id="people" /></span>
               <div>
-                <h3 id="members-dialog-heading">Участники</h3>
-                <p>Список участников рабочего пространства.</p>
+                <h3 id="members-dialog-heading">{t("workspace.roster.heading")}</h3>
+                <p>{t("workspace.roster.description")}</p>
               </div>
             </div>
-            <button type="button" className="x" aria-label="Закрыть окно" onClick={() => setMembersDrawerOpen(false)}>
+            <button type="button" className="x" aria-label={t("workspace.dm.close")} onClick={() => setMembersDrawerOpen(false)}>
               <TIcon id="studio-x" />
             </button>
           </header>
@@ -4022,10 +4021,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <div id="members-drawer">{renderRosterContent()}</div>
           </div>
           <footer className="modal-foot">
-            <p id="members-dialog-count">Всего: {members.length}</p>
+            <p id="members-dialog-count">{formatCoreMessage(t, "workspace.roster.total", {count: members.length})}</p>
             <div className="actions">
               <button type="button" className="secondary modal-close-mobile" onClick={() => setMembersDrawerOpen(false)}>
-                Закрыть
+                {t("workspace.dm.dismiss")}
               </button>
             </div>
           </footer>
