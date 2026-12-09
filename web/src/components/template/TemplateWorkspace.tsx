@@ -3394,7 +3394,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           id="ctx-menu"
           className="ctx-menu"
           role="menu"
-          aria-label="Действия"
+          aria-label={t("workspace.context.actions")}
           style={{
             position: "fixed",
             left: `${ctxMenuCoords?.left ?? Math.max(8, ctxMenuState.x)}px`,
@@ -3432,13 +3432,13 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         >
           {ctxMenuState.kind === "message" && (
             <>
-              <div className="ctx-emoji-row" role="group" aria-label="Реакции">
+              <div className="ctx-emoji-row" role="group" aria-label={t("workspace.context.reactions")}>
                 {QUICK_REACTIONS.map((em) => (
                   <button
                     key={em}
                     type="button"
                     role="menuitem"
-                    aria-label={`Реакция ${em}`}
+                    aria-label={formatCoreMessage(t, "workspace.context.reaction", {emoji: em})}
                     onClick={() => {
                       onToggleReaction(ctxMenuState.msg.message_id, em);
                       closeCtxMenu(false);
@@ -3458,7 +3458,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="up" />
-                Ответить
+                {t("workspace.context.reply")}
               </button>
               {onSendThreadReply && (
                 <button
@@ -3471,7 +3471,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                   }}
                 >
                   <TIcon id="hash" />
-                  Ответить в тред
+                  {t("workspace.context.replyThread")}
                 </button>
               )}
               {messageActionContributions.map((act) => (
@@ -3513,7 +3513,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 }}
               >
                 <TIcon id="file" />
-                Копировать текст
+                {t("workspace.context.copyText")}
               </button>
               {!(
                 ctxMenuState.msg.is_system ||
@@ -3531,7 +3531,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     }}
                   >
                     <TIcon id="pin" />
-                    {ctxMenuState.msg.pinned ? "Открепить" : "Закрепить"}
+                    {t(ctxMenuState.msg.pinned ? "workspace.context.unpin" : "workspace.context.pin")}
                   </button>
                   {ctxMenuState.msg.sender_user_id === session.userId && (
                     <button
@@ -3543,7 +3543,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       }}
                     >
                       <TIcon id="tune" />
-                      Редактировать
+                      {t("workspace.context.edit")}
                     </button>
                   )}
                   {(ctxMenuState.msg.sender_user_id === session.userId ||
@@ -3559,7 +3559,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       }}
                     >
                       <TIcon id="studio-x" />
-                      Удалить
+                      {t("workspace.context.delete")}
                     </button>
                   )}
                 </>

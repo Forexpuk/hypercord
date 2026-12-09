@@ -3,6 +3,16 @@ import { canonicalLocale, resolveMessage, type MessageCatalog } from "./locale-r
 // The embedded English catalog is the reference schema for migrated Core
 // surfaces. Add keys here before introducing optional translations.
 export const CORE_ENGLISH = Object.freeze({
+  "workspace.context.actions": "Actions",
+  "workspace.context.reactions": "Reactions",
+  "workspace.context.reaction": "Reaction {emoji}",
+  "workspace.context.reply": "Reply",
+  "workspace.context.replyThread": "Reply in thread",
+  "workspace.context.copyText": "Copy text",
+  "workspace.context.pin": "Pin",
+  "workspace.context.unpin": "Unpin",
+  "workspace.context.edit": "Edit",
+  "workspace.context.delete": "Delete",
   "markdown.gif.open": "GIF (open)",
   "markdown.gif.loading": "Loading GIF",
   "markdown.copyCode": "Copy code",
@@ -470,6 +480,16 @@ export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly lo
 // not an available-locale inventory. Remove the legacy composition default
 // when the complete English baseline and authenticated pack lifecycle land.
 export const LEGACY_RUSSIAN = Object.freeze({
+  "workspace.context.actions": "Действия",
+  "workspace.context.reactions": "Реакции",
+  "workspace.context.reaction": "Реакция {emoji}",
+  "workspace.context.reply": "Ответить",
+  "workspace.context.replyThread": "Ответить в тред",
+  "workspace.context.copyText": "Копировать текст",
+  "workspace.context.pin": "Закрепить",
+  "workspace.context.unpin": "Открепить",
+  "workspace.context.edit": "Редактировать",
+  "workspace.context.delete": "Удалить",
   "markdown.gif.open": "GIF (открыть)",
   "markdown.gif.loading": "Загрузка GIF",
   "markdown.copyCode": "Копировать код",
@@ -944,6 +964,7 @@ export function createCoreMessageLookup(
 // This is not a pack parser, general CLDR formatter or admission boundary.
 type NumberedDeviceKey = "settings.media.device.microphone" | "settings.media.device.output" | "settings.media.device.camera";
 type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
+  "workspace.context.reaction": {emoji: string};
   "workspace.body.call": {peer: string; duration: string};
   "workspace.body.poll": {count: number};
   "workspace.message.replyLine": {name: string; preview: string};

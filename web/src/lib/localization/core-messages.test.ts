@@ -4,7 +4,19 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(458);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(468);
+    expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.context.")).sort()).toEqual([
+      "workspace.context.actions",
+      "workspace.context.copyText",
+      "workspace.context.delete",
+      "workspace.context.edit",
+      "workspace.context.pin",
+      "workspace.context.reaction",
+      "workspace.context.reactions",
+      "workspace.context.reply",
+      "workspace.context.replyThread",
+      "workspace.context.unpin",
+    ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("markdown.")).sort()).toEqual([
       "markdown.copyCode",
       "markdown.gif.loading",
