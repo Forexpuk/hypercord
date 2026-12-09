@@ -1,0 +1,23 @@
+import { describe, expect, it } from "vitest";
+import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, type CoreMessageKey } from "./core-messages";
+
+describe("Embedded notification catalog", () => {
+  it("defines non-empty matching English and transitional Russian coverage", () => {
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(17);
+    expect(Object.keys(LEGACY_RUSSIAN).sort()).toEqual(Object.keys(CORE_ENGLISH).sort());
+    for (const key of Object.keys(CORE_ENGLISH) as CoreMessageKey[]) {
+      expect(CORE_ENGLISH[key].trim()).not.toBe("");
+      expect(CORE_ENGLISH[key]).not.toMatch(/[А-Яа-яЁё]/u);
+      expect(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN})(key)).toBe(LEGACY_RUSSIAN[key]);
+      expect(createCoreMessageLookup("en")(key)).toBe(CORE_ENGLISH[key]);
+    }
+    expect(Object.isFrozen(CORE_ENGLISH)).toBe(true);
+  });
+  it("uses only the supplied Core catalog, with per-key English fallback", () => {
+    const t = createCoreMessageLookup("ja", {ja: {"settings.notifications.title":"通知"}});
+    expect(t("settings.notifications.title")).toBe("通知");
+    expect(t("settings.notifications.callMode.always")).toBe("Always");
+    expect(createCoreMessageLookup("ja-JP", {ja: {"settings.notifications.title":"通知"}})("settings.notifications.title")).toBe("Notifications");
+    expect(() => t("plugin.example" as CoreMessageKey)).toThrow("Missing required English message");
+  });
+});

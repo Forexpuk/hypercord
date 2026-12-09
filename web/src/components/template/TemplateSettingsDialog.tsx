@@ -13,6 +13,7 @@ import { formatPttKeyLabel } from "@/lib/push-to-talk";
 import { formatBytes, type UnifiedSettingsTab } from "@/lib/app-types";
 import { StudioDialog, type TemplateUIPrefs } from "./TemplateDialogs";
 import { TIcon } from "./TemplateIcons";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
 
 const SecurityV2Panel = dynamic(
   () => import("@/components/SecurityV2Panel").then((m) => m.SecurityV2Panel),
@@ -143,11 +144,12 @@ export function TemplateSettingsDialog({
   telemetryHistory = [],
 }: TemplateSettingsDialogProps) {
   const isAdmin = role === "admin";
+  const t = useCoreMessages();
 
   const visibleTabs = [
     { id: "appearance" as const, label: "Интерфейс", icon: "tiles", group: "core" },
     { id: "messages" as const, label: "Сообщения", icon: "hash", group: "core" },
-    { id: "notifications" as const, label: "Уведомления", icon: "bell", group: "core" },
+    { id: "notifications" as const, label: t("settings.notifications.title"), icon: "bell", group: "core" },
     { id: "media" as const, label: "Звонки и E2EE", icon: "mic", group: "app" },
     { id: "security" as const, label: "Безопасность", icon: "pin", group: "app" },
     ...(isAdmin
@@ -491,12 +493,12 @@ export function TemplateSettingsDialog({
                 aria-labelledby="settings-tab-notifications"
                 hidden={tab !== "notifications"}
               >
-                <h4>Уведомления</h4>
-                <p>Предпочтения для входящих уведомлений и звуков.</p>
+                <h4>{t("settings.notifications.title")}</h4>
+                <p>{t("settings.notifications.description")}</p>
                 <label className="pref">
                   <span>
-                    <strong>Звуки уведомлений</strong>
-                    <small>Воспроизводить звук при новых сообщениях.</small>
+                    <strong>{t("settings.notifications.messageSounds")}</strong>
+                    <small>{t("settings.notifications.messageSounds.help")}</small>
                   </span>
                   <input
                     id="profile-sounds"
@@ -507,8 +509,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Рингтон входящих звонков</strong>
-                    <small>Звуковое оповещение при входящем P2P-вызове.</small>
+                    <strong>{t("settings.notifications.callSounds")}</strong>
+                    <small>{t("settings.notifications.callSounds.help")}</small>
                   </span>
                   <input
                     type="checkbox"
@@ -518,8 +520,8 @@ export function TemplateSettingsDialog({
                 </label>
                 <label className="pref">
                   <span>
-                    <strong>Режим уведомлений о звонках</strong>
-                    <small>Когда показывать системное оповещение о звонке.</small>
+                    <strong>{t("settings.notifications.callMode")}</strong>
+                    <small>{t("settings.notifications.callMode.help")}</small>
                   </span>
                   <select
                     className="settings-select"
@@ -530,22 +532,22 @@ export function TemplateSettingsDialog({
                       })
                     }
                   >
-                    <option value="always">Всегда</option>
-                    <option value="foreground_only">Только в открытой вкладке</option>
-                    <option value="never">Отключено</option>
+                    <option value="always">{t("settings.notifications.callMode.always")}</option>
+                    <option value="foreground_only">{t("settings.notifications.callMode.foreground")}</option>
+                    <option value="never">{t("settings.notifications.callMode.never")}</option>
                   </select>
                 </label>
                 <div className="settings-card">
                   <div className="settings-row">
                     <div>
-                      <strong style={{ display: "block", fontSize: "12.5px" }}>Системные push-уведомления</strong>
+                      <strong style={{ display: "block", fontSize: "12.5px" }}>{t("settings.notifications.push")}</strong>
                       <small style={{ color: "var(--sub)", fontSize: "11.5px" }}>
-                        Статус браузера:{" "}
+                        {t("settings.notifications.permissionStatus")}{" "}
                         {notifyPerm === "granted"
-                          ? "разрешены"
+                          ? t("settings.notifications.permission.granted")
                           : notifyPerm === "denied"
-                            ? "заблокированы в браузере"
-                            : "не запрошены"}
+                            ? t("settings.notifications.permission.denied")
+                            : t("settings.notifications.permission.default")}
                       </small>
                     </div>
                     {notifyPerm !== "granted" && (
@@ -559,7 +561,7 @@ export function TemplateSettingsDialog({
                           }
                         }}
                       >
-                        Разрешить
+                        {t("settings.notifications.permission.request")}
                       </button>
                     )}
                   </div>
