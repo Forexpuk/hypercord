@@ -51,7 +51,7 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("DRAFT FOR REVIEW", license_text)
         self.assertIn("grants no rights", license_text)
         self.assertIn("both Project Authors", license_text)
-        self.assertIn("explicit authorisation to distribute", license_text)
+        self.assertIn("express authorisation to distribute", license_text)
         self.assertIn("Notice is deemed received", license_text)
 
     def test_pull_request_template_requires_a_license_declaration(self) -> None:
