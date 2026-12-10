@@ -117,7 +117,11 @@ func ParseAndValidatePack(raw []byte, reference map[string]string, requiredCoreS
 	if canonicalLoc == EnglishLocale {
 		return nil, errors.New("embedded English (en) locale cannot be overridden by a language pack")
 	}
-	if err := validateSafeText("display_name", doc.DisplayName, MaxDisplayNameRunes, false); err != nil {
+	displayName := trimASCIIWhitespace(doc.DisplayName)
+	if hasNonASCIIEdgeWhitespace(displayName) {
+		return nil, errors.New("display_name must not have non-ASCII whitespace at its edges")
+	}
+	if err := validateSafeText("display_name", displayName, MaxDisplayNameRunes, false); err != nil {
 		return nil, err
 	}
 	if doc.Direction != "ltr" && doc.Direction != "rtl" {
@@ -130,7 +134,10 @@ func ParseAndValidatePack(raw []byte, reference map[string]string, requiredCoreS
 		return nil, fmt.Errorf("incompatible core_schema_version %d (expected %d)", doc.CoreSchemaVersion, requiredCoreSchemaVersion)
 	}
 
-	publisher := strings.TrimSpace(doc.Publisher)
+	publisher := trimASCIIWhitespace(doc.Publisher)
+	if hasNonASCIIEdgeWhitespace(publisher) {
+		return nil, errors.New("publisher must not have non-ASCII whitespace at its edges")
+	}
 	if doc.LocalOrigin {
 		if publisher != "" {
 			return nil, errors.New("local_origin packs must not claim an external publisher")
@@ -181,7 +188,7 @@ func ParseAndValidatePack(raw []byte, reference map[string]string, requiredCoreS
 		PackageID:         doc.PackageID,
 		Version:           doc.Version,
 		Locale:            canonicalLoc,
-		DisplayName:       strings.TrimSpace(doc.DisplayName),
+		DisplayName:       displayName,
 		Direction:         doc.Direction,
 		CoreSchemaVersion: doc.CoreSchemaVersion,
 		Publisher:         publisher,
@@ -246,8 +253,41 @@ func equalStringSlices(a, b []string) bool {
 	return true
 }
 
+func trimASCIIWhitespace(value string) string {
+	return strings.Trim(value, "\t\n\v\f\r ")
+}
+
+func isCrossRuntimeWhitespace(r rune) bool {
+	switch r {
+	case '\t', '\n', '\v', '\f', '\r', ' ',
+		'\u0085', '\u00A0', '\u1680', '\u2028', '\u2029',
+		'\u202F', '\u205F', '\u3000', '\uFEFF':
+		return true
+	}
+	return r >= 0x2000 && r <= 0x200A
+}
+
+func isWhitespaceOnly(value string) bool {
+	for _, r := range value {
+		if !isCrossRuntimeWhitespace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasNonASCIIEdgeWhitespace(value string) bool {
+	if value == "" {
+		return false
+	}
+	first, _ := utf8.DecodeRuneInString(value)
+	last, _ := utf8.DecodeLastRuneInString(value)
+	return (first > 0x7F && isCrossRuntimeWhitespace(first)) ||
+		(last > 0x7F && isCrossRuntimeWhitespace(last))
+}
+
 func validateSafeText(field, value string, maxRunes int, allowNewlineTab bool) error {
-	if strings.TrimSpace(value) == "" {
+	if isWhitespaceOnly(value) {
 		return fmt.Errorf("%s must not be empty or whitespace-only", field)
 	}
 	if utf8.RuneCountInString(value) > maxRunes {
