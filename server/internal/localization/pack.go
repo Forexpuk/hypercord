@@ -352,6 +352,7 @@ func readJSONUnicodeEscape(raw []byte, start int) (uint16, bool) {
 	}
 	return value, true
 }
+
 // decodeStrictPackDocument parses a JSON object while rejecting duplicate keys
 // at both top level and inside "messages", unknown top-level fields, trailing tokens,
 // and non-string message values.
