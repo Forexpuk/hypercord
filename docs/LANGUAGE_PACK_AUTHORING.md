@@ -59,6 +59,8 @@ Optional flags:
 
 ## 3. Server Installation & Rollback (Admin)
 
+> **Acceptance boundary:** a successful local CLI run validates the package against the checked-in Core reference and computes its canonical digest. It does not prove that a target server accepted the upload, that the pack became the selected server default, or that a real client rendered it. Treat server admission and client install/activation as separate integration and release gates.
+
 1. Until the Settings → Language panel is wired into the settings dialog, use `POST /api/admin/localization/packs` as a server administrator.
 2. Upload the validated JSON file. For locally authored packs (`"local_origin": true`), explicitly set `approve_local_origin: true` in the API request.
 3. To update an installed locale, check **Replace existing pack** (`replace: true`) and supply the current `expected_revision` to prevent stale overwrites.
