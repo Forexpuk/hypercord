@@ -201,7 +201,7 @@ export function AdminBotsTab({
   isOpen,
   onGrantBotRoomKeys,
   onMembersChanged,
-  locale = "ru",
+  locale = "en",
 }: {
   token?: string;
   channels: AdminChannelOption[];
