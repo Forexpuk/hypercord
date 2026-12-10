@@ -18,6 +18,8 @@ EXPECTED = {
     "240150765ad62bdf5222aefa3d5a8588d2b58900:web/src/lib/pqc-crypto.ts:generic-api-key:16": "protocol-algorithm-identifier",
     "240150765ad62bdf5222aefa3d5a8588d2b58900:web/src/lib/pqc-crypto.ts:generic-api-key:17": "protocol-algorithm-identifier",
     "240150765ad62bdf5222aefa3d5a8588d2b58900:server/internal/e2ee/testdata/pqc-wire-interop-v3.json:generic-api-key:4": "deterministic-test-vector",
+    "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:357": "synthetic-installer-test-secret",
+    "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:365": "synthetic-installer-preservation-sentinel",
     "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:357": "test-fixture",
     "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:365": "test-fixture",
 }
