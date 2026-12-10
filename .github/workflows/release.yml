@@ -448,8 +448,8 @@ jobs:
               "https://www.virustotal.com/api/v3/files/${digest}")"
             case "$status" in
               200)
-                malicious="$(jq -er '.data.attributes.last_analysis_stats.malicious | select(type == "number")' "$response")"
-                suspicious="$(jq -er '.data.attributes.last_analysis_stats.suspicious | select(type == "number")' "$response")"
+                malicious="$(jq -er '.data.attributes.last_analysis_stats.malicious | select(type == "number" and . >= 0 and floor == .)' "$response")"
+                suspicious="$(jq -er '.data.attributes.last_analysis_stats.suspicious | select(type == "number" and . >= 0 and floor == .)' "$response")"
                 printf '%s: VirusTotal malicious=%s suspicious=%s\n' "$artifact" "$malicious" "$suspicious"
                 if (( malicious > 0 )); then
                   echo "::error::VirusTotal reports malicious detections for $artifact (SHA-256 $digest)."
