@@ -93,7 +93,7 @@ cp "$install_dir/deploy/docker-compose.yml" "$qa/docker-compose.yml.original"
 compose_tmp="$qa/docker-compose.yml.injected"
 # shellcheck disable=SC2016 # Keep the Compose interpolation literal for the negative test.
 sed '/^  coturn:$/a\
-    environment:
+    environment:\
       TURN_SECRET: ${TURN_SECRET}' "$install_dir/deploy/docker-compose.yml" > "$compose_tmp"
 mv "$compose_tmp" "$install_dir/deploy/docker-compose.yml"
 if bash "$repo/deploy/migrate-turn-secret.sh" --check "$install_dir" >/dev/null 2>&1; then
