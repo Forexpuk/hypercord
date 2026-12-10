@@ -9,7 +9,7 @@ IMPORTANT: This is a custom source-available license, not an OSI-approved Open S
 
 1. DEFINITIONS
 
-"Project Authors" means nexxrt and Forexpuk, the two equal co-authors of the HyperCord project. This designation records project authorship and governance; it does not transfer copyright or determine ownership of any particular contribution.
+"Project Authors" means nexxrt and Forexpuk, two distinct individuals and the two equal co-authors of the HyperCord project. This designation records project authorship and governance; it does not transfer copyright or determine ownership of any particular contribution.
 
 "Software" means first-party source code, object code, executable scripts, build, deployment, configuration, migration, test, and packaging code in the following paths: android/, deploy/, linux/, plugins/packages/, scripts/, security/, server/, web/, windows/, .githooks/, .github/actions/, and .github/workflows/, together with the root-level files .dockerignore, .env.example, Dockerfile, and Directory.Build.props. It includes only material that the relevant Licensor owns or is authorised to license and that is distributed under this License.
 
