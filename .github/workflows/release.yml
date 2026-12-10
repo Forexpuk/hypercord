@@ -432,7 +432,13 @@ jobs:
           set -euo pipefail
           umask 077
           [[ -n "${VT_API_KEY:-}" ]] || { echo '::error::VT_REPUTATION_SCAN_ENABLED is true but VT_API_KEY is missing from the release-management Environment.'; exit 1; }
-          [[ "$VT_API_KEY" != *
+          [[ "$VT_API_KEY" =~ ^[A-Za-z0-9_-]+$ ]] || {
+            echo '::error::VT_API_KEY contains characters unsafe for a curl config value.'
+            exit 1
+          }
+          curl_config="$RUNNER_TEMP/virustotal-curl.conf"
+          printf 'header = "x-apikey: %s"\n' "$VT_API_KEY" > "$curl_config"
+          chmod 0600 "$curl_config"
           trap 'rm -f "$curl_config"' EXIT
           unset VT_API_KEY
           for artifact in HyperCord-android.apk HyperCord-win-x64.exe HyperCord-linux-x86_64.tar.gz; do
