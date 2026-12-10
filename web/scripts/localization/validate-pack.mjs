@@ -65,9 +65,25 @@ function isBidiOrControlCodePoint(cp, allowNewlineTab) {
   return false;
 }
 
+function hasUnpairedSurrogate(value) {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(i + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
 function validateSafeText(fieldName, value, maxRunes, allowNewlineTab) {
   if (typeof value !== "string") {
     return `${fieldName} must be a string`;
+  }
+  if (hasUnpairedSurrogate(value)) {
+    return fieldName + " contains an unpaired UTF-16 surrogate";
   }
   if (value.trim().length === 0) {
     return `${fieldName} must not be empty`;
