@@ -7,7 +7,8 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 qa=$(mktemp -d /tmp/hypercord-turn-rotation-e2e.XXXXXX)
 install_dir="$qa/install"
 project="hc-turn-rotation-e2e-$$"
-export HYPERCORD_COMPOSE_PROJECT="$project"
+config_file="$qa/hypercord-deploy.conf"
+export HYPERCORD_DEPLOY_CONFIG="$config_file"
 cleanup() {
   docker compose --env-file "$install_dir/.env" --env-file "$install_dir/deploy/image.env" \
     -p "$project" --project-directory "$install_dir/deploy" \
@@ -17,6 +18,9 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$install_dir/deploy/coturn"
+printf 'HYPERCORD_COMPOSE_PROJECT=%s\n' "$project" > "$config_file"
+chown root:root "$config_file"
+chmod 0600 "$config_file"
 cp "$repo/deploy/render-coturn-config.sh" "$install_dir/deploy/render-coturn-config.sh"
 cp "$repo/deploy/migrate-turn-secret.sh" "$install_dir/deploy/migrate-turn-secret.sh"
 cp "$repo/deploy/rotate-turn-secret.sh" "$install_dir/deploy/rotate-turn-secret.sh"

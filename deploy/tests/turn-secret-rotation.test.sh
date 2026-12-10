@@ -157,6 +157,30 @@ if bash "$install_dir/deploy/rotate-turn-secret.sh" --apply "$install_dir" >/dev
   exit 1
 fi
 
+# Rotation and migration must also serialize against the production deploy lock.
+deploy_lock_file="$install_dir/deploy/.deploy.lock"
+deploy_lock_ready="$qa/deploy-lock.ready"
+: > "$deploy_lock_file"
+chmod 0600 "$deploy_lock_file"
+# shellcheck disable=SC2016
+flock -n "$deploy_lock_file" bash -c 'printf ready > "$1"; sleep 2' _ "$deploy_lock_ready" &
+deploy_lock_pid=$!
+for _ in $(seq 1 100); do
+  [[ -e "$deploy_lock_ready" ]] && break
+  sleep 0.02
+done
+[[ -e "$deploy_lock_ready" ]] || { echo 'failed to acquire production deploy lock' >&2; exit 1; }
+if bash "$install_dir/deploy/rotate-turn-secret.sh" --apply --restart "$install_dir" >/dev/null 2>&1; then
+  echo 'rotation proceeded while a production deployment held .deploy.lock' >&2
+  exit 1
+fi
+if bash "$install_dir/deploy/migrate-turn-secret.sh" --apply "$install_dir" >/dev/null 2>&1; then
+  echo 'migration proceeded while a production deployment held .deploy.lock' >&2
+  exit 1
+fi
+wait "$deploy_lock_pid"
+rm -f -- "$deploy_lock_file"
+
 # Migration and rotation must serialize on one lock before either can read/write credentials.
 lock_file="$install_dir/.turn-secret-operation.lock"
 lock_ready="$qa/turn-operation-lock.ready"

@@ -21,7 +21,7 @@ die() { printf '[hypercord-turn-rotation] ERROR: %s\n' "$*" >&2; exit 1; }
 
 mode=check
 restart=0
-install_dir=/opt/hypercord
+install_dir_arg=''
 while (($#)); do
   case "$1" in
     --check) mode=check ;;
@@ -29,13 +29,31 @@ while (($#)); do
     --restart) restart=1 ;;
     --help|-h) usage ;;
     --*) usage ;;
-    *) install_dir=$1 ;;
+    *)
+      [[ -z "$install_dir_arg" ]] || usage
+      install_dir_arg=$1
+      ;;
   esac
   shift
 done
 [[ "$mode" == apply && $restart -eq 1 || "$mode" == check && $restart -eq 0 ]] \
   || die 'Use --check alone or --apply --restart. A file-only rotation is not supported.'
 [[ $EUID -eq 0 ]] || die 'Run this script as root; the TURN environment and Docker socket are root-only.'
+
+config_file=${HYPERCORD_DEPLOY_CONFIG:-/etc/hypercord-deploy.conf}
+[[ ! -L "$config_file" ]] || die 'Deployment config must not be a symlink.'
+if [[ -e "$config_file" ]]; then
+  [[ -f "$config_file" && -r "$config_file" ]] || die 'Deployment config must be a readable regular file.'
+  [[ "$(stat -c '%u' "$config_file")" == 0 ]] || die 'Deployment config must be root-owned.'
+  config_mode=$(stat -c '%a' "$config_file")
+  (( (8#$config_mode & 022) == 0 )) || die 'Deployment config must not be group/world writable.'
+  # This file is trusted root-owned deployment configuration, matching remote-deploy.sh.
+  # shellcheck source=/dev/null
+  source "$config_file"
+fi
+install_dir=${install_dir_arg:-${HYPERCORD_DEPLOY_DIR:-/opt/hypercord}}
+compose_project=${HYPERCORD_COMPOSE_PROJECT:-deploy}
+[[ "$compose_project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die 'Invalid Docker Compose project name.'
 
 for cmd in docker jq openssl flock realpath stat mktemp cp mv chown chmod python3; do
   command -v "$cmd" >/dev/null 2>&1 || die "Required command is missing: $cmd"
@@ -74,7 +92,7 @@ compose() {
   docker compose \
     --env-file "$env_file" \
     --env-file "$image_env" \
-    -p "${HYPERCORD_COMPOSE_PROJECT:-deploy}" \
+    -p "$compose_project" \
     --project-directory "$install_dir/deploy" \
     -f "$compose_file" "$@"
 }
@@ -129,13 +147,28 @@ for key, value in values.items():
 PY
 }
 
-# Migration and rotation must hold the same lock before reading or changing
-# credential state. Otherwise a migration can rewrite Coturn config while a
-# rotation is generating and deploying a new secret.
+# Serialize against production image deployments as well as other TURN
+# operations. remote-deploy.sh uses this exact .deploy.lock path.
 if [[ "$mode" == apply ]]; then
+  deploy_lock_file="$install_dir/deploy/.deploy.lock"
+  [[ ! -L "$deploy_lock_file" ]] || die 'The deployment lock must not be a symlink.'
+  if [[ -e "$deploy_lock_file" ]]; then
+    [[ -f "$deploy_lock_file" && "$(stat -c '%u' "$deploy_lock_file")" == 0 ]] \
+      || die 'The deployment lock must be a root-owned regular file.'
+  fi
+  exec 8>>"$deploy_lock_file"
+  chmod 0600 "$deploy_lock_file"
+  flock -n 8 || die 'Another production deployment is in progress.'
+
+  # Migration and rotation must hold the same lock before reading or changing
+  # credential state. Otherwise they could rewrite Coturn config concurrently.
   command -v flock >/dev/null 2>&1 || die 'flock is required.'
   lock_file="$install_dir/.turn-secret-operation.lock"
   [[ ! -L "$lock_file" ]] || die 'The TURN operation lock must not be a symlink.'
+  if [[ -e "$lock_file" ]]; then
+    [[ -f "$lock_file" && "$(stat -c '%u' "$lock_file")" == 0 ]] \
+      || die 'The TURN operation lock must be a root-owned regular file.'
+  fi
   exec 9>>"$lock_file"
   chmod 0600 "$lock_file"
   flock -n 9 || die 'Another TURN migration or rotation is already running.'
