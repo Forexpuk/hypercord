@@ -221,6 +221,10 @@ bash "$migration" --check "$install_dir" >/dev/null \
 # This prevents the server from issuing new credentials while Coturn still has
 # the previous shared secret.
 compose stop server coturn >/dev/null
+for old_id in "$old_server_id" "$old_coturn_id"; do
+  [[ "$(docker inspect --format '{{.State.Running}}' "$old_id")" == false ]] \
+    || die 'Both TURN credential consumers must stop before Coturn is started with the new secret.'
+done
 compose up -d --no-deps --force-recreate --pull never coturn >/dev/null
 coturn_id=$(container_id coturn)
 [[ "$coturn_id" != "$old_coturn_id" ]] || die 'Compose did not recreate Coturn.'

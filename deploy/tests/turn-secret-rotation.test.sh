@@ -49,6 +49,7 @@ if [[ ${1:-} == compose ]]; then
     exec "$TEST_REAL_DOCKER" compose "$@"
   fi
   if [[ " $* " == *' stop server coturn '* ]]; then
+    : > "${state_file}-stopped"
     exit 0
   fi
   if [[ " $* " == *' up '* && " $* " == *' server '* && " $* " == *' coturn '* ]]; then
@@ -80,7 +81,9 @@ if [[ ${1:-} == inspect ]]; then
   format=$2
   id=$3
   case "$format" in
-    '{{.State.Running}}') echo true ;;
+    '{{.State.Running}}')
+      if [[ -e "${state_file}-stopped" && ( "$id" == server-old || "$id" == coturn-old ) ]]; then echo false; else echo true; fi
+      ;;
     '{{.Image}}')
       if [[ "$id" == server-* ]]; then echo sha256:server-image; else echo sha256:coturn-image; fi
       ;;
@@ -177,7 +180,7 @@ backup=$(find "$install_dir/backups" -mindepth 1 -maxdepth 1 -type d -name 'turn
 # A failed new server health check must restore the previous secret and config.
 old_env_hash=$(sha256sum "$install_dir/.env" | awk '{print $1}')
 old_config_hash=$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')
-rm -f "$TEST_DOCKER_STATE-server" "$TEST_DOCKER_STATE-coturn"
+rm -f "$TEST_DOCKER_STATE-server" "$TEST_DOCKER_STATE-coturn" "$TEST_DOCKER_STATE-stopped"
 export TEST_FAIL_NEW_SERVER_HEALTH=1
 if bash "$install_dir/deploy/rotate-turn-secret.sh" --apply --restart "$install_dir" >/dev/null 2>&1; then
   echo 'rotation unexpectedly succeeded with an unhealthy replacement server' >&2
