@@ -17,6 +17,9 @@ mkdir -p "$qa/deploy/coturn" "$qa/tls"
 chmod 0755 "$qa/tls"
 cp "$repo/deploy/docker-compose.yml" "$qa/deploy/"
 cp "$repo/deploy/coturn/turnserver.conf" "$qa/deploy/coturn/"
+# Verbose mode is limited to the disposable test fixture so failures include
+# Coturn's protocol-level rejection reason without changing production config.
+printf 'verbose\n' >> "$qa/deploy/coturn/turnserver.conf"
 cat > "$qa/.env" <<'ENV'
 DOMAIN=turn-qa.invalid
 HYPERCORD_IMAGE=hypercord:qa-unused
@@ -83,13 +86,21 @@ network=$(docker inspect "$cid" | jq -er '.[0].NetworkSettings.Networks | keys |
 ip=$(docker inspect "$cid" | jq -er '.[0].NetworkSettings.Networks | to_entries | .[0].value.IPAddress')
 # Use an independently ready echo peer, not two allocations racing to bind
 # channels and permissions inside turnutils_uclient's client-to-client mode.
-docker run -d --name "$project-peer" --network "$network" --entrypoint turnutils_peer "$image" >/dev/null
+docker run -d --name "$project-peer" --network "$network" --entrypoint turnutils_peer "$image" -v >/dev/null
 peer_ip=$(docker inspect "$project-peer" | jq -er '.[0].NetworkSettings.Networks | to_entries | .[0].value.IPAddress')
 for ((i=0;i<15;i++)); do
   if docker exec "$project-peer" sh -c 'grep -qi ":0D98 " /proc/net/udp /proc/net/udp6'; then break; fi
   sleep 1
 done
 docker exec "$project-peer" sh -c 'grep -qi ":0D98 " /proc/net/udp /proc/net/udp6'
+show_transport_diagnostics() {
+  echo '=== turnutils_uclient output ===' >&2
+  cat "$qa/client.log" >&2 || true
+  echo '=== Coturn server logs ===' >&2
+  "${compose[@]}" logs --no-color coturn >&2 || true
+  echo '=== TURN peer logs ===' >&2
+  docker logs "$project-peer" >&2 || true
+}
 for transport in UDP TCP TLS; do
   flags=()
   case "$transport" in
@@ -98,12 +109,12 @@ for transport in UDP TCP TLS; do
   esac
   if ! timeout --kill-after=3s 20s docker run --rm --name "$project-client" --network "$network" \
     --mount "type=bind,src=$qa/tls/cert.pem,dst=/qa/cert.pem,readonly" --entrypoint turnutils_uclient "$image" \
-    "${flags[@]}" -c -m 1 -n 5 -e "$peer_ip" -r 3480 -W synthetic-local-qa-only-0123456789abcdef -u qa "$ip" > "$qa/client.log" 2>&1; then
-    cat "$qa/client.log" >&2
+    "${flags[@]}" -v -c -m 1 -n 5 -e "$peer_ip" -r 3480 -W synthetic-local-qa-only-0123456789abcdef -u qa "$ip" > "$qa/client.log" 2>&1; then
+    show_transport_diagnostics
     exit 1
   fi
   if ! grep -q 'tot_send_msgs=5, tot_recv_msgs=5' "$qa/client.log" || ! grep -q 'Total lost packets 0 ' "$qa/client.log"; then
-    cat "$qa/client.log" >&2
+    show_transport_diagnostics
     exit 1
   fi
   printf '%s: 5/5 packets received, no packet loss\n' "$transport"
