@@ -103,7 +103,8 @@ if [[ "$mode" == check ]]; then
 fi
 
 [[ ! -L "$install_dir/backups" ]] || die "The backups path must not be a symlink."
-mkdir -p -m 0700 -- "$install_dir/backups"
+mkdir -p -- "$install_dir/backups"
+chmod 0700 -- "$install_dir/backups"
 backup_dir=$(mktemp -d "$install_dir/backups/turn-secret-migration.XXXXXX")
 chmod 0700 "$backup_dir"
 cp -p -- "$compose_file" "$backup_dir/docker-compose.yml"
