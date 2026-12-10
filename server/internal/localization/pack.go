@@ -281,10 +281,84 @@ func isUnsafeRune(r rune, allowNewlineTab bool) bool {
 	return false
 }
 
+// validateJSONSurrogateEscapes rejects lone UTF-16 surrogate escapes before
+// encoding/json can replace them with U+FFFD. This keeps Go and JavaScript
+// validation/canonical digests consistent while allowing valid surrogate pairs.
+func validateJSONSurrogateEscapes(raw []byte) error {
+	inString := false
+	for i := 0; i < len(raw); {
+		if !inString {
+			if raw[i] == '"' {
+				inString = true
+			}
+			i++
+			continue
+		}
+
+		switch raw[i] {
+		case '"':
+			inString = false
+			i++
+		case '\\':
+			if i+1 >= len(raw) {
+				i++
+				continue
+			}
+			if raw[i+1] != 'u' {
+				i += 2
+				continue
+			}
+			unit, ok := readJSONUnicodeEscape(raw, i)
+			if !ok {
+				i += 2 // The JSON decoder reports malformed escape syntax.
+				continue
+			}
+			switch {
+			case unit >= 0xD800 && unit <= 0xDBFF:
+				next, valid := readJSONUnicodeEscape(raw, i+6)
+				if !valid || next < 0xDC00 || next > 0xDFFF {
+					return errors.New("JSON contains an unpaired UTF-16 surrogate escape")
+				}
+				i += 12
+			case unit >= 0xDC00 && unit <= 0xDFFF:
+				return errors.New("JSON contains an unpaired UTF-16 surrogate escape")
+			default:
+				i += 6
+			}
+		default:
+			i++
+		}
+	}
+	return nil
+}
+
+func readJSONUnicodeEscape(raw []byte, start int) (uint16, bool) {
+	if start < 0 || start+6 > len(raw) || raw[start] != '\\' || raw[start+1] != 'u' {
+		return 0, false
+	}
+	var value uint16
+	for _, b := range raw[start+2 : start+6] {
+		value <<= 4
+		switch {
+		case b >= '0' && b <= '9':
+			value |= uint16(b - '0')
+		case b >= 'a' && b <= 'f':
+			value |= uint16(b-'a') + 10
+		case b >= 'A' && b <= 'F':
+			value |= uint16(b-'A') + 10
+		default:
+			return 0, false
+		}
+	}
+	return value, true
+}
 // decodeStrictPackDocument parses a JSON object while rejecting duplicate keys
 // at both top level and inside "messages", unknown top-level fields, trailing tokens,
 // and non-string message values.
 func decodeStrictPackDocument(raw []byte) (*PackDocument, error) {
+	if err := validateJSONSurrogateEscapes(raw); err != nil {
+		return nil, err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 
