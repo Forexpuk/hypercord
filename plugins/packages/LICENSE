@@ -72,7 +72,7 @@ f. charging for the provider's own infrastructure, labour, availability, support
 
 A provider may distribute the Software as part of a Managed Hosted Service or provide customers with access to a provider-operated instance. The provider may not use this exception as a pretext for a Standalone Software Sale or for reselling access to a customer's Self-Hosted Deployment.
 
-Independent Plugins may be distributed under their own licence terms. This License does not impose royalties, revenue sharing, mandatory publication of plugin source code, or a requirement to obtain prior approval from the HyperCord project for an Independent Plugin. A plugin that includes or adapts material governed by this License remains subject to this License with respect to that material. The SDK, developer guide, and starter templates under plugins/ are proposed to be separately licensed under MIT as stated in Section 7.
+Independent Plugins may be distributed under their own licence terms. This License does not impose royalties, revenue sharing, mandatory publication of plugin source code, or a requirement to obtain prior approval from the HyperCord project for an Independent Plugin. A plugin that includes or adapts material governed by this License remains subject to this License with respect to that material. The SDK, developer guide, and starter templates identified in Section 7 are proposed to be separately licensed under MIT.
 
 5. ATTRIBUTION AND FORKS
 
@@ -110,7 +110,7 @@ Independent Plugins are not relicensed by this License merely because they are c
 
 8. CONTRIBUTIONS
 
-A contribution to the Software is covered by this License only when its copyright holder has expressly accepted these terms in a recorded written form, such as the contribution declaration in the pull request template, or has otherwise authorised the Licensor to distribute it under this License. A contribution to material under plugins/ outside plugins/packages/ is licensed under the MIT terms in plugins/LICENSE only when its copyright holder has expressly accepted those terms or has otherwise authorised that grant.
+A contribution to the Software is covered by this License only when its copyright holder has expressly accepted these terms in a recorded written form, such as the contribution declaration in the pull request template, or has otherwise authorised the Licensor to distribute it under this License. A contribution to plugins/README.md, plugins/sdk/, or plugins/templates/ is licensed under the MIT terms in plugins/LICENSE only when its copyright holder has expressly accepted those terms or has otherwise authorised that grant. A contribution under any other plugins/ path is not covered by either notice by default and requires its own explicit licence before distribution.
 
 Contributors retain ownership of their contributions. This project does not require copyright assignment. Each contributor grants only the rights necessary for the project and recipients to exercise the applicable licence for the contribution.
 
