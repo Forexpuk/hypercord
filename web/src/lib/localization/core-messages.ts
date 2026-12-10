@@ -1147,7 +1147,52 @@ export const CORE_ENGLISH = Object.freeze({
   "settings.notifications.permission.denied": "Blocked in the browser",
   "settings.notifications.permission.default": "Not requested",
   "settings.notifications.permission.request": "Allow",
-});
+})  "settings.language.sectionAria": "Language settings",
+  "settings.language.title": "Interface Language",
+  "settings.language.activePrefix": "Active language:",
+  "settings.language.offlineDigestVerified": " (offline cache; pack digest verified)",
+  "settings.language.offlineFallback": " (offline fallback)",
+  "settings.language.selectorLabel": "Language",
+  "settings.language.selectorAria": "Interface language",
+  "settings.language.followServerDefault": "Follow server default ({locale})",
+  "settings.language.englishLabel": "English (en)",
+  "settings.language.zeroPacksNotice": "English (en) is the embedded default. Additional language options appear automatically when an administrator installs a language pack.",
+  "settings.language.dormantNotice": "Your saved language preference ({preference}) is not currently installed on this server. Using {effective} until it becomes available again.",
+  "settings.language.status.preferenceUpdated": "Language preference updated.",
+  "settings.language.status.serverDefaultSet": "Server default language set to {locale}.",
+  "settings.language.status.packRemoved": "Removed language pack ({locale}).",
+  "settings.language.status.packInstalled": "Language pack installed.",
+  "settings.language.error.preferenceUpdate": "Failed to update language preference.",
+  "settings.language.error.inventoryNotReady": "Localization inventory is not loaded yet. Please retry after it finishes loading.",
+  "settings.language.error.serverDefaultUpdate": "Failed to update server default language.",
+  "settings.language.error.packRemove": "Failed to remove language pack ({locale}).",
+  "settings.language.error.fileRead": "Failed to read selected file.",
+  "settings.language.error.emptyPackJson": "Select or paste a language pack JSON file first.",
+  "settings.language.error.invalidJsonSyntax": "Invalid JSON syntax in language pack.",
+  "settings.language.error.notJsonObject": "Language pack must be a JSON object.",
+  "settings.language.error.packInstall": "Failed to install language pack.",
+  "settings.language.error.httpStatus": "Request failed (HTTP {status})",
+  "settings.language.admin.title": "Server Language Packs (Admin)",
+  "settings.language.admin.loadingHint": "Load the server localization inventory before changing the default locale or packs.",
+  "settings.language.admin.serverDefaultLabel": "Server default",
+  "settings.language.admin.serverDefaultAria": "Server default language",
+  "settings.language.admin.installedPacksHeading": "Installed packs ({count})",
+  "settings.language.admin.noInstalledPacks": "No optional language packs installed.",
+  "settings.language.admin.packMeta": "{provenance} · {translated}/{reference} keys · sha256:{digest}",
+  "settings.language.admin.provenanceVerified": "verified",
+  "settings.language.admin.removeAction": "Remove",
+  "settings.language.admin.confirmDeleteWarning": "Remove language pack {label} for all users on this server? Active sessions using {locale} will fall back immediately, and the server default resets to English (en) if it used this pack.",
+  "settings.language.admin.confirmDeleteSubmit": "Confirm removal",
+  "settings.language.admin.confirmDeleteCancel": "Cancel",
+  "settings.language.admin.installHeading": "Install or update language pack (JSON)",
+  "settings.language.admin.fileInputAria": "Language pack JSON file",
+  "settings.language.admin.textareaAria": "Language pack JSON payload",
+  "settings.language.admin.textareaPlaceholder": "Paste a v1 language-pack JSON document",
+  "settings.language.admin.approveLocalOrigin": "Approve local-origin pack",
+  "settings.language.admin.replaceExisting": "Replace existing pack for this locale",
+  "settings.language.admin.working": "Working...",
+  "settings.language.admin.installAction": "Install pack",
+;
 
 export type CoreMessageKey = keyof typeof CORE_ENGLISH;
 export type CoreMessageLookup = ((key: CoreMessageKey) => string) & {readonly locale: string};
@@ -2467,6 +2512,15 @@ type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
   "settings.securityV2.passkey.http": {status: number};
   "settings.securityV2.passkey.deleteHttp": {status: number};
   "settings.securityV2.pqc.http": {status: number};
+  "settings.language.followServerDefault": {locale: string};
+  "settings.language.dormantNotice": {preference: string; effective: string};
+  "settings.language.status.serverDefaultSet": {locale: string};
+  "settings.language.status.packRemoved": {locale: string};
+  "settings.language.error.packRemove": {locale: string};
+  "settings.language.error.httpStatus": {status: number};
+  "settings.language.admin.installedPacksHeading": {count: number};
+  "settings.language.admin.packMeta": {provenance: string; translated: number; reference: number; digest: string};
+  "settings.language.admin.confirmDeleteWarning": {label: string; locale: string};
 };
 
 // Compare the restricted placeholder grammar used by the current formatter.
@@ -2525,4 +2579,49 @@ export function describeCoreSlashCommand(t: CoreMessageLookup, item: {cmd: strin
   const key = `workspace.slash.${item.cmd.slice(1)}`;
   if (!item.cmd.startsWith("/") || !Object.prototype.hasOwnProperty.call(CORE_ENGLISH, key)) return item.desc;
   return t(key as CoreMessageKey);
-}
+}  "settings.language.sectionAria": "Настройки языка",
+  "settings.language.title": "Язык интерфейса",
+  "settings.language.activePrefix": "Активный язык:",
+  "settings.language.offlineDigestVerified": " (офлайн-кэш; контрольная сумма пакета проверена)",
+  "settings.language.offlineFallback": " (резервный офлайн-режим)",
+  "settings.language.selectorLabel": "Язык",
+  "settings.language.selectorAria": "Язык интерфейса",
+  "settings.language.followServerDefault": "Язык сервера по умолчанию ({locale})",
+  "settings.language.englishLabel": "English (en)",
+  "settings.language.zeroPacksNotice": "English (en) используется по умолчанию. Дополнительные языки появятся автоматически, когда администратор установит языковой пакет.",
+  "settings.language.dormantNotice": "Выбранный вами язык ({preference}) сейчас не установлен на сервере. Временно используется {effective}, пока пакет снова не станет доступен.",
+  "settings.language.status.preferenceUpdated": "Языковое предпочтение обновлено.",
+  "settings.language.status.serverDefaultSet": "Язык сервера по умолчанию изменён на {locale}.",
+  "settings.language.status.packRemoved": "Языковой пакет ({locale}) удалён.",
+  "settings.language.status.packInstalled": "Языковой пакет установлен.",
+  "settings.language.error.preferenceUpdate": "Не удалось обновить языковое предпочтение.",
+  "settings.language.error.inventoryNotReady": "Инвентарь локализации ещё не загружен. Повторите попытку после завершения загрузки.",
+  "settings.language.error.serverDefaultUpdate": "Не удалось обновить язык сервера по умолчанию.",
+  "settings.language.error.packRemove": "Не удалось удалить языковой пакет ({locale}).",
+  "settings.language.error.fileRead": "Не удалось прочитать выбранный файл.",
+  "settings.language.error.emptyPackJson": "Сначала выберите или вставьте JSON-файл языкового пакета.",
+  "settings.language.error.invalidJsonSyntax": "Некорректный синтаксис JSON в языковом пакете.",
+  "settings.language.error.notJsonObject": "Языковой пакет должен быть JSON-объектом.",
+  "settings.language.error.packInstall": "Не удалось установить языковой пакет.",
+  "settings.language.error.httpStatus": "Ошибка запроса (HTTP {status})",
+  "settings.language.admin.title": "Языковые пакеты сервера (Админ)",
+  "settings.language.admin.loadingHint": "Дождитесь загрузки инвентаря локализации сервера перед изменением языка по умолчанию или пакетов.",
+  "settings.language.admin.serverDefaultLabel": "По умолчанию на сервере",
+  "settings.language.admin.serverDefaultAria": "Язык сервера по умолчанию",
+  "settings.language.admin.installedPacksHeading": "Установленные пакеты ({count})",
+  "settings.language.admin.noInstalledPacks": "Дополнительные языковые пакеты не установлены.",
+  "settings.language.admin.packMeta": "{provenance} · {translated}/{reference} ключей · sha256:{digest}",
+  "settings.language.admin.provenanceVerified": "проверен",
+  "settings.language.admin.removeAction": "Удалить",
+  "settings.language.admin.confirmDeleteWarning": "Удалить языковой пакет {label} для всех пользователей этого сервера? Активные сессии с языком {locale} немедленно перейдут на резервный язык, а язык сервера по умолчанию сбросится на English (en), если использовал этот пакет.",
+  "settings.language.admin.confirmDeleteSubmit": "Подтвердить удаление",
+  "settings.language.admin.confirmDeleteCancel": "Отмена",
+  "settings.language.admin.installHeading": "Установить или обновить языковой пакет (JSON)",
+  "settings.language.admin.fileInputAria": "JSON-файл языкового пакета",
+  "settings.language.admin.textareaAria": "JSON-содержимое языкового пакета",
+  "settings.language.admin.textareaPlaceholder": "Вставьте JSON-документ языкового пакета v1",
+  "settings.language.admin.approveLocalOrigin": "Подтвердить локальное происхождение пакета (local_origin)",
+  "settings.language.admin.replaceExisting": "Заменить существующий пакет для этой локали",
+  "settings.language.admin.working": "Выполнение...",
+  "settings.language.admin.installAction": "Установить пакет",
+
