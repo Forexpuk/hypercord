@@ -26,6 +26,36 @@ class LicensingMetadataTests(unittest.TestCase):
             (ROOT / "LICENSE").read_text(encoding="utf-8"),
         )
 
+    def test_project_documentation_is_included_in_the_hcl_scope(self) -> None:
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        notice = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+
+        scope = license_text.split('"Licensor" means', 1)[0]
+        expected_paths = (
+            "docs/",
+            ".github/PULL_REQUEST_TEMPLATE.md",
+            "README.md",
+            "SPEC.md",
+            "CHANGELOG.md",
+            "SECURITY.md",
+            "AUTHORS.md",
+            "CONTRIBUTING.md",
+            "NOTICE.md",
+            "TRADEMARKS.md",
+            "AGENTS.md",
+            "VERSION",
+        )
+        for path in expected_paths:
+            with self.subTest(path=path):
+                self.assertIn(f"`{path}`", scope)
+
+        self.assertIn("Documentation files located within a listed Software directory are included", scope)
+        self.assertIn("plugins/README.md", license_text)
+        self.assertIn("outside the paths expressly listed above", license_text)
+        self.assertIn("project documentation in the paths listed in LICENSE", notice)
+        self.assertIn("Documentation within a listed Software directory is included", contributing)
+
     def test_plugin_sdk_and_templates_have_a_scoped_mit_license(self) -> None:
         license_text = (ROOT / "plugins" / "LICENSE").read_text(encoding="utf-8")
         self.assertIn("DRAFT", license_text)
