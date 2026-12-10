@@ -172,3 +172,14 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 | [`deploy/README.md`](deploy/README.md) | Production Docker Compose, Caddy PQC TLS, coturn, SSH monitoring, and rollback deployment. |
 | [`SECURITY.md`](SECURITY.md) | Vulnerability reporting and security boundaries. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and engineering notes. |
+
+
+## License
+
+HyperCord Community Edition is distributed under the [HyperCord Community License 1.0](LICENSE).
+
+The license permits free use, modification, and redistribution with required attribution. It prohibits standalone resale of HyperCord and resale of access to a customer-controlled self-hosted deployment, while permitting bona fide managed hosting, paid support and implementation services, commercial integrations, and independently developed paid plugins. Read [LICENSE](LICENSE) before redistribution.
+
+Forks must identify the original project and link to https://github.com/Forexpuk/hypercord. See [NOTICE.md](NOTICE.md) and [TRADEMARKS.md](TRADEMARKS.md).
+
+This is a source-available licence, not an OSI-approved Open Source licence. Third-party components retain their own licences.
