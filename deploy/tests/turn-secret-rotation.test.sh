@@ -131,6 +131,17 @@ PYENV
   esac
   exit 0
 fi
+if [[ ${1:-} == image && ${2:-} == inspect ]]; then
+  image_ref=${@: -1}
+  case "$image_ref" in
+    hypercord:qa-unused)
+      if [[ ${TEST_IMAGE_MISMATCH:-0} == 1 ]]; then echo sha256:wrong-server-image; else echo sha256:server-image; fi
+      ;;
+    coturn/*) echo sha256:coturn-image ;;
+    *) echo "unexpected image inspect reference: $image_ref" >&2; exit 93 ;;
+  esac
+  exit 0
+fi
 if [[ ${1:-} == top ]]; then
   echo 'PID COMMAND'
   if [[ ${TEST_LEGACY_COTURN_ARGS:-0} == 1 ]]; then
@@ -157,6 +168,24 @@ if bash "$install_dir/deploy/rotate-turn-secret.sh" --check "$install_dir" >/dev
   exit 1
 fi
 unset TEST_LEGACY_COTURN_ARGS
+
+# Refuse to rotate if image.env resolves to a different local image than the
+# containers currently serving production. No credential or service mutation is allowed.
+mismatch_env_hash=$(sha256sum "$install_dir/.env" | awk '{print $1}')
+mismatch_config_hash=$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')
+: > "$TEST_DOCKER_LOG"
+export TEST_IMAGE_MISMATCH=1
+if bash "$install_dir/deploy/rotate-turn-secret.sh" --check "$install_dir" >/dev/null 2>&1; then
+  echo 'rotation preflight accepted a Compose image reference that differs from the running server image' >&2
+  exit 1
+fi
+unset TEST_IMAGE_MISMATCH
+[[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$mismatch_env_hash" ]]
+[[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$mismatch_config_hash" ]]
+if grep -Eq 'compose .* (stop|up) ' "$TEST_DOCKER_LOG"; then
+  echo 'image mismatch preflight attempted to stop or recreate production services' >&2
+  exit 1
+fi
 
 # Read-only preflight must not alter either credential file.
 env_hash_before=$(sha256sum "$install_dir/.env" | awk '{print $1}')

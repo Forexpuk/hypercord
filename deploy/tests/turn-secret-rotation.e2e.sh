@@ -7,12 +7,14 @@ repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 qa=$(mktemp -d /tmp/hypercord-turn-rotation-e2e.XXXXXX)
 install_dir="$qa/install"
 project="hc-turn-rotation-e2e-$$"
+stale_image_ref=''
 config_file="$qa/hypercord-deploy.conf"
 export HYPERCORD_DEPLOY_CONFIG="$config_file"
 cleanup() {
   docker compose --env-file "$install_dir/.env" --env-file "$install_dir/deploy/image.env" \
     -p "$project" --project-directory "$install_dir/deploy" \
     -f "$install_dir/deploy/docker-compose.yml" down --remove-orphans >/dev/null 2>&1 || true
+  if [[ -n "$stale_image_ref" ]]; then docker image rm "$stale_image_ref" >/dev/null 2>&1 || true; fi
   rm -rf -- "$qa"
 }
 trap cleanup EXIT
@@ -141,6 +143,30 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 [[ "$healthy" == true ]] || { compose logs --no-color server >&2; exit 1; }
+
+# A stale image.env must be rejected before rotation can recreate either service.
+# Point the server at the already-present Coturn image to create a deterministic mismatch.
+stale_image_ref="hypercord:turn-rotation-stale-$$"
+docker image tag coturn/coturn:4.19-alpine@sha256:974824bdefa8759b7aa4508daf5066fdd9f5411e925055b6132fb2904aecca01 "$stale_image_ref"
+cp "$install_dir/deploy/image.env" "$qa/image.env.original"
+printf 'HYPERCORD_IMAGE=%s\n' "$stale_image_ref" > "$install_dir/deploy/image.env"
+chown root:root "$install_dir/deploy/image.env"
+chmod 0640 "$install_dir/deploy/image.env"
+pre_mismatch_server_id=$(compose ps -q server)
+pre_mismatch_coturn_id=$(compose ps -q coturn)
+pre_mismatch_env_hash=$(sha256sum "$install_dir/.env" | awk '{print $1}')
+pre_mismatch_config_hash=$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')
+if bash "$install_dir/deploy/rotate-turn-secret.sh" --check "$install_dir" >/dev/null 2>&1; then
+  echo 'rotation preflight accepted a stale Compose server image reference' >&2
+  exit 1
+fi
+[[ "$(compose ps -q server)" == "$pre_mismatch_server_id" ]]
+[[ "$(compose ps -q coturn)" == "$pre_mismatch_coturn_id" ]]
+[[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$pre_mismatch_env_hash" ]]
+[[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$pre_mismatch_config_hash" ]]
+mv -f "$qa/image.env.original" "$install_dir/deploy/image.env"
+chown root:root "$install_dir/deploy/image.env"
+chmod 0640 "$install_dir/deploy/image.env"
 
 bash "$install_dir/deploy/rotate-turn-secret.sh" --check "$install_dir" >/dev/null
 old_server_id=$(compose ps -q server)

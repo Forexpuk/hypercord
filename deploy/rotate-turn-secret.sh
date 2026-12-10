@@ -222,6 +222,22 @@ old_coturn_id=$coturn_id
 old_server_image=$(docker inspect --format '{{.Image}}' "$server_id")
 old_coturn_image=$(docker inspect --format '{{.Image}}' "$coturn_id")
 
+# Refuse to recreate a running service if the Compose image reference has drifted
+# from the image currently serving production. This is checked before any file or
+# service mutation so rollback never depends on an already-mismatched image.env.
+server_image_ref=$(compose config --format json | jq -er '.services.server.image') \
+  || die 'Unable to resolve the configured HyperCord server image.'
+coturn_image_ref=$(compose config --format json | jq -er '.services.coturn.image') \
+  || die 'Unable to resolve the configured Coturn image.'
+configured_server_image=$(docker image inspect --format '{{.Id}}' "$server_image_ref") \
+  || die 'Configured HyperCord server image is not available locally; refusing to rotate.'
+configured_coturn_image=$(docker image inspect --format '{{.Id}}' "$coturn_image_ref") \
+  || die 'Configured Coturn image is not available locally; refusing to rotate.'
+[[ "$configured_server_image" == "$old_server_image" ]] \
+  || die 'Configured HyperCord server image differs from the running container; reconcile image.env before rotating.'
+[[ "$configured_coturn_image" == "$old_coturn_image" ]] \
+  || die 'Configured Coturn image differs from the running container; reconcile the Compose image before rotating.'
+
 if [[ "$mode" == check ]]; then
   echo 'TURN rotation preflight passed. No files or services were changed.'
   exit 0
