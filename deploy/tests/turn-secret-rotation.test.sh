@@ -236,7 +236,7 @@ if bash "$install_dir/deploy/rotate-turn-secret.sh" --apply --restart "$install_
 fi
 [[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$pre_stop_env_hash" ]]
 [[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$pre_stop_config_hash" ]]
-if grep -Eq 'compose (stop server coturn|up -d --no-deps --force-recreate --pull never (coturn|server))' "$TEST_DOCKER_LOG"; then
+if grep -Eq '(stop server coturn$|up -d --no-deps --force-recreate --pull never (coturn|server)$)' "$TEST_DOCKER_LOG"; then
   echo 'pre-stop validation failure unnecessarily restarted live services' >&2
   exit 1
 fi
