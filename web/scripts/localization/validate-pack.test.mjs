@@ -101,7 +101,7 @@ describe("LOC-08 language-pack validator CLI & library", () => {
     expect(result.translatedKeys).toBe(1);
     expect(result.canonicalJson).toContain('"__proto__":"prototype-safe translation"');
 
-    const escaped = { ...base, messages: { "test.escape": "line one\\nquote \\"ok\\"\\tend" } };
+    const escaped = { ...base, messages: { "test.escape": "line one\nquote \"ok\"\tend" } };
     const escapedResult = validateLanguagePackBuffer(Buffer.from(JSON.stringify(escaped)), { reference: null });
     expect(escapedResult.ok).toBe(true);
   });
