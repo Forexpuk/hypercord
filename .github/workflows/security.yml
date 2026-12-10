@@ -120,7 +120,7 @@ jobs:
           for finding in findings:
               metadata = {
                   key: finding.get(key)
-                  for key in ("Fingerprint", "RuleID", "File", "Commit", "StartLine", "EndLine")
+                  for key in ("Fingerprint", "RuleID", "File", "Commit", "StartLine", "EndLine", "StartColumn", "EndColumn", "Description", "Entropy", "Author", "Email", "Date", "Message", "Link")
               }
               print(json.dumps(metadata, sort_keys=True))
           PY
