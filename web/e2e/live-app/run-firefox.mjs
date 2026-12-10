@@ -467,6 +467,55 @@ try {
     await wait("device restores pre- and post-rotation history",async()=>await visible(fromPrimary)&&await visible(fromPeer)&&await visible(fromDeviceOne)&&await visible(fromDeviceTwo));
   }
   checks.push("both devices recover history spanning key rotation");
+
+  // Leave the application without logging out, retaining the device's ordinary
+  // persistent session. Confirm the socket is gone using normal presence data.
+  const deviceOnline=async id=>{
+    const response=await api("/api/room/members",token);
+    assert.equal(response.status,200,"member presence read failed");
+    const {members}=await response.json();
+    return members.some(member=>(member.online_device_ids||[]).includes(id));
+  };
+  await wait("second device connected before disconnect",()=>deviceOnline(secondIdentity.deviceId));
+  activeBrowser=secondDevice;
+  await command("/url","POST",{url:"about:blank"});
+  await wait("second device disconnected",async()=>!(await deviceOnline(secondIdentity.deviceId)));
+  assert.equal((await api("/api/users/me/permissions",secondToken)).status,200,"offline device session unexpectedly revoked");
+  checks.push("one device disconnects while retaining authorized session");
+  activeBrowser=primary;
+  await click('[aria-label="Настройки"]');
+  await click('#settings-tab-security');
+  await clickText("Перевыпустить ключ");
+  await wait("admin advances epoch during offline interval",async()=>await latestEpoch()===peerEpoch+2);
+  await click('#settings-dialog [aria-label="Закрыть настройки"]');
+  activeBrowser=peer;
+  await wait("online device receives offline-interval rotation",async()=>await latestEpoch()===peerEpoch+2);
+  const whileOffline="browser-e2e-message-during-offline-rotation";
+  await send(whileOffline);
+  activeBrowser=primary;
+  await wait("admin decrypts message sent during offline interval",()=>visible(whileOffline));
+  const offlineMessages=await wait("offline-interval ciphertext persisted",()=>storedEncryptedMessages(7));
+  assert.equal(offlineMessages.filter(m=>m.key_epoch===peerEpoch+2).length,1,"offline-interval message has wrong epoch");
+  assert.ok(!JSON.stringify(offlineMessages).includes(whileOffline),"offline-interval plaintext persisted");
+  assert.equal(await deviceOnline(secondIdentity.deviceId),false,"second device reconnected before offline-interval send");
+  checks.push("online clients rotate and exchange ciphertext while second device is absent");
+  activeBrowser=secondDevice;
+  await command("/url","POST",{url:base.href});
+  await wait("returning device restores current epoch",async()=>await latestEpoch()===peerEpoch+2);
+  assert.deepEqual(await deviceIdentity(),secondIdentity,"returning device identity changed");
+  await wait("returning device registered again",()=>deviceOnline(secondIdentity.deviceId));
+  await wait("returning device decrypts missed history",async()=>await visible(whileOffline)&&await visible(fromDeviceTwo)&&await visible(fromPrimary));
+  checks.push("returning device restores new epoch and missed history without manual reload");
+  const afterReturn="browser-e2e-message-after-offline-recovery";
+  await send(afterReturn);
+  for(const browser of [primary,peer]) {
+    activeBrowser=browser;
+    await wait("online client decrypts recovered device message",()=>visible(afterReturn));
+  }
+  const recoveredMessages=await wait("recovered device ciphertext persisted",()=>storedEncryptedMessages(8));
+  assert.equal(recoveredMessages.filter(m=>m.key_epoch===peerEpoch+2&&m.sender_device_id===secondIdentity.deviceId).length,1,"recovered device did not write in current epoch");
+  assert.ok(!JSON.stringify(recoveredMessages).includes(afterReturn),"recovered device plaintext persisted");
+  checks.push("returning device writes current-epoch ciphertext decryptable by both clients");
   activeBrowser=secondDevice;
   await click('[aria-label="Мой профиль"]');
   await clickText("Выйти");

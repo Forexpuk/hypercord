@@ -485,7 +485,6 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
           setWsConnected(true);
           wsHandlersRef.current.flushOutbox(ws);
           wsHandlersRef.current.onWsReconnected?.();
-          wsHandlersRef.current.loadChannelMessages(activeChannelRef.current, 0, session.token).catch(() => {});
         };
 
         ws.onclose = () => {
@@ -828,7 +827,16 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
             case "presence.snapshot": {
               // The hub emits this snapshot only after registering the socket.
               // Reconcile grants committed before that subscription was ready.
-              if (!closed && wsRef.current === ws) void reconcileRoomKeys();
+              if (!closed && wsRef.current === ws) {
+                // History may contain messages from epochs created while this
+                // device was offline. Load it after the post-registration key
+                // reconciliation, not concurrently from the socket open event.
+                void reconcileRoomKeys().then(() => {
+                  const current = sessionRef.current;
+                  if (closed || wsRef.current !== ws || current?.token !== session.token || current.deviceId !== session.deviceId) return;
+                  return wsHandlersRef.current.loadChannelMessages(activeChannelRef.current, 0, current.token);
+                }).catch(() => {});
+              }
               const selfSt = p.self_status;
               if (selfSt === "online" || selfSt === "idle" || selfSt === "dnd") {
                 hydratedPresenceRef.current = true;
