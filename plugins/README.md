@@ -131,9 +131,9 @@ node plugins/sdk/validate-manifest.mjs plugins/templates
 
 ## Plugin licensing and commercial distribution
 
-The plugin developer guide, SDK, fixtures, and starter templates in this directory (except packages/) are proposed to be licensed under the MIT License in [LICENSE](LICENSE). If adopted, you may copy and adapt these materials in paid or closed-source plugins, provided you retain the MIT copyright and permission notice.
+The plugin developer guide (this file), SDK, fixtures, and starter templates in plugins/sdk/ and plugins/templates/ are proposed to be licensed under the MIT License in [LICENSE](LICENSE). Other paths under plugins/ are not covered by this MIT grant. If adopted, you may copy and adapt these materials in paid or closed-source plugins, provided you retain the MIT copyright and permission notice.
 
-Code under packages/ is first-party HyperCord software and is proposed to be covered by the HyperCord Community License (HCL). It is not included in the proposed MIT grant.
+Code under packages/ is first-party HyperCord software and is proposed to be covered by the HyperCord Community License (HCL). It is not included in the proposed MIT grant. Any future plugin package under another path must have an explicit licence notice.
 
 Independent plugins are not automatically subject to HCL merely because they use the documented HyperCord SDK, APIs, events, or extension points.
 
