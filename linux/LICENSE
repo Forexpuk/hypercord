@@ -159,7 +159,7 @@ This version is a draft and grants no rights while the header contains the "DRAF
 
 a. both Project Authors have recorded explicit written approval of the exact substantive text of this version in the official repository, for example through a review, comment, or signed commit from each Project Author. This approval does not authorise later substantive changes;
 b. each additional copyright holder whose material is included has accepted this License or has otherwise authorised distribution of that material under it; and
-c. the relevant Licensor publishes the approved final copy with the entire draft-status line removed, updates README.md, NOTICE.md, and plugins/README.md to reflect the adopted licence status, without other substantive changes, and makes the covered Software available together with it.
+c. the relevant Licensor publishes the approved final copy with the entire draft-status line removed, updates README.md, NOTICE.md, CONTRIBUTING.md, TRADEMARKS.md, and plugins/README.md to reflect the adopted licence status, without other substantive changes, and makes the covered Software available together with it.
 
 Removing the draft-status line and updating those status statements alone are not substantive changes. Any other change to the licence terms requires renewed written approval from both Project Authors and any additional rights holders whose rights are affected.
 
