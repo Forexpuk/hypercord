@@ -117,6 +117,7 @@ class LicensingMetadataTests(unittest.TestCase):
     def test_pull_request_template_requires_a_license_declaration(self) -> None:
         template = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
         self.assertIn("Contribution licensing", template)
+        self.assertIn("Paths changed and applicable licence(s)", template)
         self.assertIn("I agree to license my contribution", template)
         self.assertIn("MIT only for plugins/README.md, plugins/sdk/, and plugins/templates/", template)
         self.assertNotIn("plugins/ outside plugins/packages/", template)
