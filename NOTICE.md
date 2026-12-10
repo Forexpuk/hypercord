@@ -12,7 +12,7 @@ Suggested attribution:
 
 > Based on HyperCord — https://github.com/Forexpuk/hypercord  
 > This is an independently maintained fork and is not the official HyperCord project.  
-> Modified by: <name or organisation>.
+> Modified by: [name or organisation].
 
 ## Third-party components
 
