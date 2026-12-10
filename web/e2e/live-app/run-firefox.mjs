@@ -150,6 +150,8 @@ async function liveSignedWidgetFlow(){
     await click(activationReview+' label.choice:nth-of-type(2) input');
     assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
       "optional action permission does not change the required-consent gate");
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,
+      "optional action permission alone must not activate the widget");
     await clickText("Запустить на 5 минут");
     await wait("approved widget in actual Shell",()=>evaluate("return Boolean(document.querySelector(arguments[0]+' svg'))",[widgetButton]));
   };
