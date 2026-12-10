@@ -97,11 +97,36 @@ jobs:
       - name: Install pinned Gitleaks
         run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
 
+      - name: Validate reviewed Gitleaks baseline metadata
+        run: python3 -m unittest discover -s scripts/tests -p 'test_gitleaks_baseline.py' -v
+
       - name: Scan current source tree
         run: gitleaks dir . --config .gitleaks.toml --redact --no-banner
 
       - name: Scan Git history against reviewed redacted baseline
-        run: gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/gitleaks-history.json"
+          status=0
+          gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner \
+            --report-format json --report-path "$report" || status=$?
+          if [[ -s "$report" ]]; then
+            python3 - "$report" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              findings = json.load(handle)
+          for finding in findings:
+              metadata = {
+                  key: finding.get(key)
+                  for key in ("Fingerprint", "RuleID", "File", "Commit", "StartLine", "EndLine")
+              }
+              print(json.dumps(metadata, sort_keys=True))
+          PY
+          fi
+          exit "$status"
 
   dependencies:
     name: Dependencies / Vulnerability and SBOM
@@ -173,6 +198,20 @@ jobs:
           path: hypercord-sbom.cdx.json
           if-no-files-found: error
           retention-days: 14
+
+
+  yara:
+    name: Malware signatures / YARA-X
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Scan source tree and verify YARA pipeline
+        run: bash scripts/scan-yara.sh .
 
   codeql:
     name: CodeQL / ${{ matrix.language }}
@@ -321,7 +360,7 @@ jobs:
   security-gate:
     name: Security / security-gate
     if: ${{ always() }}
-    needs: [workflow-audit, secrets, dependencies, codeql, codeql-windows, codeql-gate]
+    needs: [workflow-audit, secrets, dependencies, yara, codeql, codeql-windows, codeql-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -330,6 +369,7 @@ jobs:
           WORKFLOW_AUDIT_RESULT: ${{ needs.workflow-audit.result }}
           SECRETS_RESULT: ${{ needs.secrets.result }}
           DEPENDENCIES_RESULT: ${{ needs.dependencies.result }}
+          YARA_RESULT: ${{ needs.yara.result }}
           CODEQL_RESULT: ${{ needs.codeql.result }}
           CODEQL_WINDOWS_RESULT: ${{ needs.codeql-windows.result }}
           CODEQL_GATE_RESULT: ${{ needs.codeql-gate.result }}
@@ -338,7 +378,7 @@ jobs:
           failed=0
           for result in \
             "$WORKFLOW_AUDIT_RESULT" "$SECRETS_RESULT" "$DEPENDENCIES_RESULT" \
-            "$CODEQL_RESULT" "$CODEQL_WINDOWS_RESULT" "$CODEQL_GATE_RESULT"; do
+            "$YARA_RESULT" "$CODEQL_RESULT" "$CODEQL_WINDOWS_RESULT" "$CODEQL_GATE_RESULT"; do
             if [[ "$result" != "success" ]]; then
               printf 'Required security job result: %s\n' "$result"
               failed=1
