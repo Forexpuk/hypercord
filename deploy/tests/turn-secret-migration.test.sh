@@ -81,7 +81,7 @@ bash "$repo/deploy/migrate-turn-secret.sh" --check "$install_dir" >/dev/null
 # The resolved Coturn service must not receive TURN credentials through environment.
 cp "$install_dir/deploy/docker-compose.yml" "$qa/docker-compose.yml.original"
 compose_tmp="$qa/docker-compose.yml.injected"
-sed '/^  coturn:$/a\\
+sed '/^  coturn:$/a\
     environment:
       TURN_SECRET: ${TURN_SECRET}' "$install_dir/deploy/docker-compose.yml" > "$compose_tmp"
 mv "$compose_tmp" "$install_dir/deploy/docker-compose.yml"
