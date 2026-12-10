@@ -277,7 +277,7 @@ exit 0
             )
             _make_executable(
                 mock_bin / "openssl",
-                "#!/bin/sh\nprintf '0123456789abcdef0123456789abcdef0123456789abcdef\\n'\n",
+                "#!/bin/sh\nprintf '0000000000000000000000000000000000000000000000000000000000000000\\n'\n",
             )
             _make_executable(
                 mock_bin / "curl",
