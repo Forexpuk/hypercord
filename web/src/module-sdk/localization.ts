@@ -62,7 +62,9 @@ function validateMessageValue(key: string, value: unknown): string {
   if (typeof value !== "string" || value.trim() === "") {
     throw new Error(`Module catalog message "${key}" must be a non-empty string`);
   }
-  if (value.length > MAX_MODULE_VALUE_LENGTH) {
+  // Match Go's utf8.RuneCountInString limit: count Unicode code points,
+  // not UTF-16 code units, so astral characters have the same size cross-runtime.
+  if ([...value].length > MAX_MODULE_VALUE_LENGTH) {
     throw new Error(`Module catalog message "${key}" exceeds maximum length`);
   }
   if (UNSAFE_CHAR_RE.test(value)) {
