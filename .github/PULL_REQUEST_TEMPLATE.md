@@ -1,0 +1,13 @@
+## Summary
+
+<!-- Describe the change and its scope. -->
+
+## Contribution licensing
+
+- [ ] I have read CONTRIBUTING.md and understand the path-specific licence boundaries.
+- [ ] I have the right to submit this contribution and have obtained any required employer or third-party permission.
+- [ ] I have identified third-party code, assets, generated content, and their applicable licences.
+- [ ] I agree to license my contribution under HCL for HCL-covered paths, or under MIT for plugins/ outside plugins/packages/, as applicable.
+- [ ] I understand that this declaration does not assign my copyright or permit relicensing my contribution under different terms without separate written permission.
+
+If this pull request changes project-wide licensing, commercial exceptions, authorship, or project identity, both equal project co-authors must approve it in writing.
