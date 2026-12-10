@@ -417,9 +417,6 @@ jobs:
       - name: Test TURN secret rotation and rollback
         run: sudo bash deploy/tests/turn-secret-rotation.test.sh
 
-      - name: Test TURN secret rotation with real Docker containers
-        run: sudo bash deploy/tests/turn-secret-rotation.e2e.sh
-
       - name: Test encrypted backup and recovery
         shell: bash
         run: |
@@ -470,6 +467,9 @@ jobs:
             --load \
             --tag hypercord:ci \
             .
+
+      - name: Test TURN secret rotation with real Docker containers
+        run: sudo bash deploy/tests/turn-secret-rotation.e2e.sh
 
       - name: Smoke-test the built production container
         shell: bash
