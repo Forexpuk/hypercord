@@ -84,19 +84,21 @@ validate_files() {
   jq -e '
     (.services.coturn.command | type == "array") and
     any(.services.coturn.command[]; . == "--pidfile=/tmp/turnserver.pid") and
-    all(.services.coturn.command[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not))
+    all(.services.coturn.command[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not)) and
+    ((.services.coturn.environment // {}) | type == "object") and
+    all(((.services.coturn.environment // {}) | keys[]); . != "TURN_SECRET" and . != "TURN_REALM")
   ' "$compose_json" >/dev/null || return 11
   [[ "$(stat -c '%u:%g:%a' "$config_file")" == "0:65533:440" ]] || return 12
 }
 
 if [[ "$mode" == check ]]; then
   if validate_files; then
-    echo "Coturn config credentials match .env and Compose does not pass them as process arguments."
+    echo "Coturn config credentials match .env and Compose does not pass them as process arguments or environment."
   else
     rc=$?
     case "$rc" in
       10) echo "Coturn config credentials do not match .env; migration is required."; exit 1 ;;
-      11) echo "Compose still passes TURN credentials or realm through process arguments; migration is required."; exit 1 ;;
+      11) echo "Compose still passes TURN credentials or realm through process arguments or environment; migration is required."; exit 1 ;;
       12) echo "Coturn config must be owned by root:65533 with mode 0440."; exit 1 ;;
       *) die "Unable to validate the current Coturn configuration (exit $rc)." ;;
     esac
@@ -156,6 +158,9 @@ if [[ $restart -eq 1 ]]; then
   docker inspect --format '{{json .Config.Cmd}}' "$container_id" \
     | jq -e 'all(.[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not))' >/dev/null \
     || die "Coturn container still exposes a credential argument."
+  docker inspect --format '{{json .Config.Env}}' "$container_id" \
+    | jq -e 'all(.[]; (startswith("TURN_SECRET=") | not) and (startswith("TURN_REALM=") | not))' >/dev/null \
+    || die "Coturn container environment still exposes TURN credentials or realm."
   process_args=$(docker top "$container_id" -eo pid,args) || die "Unable to inspect the running Coturn process arguments."
   if grep -Eq -- '--static-auth-secret=|--realm=' <<<"$process_args"; then
     die "The running Coturn process still exposes a credential argument."
