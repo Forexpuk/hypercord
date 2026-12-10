@@ -177,6 +177,18 @@ jobs:
         working-directory: web
         run: npm test
 
+      - name: Verify Firefox client-flow E2E prerequisites
+        run: |
+          firefox --version
+          geckodriver --version
+
+      - name: Run Firefox client-flow regression tests
+        working-directory: web
+        timeout-minutes: 10
+        env:
+          HC_CRYPTO_WIRE_EXCHANGE: '1'
+        run: npm run test:e2e:client-flows
+
       - name: Build static web client
         working-directory: web
         run: npm run build
@@ -377,13 +389,30 @@ jobs:
           docker run --rm -v "$PWD:/mnt:ro" \
             koalaman/shellcheck@sha256:2097951f02e735b613f4a34de20c40f937a6c8f18ecb170612c88c34517221fb \
             /mnt/deploy/remote-deploy.sh /mnt/deploy/production-ssh-smoke.sh /mnt/deploy/tests/remote-deploy.test.sh \
+            /mnt/deploy/tests/coturn-hardening.test.sh \
+            /mnt/deploy/tests/caddy-hardening.test.sh \
+            /mnt/deploy/offsite-backup.sh /mnt/deploy/tests/offsite-backup.test.sh \
             /mnt/scripts/install-server.sh /mnt/scripts/install-client.sh
 
       - name: Validate Bash syntax
         run: bash -n deploy/remote-deploy.sh deploy/production-ssh-smoke.sh deploy/tests/remote-deploy.test.sh scripts/install-server.sh scripts/install-client.sh
 
+      - name: Test Caddy runtime hardening
+        run: bash deploy/tests/caddy-hardening.test.sh
+
       - name: Test production deployment and rollback script
         run: bash deploy/tests/remote-deploy.test.sh
+
+      - name: Test coturn runtime hardening
+        run: bash deploy/tests/coturn-hardening.test.sh
+
+      - name: Test encrypted backup and recovery
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends restic
+          restic version
+          bash deploy/tests/offsite-backup.test.sh
 
       - name: Test OCI platform verifier
         run: python3 -m unittest discover -s scripts/tests -p 'test_verify_oci_platforms.py' -v
