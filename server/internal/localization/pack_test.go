@@ -2,6 +2,9 @@ package localization
 
 import (
 	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -330,6 +333,47 @@ func TestParseAndValidatePackRejections(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := ParseAndValidatePack(tc.raw, ref, 1); err == nil {
 				t.Fatalf("expected ParseAndValidatePack to reject %s, but it succeeded", tc.name)
+			}
+		})
+	}
+}
+
+func TestSharedCrossRuntimeCanonicalPackVectors(t *testing.T) {
+	const localizationRoot = "../../../web/scripts/localization"
+	manifestPath := filepath.Join(localizationRoot, "testdata", "cross-runtime-vectors.json")
+	manifestBytes, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("read shared vector manifest: %v", err)
+	}
+	var manifest struct {
+		Vectors []struct {
+			Name   string `json:"name"`
+			File   string `json:"file"`
+			Locale string `json:"locale"`
+			Digest string `json:"digest"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatalf("decode shared vector manifest: %v", err)
+	}
+	if len(manifest.Vectors) < 2 {
+		t.Fatalf("expected at least two shared cross-runtime vectors, got %d", len(manifest.Vectors))
+	}
+	for _, vector := range manifest.Vectors {
+		t.Run(vector.Name, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join(localizationRoot, vector.File))
+			if err != nil {
+				t.Fatalf("read pack vector %q: %v", vector.File, err)
+			}
+			pack, err := ParseAndValidatePack(raw, nil, PackSchemaVersion)
+			if err != nil {
+				t.Fatalf("ParseAndValidatePack: %v", err)
+			}
+			if pack.Metadata.Locale != vector.Locale {
+				t.Fatalf("canonical locale = %q, want %q", pack.Metadata.Locale, vector.Locale)
+			}
+			if pack.ContentDigest != vector.Digest {
+				t.Fatalf("canonical digest = %q, want %q", pack.ContentDigest, vector.Digest)
 			}
 		})
 	}
