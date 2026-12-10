@@ -70,6 +70,19 @@ describe("LOC-08 language-pack validator CLI & library", () => {
     expect(validateLanguagePackBuffer(bidiPack).ok).toBe(false);
 
     // Placeholder mismatch against reference
+    // Go's encoding/json replaces lone UTF-16 surrogates with U+FFFD; reject
+    // them in both runtimes so canonical content and digests cannot diverge.
+    const unpairedSurrogate = Buffer.from(
+      JSON.stringify({ ...base, messages: { "settings.title": "\uD800" } }),
+    );
+    expect(validateLanguagePackBuffer(unpairedSurrogate).ok).toBe(false);
+
+    // A valid surrogate pair remains accepted as one Unicode code point.
+    const validSurrogatePair = Buffer.from(
+      JSON.stringify({ ...base, messages: { "settings.title": "\uD83D\uDE00" } }),
+    );
+    expect(validateLanguagePackBuffer(validSurrogatePair).ok).toBe(true);
+
     const ref = { "greeting.hello": "Hello, {name}!" };
     const badPlaceholder = Buffer.from(
       JSON.stringify({ ...base, messages: { "greeting.hello": "こんにちは, {user}!" } }),
