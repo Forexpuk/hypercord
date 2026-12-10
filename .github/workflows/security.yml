@@ -116,7 +116,8 @@ jobs:
           import sys
 
           with open(sys.argv[1], encoding="utf-8") as handle:
-              findings = json.load(handle)
+              # Never emit Match/Secret; keep failure diagnostics limited to redacted metadata.
+          findings = json.load(handle)
           for finding in findings:
               metadata = {
                   key: finding.get(key)
