@@ -11,8 +11,8 @@ nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant
 ## Licence boundaries
 
 - First-party application and server software in the paths listed in LICENSE is proposed to be covered by the HyperCord Community License.
-- First-party material under plugins/, except plugins/packages/, is proposed to be covered by MIT under plugins/LICENSE. This includes the plugin developer guide, SDK, fixtures, and starter templates.
-- First-party code under plugins/packages/ is proposed to be covered by HCL.
+- First-party material in plugins/README.md, plugins/sdk/, and plugins/templates/ is proposed to be covered by MIT under plugins/LICENSE. This includes the plugin developer guide, SDK, fixtures, and starter templates. Other paths under plugins/ are not covered by this MIT grant.
+- First-party code under plugins/packages/ is proposed to be covered by HCL. Other paths under plugins/ must carry their own licence or be expressly added to a future licence notice.
 - Third-party libraries, assets, fonts, media, and other components retain their own licences and notices.
 - Documentation, specifications, branding, images, and other media are not covered by HCL unless separately identified.
 
