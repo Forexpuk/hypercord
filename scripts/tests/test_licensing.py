@@ -58,7 +58,9 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("DRAFT FOR REVIEW", license_text)
         self.assertIn("grants no rights", license_text)
         self.assertIn("express authorisation to distribute", license_text)
-        self.assertIn("Notice is deemed received", license_text)
+        self.assertIn("30 calendar days after receipt", license_text)
+        self.assertIn("three calendar days after dispatch", license_text)
+        self.assertIn("not reasonably capable of cure", license_text)
 
     def test_pull_request_template_requires_a_license_declaration(self) -> None:
         template = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
