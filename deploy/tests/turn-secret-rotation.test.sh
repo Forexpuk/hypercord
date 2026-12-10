@@ -277,14 +277,8 @@ fi
 unset TEST_FAIL_NEW_SERVER_HEALTH
 [[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$old_env_hash" ]]
 [[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$old_config_hash" ]]
-rollback_coturn_line=$(grep -n -- 'compose up -d --no-deps --force-recreate --pull never coturn
-
-printf 'TURN rotation tests: PASS (legacy-process refusal, read-only check, pre-stop failure isolation, successful rotation, Coturn-first restart, secret redaction, health-failure rollback).\n'
- "$TEST_DOCKER_LOG" | tail -1 | cut -d: -f1)
-rollback_server_line=$(grep -n -- 'compose up -d --no-deps --force-recreate --pull never server
-
-printf 'TURN rotation tests: PASS (legacy-process refusal, read-only check, successful rotation, Coturn-first restart, secret redaction, health-failure rollback).\n'
- "$TEST_DOCKER_LOG" | tail -1 | cut -d: -f1)
+rollback_coturn_line=$(grep -n -- 'compose up -d --no-deps --force-recreate --pull never coturn$' "$TEST_DOCKER_LOG" | tail -1 | cut -d: -f1)
+rollback_server_line=$(grep -n -- 'compose up -d --no-deps --force-recreate --pull never server$' "$TEST_DOCKER_LOG" | tail -1 | cut -d: -f1)
 [[ -n "$rollback_coturn_line" && -n "$rollback_server_line" && $rollback_coturn_line -lt $rollback_server_line ]]
 
-printf 'TURN rotation tests: PASS (legacy-process refusal, read-only check, successful rotation, Coturn-first restart, secret redaction, health-failure rollback).\n'
+printf 'TURN rotation tests: PASS (legacy-process refusal, read-only check, pre-stop failure isolation, successful rotation, Coturn-first restart, secret redaction, health-failure rollback).\n'
