@@ -29,6 +29,7 @@ class LicensingMetadataTests(unittest.TestCase):
     def test_plugin_sdk_and_templates_have_a_scoped_mit_license(self) -> None:
         license_text = (ROOT / "plugins" / "LICENSE").read_text(encoding="utf-8")
         self.assertIn("DRAFT", license_text)
+        self.assertIn("approved notice is published with this draft marker removed", license_text)
         self.assertIn("MIT License", license_text)
         self.assertIn("Permission is hereby granted, free of charge", license_text)
         self.assertIn("plugins/README.md", license_text)
@@ -59,6 +60,7 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("Forexpuk", authors)
         self.assertIn("both Project Authors", license_text)
         self.assertIn("DRAFT FOR REVIEW", license_text)
+        self.assertIn("approved final copy with the \"DRAFT FOR REVIEW\" marker removed", license_text)
         self.assertIn("grants no rights", license_text)
         self.assertIn("express authorisation to distribute", license_text)
         self.assertIn("30 calendar days after receipt", license_text)
