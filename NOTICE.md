@@ -6,7 +6,7 @@ Original project: https://github.com/Forexpuk/hypercord
 
 ## Fork attribution
 
-Redistributions of HyperCord or a Fork must retain applicable copyright and licence notices, include the licence, identify the original HyperCord project with a link to the repository, and clearly identify modifications. See Section 5 of [LICENSE](LICENSE).
+All redistributions of the Software or a Fork must retain applicable copyright and licence notices and include this License and applicable third-party notices. A Fork must additionally identify the original HyperCord project with a link to the repository, identify material modifications, and avoid implying official status or endorsement. See Section 5 of [LICENSE](LICENSE).
 
 Suggested attribution:
 
