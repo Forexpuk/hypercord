@@ -277,7 +277,7 @@ exit 0
             )
             _make_executable(
                 mock_bin / "openssl",
-                "#!/bin/sh\nprintf '0123456789abcdef0123456789abcdef0123456789abcdef\\n'\n",
+                "#!/bin/sh\nprintf '0000000000000000000000000000000000000000000000000000000000000000\\n'\n",
             )
             _make_executable(mock_bin / "chown", "#!/bin/sh\nexit 0\n")
             _make_executable(
@@ -350,11 +350,11 @@ esac
             self.assertIn("HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord:v1.6.0", (install_dir / "deploy" / "image.env").read_text(encoding="utf-8"))
             self.assertEqual((install_dir / "firebase-sa.json").read_text(encoding="utf-8").strip(), "{}")
             self.assertNotIn("static-auth-secret", docker_log.read_text(encoding="utf-8"))
-            self.assertNotIn("0123456789abcdef0123456789abcdef0123456789abcdef", docker_log.read_text(encoding="utf-8"))
+            self.assertNotIn("0000000000000000000000000000000000000000000000000000000000000000", docker_log.read_text(encoding="utf-8"))
             coturn_config = install_dir / "deploy" / "coturn" / "turnserver.conf"
             self.assertTrue((install_dir / "deploy" / "migrate-turn-secret.sh").is_file())
             self.assertIn("realm=hc.example.com", coturn_config.read_text(encoding="utf-8"))
-            self.assertIn("static-auth-secret=0123456789abcdef0123456789abcdef0123456789abcdef", coturn_config.read_text(encoding="utf-8"))
+            self.assertIn("static-auth-secret=0000000000000000000000000000000000000000000000000000000000000000", coturn_config.read_text(encoding="utf-8"))
             if os.name != "nt":
                 self.assertEqual(stat.S_IMODE((install_dir / "firebase-sa.json").stat().st_mode), 0o644)
                 self.assertEqual(stat.S_IMODE(install_dir.stat().st_mode), 0o755)
@@ -362,7 +362,12 @@ esac
                 self.assertEqual(stat.S_IMODE(coturn_config.stat().st_mode), 0o440)
 
             # 4. Re-running MUST preserve existing .env (never clobber existing secrets!).
-            sentinel = "DOMAIN=hc.example.com\nSETUP_TOKEN=PRESERVED_SENTINEL\nTURN_REALM=hc.example.com\nTURN_SECRET=PRESERVED_TURN_SECRET_0123456789abcdef\n"
+            sentinel = (
+                "DOMAIN=hc.example.com\n"
+                "SETUP_TOKEN=PRESERVED_SENTINEL\n"
+                "TURN_REALM=hc.example.com\n"
+                "TURN_SECRET=PRESERVED_TEST_SENTINEL_" + ("x" * 32) + "\n"
+            )
             env_file.write_text(sentinel, encoding="utf-8")
             ok2 = self._run_bash_script(
                 INSTALL_SERVER,
