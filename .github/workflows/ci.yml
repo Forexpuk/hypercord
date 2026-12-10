@@ -395,12 +395,12 @@ jobs:
             /mnt/deploy/tests/coturn-hardening.test.sh /mnt/deploy/render-coturn-config.sh \
             /mnt/deploy/migrate-turn-secret.sh /mnt/deploy/tests/turn-secret-migration.test.sh /mnt/scripts/scan-yara.sh \
             /mnt/deploy/rotate-turn-secret.sh /mnt/deploy/tests/turn-secret-rotation.test.sh \
-            /mnt/deploy/tests/caddy-hardening.test.sh \
+            /mnt/deploy/tests/turn-secret-rotation.e2e.sh /mnt/deploy/tests/caddy-hardening.test.sh \
             /mnt/deploy/offsite-backup.sh /mnt/deploy/tests/offsite-backup.test.sh \
             /mnt/scripts/install-server.sh /mnt/scripts/install-client.sh
 
       - name: Validate Bash syntax
-        run: bash -n deploy/remote-deploy.sh deploy/production-ssh-smoke.sh deploy/tests/remote-deploy.test.sh scripts/install-server.sh scripts/install-client.sh deploy/render-coturn-config.sh deploy/migrate-turn-secret.sh deploy/tests/turn-secret-migration.test.sh deploy/rotate-turn-secret.sh deploy/tests/turn-secret-rotation.test.sh scripts/scan-yara.sh
+        run: bash -n deploy/remote-deploy.sh deploy/production-ssh-smoke.sh deploy/tests/remote-deploy.test.sh scripts/install-server.sh scripts/install-client.sh deploy/render-coturn-config.sh deploy/migrate-turn-secret.sh deploy/tests/turn-secret-migration.test.sh deploy/rotate-turn-secret.sh deploy/tests/turn-secret-rotation.test.sh deploy/tests/turn-secret-rotation.e2e.sh scripts/scan-yara.sh
 
       - name: Test Caddy runtime hardening
         run: bash deploy/tests/caddy-hardening.test.sh
@@ -416,6 +416,9 @@ jobs:
 
       - name: Test TURN secret rotation and rollback
         run: sudo bash deploy/tests/turn-secret-rotation.test.sh
+
+      - name: Test TURN secret rotation with real Docker containers
+        run: sudo bash deploy/tests/turn-secret-rotation.e2e.sh
 
       - name: Test encrypted backup and recovery
         shell: bash
