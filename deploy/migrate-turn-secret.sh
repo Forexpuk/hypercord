@@ -89,6 +89,7 @@ validate_files() {
     all(((.services.coturn.environment // {}) | keys[]); . != "TURN_SECRET" and . != "TURN_REALM")
   ' "$compose_json" >/dev/null || return 11
   [[ "$(stat -c '%u:%g:%a' "$config_file")" == "0:65533:440" ]] || return 12
+  [[ "$(stat -c '%u:%g:%a' "$env_file")" == "0:0:600" ]] || return 13
 }
 
 if [[ "$mode" == check ]]; then
@@ -100,6 +101,7 @@ if [[ "$mode" == check ]]; then
       10) echo "Coturn config credentials do not match .env; migration is required."; exit 1 ;;
       11) echo "Compose still passes TURN credentials or realm through process arguments or environment; migration is required."; exit 1 ;;
       12) echo "Coturn config must be owned by root:65533 with mode 0440."; exit 1 ;;
+      13) echo ".env must be owned by root:root with mode 0600."; exit 1 ;;
       *) die "Unable to validate the current Coturn configuration (exit $rc)." ;;
     esac
   fi
@@ -129,6 +131,8 @@ rollback() {
 }
 trap rollback EXIT
 
+chown root:root "$env_file"
+chmod 0600 "$env_file"
 bash "$renderer" "$env_file" "$config_file" >/dev/null
 changed=1
 chown root:65533 "$config_file"
