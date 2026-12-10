@@ -356,7 +356,7 @@ esac
             self.assertIn("realm=hc.example.com", coturn_config.read_text(encoding="utf-8"))
             self.assertIn("static-auth-secret=0000000000000000000000000000000000000000000000000000000000000000", coturn_config.read_text(encoding="utf-8"))
             if os.name != "nt":
-                self.assertEqual(stat.S_IMODE((install_dir / "firebase-sa.json").stat().st_mode), 0o644)
+                self.assertEqual(stat.S_IMODE((install_dir / "firebase-sa.json").stat().st_mode), 0o440)
                 self.assertEqual(stat.S_IMODE(install_dir.stat().st_mode), 0o755)
                 self.assertEqual(stat.S_IMODE(env_file.stat().st_mode), 0o600)
                 self.assertEqual(stat.S_IMODE(coturn_config.stat().st_mode), 0o440)
