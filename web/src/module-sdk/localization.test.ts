@@ -87,9 +87,14 @@ describe("LOC-06 Plugin SDK module localization contract", () => {
   it("rejects missing en, cross-namespace keys, unknown optional keys, placeholder mismatch, duplicate locales, and bidi injection", () => {
     expect(() => validateModuleCatalogBundle("community.x", {})).toThrow(/missing mandatory English/i);
     expect(() => validateModuleCatalogBundle("community.x", { en: {} })).toThrow(/must not be empty/i);
-    for (const reservedKey of ["core.title", "call.scope.sfu", "palette.search.placeholder", "transfer.progress"]) {
+    const reservedNamespaces = [
+      "app", "auth", "call", "chat", "core", "dialogs", "emojiPicker", "layout",
+      "markdown", "mediaPlayer", "monitor", "p2p", "palette", "preview", "registry",
+      "settings", "transfer", "units", "widget", "workspace", "ws",
+    ];
+    for (const namespace of reservedNamespaces) {
       expect(() => validateModuleCatalogBundle("community.x", {
-        en: { [reservedKey]: "Not module-owned" },
+        en: { [namespace + ".reserved"]: "Not module-owned" },
       })).toThrow(/reserved Core namespace/i);
     }
     expect(() =>
