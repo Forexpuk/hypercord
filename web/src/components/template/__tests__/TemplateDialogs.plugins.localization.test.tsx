@@ -1,7 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { PluginsDialog } from "../TemplateDialogs";
+import { PERSISTED_PLUGIN_MANIFEST_DEFAULTS, PluginsDialog } from "../TemplateDialogs";
 import { CoreMessageProvider } from "@/lib/localization/core-message-context";
 import { createCoreMessageLookup, formatCoreMessage, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
 
@@ -152,5 +152,15 @@ describe("PluginsDialog shell localization", () => {
     expect(formatCoreMessage(ru, "dialogs.plugins.update.heading", { id: "community.mod", version: "2.1.0" })).toBe(
       "ОБНОВЛЕНИЕ ПАКЕТА: community.mod (v2.1.0)",
     );
+  });
+});
+
+describe("persisted plugin manifest defaults", () => {
+  it("uses stable non-localized values for generated manifest metadata", () => {
+    expect(PERSISTED_PLUGIN_MANIFEST_DEFAULTS).toEqual({
+      description: "Third-party HyperCord module",
+      declarativeMarkdown: "Installed module uses Core API v2.0.",
+      pingActionLabel: "Check server (ping)",
+    });
   });
 });
