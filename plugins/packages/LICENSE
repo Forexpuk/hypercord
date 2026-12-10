@@ -13,7 +13,7 @@ IMPORTANT: This is a custom source-available license, not an OSI-approved Open S
 
 "Software" means first-party source code, object code, executable scripts, build, deployment, configuration, migration, test, and packaging code in the following paths: android/, deploy/, linux/, plugins/packages/, scripts/, security/, server/, web/, windows/, .githooks/, .github/actions/, and .github/workflows/, together with the root-level files .dockerignore, .env.example, Dockerfile, and Directory.Build.props. It includes only material that the relevant Licensor owns or is authorised to license and that is distributed under this License.
 
-The following first-party materials are excluded from the Software and are proposed to be licensed under MIT by the notice in plugins/LICENSE: all material under plugins/ except plugins/packages/. This includes the plugin developer guide, SDK, fixtures, and starter templates. The MIT grant does not extend to plugins/packages/, the rest of the Software, third-party components, or HyperCord trademarks.
+The following first-party materials are excluded from the Software and are proposed to be licensed under MIT by the notice in plugins/LICENSE: plugins/README.md, all material under plugins/sdk/, and all material under plugins/templates/. This includes the plugin developer guide, SDK, fixtures, and starter templates. The MIT grant does not extend to plugins/packages/, any other path under plugins/, the rest of the Software, third-party components, or HyperCord trademarks. Other paths under plugins/ must carry their own licence or be expressly added to a future licence notice.
 
 Documentation, specifications, changelogs, project instructions, branding, images, fonts, media, and other assets are not included in the Software unless a file or path-specific notice expressly places them under this License. Third-party material remains governed by its own terms even when stored inside a path listed above.
 
@@ -31,7 +31,7 @@ Documentation, specifications, changelogs, project instructions, branding, image
 
 "Fork" means a modified or unmodified redistribution of the Software, or a product that contains or is derived from the Software, to the extent it includes material governed by this License. A product containing only material licensed under plugins/LICENSE is not a Fork merely for that reason.
 
-"Project-wide Commercial Licence" means a separate written licence authorising a Standalone Software Sale of all or substantially all of the Software or a Fork, or authorising another party to grant that permission.
+"Project-wide Commercial Licence" means a separate written licence authorising one or more activities otherwise prohibited by Section 3 with respect to all or substantially all of the Software or a Fork, or authorising another party to grant that permission.
 
 2. GRANT OF RIGHTS
 
@@ -102,7 +102,7 @@ You may make truthful nominative statements such as "based on HyperCord" or "com
 
 Third-party libraries, assets, fonts, media, and other components remain subject to their own licences and notices. This License does not relicense them.
 
-First-party materials under plugins/, except plugins/packages/, are proposed to be licensed under the MIT License in plugins/LICENSE. This includes the plugin developer guide, SDK, fixtures, and starter templates. Once that MIT grant becomes effective, it will permit those materials to be copied and adapted in independent plugins, including paid or closed-source plugins, provided its notice and licence text are retained as required by MIT.
+First-party materials in plugins/README.md, plugins/sdk/, and plugins/templates/ are proposed to be licensed under the MIT License in plugins/LICENSE. This includes the plugin developer guide, SDK, fixtures, and starter templates. Other paths under plugins/ are not covered by this MIT grant. Once that MIT grant becomes effective, it will permit those materials to be copied and adapted in independent plugins, including paid or closed-source plugins, provided its notice and licence text are retained as required by MIT.
 
 First-party code under plugins/packages/ remains part of the Software and is covered by this License. The local copy of this License in plugins/packages/LICENSE is provided for clarity and package tooling; it does not create a separate grant.
 
