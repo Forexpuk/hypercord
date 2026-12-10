@@ -216,7 +216,8 @@
   "Link": "https://github.com/Forexpuk/hypercord/blob/98ecb23217be8074758bc04d8aad846b06db773a/scripts/tests/test_installers.py#L357",
   "Tags": [
    "reviewed-false-positive",
-   "test-fixture"
+   "test-fixture",
+   "synthetic-installer-test-secret"
   ],
   "Fingerprint": "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:357"
  },
@@ -233,7 +234,8 @@
   "Link": "https://github.com/Forexpuk/hypercord/blob/98ecb23217be8074758bc04d8aad846b06db773a/scripts/tests/test_installers.py#L365",
   "Tags": [
    "reviewed-false-positive",
-   "test-fixture"
+   "test-fixture",
+   "synthetic-installer-preservation-sentinel"
   ],
   "Fingerprint": "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:365"
  }
