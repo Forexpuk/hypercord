@@ -29,7 +29,7 @@ Documentation, specifications, changelogs, project instructions, branding, image
 
 "Standalone Software Sale" means charging consideration primarily for a copy, download, licence, or other delivery of the Software or a Fork as software, without a bona fide separately provided service. It includes charging for a modified or rebranded build where the Software or Fork itself is the product being sold.
 
-"Fork" means a modified or unmodified redistribution of the Software, or a product that contains or is derived from the Software, to the extent it includes material governed by this License. A product containing only material licensed under plugins/LICENSE is not a Fork merely for that reason.
+"Fork" means a modified version of the Software, or a product that incorporates or is derived from a modified version of the Software, to the extent it includes material governed by this License. An unmodified copy of the Software remains Software and is not a Fork. A product containing only material licensed under plugins/LICENSE is not a Fork merely for that reason.
 
 "Project-wide Commercial Licence" means a separate written licence authorising one or more activities otherwise prohibited by Section 3 with respect to all or substantially all of the Software or a Fork, or authorising another party to grant that permission.
 
@@ -78,17 +78,18 @@ Independent Plugins may be distributed under their own licence terms. This Licen
 
 If you redistribute the Software or a Fork, you must:
 
-a. retain existing copyright, licence, and attribution notices in the source files you redistribute; and
-b. include a copy of this License and applicable third-party notices with the redistributed Software or Fork.
+a. retain existing copyright, licence, and attribution notices in the source files you redistribute;
+b. include a copy of this License and applicable third-party notices with the redistributed Software or Fork; and
+c. provide clear, reasonably prominent attribution identifying HyperCord as the original project and linking to https://github.com/Forexpuk/hypercord.
 
-If you redistribute a Fork, you must additionally:
+If you redistribute a modified Fork, you must additionally:
 
-c. provide a clear, reasonably prominent attribution stating that the Fork is based on HyperCord;
-d. include a link to the original project repository: https://github.com/Forexpuk/hypercord;
-e. identify material modifications to the Software; and
-f. ensure that the attribution does not imply that the Fork is the official HyperCord project or is endorsed by the project.
+d. identify material modifications to the Software; and
+e. ensure that the attribution does not imply that the Fork is the official HyperCord project or is endorsed by the project.
 
-For a source-code Fork, the attribution and licence must be included in the distributed source tree or accompanying documentation. For a binary or application Fork, the attribution must be available in a reasonably accessible place, such as an About, Credits, Legal, or Notices screen, or in accompanying documentation or notices. If the product has no user-facing interface, include the attribution in the accompanying distribution materials.
+For a source-code distribution, the attribution and licence must be included in the distributed source tree or accompanying documentation. For a binary or application distribution, the attribution must be available in a reasonably accessible place, such as an About, Credits, Legal, or Notices screen, or in accompanying documentation or notices. If the product has no user-facing interface, include the attribution in the accompanying distribution materials.
+
+For an unmodified copy, a suitable attribution is "HyperCord — original project: https://github.com/Forexpuk/hypercord". For a modified Fork, a suitable attribution is "Based on HyperCord — https://github.com/Forexpuk/hypercord", accompanied by the modification and independent-status notices required above.
 
 You may use your own project name, logo, and visual identity for a Fork, subject to Section 6.
 
