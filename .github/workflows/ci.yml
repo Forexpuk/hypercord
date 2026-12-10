@@ -38,6 +38,9 @@ jobs:
       - name: Test release automation configuration
         run: python3 -m unittest discover -s scripts/tests -p 'test_release_automation.py' -v
 
+      - name: Test ZAP report security gate
+        run: python3 -m unittest discover -s scripts/tests -p 'test_check_zap_report.py' -v
+
       - name: Test Conventional Commit pull-request titles
         run: python3 -m unittest discover -s scripts/tests -p 'test_pr_title.py' -v
 
@@ -390,13 +393,13 @@ jobs:
             koalaman/shellcheck@sha256:2097951f02e735b613f4a34de20c40f937a6c8f18ecb170612c88c34517221fb \
             /mnt/deploy/remote-deploy.sh /mnt/deploy/production-ssh-smoke.sh /mnt/deploy/tests/remote-deploy.test.sh \
             /mnt/deploy/tests/coturn-hardening.test.sh /mnt/deploy/render-coturn-config.sh \
-            /mnt/deploy/migrate-turn-secret.sh /mnt/deploy/tests/turn-secret-migration.test.sh \
+            /mnt/deploy/migrate-turn-secret.sh /mnt/deploy/tests/turn-secret-migration.test.sh /mnt/scripts/scan-yara.sh \
             /mnt/deploy/tests/caddy-hardening.test.sh \
             /mnt/deploy/offsite-backup.sh /mnt/deploy/tests/offsite-backup.test.sh \
             /mnt/scripts/install-server.sh /mnt/scripts/install-client.sh
 
       - name: Validate Bash syntax
-        run: bash -n deploy/remote-deploy.sh deploy/production-ssh-smoke.sh deploy/tests/remote-deploy.test.sh scripts/install-server.sh scripts/install-client.sh deploy/render-coturn-config.sh deploy/migrate-turn-secret.sh deploy/tests/turn-secret-migration.test.sh
+        run: bash -n deploy/remote-deploy.sh deploy/production-ssh-smoke.sh deploy/tests/remote-deploy.test.sh scripts/install-server.sh scripts/install-client.sh deploy/render-coturn-config.sh deploy/migrate-turn-secret.sh deploy/tests/turn-secret-migration.test.sh scripts/scan-yara.sh
 
       - name: Test Caddy runtime hardening
         run: bash deploy/tests/caddy-hardening.test.sh
@@ -506,6 +509,42 @@ jobs:
           docker inspect --format '{{json .HostConfig.CapDrop}}' "$name" | grep -F '"ALL"'
           docker inspect --format '{{json .HostConfig.SecurityOpt}}' "$name" | grep -F 'no-new-privileges'
           docker inspect --format '{{json .HostConfig.Tmpfs}}' "$name" | grep -F 'noexec'
+
+          # ZAP baseline performs spidering and passive checks only; it does not
+          # actively exploit the ephemeral CI container. High-risk findings fail.
+          docker run --rm --network host \
+            -v "$RUNNER_TEMP:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+            zap-baseline.py -t "$base" -m 1 -I \
+            -J hypercord-zap-baseline.json \
+            -r hypercord-zap-baseline.html
+          python3 scripts/check_zap_report.py "$RUNNER_TEMP/hypercord-zap-baseline.json"
+
+      - name: Scan built server image filesystem with YARA-X
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="hypercord-yara-${GITHUB_RUN_ID:-local}"
+          rootfs="$RUNNER_TEMP/hypercord-rootfs"
+          mkdir -p "$rootfs"
+          docker create --name "$name" hypercord:ci >/dev/null
+          trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$rootfs"' EXIT
+          docker export "$name" | tar -xf - -C "$rootfs"
+          bash scripts/scan-yara.sh "$rootfs"
+
+      - name: Upload ZAP baseline report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-zap-baseline
+          path: |
+            ${{ runner.temp }}/hypercord-zap-baseline.json
+            ${{ runner.temp }}/hypercord-zap-baseline.html
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Test ZAP report gate
+        run: python3 -m unittest discover -s scripts/tests -p 'test_check_zap_report.py' -v
 
       - name: Test offline monitor staging with the built container
         run: bash scripts/tests/e2e/monitor-container-maintenance.sh hypercord:ci

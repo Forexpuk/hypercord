@@ -152,3 +152,40 @@ For separately provisioned encrypted off-site copies of completed deployment arc
 - Do not automatically restore a database backup merely because the previous binary failed to start. First inspect migration compatibility and application logs. Restore the data archive only under an explicit recovery procedure, with the server stopped and a second copy of the current volume preserved.
 - Keep the previous image in GHCR for rollback. Do not run `docker image prune -a` as part of deployment.
 - A change to the Caddyfile, coturn configuration, ports, project name or volume topology is an infrastructure change and requires separate review; this image rollout does not overwrite those server-specific files.
+
+
+## CI/CD security scanning
+
+The Security workflow runs the repository's first-party YARA-X rules; the
+container CI job scans the extracted Linux server image filesystem; and the
+release workflow scans the extracted Android APK, Windows executable, and
+Linux package before publishing. The current rules are a small,
+conservative starter set, not a complete malware feed; keep rules under review,
+add provenance and fixtures, and triage matches before expanding the blocking
+policy. YARA-X is pinned by release version and SHA-256.
+
+The container smoke test also runs an OWASP ZAP Baseline scan against the
+ephemeral local server. This is spidering plus passive analysis, not an active
+exploit scan. CI fails on High-risk alerts and stores the JSON/HTML report for
+review; Medium/Low findings remain reportable and should be triaged. Run
+authenticated active DAST separately against a disposable staging deployment,
+with test accounts and synthetic data. Never point an active scan at production.
+
+An optional VirusTotal hash-reputation check can be enabled for the three main
+release binaries by setting the `release-management` Environment secret
+`VT_API_KEY` and the Environment variable `VT_REPUTATION_SCAN_ENABLED=true`.
+The workflow only queries existing SHA-256 records; it never uploads binaries.
+A malicious detection blocks publication, a suspicious result produces a
+warning, and an unknown hash is reported as unknown rather than treated as
+clean. Enable this only with an API plan whose terms and quota permit CI use;
+the public API is rate-limited and is not intended for commercial CI/CD use.
+Do not upload private builds or customer data to public scanning services.
+
+## Infrastructure as code
+
+Terraform adoption guidance and migration phases are in
+[`security/infrastructure-as-code.md`](../security/infrastructure-as-code.md).
+Terraform should initially import provider-side resources in a no-op plan;
+Ansible/cloud-init should own guest OS hardening, and Docker Compose should
+continue to own application services. Do not put runtime secrets or TLS private
+keys in Terraform state.
