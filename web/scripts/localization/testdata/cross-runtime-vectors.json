@@ -1,0 +1,16 @@
+{
+  "vectors": [
+    {
+      "name": "canonical Japanese pack",
+      "file": "examples/example-ja.pack.json",
+      "locale": "ja",
+      "digest": "8c7522ab48258557a0ce7f3cec472c27961402eeae1ac8753e8e92a8597d12a0"
+    },
+    {
+      "name": "deprecated iw alias canonicalizes to he",
+      "file": "examples/example-iw-alias.pack.json",
+      "locale": "he",
+      "digest": "7321958e0668f8054af2baf2c32ad8fc82c2c2f9b679cda660a6e90b9804494e"
+    }
+  ]
+}
