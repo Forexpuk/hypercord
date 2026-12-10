@@ -103,23 +103,12 @@ jobs:
       - name: Scan Git history against reviewed redacted baseline
         shell: bash
         run: |
-          report="$RUNNER_TEMP/gitleaks-history.json"
-          set +e
-          gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner --report-format json --report-path "$report"
-          status=$?
-          set -e
-          if [[ -s "$report" ]]; then
-            python3 - "$report" <<'PY'
-          import json, sys
-          with open(sys.argv[1], encoding="utf-8") as f:
-              findings = json.load(f)
-          fields = ("RuleID", "File", "StartLine", "EndLine", "Commit", "Fingerprint")
-          print(json.dumps([{k: item.get(k) for k in fields} for item in findings], indent=2))
-          PY
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
+            log_opts="origin/${GITHUB_BASE_REF}..HEAD"
           else
-            echo "Gitleaks report was not created."
+            log_opts="HEAD"
           fi
-          exit "$status"
+          gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner --log-opts="$log_opts"
 
   dependencies:
     name: Dependencies / Vulnerability and SBOM
