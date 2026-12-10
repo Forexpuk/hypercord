@@ -1338,6 +1338,7 @@ export function useModules({ token, userId = null, apiFetch, adapters = [],
 
   useEffect(() => {
     ctrl.setMessageLookup(t);
+    setSnapshot(ctrl.getSnapshot());
   }, [ctrl, t]);
 
   useEffect(() => {
