@@ -78,6 +78,16 @@ chmod 0440 "$install_dir/deploy/coturn/turnserver.conf"
 chown root:65533 "$install_dir/deploy/coturn/turnserver.conf"
 bash "$repo/deploy/migrate-turn-secret.sh" --check "$install_dir" >/dev/null
 
+# The read-only check must also reject a runtime environment file that is not root-only.
+chmod 0644 "$install_dir/.env"
+if bash "$repo/deploy/migrate-turn-secret.sh" --check "$install_dir" >/dev/null 2>&1; then
+  echo 'migration check accepted a world-readable runtime environment file' >&2
+  exit 1
+fi
+chmod 0600 "$install_dir/.env"
+chown root:root "$install_dir/.env"
+bash "$repo/deploy/migrate-turn-secret.sh" --check "$install_dir" >/dev/null
+
 # The resolved Coturn service must not receive TURN credentials through environment.
 cp "$install_dir/deploy/docker-compose.yml" "$qa/docker-compose.yml.original"
 compose_tmp="$qa/docker-compose.yml.injected"
