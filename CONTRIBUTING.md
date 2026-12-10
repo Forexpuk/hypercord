@@ -9,6 +9,7 @@ The proposed licensing model is path-specific:
 - First-party software in the paths listed in the root LICENSE is proposed to be covered by the HyperCord Community License (HCL).
 - First-party material in plugins/README.md, plugins/sdk/, and plugins/templates/ is proposed to be covered by the MIT License in plugins/LICENSE. This includes the plugin developer guide, SDK, fixtures, and starter templates. Other paths under plugins/ are not covered by this MIT grant.
 - First-party code under plugins/packages/ is proposed to be covered by HCL.
+- Other paths under plugins/ are not covered by either notice by default and must carry their own explicit licence.
 - Third-party material remains under its own licence and must retain its required notices.
 - Documentation, specifications, branding, and media are not covered by HCL unless a separate notice says otherwise.
 
