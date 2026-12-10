@@ -106,11 +106,11 @@ jobs:
       - name: Scan Git history against reviewed redacted baseline
         shell: bash
         run: |
+          set -euo pipefail
           report="$RUNNER_TEMP/gitleaks-history.json"
-          set +e
+          status=0
           gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner \
-            --report-format json --report-path "$report"
-          status=$?
+            --report-format json --report-path "$report" || status=$?
           if [[ -s "$report" ]]; then
             python3 - "$report" <<'PY'
           import json
