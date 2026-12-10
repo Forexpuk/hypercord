@@ -163,6 +163,9 @@ describe("LOC-04 LocalizationCatalogClient", () => {
     const state = await client.sync();
     expect(state.activeCatalog).toBeNull();
     expect(state.activeDigest).toBeNull();
+    expect(state.resolution.effectiveLocale).toBe("en");
+    expect(state.direction).toBe("ltr");
+    expect(state.offlineFallback).toBe(false);
   });
 
   it("uses verified offline snapshot on network error and evicts revoked packs on reconnect", async () => {
