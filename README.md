@@ -172,3 +172,14 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 | [`deploy/README.md`](deploy/README.md) | Production Docker Compose, Caddy PQC TLS, coturn, SSH monitoring, and rollback deployment. |
 | [`SECURITY.md`](SECURITY.md) | Vulnerability reporting and security boundaries. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and engineering notes. |
+
+
+## License
+
+The proposed licensing model is documented in the draft [HyperCord Community License](LICENSE).
+
+The proposal covers first-party core software and built-in plugin packages under HCL, while the plugin developer guide, SDK, fixtures, and starter templates under plugins/ (except plugins/packages/) are proposed to be licensed separately under MIT in [plugins/LICENSE](plugins/LICENSE). Once approved, this will let developers reuse the SDK and templates in paid or closed-source independent plugins without royalties or revenue sharing.
+
+**Neither draft licence is currently effective.** The HCL and MIT notices require written approval from both equal project co-authors, nexxrt and Forexpuk, and permission from any additional rights holders whose material is included. Do not treat either draft as an effective licence until those approvals are recorded and the relevant material is released under it. See [AUTHORS.md](AUTHORS.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [NOTICE.md](NOTICE.md).
+
+If adopted, HCL will be a source-available licence, not an OSI-approved Open Source licence. Third-party components retain their own licences and notices.

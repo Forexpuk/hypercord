@@ -1,0 +1,35 @@
+# HyperCord notices
+
+**Status: draft.** The proposed HyperCord Community License and plugin MIT notice are not effective until the approval conditions stated in their respective files are met. Do not treat these drafts as effective grants of rights.
+
+Project repository: https://github.com/Forexpuk/hypercord
+
+## Project authors
+
+nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant rights in the other's material or authorise a project-wide commercial resale. See AUTHORS.md and Section 13 of LICENSE.
+
+## Licence boundaries
+
+- First-party application and server software in the paths listed in LICENSE is proposed to be covered by the HyperCord Community License.
+- First-party material under plugins/, except plugins/packages/, is proposed to be covered by MIT under plugins/LICENSE. This includes the plugin developer guide, SDK, fixtures, and starter templates.
+- First-party code under plugins/packages/ is proposed to be covered by HCL.
+- Third-party libraries, assets, fonts, media, and other components retain their own licences and notices.
+- Documentation, specifications, branding, images, and other media are not covered by HCL unless separately identified.
+
+## Fork attribution
+
+Once HCL is effective, redistributions of the Software or a Fork must retain applicable copyright and licence notices and include HCL and applicable third-party notices. A Fork must additionally identify the original HyperCord project with a link to the repository, identify material modifications, and avoid implying official status or endorsement. See Section 5 of LICENSE.
+
+Suggested attribution for a fork:
+
+> Based on HyperCord — https://github.com/Forexpuk/hypercord  
+> This is an independently maintained fork and is not the official HyperCord project.  
+> Modified by: [name or organisation].
+
+## Third-party components
+
+This notice is not a complete third-party licence inventory. Before publishing a release or redistributing a binary, maintainers must review all shipped dependencies and assets across Go, npm, Cargo, NuGet, Gradle, containers, and other packaging systems, and include every required licence text, copyright notice, attribution, and source offer. An SBOM alone does not establish that all licence obligations have been satisfied.
+
+## Plugins
+
+Independent plugins are not automatically covered by HCL merely because they integrate with HyperCord. Plugin authors should publish their own licence and third-party notices. A plugin that copies or adapts HCL-covered HyperCord code must comply with HCL for that code. SDK and starter-template material is proposed to be licensed separately under MIT as described above.
