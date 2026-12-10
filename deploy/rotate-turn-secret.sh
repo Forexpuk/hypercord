@@ -52,6 +52,7 @@ if [[ -e "$config_file" ]]; then
   source "$config_file"
 fi
 install_dir=${install_dir_arg:-${HYPERCORD_DEPLOY_DIR:-/opt/hypercord}}
+[[ "$install_dir" == /* ]] || die 'Deployment directory must be an absolute path.'
 compose_project=${HYPERCORD_COMPOSE_PROJECT:-deploy}
 [[ "$compose_project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die 'Invalid Docker Compose project name.'
 
