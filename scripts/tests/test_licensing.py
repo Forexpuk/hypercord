@@ -52,7 +52,7 @@ class LicensingMetadataTests(unittest.TestCase):
 
         self.assertIn("Documentation files located within a listed Software directory are included", scope)
         self.assertIn("plugins/README.md", license_text)
-        self.assertIn("outside the paths expressly listed above", license_text)
+        self.assertIn("outside the paths and files expressly listed above", license_text)
         self.assertIn("project documentation in the paths listed in LICENSE", notice)
         self.assertIn("Documentation within a listed Software directory is included", contributing)
 
