@@ -38,7 +38,7 @@ The following 25 identities were collected in the earlier AI attribution invento
 
 ## Other known AI assistants and development agents
 
-These products are included in the project inventory, but no exact GitHub-linked co-author email is recorded for them in this file:
+These products are included in the project inventory, but no exact GitHub-linked co-author email is recorded for them in this file. Products already represented in the identity table above are intentionally omitted to avoid contradictory duplicate entries:
 
 - Aider
 - Continue
@@ -61,18 +61,6 @@ These products are included in the project inventory, but no exact GitHub-linked
 - v0
 - Google Jules
 - ChatGPT
-- Claude
-- Gemini
-- GitHub Copilot
-- Cursor
-- JetBrains AI Assistant
-- Windsurf
-- Devin
-- Amazon Q Developer
-- Kiro
-- Sourcegraph Cody
-- OpenHands
-- Warp Oz
 
 ## Notes
 
