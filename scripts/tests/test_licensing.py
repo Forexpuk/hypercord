@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import tomllib
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class LicensingMetadataTests(unittest.TestCase):
+    def test_linux_crate_uses_the_custom_hcl_license_file(self) -> None:
+        manifest = tomllib.loads((ROOT / "linux" / "Cargo.toml").read_text(encoding="utf-8"))
+        package = manifest["package"]
+
+        self.assertEqual(package.get("license-file"), "LICENSE")
+        self.assertNotIn("license", package)
+        self.assertEqual(
+            (ROOT / "linux" / "LICENSE").read_text(encoding="utf-8"),
+            (ROOT / "LICENSE").read_text(encoding="utf-8"),
+        )
+
+    def test_builtin_plugin_package_uses_the_hcl_text(self) -> None:
+        self.assertEqual(
+            (ROOT / "plugins" / "packages" / "LICENSE").read_text(encoding="utf-8"),
+            (ROOT / "LICENSE").read_text(encoding="utf-8"),
+        )
+
+    def test_plugin_sdk_and_templates_have_a_scoped_mit_license(self) -> None:
+        license_text = (ROOT / "plugins" / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("DRAFT", license_text)
+        self.assertIn("MIT License", license_text)
+        self.assertIn("Permission is hereby granted, free of charge", license_text)
+        self.assertIn("except plugins/packages/", license_text)
+        self.assertIn("nexxrt and Forexpuk", license_text)
+
+    def test_hcl_documents_the_plugin_license_boundary(self) -> None:
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("plugins/packages/", license_text)
+        self.assertIn("plugins/LICENSE", license_text)
+        self.assertIn("MIT", license_text)
+        self.assertIn("Project-wide Commercial Licence", license_text)
+
+    def test_equal_authors_and_draft_approval_are_recorded(self) -> None:
+        authors = (ROOT / "AUTHORS.md").read_text(encoding="utf-8")
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+
+        self.assertIn("nexxrt", authors)
+        self.assertIn("Forexpuk", authors)
+        self.assertIn("both Project Authors", license_text)
+        self.assertIn("DRAFT FOR REVIEW", license_text)
+        self.assertIn("grants no rights", license_text)
+
+    def test_pull_request_template_requires_a_license_declaration(self) -> None:
+        template = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
+        self.assertIn("Contribution licensing", template)
+        self.assertIn("I agree to license my contribution", template)
+
+
+if __name__ == "__main__":
+    unittest.main()
