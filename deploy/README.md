@@ -87,9 +87,13 @@ Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_
 ## One-time server setup
 
 1. Install Docker Engine, the Docker Compose v2 plugin and `flock` (provided by `util-linux`). Confirm `docker compose version` and `flock --version` work.
-2. Create the deployment directory and copy the production Compose/Caddy/coturn files plus `render-coturn-config.sh` and `migrate-turn-secret.sh` from the approved release. Preserve the current `.env`, `firebase-sa.json`, Docker Compose project name and named volumes. After `.env` exists, render Coturn credentials from it and lock the config to the container's read-only group:
+2. Create the deployment directory and copy the production Compose/Caddy/coturn files plus `render-coturn-config.sh` and `migrate-turn-secret.sh` from the approved release. Preserve the current `.env`, `firebase-sa.json`, Docker Compose project name and named volumes. Before starting the updated server, enforce the runtime-file ownership contract (the container runs as UID/GID 10001):
 
    ```bash
+   sudo chown root:root /opt/hypercord/.env
+   sudo chmod 0600 /opt/hypercord/.env
+   sudo chown root:10001 /opt/hypercord/firebase-sa.json
+   sudo chmod 0440 /opt/hypercord/firebase-sa.json
    sudo bash deploy/render-coturn-config.sh /opt/hypercord/.env /opt/hypercord/deploy/coturn/turnserver.conf
    sudo chown root:65533 /opt/hypercord/deploy/coturn/turnserver.conf
    sudo chmod 0440 /opt/hypercord/deploy/coturn/turnserver.conf
