@@ -212,17 +212,24 @@ cp -p -- "$config_file" "$backup_dir/turnserver.conf"
 new_secret=''
 env_tmp=''
 changed=0
+restart_attempted=0
 rollback() {
   local status=$?
   trap - EXIT
   if [[ $status -ne 0 && $changed -eq 1 ]]; then
-    echo '[hypercord-turn-rotation] Restoring the previous TURN credentials and restarting both services.' >&2
+    echo '[hypercord-turn-rotation] Restoring the previous TURN credentials.' >&2
     if cp -p -- "$backup_dir/.env" "$env_file" \
       && chown root:root "$env_file" && chmod 0600 "$env_file" \
       && cp -p -- "$backup_dir/turnserver.conf" "$config_file" \
       && chown root:65533 "$config_file" && chmod 0440 "$config_file"; then
-      compose up -d --no-deps --force-recreate --pull never coturn server >/dev/null \
-        || echo '[hypercord-turn-rotation] WARNING: automatic service rollback failed; inspect Docker Compose manually.' >&2
+      if [[ $restart_attempted -eq 1 ]]; then
+        if compose up -d --no-deps --force-recreate --pull never coturn >/dev/null 2>&1 \
+          && compose up -d --no-deps --force-recreate --pull never server >/dev/null 2>&1; then
+          echo '[hypercord-turn-rotation] Previous services were recreated with the previous credentials.' >&2
+        else
+          echo '[hypercord-turn-rotation] WARNING: automatic service rollback failed; inspect Docker Compose manually.' >&2
+        fi
+      fi
     else
       echo '[hypercord-turn-rotation] WARNING: file rollback failed; do not assume the previous credentials are active.' >&2
     fi
@@ -261,7 +268,9 @@ bash "$migration" --check "$install_dir" >/dev/null \
 # Do not pull a new release as a side effect of credential rotation. Stop both
 # consumers, start Coturn with the new secret first, then bring the API back.
 # This prevents the server from issuing new credentials while Coturn still has
-# the previous shared secret.
+# the previous shared secret. Mark the attempt first so a partial stop is also
+# recovered, but failures during file validation do not restart live services.
+restart_attempted=1
 compose stop server coturn >/dev/null
 for old_id in "$old_server_id" "$old_coturn_id"; do
   [[ "$(docker inspect --format '{{.State.Running}}' "$old_id")" == false ]] \
