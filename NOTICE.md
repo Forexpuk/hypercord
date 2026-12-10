@@ -16,11 +16,15 @@ nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant
 - Third-party libraries, assets, fonts, media, and other components retain their own licences and notices.
 - Documentation, specifications, branding, images, and other media are not covered by HCL unless separately identified.
 
-## Fork attribution
+## Attribution for redistributions
 
-Once HCL is effective, redistributions of the Software or a Fork must retain applicable copyright and licence notices and include HCL and applicable third-party notices. A Fork must additionally identify the original HyperCord project with a link to the repository, identify material modifications, and avoid implying official status or endorsement. See Section 5 of LICENSE.
+Once HCL is effective, every redistribution of the Software or a Fork must retain applicable copyright and licence notices, include HCL and applicable third-party notices, and provide clear attribution identifying HyperCord as the original project with a link to the repository. A modified Fork must additionally identify material modifications and must not imply official status or endorsement. See Section 5 of LICENSE.
 
-Suggested attribution for a fork:
+Suggested attribution for an unmodified copy:
+
+> HyperCord — original project: https://github.com/Forexpuk/hypercord
+
+Suggested attribution for a modified Fork:
 
 > Based on HyperCord — https://github.com/Forexpuk/hypercord  
 > This is an independently maintained fork and is not the official HyperCord project.  
