@@ -4,7 +4,7 @@ MIT License
 
 Copyright (c) 2026 nexxrt and Forexpuk, in the materials each authored or co-authored
 
-Scope: This licence applies to first-party materials under plugins/, except plugins/packages/. It includes the plugin developer guide, SDK, fixtures, and starter templates. Each copyright holder grants only rights they own or control. It does not apply to plugins/packages/, the HyperCord core, third-party materials, or project trademarks.
+Scope: This licence applies only to first-party materials in plugins/README.md, plugins/sdk/, and plugins/templates/. It includes the plugin developer guide, SDK, fixtures, and starter templates. Each copyright holder grants only rights they own or control. It does not apply to plugins/packages/, any other path under plugins/, the HyperCord core, third-party materials, or project trademarks.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
