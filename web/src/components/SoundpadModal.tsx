@@ -52,7 +52,7 @@ export { playSoundpadEffect } from "@/lib/soundpad-effects";
 export function SoundpadModal({
   isOpen,
   token,
-  locale = "ru",
+  locale = "en",
   onPlay,
   onClose,
 }: {
