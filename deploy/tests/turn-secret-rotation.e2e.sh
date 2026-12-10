@@ -53,7 +53,7 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/healthz"]
+      test: ["CMD-SHELL", "sh /data/healthcheck.sh"]
       interval: 1s
       timeout: 1s
       retries: 10
@@ -108,6 +108,26 @@ docker image inspect hypercord:ci >/dev/null
 docker image inspect coturn/coturn:4.19-alpine@sha256:974824bdefa8759b7aa4508daf5066fdd9f5411e925055b6132fb2904aecca01 >/dev/null
 mkdir -p "$install_dir/data"
 chown 10001:10001 "$install_dir/data"
+cat > "$install_dir/data/healthcheck.sh" <<'HEALTH'
+#!/bin/sh
+set -eu
+baseline_file=/data/fail-baseline
+failing_file=/data/fail-container
+if [ -f "$baseline_file" ] && [ -f "$failing_file" ]; then
+  baseline=$(cat "$baseline_file")
+  failing=$(cat "$failing_file")
+  if [ "$HOSTNAME" != "$baseline" ]; then
+    if [ -z "$failing" ]; then
+      printf '%s' "$HOSTNAME" > "$failing_file"
+      failing=$HOSTNAME
+    fi
+    [ "$HOSTNAME" != "$failing" ] || exit 1
+  fi
+fi
+wget -q -O /dev/null http://127.0.0.1:8080/healthz
+HEALTH
+chown 10001:10001 "$install_dir/data/healthcheck.sh"
+chmod 0444 "$install_dir/data/healthcheck.sh"
 compose() {
   docker compose --env-file "$install_dir/.env" --env-file "$install_dir/deploy/image.env" \
     -p "$project" --project-directory "$install_dir/deploy" \
@@ -136,4 +156,34 @@ new_coturn_id=$(compose ps -q coturn)
 [[ "$(docker inspect --format '{{.State.Health.Status}}' "$new_server_id")" == healthy ]]
 [[ "$(docker inspect --format '{{.State.Running}}' "$new_coturn_id")" == true ]]
 
-printf 'TURN rotation Docker E2E: PASS (real Compose lifecycle, Coturn runtime, server env/health, image invariants).\n'
+# Force the next replacement server (but not the current one) unhealthy. The
+# healthcheck records that container ID, so the subsequent rollback container
+# has a different ID and can prove the restored service becomes healthy.
+old_env_hash=$(sha256sum "$install_dir/.env" | awk '{print $1}')
+old_config_hash=$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')
+old_server_id=$new_server_id
+old_coturn_id=$new_coturn_id
+old_server_image=$(docker inspect --format '{{.Image}}' "$old_server_id")
+old_coturn_image=$(docker inspect --format '{{.Image}}' "$old_coturn_id")
+docker exec "$old_server_id" hostname > "$install_dir/data/fail-baseline"
+: > "$install_dir/data/fail-container"
+chown 10001:10001 "$install_dir/data/fail-baseline" "$install_dir/data/fail-container"
+chmod 0600 "$install_dir/data/fail-baseline" "$install_dir/data/fail-container"
+rollback_log="$qa/rollback.log"
+if bash "$install_dir/deploy/rotate-turn-secret.sh" --apply --restart "$install_dir" >"$rollback_log" 2>&1; then
+  echo 'rotation unexpectedly succeeded after the replacement server was forced unhealthy' >&2
+  exit 1
+fi
+grep -q 'Rollback verified: previous images restored, Coturn is running, and HyperCord is healthy' "$rollback_log"
+[[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$old_env_hash" ]]
+[[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$old_config_hash" ]]
+rollback_server_id=$(compose ps -q server)
+rollback_coturn_id=$(compose ps -q coturn)
+[[ "$rollback_server_id" != "$old_server_id" && "$rollback_coturn_id" != "$old_coturn_id" ]]
+[[ "$(docker inspect --format '{{.Image}}' "$rollback_server_id")" == "$old_server_image" ]]
+[[ "$(docker inspect --format '{{.Image}}' "$rollback_coturn_id")" == "$old_coturn_image" ]]
+[[ "$(docker inspect --format '{{.State.Health.Status}}' "$rollback_server_id")" == healthy ]]
+[[ "$(docker inspect --format '{{.State.Running}}' "$rollback_coturn_id")" == true ]]
+bash "$install_dir/deploy/rotate-turn-secret.sh" --check "$install_dir" >/dev/null
+
+printf 'TURN rotation Docker E2E: PASS (real Compose rotation and failed-health rollback, Coturn-first recovery, restored credentials, server health, image invariants).\n'

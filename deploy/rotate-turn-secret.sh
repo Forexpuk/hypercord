@@ -148,6 +148,34 @@ for key, value in values.items():
 PY
 }
 
+verify_rollback_services() {
+  local rollback_coturn_id rollback_server_id state healthy=false
+
+  compose up -d --no-deps --force-recreate --pull never coturn >/dev/null 2>&1 || return 1
+  rollback_coturn_id=$(compose ps -q coturn 2>/dev/null) || return 1
+  [[ -n "$rollback_coturn_id" && "$rollback_coturn_id" != *$'\n'* ]] || return 1
+  [[ "$(docker inspect --format '{{.Image}}' "$rollback_coturn_id" 2>/dev/null)" == "$old_coturn_image" ]] || return 1
+  [[ "$(docker inspect --format '{{.State.Running}}' "$rollback_coturn_id" 2>/dev/null)" == true ]] || return 1
+  verify_coturn_runtime "$rollback_coturn_id" || return 1
+
+  compose up -d --no-deps --force-recreate --pull never server >/dev/null 2>&1 || return 1
+  rollback_server_id=$(compose ps -q server 2>/dev/null) || return 1
+  [[ -n "$rollback_server_id" && "$rollback_server_id" != *$'\n'* ]] || return 1
+  [[ "$(docker inspect --format '{{.Image}}' "$rollback_server_id" 2>/dev/null)" == "$old_server_image" ]] || return 1
+
+  for _ in $(seq 1 30); do
+    state=$(docker inspect --format '{{.State.Health.Status}}' "$rollback_server_id" 2>/dev/null || echo missing)
+    if [[ "$state" == healthy ]]; then healthy=true; break; fi
+    [[ "$state" != unhealthy && "$state" != missing ]] || return 1
+    sleep 2
+  done
+  [[ "$healthy" == true ]] || return 1
+  [[ "$(docker inspect --format '{{.State.Running}}' "$rollback_coturn_id" 2>/dev/null)" == true ]] || return 1
+  verify_coturn_runtime "$rollback_coturn_id" || return 1
+  verify_server_environment "$rollback_server_id" || return 1
+  bash "$migration" --check "$install_dir" >/dev/null 2>&1 || return 1
+}
+
 # Serialize against production image deployments as well as other TURN
 # operations. remote-deploy.sh uses this exact .deploy.lock path.
 if [[ "$mode" == apply ]]; then
@@ -223,11 +251,10 @@ rollback() {
       && cp -p -- "$backup_dir/turnserver.conf" "$config_file" \
       && chown root:65533 "$config_file" && chmod 0440 "$config_file"; then
       if [[ $restart_attempted -eq 1 ]]; then
-        if compose up -d --no-deps --force-recreate --pull never coturn >/dev/null 2>&1 \
-          && compose up -d --no-deps --force-recreate --pull never server >/dev/null 2>&1; then
-          echo '[hypercord-turn-rotation] Previous services were recreated with the previous credentials.' >&2
+        if verify_rollback_services; then
+          echo '[hypercord-turn-rotation] Rollback verified: previous images restored, Coturn is running, and HyperCord is healthy with the previous credentials.' >&2
         else
-          echo '[hypercord-turn-rotation] WARNING: automatic service rollback failed; inspect Docker Compose manually.' >&2
+          echo '[hypercord-turn-rotation] WARNING: automatic service rollback could not be verified; inspect Docker Compose and TURN connectivity manually.' >&2
         fi
       fi
     else

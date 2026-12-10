@@ -58,19 +58,33 @@ if [[ ${1:-} == compose ]]; then
     exit 0
   fi
   if [[ " $* " == *' up '* && " $* " == *' coturn '* ]]; then
+    count_file="${state_file}-coturn-count"
+    count=$(cat "$count_file" 2>/dev/null || echo 0)
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$count_file"
     : > "${state_file}-coturn"
+    if (( count >= 2 )); then : > "${state_file}-coturn-rollback"; fi
     exit 0
   fi
   if [[ " $* " == *' up '* && " $* " == *' server '* ]]; then
+    count_file="${state_file}-server-count"
+    count=$(cat "$count_file" 2>/dev/null || echo 0)
+    count=$((count + 1))
+    printf '%s\n' "$count" > "$count_file"
     : > "${state_file}-server"
+    if (( count >= 2 )); then : > "${state_file}-server-rollback"; fi
     exit 0
   fi
   if [[ " $* " == *' ps -q server '* ]]; then
-    if [[ -e "${state_file}-server" ]]; then echo server-new; else echo server-old; fi
+    if [[ -e "${state_file}-server-rollback" ]]; then echo server-rollback
+    elif [[ -e "${state_file}-server" ]]; then echo server-new
+    else echo server-old; fi
     exit 0
   fi
   if [[ " $* " == *' ps -q coturn '* ]]; then
-    if [[ -e "${state_file}-coturn" ]]; then echo coturn-new; else echo coturn-old; fi
+    if [[ -e "${state_file}-coturn-rollback" ]]; then echo coturn-rollback
+    elif [[ -e "${state_file}-coturn" ]]; then echo coturn-new
+    else echo coturn-old; fi
     exit 0
   fi
   echo "unexpected docker compose invocation: $*" >&2
@@ -268,17 +282,21 @@ backup=$(find "$install_dir/backups" -mindepth 1 -maxdepth 1 -type d -name 'turn
 # A failed new server health check must restore the previous secret and config.
 old_env_hash=$(sha256sum "$install_dir/.env" | awk '{print $1}')
 old_config_hash=$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')
-rm -f "$TEST_DOCKER_STATE-server" "$TEST_DOCKER_STATE-coturn" "$TEST_DOCKER_STATE-stopped"
+rm -f "$TEST_DOCKER_STATE-server" "$TEST_DOCKER_STATE-coturn" "$TEST_DOCKER_STATE-stopped" \
+  "$TEST_DOCKER_STATE-server-count" "$TEST_DOCKER_STATE-coturn-count" \
+  "$TEST_DOCKER_STATE-server-rollback" "$TEST_DOCKER_STATE-coturn-rollback"
 export TEST_FAIL_NEW_SERVER_HEALTH=1
-if bash "$install_dir/deploy/rotate-turn-secret.sh" --apply --restart "$install_dir" >/dev/null 2>&1; then
+rollback_log="$qa/rollback.log"
+if bash "$install_dir/deploy/rotate-turn-secret.sh" --apply --restart "$install_dir" >"$rollback_log" 2>&1; then
   echo 'rotation unexpectedly succeeded with an unhealthy replacement server' >&2
   exit 1
 fi
 unset TEST_FAIL_NEW_SERVER_HEALTH
+grep -q 'Rollback verified: previous images restored, Coturn is running, and HyperCord is healthy' "$rollback_log"
 [[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$old_env_hash" ]]
 [[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$old_config_hash" ]]
 rollback_coturn_line=$(grep -n -- 'up -d --no-deps --force-recreate --pull never coturn$' "$TEST_DOCKER_LOG" | tail -1 | cut -d: -f1)
 rollback_server_line=$(grep -n -- 'up -d --no-deps --force-recreate --pull never server$' "$TEST_DOCKER_LOG" | tail -1 | cut -d: -f1)
 [[ -n "$rollback_coturn_line" && -n "$rollback_server_line" && $rollback_coturn_line -lt $rollback_server_line ]]
 
-printf 'TURN rotation tests: PASS (legacy-process refusal, read-only check, pre-stop failure isolation, successful rotation, Coturn-first restart, secret redaction, health-failure rollback).\n'
+printf 'TURN rotation tests: PASS (legacy-process refusal, read-only check, pre-stop failure isolation, successful rotation, Coturn-first restart, verified service/image/health rollback, secret redaction).\n'
