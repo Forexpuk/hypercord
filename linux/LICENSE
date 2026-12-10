@@ -155,13 +155,13 @@ Nothing in this Section prevents a copyright holder from licensing rights that h
 
 14. DRAFT STATUS AND EFFECTIVENESS
 
-This version is a draft and grants no rights while the header contains the "DRAFT FOR REVIEW" marker. It becomes effective only after all of the following conditions are met:
+This version is a draft and grants no rights while the header contains the "DRAFT FOR REVIEW" status line. It becomes effective only after all of the following conditions are met:
 
 a. both Project Authors have recorded explicit written approval of the exact substantive text of this version in the official repository, for example through a review, comment, or signed commit from each Project Author. This approval does not authorise later substantive changes;
 b. each additional copyright holder whose material is included has accepted this License or has otherwise authorised distribution of that material under it; and
-c. the relevant Licensor publishes the approved final copy with the "DRAFT FOR REVIEW" marker removed, without other substantive changes, and makes the covered Software available together with it.
+c. the relevant Licensor publishes the approved final copy with the entire draft-status line removed, updates README.md, NOTICE.md, and plugins/README.md to reflect the adopted licence status, without other substantive changes, and makes the covered Software available together with it.
 
-Removing the draft marker alone is not a substantive change. Any other change to the licence terms requires renewed written approval from both Project Authors and any additional rights holders whose rights are affected.
+Removing the draft-status line and updating those status statements alone are not substantive changes. Any other change to the licence terms requires renewed written approval from both Project Authors and any additional rights holders whose rights are affected.
 
 For existing material authored or co-authored by a Project Author, that author's written approval under paragraph (a) is also that author's express authorisation to distribute the existing material under this License going forward, limited to rights that author owns or controls. It does not cover material owned by another contributor or any third-party material.
 
