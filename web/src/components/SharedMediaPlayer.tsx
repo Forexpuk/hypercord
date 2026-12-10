@@ -11,6 +11,23 @@ import {
 import { useCoreMessages } from "@/lib/localization/core-message-context";
 import { formatCoreMessage, type CoreMessageKey } from "@/lib/localization/core-messages";
 
+/**
+ * Derives a stable title that is sent to every room participant and persisted
+ * in shared media state. Do not localize these values: they are shared data,
+ * not presentation labels.
+ */
+export function deriveSharedMediaTitle(normalized: string): string {
+  const parsedYt = parseYouTubeId(normalized);
+  if (parsedYt) return `YouTube (${parsedYt})`;
+  if (normalized.startsWith("/api/media/")) return "Media file";
+  try {
+    const fileName = decodeURIComponent(new URL(normalized).pathname.split("/").pop() || "");
+    return fileName || "Audio Track";
+  } catch {
+    return "Audio Track";
+  }
+}
+
 export {
   normalizeSharedMediaURL,
   parseYouTubeId,
@@ -217,17 +234,6 @@ export function SharedMediaPlayer({
     return () => clearInterval(id);
   }, [media, safeMediaURL, ytId, isVideo, pingMs]);
 
-  const deriveTitle = (normalized: string) => {
-    const parsedYt = parseYouTubeId(normalized);
-    if (parsedYt) return `YouTube (${parsedYt})`;
-    if (normalized.startsWith("/api/media/")) return t("mediaPlayer.defaultFileTitle");
-    try {
-      return decodeURIComponent(new URL(normalized).pathname.split("/").pop() || "Audio Track");
-    } catch {
-      return t("mediaPlayer.defaultTrackTitle");
-    }
-  };
-
   const handleLoad = (e: React.FormEvent) => {
     e.preventDefault();
     const normalized = normalizeSharedMediaURL(urlInput);
@@ -236,7 +242,7 @@ export function SharedMediaPlayer({
       return;
     }
     setUrlErrorKey(null);
-    const title = deriveTitle(normalized);
+    const title = deriveSharedMediaTitle(normalized);
     ytTimeRef.current = 0;
     onSync("load", normalized, title, 0, queue);
   };
@@ -248,9 +254,9 @@ export function SharedMediaPlayer({
       return;
     }
     setUrlErrorKey(null);
-    const nextQueue = [...queue, { url: normalized, title: deriveTitle(normalized) }];
+    const nextQueue = [...queue, { url: normalized, title: deriveSharedMediaTitle(normalized) }];
     if (!media?.url) {
-      onSync("load", normalized, deriveTitle(normalized), 0, []);
+      onSync("load", normalized, deriveSharedMediaTitle(normalized), 0, []);
     } else {
       onSync("queue", media.url, media.title, media.time, nextQueue);
     }
