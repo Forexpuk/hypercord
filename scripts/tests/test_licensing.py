@@ -55,6 +55,8 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("outside the paths and files expressly listed above", license_text)
         self.assertIn("project documentation in the paths listed in LICENSE", notice)
         self.assertIn("automated licence scan alone", notice)
+        self.assertIn("web/public/fonts/geist-local.woff2", notice)
+        self.assertIn("hypercord_banner.png", notice)
         self.assertIn("Documentation within a listed Software directory is included", contributing)
 
     def test_plugin_sdk_and_templates_have_a_scoped_mit_license(self) -> None:
