@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { runModuleContributionFlow } from "./module-contributions";
+import { runCryptoWireExchange, type WireFixture } from "./crypto-wire-exchange";
 import { runModuleCatalogRoutingFlow } from "./module-catalog-routing";
 import { runModuleCallContributionsFlow } from "./module-call-contributions";
 import { runModuleWidgetSlotFlow } from "./module-widget-slot";
@@ -62,7 +63,7 @@ import { clearSessionClientStorage } from "../../src/lib/session-cleanup";
 
 declare global {
   interface Window {
-    runClientFlowsE2E?: () => Promise<{ ok: boolean; checks: string[] }>;
+    runClientFlowsE2E?: () => Promise<{ ok: boolean; checks: string[]; cryptoWireResponse: WireFixture }>;
     unmountClientFlowsFixture?: () => void;
   }
 }
@@ -113,7 +114,7 @@ function App() {
     };
 
     window.runClientFlowsE2E = async () => {
-      const checks: string[] = [];
+      const { checks, response: cryptoWireResponse } = await runCryptoWireExchange();
       checks.push(...await runModuleContributionFlow());
       checks.push(...await runModuleCatalogRoutingFlow());
       checks.push(...await runModuleCallContributionsFlow());
@@ -223,7 +224,7 @@ function App() {
       }
       checks.push("logout-cache-storage-wipe");
 
-      return { ok: true, checks };
+      return { ok: true, checks, cryptoWireResponse };
     };
   }, []);
 
