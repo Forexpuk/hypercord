@@ -422,12 +422,28 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
   useEffect(() => {
     if (!session) return;
     requestNotifyPermission();
-    wsHandlersRef.current.syncRoomKeys(session).catch(() => {});
     wsHandlersRef.current.refreshMembers(session.token).catch(() => {});
     wsHandlersRef.current.refreshChannels(session.token).catch(() => {});
     wsHandlersRef.current.restoreOutboxForUser(session.userId);
 
     let closed = false;
+    // Coalesce overlapping requests but always perform a fresh read after a
+    // notification arriving during an in-flight read. Use the current session.
+    let keySyncTail = Promise.resolve();
+    let keySyncQueued = false;
+    const reconcileRoomKeys = () => {
+      if (keySyncQueued) return keySyncTail;
+      keySyncQueued = true;
+      keySyncTail = keySyncTail.then(async () => {
+        keySyncQueued = false;
+        const current = sessionRef.current;
+        if (closed || !current || current.token !== session.token || current.deviceId !== session.deviceId) return;
+        await wsHandlersRef.current.syncRoomKeys(current);
+      }).catch(() => {});
+      return keySyncTail;
+    };
+    // Retain the initial HTTP read even if the socket cannot connect.
+    void reconcileRoomKeys();
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let keepaliveTimer: ReturnType<typeof setInterval> | null = null;
     let probeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -810,6 +826,9 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
               wsHandlersRef.current.refreshMembers(sess.token).catch(() => {});
               break;
             case "presence.snapshot": {
+              // The hub emits this snapshot only after registering the socket.
+              // Reconcile grants committed before that subscription was ready.
+              if (!closed && wsRef.current === ws) void reconcileRoomKeys();
               const selfSt = p.self_status;
               if (selfSt === "online" || selfSt === "idle" || selfSt === "dnd") {
                 hydratedPresenceRef.current = true;
@@ -964,7 +983,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
               wsHandlersRef.current.refreshMembers(sess.token).catch(() => {});
               break;
             case "room.key_updated":
-              wsHandlersRef.current.syncRoomKeys(sess).catch(() => {});
+              if (!closed && wsRef.current === ws) void reconcileRoomKeys();
               break;
             case "signal": {
               wsHandlersRef.current.handleIncomingCallSignal(p, sess);
