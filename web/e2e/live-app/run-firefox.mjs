@@ -141,6 +141,7 @@ async function liveSignedWidgetFlow(){
     const activationButton=activation+' button.primary';
     assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),true,
       "activation must remain disabled until required display consent is explicit");
+    // ModuleState.enabled is not signed-widget activation; the managed Shell projection is the security boundary.
     assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"widget must remain hidden before activation consent");
     await click(activationReview+' input[type="checkbox"]:nth-of-type(1)');
     assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
