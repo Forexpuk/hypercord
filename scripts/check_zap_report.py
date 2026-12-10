@@ -9,17 +9,19 @@ from pathlib import Path
 
 
 def high_risk_alerts(report: object) -> list[dict[str, object]]:
-    if not isinstance(report, dict) or not isinstance(report.get("site"), list):
-        raise ValueError("ZAP report must contain a site array")
+    if not isinstance(report, dict) or not isinstance(report.get("site"), list) or not report["site"]:
+        raise ValueError("ZAP report must contain at least one site")
     found: list[dict[str, object]] = []
     for site in report["site"]:
-        if not isinstance(site, dict) or not isinstance(site.get("alerts", []), list):
-            raise ValueError("ZAP site entry has an invalid alerts array")
-        for alert in site.get("alerts", []):
+        if not isinstance(site, dict) or not isinstance(site.get("alerts"), list):
+            raise ValueError("ZAP site entry must contain an alerts array")
+        for alert in site["alerts"]:
             if not isinstance(alert, dict):
                 raise ValueError("ZAP alert entry must be an object")
-            risk = str(alert.get("riskcode", "0"))
-            if risk == "3":
+            raw_risk = alert.get("riskcode")
+            if isinstance(raw_risk, bool) or str(raw_risk) not in {"0", "1", "2", "3"}:
+                raise ValueError("ZAP alert has a missing or invalid riskcode")
+            if str(raw_risk) == "3":
                 found.append(alert)
     return found
 
