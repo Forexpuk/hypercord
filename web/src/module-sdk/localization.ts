@@ -54,8 +54,17 @@ function samePlaceholders(a: string[], b: string[]): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i]);
 }
 
+// Keep this list aligned with the top-level namespaces in Core's message catalog.
+// Module translators are scoped, but rejecting Core-owned namespaces makes the
+// package contract explicit and prevents accidental namespace shadowing.
+const RESERVED_CORE_NAMESPACES = new Set([
+  "call", "core", "dialogs", "layout", "markdown", "palette", "preview",
+  "settings", "transfer", "units", "workspace",
+]);
+
 function isForbiddenCrossNamespaceKey(key: string): boolean {
-  return key.startsWith("core.") || key.startsWith("settings.") || key.startsWith("dialogs.") || key.startsWith("workspace.");
+  const separator = key.indexOf(".");
+  return separator > 0 && RESERVED_CORE_NAMESPACES.has(key.slice(0, separator));
 }
 
 function validateMessageValue(key: string, value: unknown): string {
