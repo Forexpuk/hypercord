@@ -58,8 +58,9 @@ function samePlaceholders(a: string[], b: string[]): boolean {
 // Module translators are scoped, but rejecting Core-owned namespaces makes the
 // package contract explicit and prevents accidental namespace shadowing.
 const RESERVED_CORE_NAMESPACES = new Set([
-  "call", "core", "dialogs", "layout", "markdown", "palette", "preview",
-  "settings", "transfer", "units", "workspace",
+  "app", "auth", "call", "chat", "core", "dialogs", "emojiPicker", "layout",
+  "markdown", "mediaPlayer", "monitor", "p2p", "palette", "preview", "registry",
+  "settings", "transfer", "units", "widget", "workspace", "ws",
 ]);
 
 function isForbiddenCrossNamespaceKey(key: string): boolean {
