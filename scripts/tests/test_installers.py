@@ -330,7 +330,7 @@ esac
             )
             self.assertNotEqual(bad_dom.returncode, 0)
 
-            # 3. Happy path installs files, generates .env, creates firebase-sa.json readable by UID 10001, runs docker compose.
+            # 3. Happy path installs files, generates .env, creates firebase-sa.json readable only through GID 10001, runs docker compose.
             ok = self._run_bash_script(
                 INSTALL_SERVER,
                 [],
