@@ -65,11 +65,16 @@ for rel in deploy/docker-compose.yml deploy/Caddyfile deploy/coturn/turnserver.c
   mv -f "$tmp_file" "${INSTALL_DIR}/${rel}"
 done
 
+if [[ -L "${INSTALL_DIR}/firebase-sa.json" ]]; then
+  die "firebase-sa.json must not be a symlink."
+fi
 if [[ ! -f "${INSTALL_DIR}/firebase-sa.json" ]]; then
   printf '{}\n' > "${INSTALL_DIR}/firebase-sa.json"
-  # Container runs as non-root UID 10001; placeholder {} must be readable by it.
-  chmod 644 "${INSTALL_DIR}/firebase-sa.json"
 fi
+# The server runs as UID/GID 10001. Keep the credential root-owned and readable
+# only by that application group; never leave a service-account key world-readable.
+chown root:10001 "${INSTALL_DIR}/firebase-sa.json"
+chmod 0440 "${INSTALL_DIR}/firebase-sa.json"
 
 if [[ ! -f "${INSTALL_DIR}/.env" ]]; then
   SETUP_TOKEN="$(openssl rand -hex 24)"
@@ -103,8 +108,12 @@ else
   log "Preserving existing ${INSTALL_DIR}/.env (never overwriting secrets)."
 fi
 
+# The environment file is consumed by Docker and must remain root-only.
+[[ ! -L "${INSTALL_DIR}/.env" && -f "${INSTALL_DIR}/.env" ]] || die ".env must be a regular file, not a symlink."
+chown root:root "${INSTALL_DIR}/.env"
+chmod 0600 "${INSTALL_DIR}/.env"
+
 # Coturn reads the shared secret from its root-owned config file, never argv.
-chmod 600 "${INSTALL_DIR}/.env"
 bash "${INSTALL_DIR}/deploy/render-coturn-config.sh" "${INSTALL_DIR}/.env" "${INSTALL_DIR}/deploy/coturn/turnserver.conf"
 chown root:65533 "${INSTALL_DIR}/deploy/coturn/turnserver.conf"
 chmod 0440 "${INSTALL_DIR}/deploy/coturn/turnserver.conf"
