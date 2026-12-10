@@ -40,7 +40,7 @@ For a fresh Ubuntu/Debian VPS with Docker Engine + Docker Compose v2 installed:
 curl -fsSL https://raw.githubusercontent.com/nexxrt/safkjkgfasgfkdjalkaffa/main/scripts/install-server.sh | sudo HYPERCORD_DOMAIN=hc.example.com bash
 ```
 
-The installer fetches Compose/Caddy/coturn configs over HTTPS, generates a random `TURN_SECRET` into mode `0600` `.env` (preserving any existing `.env`), pulls the release image, starts the stack, and verifies `/healthz`.
+The installer fetches Compose/Caddy/coturn configs over HTTPS, generates a random `TURN_SECRET` into mode `0600` `.env` (preserving any existing `.env`), renders the secret and realm into `deploy/coturn/turnserver.conf` as `root:65533` mode `0440`, pulls the release image, starts the stack, and verifies `/healthz`. Compose passes Coturn only the config path and PID-file path; the shared secret is never included in the Coturn process arguments or Docker `Config.Cmd`. The HyperCord server still receives `TURN_SECRET` through its protected `.env` because it must mint time-limited TURN credentials.
 
 ### Optional read-only SSH failure counter (Tamagotchi monitor)
 
@@ -53,6 +53,24 @@ For multi-user voice channels over the embedded Pion Go-SFU, the server uses `Bu
 ### TLS 1.3 PQC & strict CSP
 
 `deploy/Caddyfile` enforces TLS 1.2–1.3 with `x25519mlkem768` post-quantum hybrid key exchange, HSTS, `Referrer-Policy`, `Permissions-Policy`, and strict `Content-Security-Policy` headers matching the Go backend.
+
+### Existing Coturn installations: remove the command-line secret
+
+The production Compose file is intentionally copied once and is not overwritten by normal application deployments. Existing installations must therefore migrate separately after updating to this release. Run the following from a trusted checkout of this repository, or copy both migration scripts into the same directory on the VPS; the renderer is resolved relative to the migration script. First inspect without changing anything:
+
+```bash
+sudo bash deploy/migrate-turn-secret.sh --check /opt/hypercord
+```
+
+Then, during a maintenance window, apply the file migration and recreate only Coturn:
+
+```bash
+sudo bash deploy/migrate-turn-secret.sh --apply --restart /opt/hypercord
+```
+
+The script creates a root-only backup of the current Compose and Coturn config, preserves the existing TURN secret, writes it into `turnserver.conf`, normalizes the relay range to the host firewall allowlist (`49160-49200/udp`), removes both the secret and redundant realm from Compose arguments, validates the resolved Compose config, and optionally recreates Coturn. Recreating Coturn interrupts active TURN relay sessions. The migration does **not** rotate the existing secret; because the previous process arguments exposed it through `ps` and `docker inspect`, schedule a separate TURN-secret rotation and restart the HyperCord server and Coturn together. Do not paste the secret into a shell command or ticket.
+
+The relay allocation range is `49160-49200/udp`, matching the host firewall allowlist. Coturn must not allocate ports outside that range. The `max-port` setting is tested against this documented firewall range.
 
 ### coturn runtime hardening
 
@@ -69,7 +87,13 @@ Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_
 ## One-time server setup
 
 1. Install Docker Engine, the Docker Compose v2 plugin and `flock` (provided by `util-linux`). Confirm `docker compose version` and `flock --version` work.
-2. Create the deployment directory and copy the production Compose/Caddy/coturn files from the approved release. Preserve the current `.env`, `firebase-sa.json`, Docker Compose project name and named volumes.
+2. Create the deployment directory and copy the production Compose/Caddy/coturn files plus `render-coturn-config.sh` and `migrate-turn-secret.sh` from the approved release. Preserve the current `.env`, `firebase-sa.json`, Docker Compose project name and named volumes. After `.env` exists, render Coturn credentials from it and lock the config to the container's read-only group:
+
+   ```bash
+   sudo bash deploy/render-coturn-config.sh /opt/hypercord/.env /opt/hypercord/deploy/coturn/turnserver.conf
+   sudo chown root:65533 /opt/hypercord/deploy/coturn/turnserver.conf
+   sudo chmod 0440 /opt/hypercord/deploy/coturn/turnserver.conf
+   ```
 3. Do not create image.env manually for the first deployment. The root-owned deployment script writes a pending image environment file for validation and pull, leaving the active rollback reference untouched until the offline data backup has been created and verified. Existing image.env values must be either an immutable ghcr.io/nexxrt/hypercord@sha256:<64 lowercase hex> digest or the exact local bootstrap rollback tag.
 4. The first automated deployment can migrate the existing locally built server without a manual container recreation. Before stopping it, the script reads the running container immutable image config ID, creates hypercord-local:rollback-<full 64-hex image ID>, and verifies that the tag resolves to the same ID. It then stops only server, backs up and validates the existing /data volume archive, switches to the scanned GHCR digest, and health-checks the new container. If rollout fails, it restores the local image tag and restarts the previous server. Caddy, coturn, the Compose project, and the existing named volume are not recreated. Verify /healthz, login, messaging, uploads and calls after the first rollout.
 5. Install the deployment command and the exact sudoers rule as root.

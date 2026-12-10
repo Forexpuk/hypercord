@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # HyperCord Self-Hosted Server One-Line Installer (HTTPS-only, Docker Compose + Caddy + coturn)
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/nexxrt/safkjkgfasgfkdjalkaffa/main/scripts/install-server.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/nexxrt/safkjkgfasgfkdjalkaffa/main/scripts/install-server.sh | sudo bash
 # Or with options:
-#   HYPERCORD_DOMAIN=chat.example.com HYPERCORD_DIR=/opt/hypercord bash install-server.sh
+#   sudo env HYPERCORD_DOMAIN=chat.example.com HYPERCORD_DIR=/opt/hypercord bash install-server.sh
 set -euo pipefail
 
 REPO="${HYPERCORD_REPO:-nexxrt/safkjkgfasgfkdjalkaffa}"
@@ -23,6 +23,7 @@ require_cmd() {
 require_cmd curl
 require_cmd docker
 require_cmd openssl
+require_cmd chown
 
 if ! docker compose version >/dev/null 2>&1; then
   die "'docker compose' plugin is required (Docker Engine v24+)."
@@ -57,7 +58,7 @@ TMP_FETCH="$(mktemp -d)"
 trap 'rm -rf "$TMP_FETCH"' EXIT
 
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${TAG}"
-for rel in deploy/docker-compose.yml deploy/Caddyfile deploy/coturn/turnserver.conf .env.example; do
+for rel in deploy/docker-compose.yml deploy/Caddyfile deploy/coturn/turnserver.conf deploy/render-coturn-config.sh deploy/migrate-turn-secret.sh .env.example; do
   log "Fetching ${rel}..."
   tmp_file="${TMP_FETCH}/$(basename "$rel")"
   curl --proto '=https' --tlsv1.2 -fsSL "${RAW_BASE}/${rel}" -o "$tmp_file"
@@ -101,6 +102,12 @@ EOF
 else
   log "Preserving existing ${INSTALL_DIR}/.env (never overwriting secrets)."
 fi
+
+# Coturn reads the shared secret from its root-owned config file, never argv.
+chmod 600 "${INSTALL_DIR}/.env"
+bash "${INSTALL_DIR}/deploy/render-coturn-config.sh" "${INSTALL_DIR}/.env" "${INSTALL_DIR}/deploy/coturn/turnserver.conf"
+chown root:65533 "${INSTALL_DIR}/deploy/coturn/turnserver.conf"
+chmod 0440 "${INSTALL_DIR}/deploy/coturn/turnserver.conf"
 
 if [[ -n "$IMAGE_DIGEST" ]]; then
   [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || die "Invalid HYPERCORD_IMAGE_DIGEST format."

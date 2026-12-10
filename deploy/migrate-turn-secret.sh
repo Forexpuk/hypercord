@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+# Move an existing Coturn static secret from Compose argv into turnserver.conf.
+# The default is read-only. --apply changes files; --restart also recreates Coturn.
+set -euo pipefail
+
+usage() {
+  cat >&2 <<'USAGE'
+Usage: migrate-turn-secret.sh [--check | --apply [--restart]] [INSTALL_DIR]
+
+  --check     Inspect the existing installation without changing it (default).
+  --apply     Back up and update docker-compose.yml and turnserver.conf.
+  --restart   Recreate only the Coturn container after --apply. This interrupts
+              active TURN relay sessions. The existing secret is not rotated.
+USAGE
+  exit 2
+}
+die() {
+  echo "[hypercord-turn-migration] ERROR: $*" >&2
+  exit 1
+}
+
+mode=check
+restart=0
+install_dir=/opt/hypercord
+while (($#)); do
+  case "$1" in
+    --check) mode=check ;;
+    --apply) mode=apply ;;
+    --restart) restart=1 ;;
+    --help|-h) usage ;;
+    --*) usage ;;
+    *) install_dir=$1 ;;
+  esac
+  shift
+done
+[[ $restart -eq 0 || "$mode" == apply ]] || die "--restart requires --apply."
+[[ "$mode" == check || $EUID -eq 0 ]] || die "Run --apply as root: sudo bash $0 --apply [--restart] [INSTALL_DIR]."
+
+command -v docker >/dev/null 2>&1 || die "docker is required."
+command -v jq >/dev/null 2>&1 || die "jq is required."
+
+install_dir=$(realpath -e -- "$install_dir")
+env_file="$install_dir/.env"
+image_env="$install_dir/deploy/image.env"
+compose_file="$install_dir/deploy/docker-compose.yml"
+config_file="$install_dir/deploy/coturn/turnserver.conf"
+renderer="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/render-coturn-config.sh"
+for path in "$env_file" "$image_env" "$compose_file" "$config_file" "$renderer"; do
+  [[ -f "$path" && ! -L "$path" ]] || die "Required regular file is missing: $path"
+done
+
+umask 077
+if [[ "$mode" == apply ]]; then
+  command -v flock >/dev/null 2>&1 || die "flock is required for --apply."
+  exec 9>"$install_dir/.turn-secret-migration.lock"
+  flock -n 9 || die "Another TURN migration is already running."
+fi
+
+compose() {
+  docker compose \
+    --env-file "$env_file" \
+    --env-file "$image_env" \
+    -p "${HYPERCORD_COMPOSE_PROJECT:-deploy}" \
+    --project-directory "$install_dir/deploy" \
+    -f "$compose_file" "$@"
+}
+
+validate_files() {
+  local tmp_dir rendered current_credentials rendered_credentials compose_json
+  tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/hypercord-turn-check.XXXXXX")
+  rendered="$tmp_dir/turnserver.conf"
+  current_credentials="$tmp_dir/current-credentials"
+  rendered_credentials="$tmp_dir/rendered-credentials"
+  compose_json="$tmp_dir/compose.json"
+  trap 'rm -rf -- "$tmp_dir"' RETURN
+
+  cp -- "$config_file" "$rendered"
+  bash "$renderer" "$env_file" "$rendered" >/dev/null
+  grep -E '^(realm|static-auth-secret|min-port|max-port)=' "$config_file" | sort > "$current_credentials" || true
+  grep -E '^(realm|static-auth-secret|min-port|max-port)=' "$rendered" | sort > "$rendered_credentials" || true
+  cmp -s "$current_credentials" "$rendered_credentials" || return 10
+
+  compose config --format json > "$compose_json"
+  jq -e '
+    (.services.coturn.command | type == "array") and
+    any(.services.coturn.command[]; . == "--pidfile=/tmp/turnserver.pid") and
+    all(.services.coturn.command[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not))
+  ' "$compose_json" >/dev/null || return 11
+}
+
+if [[ "$mode" == check ]]; then
+  if validate_files; then
+    echo "Coturn config credentials match .env and Compose does not pass them as process arguments."
+  else
+    rc=$?
+    case "$rc" in
+      10) echo "Coturn config credentials do not match .env; migration is required."; exit 1 ;;
+      11) echo "Compose still passes TURN credentials or realm through process arguments; migration is required."; exit 1 ;;
+      *) die "Unable to validate the current Coturn configuration (exit $rc)." ;;
+    esac
+  fi
+  exit 0
+fi
+
+[[ ! -L "$install_dir/backups" ]] || die "The backups path must not be a symlink."
+mkdir -p -m 0700 -- "$install_dir/backups"
+backup_dir=$(mktemp -d "$install_dir/backups/turn-secret-migration.XXXXXX")
+chmod 0700 "$backup_dir"
+cp -p -- "$compose_file" "$backup_dir/docker-compose.yml"
+cp -p -- "$config_file" "$backup_dir/turnserver.conf"
+changed=0
+rollback() {
+  local status=$?
+  if [[ $status -ne 0 && $changed -eq 1 ]]; then
+    echo "[hypercord-turn-migration] Restoring the pre-migration files." >&2
+    cp -p -- "$backup_dir/docker-compose.yml" "$compose_file"
+    cp -p -- "$backup_dir/turnserver.conf" "$config_file"
+    if [[ $restart -eq 1 ]]; then
+      compose up -d --no-deps --force-recreate coturn >/dev/null 2>&1 || \
+        echo "[hypercord-turn-migration] WARNING: automatic Coturn rollback restart failed; inspect Docker Compose manually." >&2
+    fi
+  fi
+  exit "$status"
+}
+trap rollback EXIT
+
+bash "$renderer" "$env_file" "$config_file" >/dev/null
+changed=1
+chown root:65533 "$config_file"
+chmod 0440 "$config_file"
+
+compose_tmp=$(mktemp "$install_dir/deploy/.docker-compose.yml.XXXXXX")
+sed -E \
+  '/^[[:space:]]*-[[:space:]]*--static-auth-secret=/d; /^[[:space:]]*-[[:space:]]*--realm=/d' \
+  "$compose_file" > "$compose_tmp"
+chmod --reference="$compose_file" "$compose_tmp"
+chown --reference="$compose_file" "$compose_tmp"
+mv -f -- "$compose_tmp" "$compose_file"
+changed=1
+
+validate_files || die "Post-migration validation failed; the original files will be restored."
+if [[ $restart -eq 1 ]]; then
+  compose up -d --no-deps --force-recreate coturn >/dev/null
+  container_id=$(compose ps -q coturn)
+  [[ -n "$container_id" ]] || die "Coturn container was not created."
+  running=false
+  for _ in $(seq 1 30); do
+    running=$(docker inspect --format '{{.State.Running}}' "$container_id" 2>/dev/null || echo false)
+    [[ "$running" == true ]] && break
+    sleep 1
+  done
+  [[ "$running" == true ]] || die "Coturn did not reach the running state."
+  docker inspect --format '{{json .Config.Cmd}}' "$container_id" \
+    | jq -e 'all(.[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not))' >/dev/null \
+    || die "Coturn container still exposes a credential argument."
+  process_args=$(docker top "$container_id" -eo pid,args) || die "Unable to inspect the running Coturn process arguments."
+  if grep -Eq -- '--static-auth-secret=|--realm=' <<<"$process_args"; then
+    die "The running Coturn process still exposes a credential argument."
+  fi
+  echo "Coturn was recreated and no TURN secret or realm is present in its configured or running process arguments."
+else
+  echo "Files migrated. Coturn has not been restarted; its current process arguments remain unchanged until you recreate the Coturn service."
+fi
+
+echo "Backup: $backup_dir"
+echo "The existing TURN secret was preserved, not rotated."
+changed=0
+trap - EXIT

@@ -20,9 +20,12 @@ cp "$repo/deploy/coturn/turnserver.conf" "$qa/deploy/coturn/"
 cat > "$qa/.env" <<'ENV'
 DOMAIN=turn-qa.invalid
 HYPERCORD_IMAGE=hypercord:qa-unused
-TURN_SECRET=synthetic-local-qa-only
+TURN_SECRET=synthetic-local-qa-only-0123456789abcdef
 TURN_REALM=turn-qa.invalid
 ENV
+bash "$repo/deploy/render-coturn-config.sh" "$qa/.env" "$qa/deploy/coturn/turnserver.conf"
+# The test-only container runs as nobody; the synthetic config contains no production secret.
+chmod 0644 "$qa/deploy/coturn/turnserver.conf"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=turn-qa.invalid \
   -keyout "$qa/tls/key.pem" -out "$qa/tls/cert.pem" 2>/dev/null
 # This disposable fixture is readable by the image's non-root UID only through
@@ -31,10 +34,14 @@ chmod 0644 "$qa/tls/key.pem" "$qa/tls/cert.pem"
 chmod 0755 "$qa/deploy" "$qa/deploy/coturn"
 chmod 0644 "$qa/deploy/coturn/turnserver.conf"
 docker compose --env-file "$qa/.env" -f "$qa/deploy/docker-compose.yml" config --format json > "$qa/resolved.json"
-if ! jq -e '.services.coturn | .read_only == true and .cap_drop == ["ALL"] and .cap_add == ["NET_BIND_SERVICE"] and (.security_opt | index("no-new-privileges:true") != null) and (.command | index("--pidfile=/tmp/turnserver.pid") != null)' "$qa/resolved.json" >/dev/null; then
+if ! jq -e '.services.coturn | .read_only == true and .cap_drop == ["ALL"] and .cap_add == ["NET_BIND_SERVICE"] and (.security_opt | index("no-new-privileges:true") != null) and (.command | index("--pidfile=/tmp/turnserver.pid") != null) and (all(.command[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not)))' "$qa/resolved.json" >/dev/null; then
   echo 'coturn runtime hardening profile is missing or incomplete' >&2
   exit 1
 fi
+grep -qx 'realm=turn-qa.invalid' "$qa/deploy/coturn/turnserver.conf"
+grep -qx 'static-auth-secret=synthetic-local-qa-only-0123456789abcdef' "$qa/deploy/coturn/turnserver.conf"
+grep -qx 'min-port=49160' "$qa/deploy/coturn/turnserver.conf"
+grep -qx 'max-port=49200' "$qa/deploy/coturn/turnserver.conf"
 image=$(jq -er '.services.coturn.image' "$qa/resolved.json")
 # Keep all runtime hardening options and the real TURN config. Change only
 # network isolation, restart policy and the mounts/arguments for test TLS.
@@ -43,6 +50,19 @@ jq --arg config "$qa/deploy/coturn/turnserver.conf" --arg tls "$qa/tls" '
 ' "$qa/resolved.json" > "$qa/isolated.json"
 "${compose[@]}" up -d --no-deps coturn
 cid=$("${compose[@]}" ps -q coturn)
+docker inspect "$cid" | jq -e '
+  .[0].Config.Cmd
+  | all(.[]; (contains("static-auth-secret") | not) and (startswith("--realm=") | not))
+' >/dev/null
+docker inspect "$cid" | jq -e '
+  .[0].Config.Env
+  | all(.[]; (startswith("TURN_SECRET=") | not) and (startswith("TURN_REALM=") | not))
+' >/dev/null
+process_args=$(docker top "$cid" -eo pid,args)
+if grep -Eq -- '--static-auth-secret=|--realm=' <<<"$process_args"; then
+  echo 'coturn process arguments expose TURN credentials or realm' >&2
+  exit 1
+fi
 for ((i=0;i<30;i++)); do
   if docker exec "$cid" test -s /tmp/turnserver.pid 2>/dev/null; then break; fi
   sleep 1
@@ -75,7 +95,7 @@ for transport in UDP TCP TLS; do
   esac
   if ! timeout --kill-after=3s 20s docker run --rm --name "$project-client" --network "$network" \
     --mount "type=bind,src=$qa/tls/cert.pem,dst=/qa/cert.pem,readonly" --entrypoint turnutils_uclient "$image" \
-    "${flags[@]}" -c -m 1 -n 5 -e "$peer_ip" -r 3480 -W synthetic-local-qa-only -u qa "$ip" > "$qa/client.log" 2>&1; then
+    "${flags[@]}" -c -m 1 -n 5 -e "$peer_ip" -r 3480 -W synthetic-local-qa-only-0123456789abcdef -u qa "$ip" > "$qa/client.log" 2>&1; then
     cat "$qa/client.log" >&2
     exit 1
   fi
