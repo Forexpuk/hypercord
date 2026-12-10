@@ -145,6 +145,7 @@ async function liveSignedWidgetFlow(){
     await click(activationReview+' input[type="checkbox"]:nth-of-type(1)');
     assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
       "required display consent enables activation");
+    assert.equal((await state())?.enabled,false,"checking consent alone must not activate the widget");
     // Opening the optional action remains an independent, optional permission.
     await click(activationReview+' label.choice:nth-of-type(2) input');
     assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
