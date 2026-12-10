@@ -39,16 +39,20 @@ describe("LOC-06 Plugin SDK module localization contract", () => {
     expect(timerJa.t("title")).toBe("Timer");
   });
 
-  it("preserves prototype-sensitive message keys without inheriting object properties", () => {
+  it("preserves prototype-named keys and rejects the special __proto__ key", () => {
     const catalog = validateModuleCatalogBundle("community.prototype", {
-      en: JSON.parse('{"__proto__":"Prototype-safe English","constructor":"Constructor English"}'),
+      en: JSON.parse('{"constructor":"Constructor English","toString":"ToString English"}'),
       locales: {
-        ja: JSON.parse('{"__proto__":"プロトタイプ安全","constructor":"コンストラクタ"}'),
+        ja: JSON.parse('{"constructor":"コンストラクタ","toString":"文字列"}'),
       },
     });
     const ja = createScopedModuleTranslator(catalog, "ja");
-    expect(ja.t("__proto__")).toBe("プロトタイプ安全");
     expect(ja.t("constructor")).toBe("コンストラクタ");
+    expect(ja.t("toString")).toBe("文字列");
+    expect(() => validateModuleCatalogBundle("community.prototype", {
+      en: JSON.parse('{"__proto__":"not allowed"}'),
+      locales: {},
+    })).toThrow(/invalid catalog key/);
   });
 
   it("canonicalizes deprecated BCP 47 aliases consistently with Core locale resolution", () => {
