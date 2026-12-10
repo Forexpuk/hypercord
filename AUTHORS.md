@@ -1,6 +1,6 @@
 # HyperCord authors
 
-The project has two equal co-authors:
+The project has two equal co-authors who are distinct individuals, not aliases or alternate accounts for the same person:
 
 - **nexxrt** — GitHub: https://github.com/nexxrt
 - **Forexpuk** — GitHub: https://github.com/Forexpuk
