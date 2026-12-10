@@ -1,0 +1,5 @@
+# Cross-runtime wire fixtures
+
+`pqc-wire-interop.json` contains public synthetic ciphertexts generated on 2026-12-10 using the actual Go and TypeScript writers at product commit `d1229d17c71b208b78dfe9dc2d482776ff35da0a`. No user data or production credentials are included. Each producer used the test-only byte sequences for room key, X25519 private input and ML-KEM seed specified in the corresponding reader tests; production writers used their normal randomness. Each entry contains an `hc-seal-v2` envelope and v1/v3 encrypted messages with the same structured Unicode body and producer-specific device label.
+
+Both test suites read the same frozen fixture. Do not regenerate it as part of testing or silently replace it after an incompatible protocol change. Keep historical fixtures when introducing a new wire version. Existing same-runtime and deterministic primitive vectors remain in place. These fixtures establish helper interoperability, not a live authenticated session, negotiation, independent cryptographic assurance or deployment acceptance.
