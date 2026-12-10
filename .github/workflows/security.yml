@@ -101,7 +101,7 @@ jobs:
         run: gitleaks dir . --config .gitleaks.toml --redact --no-banner
 
       - name: Scan Git history against reviewed redacted baseline
-        run: gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner
+        run: gitleaks git . --baseline-path .gitleaks-baseline.json --redact --verbose --no-banner
 
   dependencies:
     name: Dependencies / Vulnerability and SBOM
