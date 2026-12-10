@@ -133,7 +133,7 @@ function SparklineChart({
 export function ServerMonitorModal({
   isOpen,
   onClose,
-  locale = "ru",
+  locale = "en",
   wsConnected,
   pingMs,
   packetLossPct,
