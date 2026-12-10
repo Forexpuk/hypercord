@@ -26,6 +26,18 @@ class ZapReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             MODULE.high_risk_alerts({"alerts": []})
 
+    def test_empty_site_list_and_missing_alerts_are_rejected(self) -> None:
+        for report in ({"site": []}, {"site": [{}]}):
+            with self.subTest(report=report):
+                with self.assertRaises(ValueError):
+                    MODULE.high_risk_alerts(report)
+
+    def test_missing_or_invalid_risk_code_is_rejected(self) -> None:
+        for alert in ({"alert": "Unknown"}, {"riskcode": "4"}, {"riskcode": None}, {"riskcode": True}):
+            with self.subTest(alert=alert):
+                with self.assertRaises(ValueError):
+                    MODULE.high_risk_alerts({"site": [{"alerts": [alert]}]})
+
     def test_report_file_gate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "zap.json"
