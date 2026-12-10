@@ -138,9 +138,17 @@ async function liveSignedWidgetFlow(){
     await type(activation+' input:not([type="checkbox"])',pin);
     await clickText("Проверить ключ и права");
     await find(activationReview);
+    const activationButton=activation+' button';
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),true,
+      "activation must remain disabled until required display consent is explicit");
+    assert.equal((await state())?.enabled,false,"permission review must not activate the installed widget");
     await click(activationReview+' input[type="checkbox"]:nth-of-type(1)');
-    // The second checkbox is inside its own label; use the two distinct labels.
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
+      "required display consent enables activation");
+    // Opening the optional action remains an independent, optional permission.
     await click(activationReview+' label.choice:nth-of-type(2) input');
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
+      "optional action permission does not change the required-consent gate");
     await clickText("Запустить на 5 минут");
     await wait("approved widget in actual Shell",()=>evaluate("return Boolean(document.querySelector(arguments[0]+' svg'))",[widgetButton]));
   };
