@@ -68,6 +68,16 @@ test -f "$backup_dir/turnserver.conf"
 post_check=$(bash "$repo/deploy/migrate-turn-secret.sh" --check "$install_dir" 2>&1)
 [[ "$post_check" == *'does not pass them as process arguments'* ]]
 
+# The read-only check must also reject a secret file readable by unrelated host users.
+chmod 0644 "$install_dir/deploy/coturn/turnserver.conf"
+if bash "$repo/deploy/migrate-turn-secret.sh" --check "$install_dir" >/dev/null 2>&1; then
+  echo 'migration check accepted an over-permissive Coturn secret file' >&2
+  exit 1
+fi
+chmod 0440 "$install_dir/deploy/coturn/turnserver.conf"
+chown root:65533 "$install_dir/deploy/coturn/turnserver.conf"
+bash "$repo/deploy/migrate-turn-secret.sh" --check "$install_dir" >/dev/null
+
 # An invalid replacement secret must be rejected before the existing config changes.
 config_hash=$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')
 cat > "$install_dir/.env" <<'ENV'
