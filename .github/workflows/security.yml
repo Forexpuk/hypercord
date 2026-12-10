@@ -101,16 +101,7 @@ jobs:
         run: gitleaks dir . --config .gitleaks.toml --redact --no-banner
 
       - name: Scan Git history against reviewed redacted baseline
-        shell: bash
-        run: |
-          # PRs scan the complete target-to-head commit range; branch and scheduled
-          # runs scan the current branch history without traversing unrelated refs.
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            log_opts="origin/${GITHUB_BASE_REF}..HEAD"
-          else
-            log_opts="HEAD"
-          fi
-          gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner --log-opts="$log_opts"
+        run: gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner
 
   dependencies:
     name: Dependencies / Vulnerability and SBOM
