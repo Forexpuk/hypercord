@@ -26,7 +26,7 @@ IMPORTANT: This is a custom source-available license, not an OSI-approved Open S
 
 2. GRANT OF RIGHTS
 
-Subject to this License, each Licensor grants each Recipient a worldwide, non-exclusive, royalty-free, perpetual (for the duration of applicable rights), irrevocable copyright licence to:
+Subject to this License, each Licensor grants each Recipient a worldwide, non-exclusive, royalty-free, perpetual (for the duration of applicable rights), subject to termination under Section 12, copyright licence to:
 
 a. use and run the Software for any purpose, including personal, educational, research, governmental, non-profit, and commercial purposes;
 b. study the Software and access its source code;
@@ -67,14 +67,17 @@ Independent Plugins may be distributed under their own licence terms. This Licen
 
 If you redistribute the Software or a Fork, you must:
 
-a. retain existing copyright, licence, and attribution notices in the source files you redistribute;
-b. include a copy of this License with the redistributed Software or Fork;
-c. provide a clear, reasonably prominent attribution stating that the work is based on HyperCord;
-d. include a link to the original project repository: https://github.com/Forexpuk/hypercord;
-e. identify that you have modified the Software, if you have made modifications; and
-f. ensure that your attribution does not imply that your Fork is the official HyperCord project or is endorsed by the project.
+a. retain existing copyright, licence, and attribution notices in the source files you redistribute; and
+b. include a copy of this License and applicable third-party notices with the redistributed Software or Fork.
 
-For a source-code distribution, the attribution and licence must be included in the distributed source tree or accompanying documentation. For a binary or application distribution, the attribution must be available in a reasonably accessible place, such as an About, Credits, Legal, or Notices screen, and in accompanying documentation or notices. If the product has no user-facing interface, include the attribution in the accompanying distribution materials.
+If you redistribute a Fork, you must additionally:
+
+c. provide a clear, reasonably prominent attribution stating that the Fork is based on HyperCord;
+d. include a link to the original project repository: https://github.com/Forexpuk/hypercord;
+e. identify material modifications to the Software; and
+f. ensure that the attribution does not imply that the Fork is the official HyperCord project or is endorsed by the project.
+
+For a source-code Fork, the attribution and licence must be included in the distributed source tree or accompanying documentation. For a binary or application Fork, the attribution must be available in a reasonably accessible place, such as an About, Credits, Legal, or Notices screen, or in accompanying documentation or notices. If the product has no user-facing interface, include the attribution in the accompanying distribution materials.
 
 You may use your own project name, logo, and visual identity for a Fork, subject to Section 6.
 
