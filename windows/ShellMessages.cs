@@ -16,6 +16,8 @@ public static class ShellMessages
     {
         ["app.alreadyRunning"] = "HyperCord is already running (check the system tray icon).",
         ["tray.server"] = "Server",
+        ["tray.production"] = "Production (hc.nexxrt.com)",
+        ["tray.staging"] = "Staging (gazenwagen.nexxrt.com)",
         ["tray.customServerUrl"] = "Enter another HTTPS URL...",
         ["tray.open"] = "Open HyperCord",
         ["tray.reload"] = "Reload",
@@ -45,6 +47,8 @@ public static class ShellMessages
             {
                 ["app.alreadyRunning"] = "HyperCord уже запущен (проверьте значок в трее).",
                 ["tray.server"] = "Сервер",
+                ["tray.production"] = "Продакшен (hc.nexxrt.com)",
+                ["tray.staging"] = "Стейджинг (gazenwagen.nexxrt.com)",
                 ["tray.customServerUrl"] = "Указать другой HTTPS URL...",
                 ["tray.open"] = "Открыть HyperCord",
                 ["tray.reload"] = "Перезагрузить",

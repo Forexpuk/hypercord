@@ -6,6 +6,23 @@ import (
 	"testing"
 )
 
+func TestCanonicalLocaleAppliesBCP47Aliases(t *testing.T) {
+	tests := map[string]string{
+		"iw":    "he",
+		"sh":    "sr-Latn",
+		"en-UK": "en-GB",
+	}
+	for input, want := range tests {
+		got, ok := CanonicalLocale(input)
+		if !ok {
+			t.Fatalf("CanonicalLocale(%q) rejected a valid BCP 47 alias", input)
+		}
+		if got != want {
+			t.Errorf("CanonicalLocale(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestCanonicalLocale(t *testing.T) {
 	valid := map[string]string{
 		"en":           "en",

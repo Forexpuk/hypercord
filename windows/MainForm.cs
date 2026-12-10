@@ -91,8 +91,8 @@ public sealed class MainForm : Form
         Controls.Add(_webView);
 
         var serverMenu = new ToolStripMenuItem(ShellMessages.Get("tray.server"));
-        serverMenu.DropDownItems.Add("Production (hc.nexxrt.com)", null, (_, _) => SwitchServer(UrlPolicy.DefaultServerUrl));
-        serverMenu.DropDownItems.Add("Staging (gazenwagen.nexxrt.com)", null, (_, _) => SwitchServer(UrlPolicy.StagingServerUrl));
+        serverMenu.DropDownItems.Add(ShellMessages.Get("tray.production"), null, (_, _) => SwitchServer(UrlPolicy.DefaultServerUrl));
+        serverMenu.DropDownItems.Add(ShellMessages.Get("tray.staging"), null, (_, _) => SwitchServer(UrlPolicy.StagingServerUrl));
         serverMenu.DropDownItems.Add(new ToolStripSeparator());
         serverMenu.DropDownItems.Add(ShellMessages.Get("tray.customServerUrl"), null, (_, _) => PromptCustomServerUrl());
 

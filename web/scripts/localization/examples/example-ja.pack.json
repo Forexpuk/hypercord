@@ -8,13 +8,13 @@
   "core_schema_version": 1,
   "local_origin": true,
   "messages": {
-    "settings.dialog.title": "設定",
-    "settings.nav.appearance": "外観",
-    "settings.nav.messages": "メッセージ",
-    "settings.nav.notifications": "通知",
-    "settings.nav.media": "通話とメディア E2EE",
-    "settings.nav.security": "セキュリティとデバイス",
+    "settings.shell.title": "設定",
+    "settings.appearance.title": "外観",
     "settings.messages.title": "メッセージ",
-    "settings.notifications.title": "通知"
+    "settings.notifications.title": "通知",
+    "settings.shell.tab.media": "通話とメディア E2EE",
+    "settings.shell.tab.security": "セキュリティとデバイス",
+    "settings.language.title": "表示言語",
+    "call.scope.sfu": "Go-SFU · {count} 人"
   }
 }
