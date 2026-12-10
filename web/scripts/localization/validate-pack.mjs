@@ -79,7 +79,7 @@ function hasUnpairedSurrogate(value) {
   return false;
 }
 function trimASCIIWhitespace(value) {
-  return value.replace(/^[\\u0009-\\u000D\\u0020]+|[\\u0009-\\u000D\\u0020]+$/gu, "");
+  return value.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/gu, "");
 }
 function isCrossRuntimeWhitespace(codePoint) {
   return (codePoint >= 0x09 && codePoint <= 0x0d) || codePoint === 0x20 ||
