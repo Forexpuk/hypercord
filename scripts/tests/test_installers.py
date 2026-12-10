@@ -265,9 +265,11 @@ esac
             mock_bin = root / "bin"
             install_dir = root / "srv"
             docker_log = root / "docker.log"
+            chown_log = root / "chown.log"
             mock_bin.mkdir()
 
             dlog_bash = _to_bash_path(docker_log)
+            chown_log_bash = _to_bash_path(chown_log)
             _make_executable(
                 mock_bin / "docker",
                 f"""#!/bin/sh
@@ -279,7 +281,7 @@ exit 0
                 mock_bin / "openssl",
                 "#!/bin/sh\nprintf '0000000000000000000000000000000000000000000000000000000000000000\\n'\n",
             )
-            _make_executable(mock_bin / "chown", "#!/bin/sh\nexit 0\n")
+            _make_executable(mock_bin / "chown", f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{chown_log_bash}"\n')
             _make_executable(
                 mock_bin / "curl",
                 """#!/bin/sh
@@ -339,6 +341,7 @@ esac
                     "HYPERCORD_DOMAIN": "hc.example.com",
                     "HYPERCORD_TEST_RENDER_SCRIPT": _to_bash_path(ROOT / "deploy" / "render-coturn-config.sh"),
                     "HYPERCORD_TEST_MIGRATION_SCRIPT": _to_bash_path(ROOT / "deploy" / "migrate-turn-secret.sh"),
+                    "HYPERCORD_TEST_CHOWN_LOG": _to_bash_path(chown_log),
                 },
                 mock_bin,
                 root,
@@ -351,6 +354,10 @@ esac
             self.assertEqual((install_dir / "firebase-sa.json").read_text(encoding="utf-8").strip(), "{}")
             self.assertNotIn("static-auth-secret", docker_log.read_text(encoding="utf-8"))
             self.assertNotIn("0000000000000000000000000000000000000000000000000000000000000000", docker_log.read_text(encoding="utf-8"))
+            chown_calls = chown_log.read_text(encoding="utf-8")
+            self.assertIn("root:10001", chown_calls)
+            self.assertIn("root:root", chown_calls)
+            self.assertIn("root:65533", chown_calls)
             coturn_config = install_dir / "deploy" / "coturn" / "turnserver.conf"
             self.assertTrue((install_dir / "deploy" / "migrate-turn-secret.sh").is_file())
             self.assertIn("realm=hc.example.com", coturn_config.read_text(encoding="utf-8"))
@@ -378,6 +385,7 @@ esac
                     "HYPERCORD_VERSION": "v1.6.0",
                     "HYPERCORD_TEST_RENDER_SCRIPT": _to_bash_path(ROOT / "deploy" / "render-coturn-config.sh"),
                     "HYPERCORD_TEST_MIGRATION_SCRIPT": _to_bash_path(ROOT / "deploy" / "migrate-turn-secret.sh"),
+                    "HYPERCORD_TEST_CHOWN_LOG": _to_bash_path(chown_log),
                 },
                 mock_bin,
                 root,
