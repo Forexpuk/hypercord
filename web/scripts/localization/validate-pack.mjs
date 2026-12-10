@@ -123,8 +123,8 @@ function marshalCanonicalJSON(value) {
 }
 
 /**
- * Lightweight strict JSON duplicate-key scanner for objects.
- * Returns the first duplicate key path found, or null if all object keys are unique.
+ * Returns the raw JSON token for a top-level field without losing its lexical form.
+ * This keeps integer validation consistent with Go's json.Number.Int64 parser.
  */
 function readTopLevelRawValue(text, targetKey) {
   let i = 0;
@@ -230,6 +230,10 @@ function readTopLevelRawValue(text, targetKey) {
   return null;
 }
 
+/**
+ * Lightweight strict JSON duplicate-key scanner for objects.
+ * Returns the first duplicate key path found, or null if all object keys are unique.
+ */
 function findDuplicateJsonKey(text) {
   let i = 0;
   const n = text.length;
