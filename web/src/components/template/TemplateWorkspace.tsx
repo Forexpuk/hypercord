@@ -313,7 +313,7 @@ export interface TemplateWorkspaceProps {
   onGrantBotRoomKeys?: (botUserId: string, identityPubkeyB64: string) => Promise<number>;
   onMembersChanged?: () => Promise<void> | void;
   onReissueRoomKey?: () => Promise<void>;
-  onSavePqcSeed?: (seed64: Uint8Array) => Promise<void>;
+  onRegisterPqcKey?: (seed64: Uint8Array, publicKey: Uint8Array) => Promise<void>;
   serverMetrics?: ServerMetricsState | null;
   clientVersion?: string;
   telemetryHistory?: TelemetryPoint[];
@@ -471,7 +471,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     onGrantBotRoomKeys,
     onMembersChanged,
     onReissueRoomKey,
-    onSavePqcSeed,
+    onRegisterPqcKey,
     serverMetrics,
     clientVersion,
     telemetryHistory,
@@ -3801,7 +3801,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         onGrantBotRoomKeys={onGrantBotRoomKeys}
         onMembersChanged={onMembersChanged}
         onReissueRoomKey={onReissueRoomKey}
-        onSavePqcSeed={onSavePqcSeed}
+        onRegisterPqcKey={onRegisterPqcKey}
+        pqcSeed={session.bundle.mlkem_seed}
         onLogout={onLogout}
         wsConnected={wsConnected}
         pingMs={pingMs}

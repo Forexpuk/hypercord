@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"hypercord/server/internal/auth"
+	"hypercord/server/internal/e2ee"
 	"hypercord/server/internal/store"
 )
 
@@ -89,8 +90,8 @@ func (s *Server) CreateBot(ownerUserID string, p CreateBotParams) (store.Bot, st
 	hasClientE2EEKey := false
 	if strings.TrimSpace(p.IdentityPubkey) != "" {
 		idPub, err = decodeB64Any(strings.TrimSpace(p.IdentityPubkey))
-		if err != nil || len(idPub) != 32 {
-			return store.Bot{}, "", fmt.Errorf("%w: identity_pubkey must decode to 32 bytes", errInvalidParams)
+		if err != nil || len(idPub) != 32 || e2ee.ValidateX25519PublicKey(idPub) != nil {
+			return store.Bot{}, "", fmt.Errorf("%w: identity_pubkey must be a valid X25519 public key", errInvalidParams)
 		}
 		hasClientE2EEKey = true
 	}
@@ -538,7 +539,7 @@ func (s *Server) registerBotTools() {
 
 	s.registerTool(ToolDef{
 		Name:          "bots_grant_room_keys",
-		Description:   "Upload sealed room keys (X25519) for a chatbot so it can decrypt E2EE channel traffic (admin only)",
+		Description:   "Grant historical room keys to a chatbot (admin only). New envelopes must be hc-seal-v3 with room_scope=global, recipient_type=user, recipient_id equal to the bot user_id from bots_list, and epoch equal to the key entry epoch. Use hybrid X25519+ML-KEM-1024 when the bot has a registered PQC key; otherwise use classical X25519 v3. Legacy v1/v2 entries are read-only.",
 		RequiredScope: ScopeBotsWrite,
 		AdminOnly:     true,
 		InputSchema: map[string]any{
@@ -598,7 +599,7 @@ func (s *Server) registerBotTools() {
 					CreatedAt:        now,
 				})
 			}
-			if err := s.store.SaveRoomKeys(toSave); err != nil {
+			if err := s.store.SaveHistoricalRoomKeys(actor.UserID, toSave); err != nil {
 				return nil, err
 			}
 			s.broadcastEvent("room.key_updated", map[string]any{"granted_by": actor.UserID})

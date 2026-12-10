@@ -158,8 +158,18 @@ func TestMCPE2EERecipientValidationAndReadiness(t *testing.T) {
 	// HC-47: reject granting room keys without real client E2EE pubkey; no fake server X25519 keys; accurate e2ee_ready.
 	env := newTestEnv(t, nil)
 	createUser(t, env.store, "admin-1", "alice", "admin")
-	_ = env.store.SaveRoomKeys([]store.RoomKey{
-		{Epoch: 1, UserID: "admin-1", EncryptedRoomKey: `{"v":1}`, GrantedBy: "admin-1", CreatedAt: 1},
+	adminUser, err := env.store.GetUserByUsername("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminEnvelope, err := e2ee.SealRoomKeyV3(bytes.Repeat([]byte{0x41}, 32), adminUser.IdentityPubkey, nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: "admin-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = env.store.SaveRoomKeys("admin-1", []store.RoomKey{
+		{Epoch: 1, UserID: "admin-1", EncryptedRoomKey: adminEnvelope, GrantedBy: "admin-1", CreatedAt: 1},
 	})
 	_, adminKey, _ := env.srv.CreateMCPKeyForUser("admin-1", "admin-1", "adm", nil, "admin", nil, 0)
 
@@ -213,7 +223,9 @@ func TestMCPE2EERecipientValidationAndReadiness(t *testing.T) {
 	}
 	rkPlain := make([]byte, 32)
 	_, _ = rand.Read(rkPlain)
-	sealed, err := e2ee.SealRoomKey(rkPlain, botPriv.PublicKey().Bytes())
+	sealed, err := e2ee.SealRoomKeyV3(rkPlain, botPriv.PublicKey().Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: botNoKey.UserID,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +245,9 @@ func TestMCPE2EERecipientValidationAndReadiness(t *testing.T) {
 	recBotKeys := callHTTP(t, env.srv, http.MethodPost, "/mcp", botNoKeyRaw, toolCallBody(t, 8, "room_keys_list", nil), "")
 	rkListOut, _, _ := decodeToolResult(t, recBotKeys)
 	encRK := rkListOut["keys"].([]any)[0].(map[string]any)["encrypted_room_key"].(string)
-	unsealed, err := e2ee.UnsealRoomKeyAny(encRK, botPriv.Bytes(), nil)
+	unsealed, err := e2ee.UnsealRoomKeyAny(encRK, botPriv.Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: botNoKey.UserID,
+	})
 	if err != nil || !bytes.Equal(unsealed, rkPlain) {
 		t.Fatalf("bot client failed to unseal granted room key: err=%v", err)
 	}

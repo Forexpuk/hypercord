@@ -56,7 +56,8 @@ export interface TemplateSettingsDialogProps {
   onGrantBotRoomKeys?: (botUserId: string, identityPubkeyB64: string) => Promise<number>;
   onMembersChanged?: () => Promise<void> | void;
   onReissueRoomKey?: () => Promise<void>;
-  onSavePqcSeed?: (seed64: Uint8Array) => Promise<void>;
+  onRegisterPqcKey?: (seed64: Uint8Array, publicKey: Uint8Array) => Promise<void>;
+  pqcSeed?: string;
   onLogout?: () => void;
   // Admin Monitor context
   wsConnected?: boolean;
@@ -138,7 +139,8 @@ export function TemplateSettingsDialog({
   onGrantBotRoomKeys,
   onMembersChanged,
   onReissueRoomKey,
-  onSavePqcSeed,
+  onRegisterPqcKey,
+  pqcSeed,
   onLogout,
   wsConnected = true,
   pingMs = null,
@@ -822,7 +824,7 @@ export function TemplateSettingsDialog({
 
                 {token && (
                   <div className="settings-card">
-                    <SecurityV2Panel token={token} role={role} onSavePqcSeed={onSavePqcSeed} />
+                    <SecurityV2Panel token={token} role={role} pqcSeed={pqcSeed} onRegisterPqcKey={onRegisterPqcKey} />
                   </div>
                 )}
 

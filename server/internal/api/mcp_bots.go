@@ -137,12 +137,12 @@ func (s *Server) handleGrantMCPKeyRoomKeys(w http.ResponseWriter, r *http.Reques
 			CreatedAt:        now,
 		})
 	}
-	if err := s.store.SaveMCPKeyRoomKeys(keyID, toSave); err != nil {
+	if err := s.store.SaveHistoricalMCPKeyRoomKeys(adminUserID, keyID, toSave); err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			writeErr(w, http.StatusNotFound, "key not found")
 		case errors.Is(err, store.ErrConflict):
-			writeErr(w, http.StatusConflict, "key is revoked")
+			writeErr(w, http.StatusConflict, "key or room-key epoch grant conflict")
 		default:
 			writeErr(w, http.StatusInternalServerError, "db error")
 		}

@@ -234,6 +234,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/admin/metrics/prometheus", s.requireAuth(s.handlePrometheusMetrics))
 	mux.HandleFunc("GET /api/users/me/totp/recovery-codes", s.requireAuth(s.handleGetTOTPRecoveryCodesStatus))
 	mux.HandleFunc("POST /api/users/me/totp/recovery-codes", s.requireAuth(s.handleGenerateTOTPRecoveryCodes))
+	mux.HandleFunc("GET /api/users/me/pqc-key", s.requireAuth(s.handleGetMyPQCKey))
 	mux.HandleFunc("PUT /api/users/me/pqc-key", s.requireAuth(s.handleSetMyPQCKey))
 	mux.HandleFunc("POST /api/auth/passkeys/register/begin", s.requireAuth(s.handlePasskeyRegisterBegin))
 	mux.HandleFunc("POST /api/auth/passkeys/register/finish", s.requireAuth(s.handlePasskeyRegisterFinish))

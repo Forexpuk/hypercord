@@ -65,8 +65,9 @@ irm https://raw.githubusercontent.com/nexxrt/safkjkgfasgfkdjalkaffa/main/scripts
 ## Features
 
 ### Security, Post-Quantum Crypto & Authentication
-- **Hybrid Post-Quantum Key Exchange (`hc-seal-v2`):** `X25519 + ML-KEM-1024` (NIST FIPS 203) + `HKDF-SHA-384` + `AES-256-GCM` room-key wrapping.
-- **CNSA 2.0-aligned crypto profile v3:** `AES-256-GCM` / `HKDF-SHA-384` alongside backwards-compatible `XChaCha20-Poly1305` (v1/v2) + optional `GODEBUG=fips140=on`.
+- **Context-bound room-key envelopes (`hc-seal-v3`):** canonical AEAD AAD binds room scope, epoch, recipient type and recipient ID. Registered PQC users use hybrid `X25519 + ML-KEM-1024` (NIST FIPS 203); non-PQC users and MCP credentials use classical X25519 v3 until MCP ML-KEM provisioning is implemented. Legacy v1/v2 envelopes remain decryptable. Important: current web accounts still use bundle v1 with a server-held `sync_key`; hybrid envelopes are not yet server-blind against a compromised HyperCord server. Web sessions are memory-only and require TOTP re-authentication after a full page reload. See `SPEC.md` §4.2–4.3.
+- **Signed room-key epoch transitions:** new rotations require an Ed25519 signature from the administrator's client key. The signature covers the complete recipient/envelope-hash set, and the web client verifies the published commit proof and its own envelope hash before unsealing. Account-key transparency and standalone late-joiner grant signatures remain separate hardening items.
+- **CNSA 2.0-aligned message crypto profile (`hc-msg-v3`):** `AES-256-GCM` / `HKDF-SHA-384` alongside backwards-compatible `XChaCha20-Poly1305` (message v1/v2). The server reports Go FIPS mode (`GODEBUG=fips140=on`) and strict enforcement status. Strict `GODEBUG=fips140=only` is currently incompatible with HyperCord's X25519, arbitrary-IV GCM, and legacy ChaCha20-Poly1305 operations. These are Go Cryptographic Module runtime flags, not product-level FIPS 140-3 validation; browser crypto is outside that module.
 - **Auth & MFA:** Invite-only signup, Ed25519 challenge-response, RFC 6238 TOTP, single-use TOTP recovery codes, **WebAuthn / Passkeys** (ES256/Ed25519), active device revocation, Safety Numbers, and append-only `audit_logs`.
 - **Transport Hardening:** Caddy TLS 1.3 with PQC key exchange (`X25519MLKEM768`), strict CSP, HSTS, and `Permissions-Policy`.
 

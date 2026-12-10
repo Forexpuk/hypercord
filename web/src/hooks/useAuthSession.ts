@@ -11,10 +11,17 @@ import {
   identityPublicKey,
   randomBytes,
   safeUUID,
+  sha256Hex,
   sealRoomKey,
+  roomKeyEnvelopeHashMatches,
+  collectRoomKeyEpochGrantProofs,
+  getSignedRoomKeyEpochs,
+  hasVerifiedRoomKeyEpochGrantProof,
+  type RoomKeyEpochCommitProof,
   type UserKeyBundle,
 } from "@/lib/crypto";
-import { unsealRoomKeyAny } from "@/lib/pqc-crypto";
+import { generateMLKEM1024Keypair, unsealRoomKeyAny } from "@/lib/pqc-crypto";
+import { clearPersistedWebSession, persistTabDeviceId, retirePersistedWebSession, sanitizeLegacyChatStorage } from "@/lib/session-storage";
 import { shouldAcceptSyncedRoomKey } from "@/lib/p2p-signal-guard";
 import { getAndroidBridge } from "@/lib/sound";
 import { clearDecryptedImageCache } from "@/lib/decrypted-image-cache";
@@ -91,20 +98,17 @@ export function useAuthSession({
       if (savedCh) onInitialChannelRestoredRef.current(savedCh);
     } catch {}
 
-    try {
-      const raw = localStorage.getItem("hc_web_session");
-      if (raw) {
-        const parsed = JSON.parse(raw) as SessionData;
-        if (parsed?.token && parsed?.userId && parsed?.bundle) {
-          if (parsed.deviceId) {
-            try {
-              sessionStorage.setItem("hc_tab_device_id", parsed.deviceId);
-            } catch {}
-          }
-          setSession(parsed);
-        }
-      }
-    } catch {}
+    // Web E2EE bundles and bundle-unwrapping keys are memory-only. Retire
+    // sessions persisted by older builds and require a fresh TOTP login after
+    // a full page reload.
+    const legacyToken = retirePersistedWebSession(localStorage);
+    sanitizeLegacyChatStorage(localStorage);
+    if (legacyToken) {
+      void fetch("/api/auth/logout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${legacyToken}` },
+      }).catch(() => {});
+    }
 
     const bc = new BroadcastChannel("hypercord_sync");
     bcRef.current = bc;
@@ -131,10 +135,9 @@ export function useAuthSession({
   const persistSession = useCallback((s: SessionData | null) => {
     setSession(s);
     if (s) {
-      try {
-        localStorage.setItem("hc_web_session", JSON.stringify(s));
-        if (s.deviceId) sessionStorage.setItem("hc_tab_device_id", s.deviceId);
-      } catch {}
+      // Never persist bearer tokens, private key bundles, or KEKs in browser storage.
+      clearPersistedWebSession(localStorage);
+      persistTabDeviceId(sessionStorage, s.deviceId);
     } else {
       clearDecryptedImageCache();
       clearSessionClientStorage(localStorage);
@@ -191,14 +194,32 @@ export function useAuthSession({
         apiFetch("/api/room/members", {}, sess.token).catch(() => ({ members: [] })),
       ]);
       const keys = (res.keys || []) as { epoch: number; encrypted_room_key: string; granted_by?: string }[];
+      const epochCommitProofs = Array.isArray(res.epoch_commits) ? (res.epoch_commits as RoomKeyEpochCommitProof[]) : [];
+      // Old commit rows are returned with empty signatures for compatibility;
+      // only non-legacy signed commits establish the proof-required path.
+      const committedEpochs = getSignedRoomKeyEpochs(epochCommitProofs);
       const adminUserIds = new Set<string>();
       if (sess.role === "admin") adminUserIds.add(sess.userId);
       const rawMembers = Array.isArray(membersRes?.members) ? membersRes.members : [];
-      for (const m of rawMembers as Array<{ user_id?: string; role?: string }>) {
+      const memberAuthPubkeys = new Map<string, Uint8Array>();
+      for (const m of rawMembers as Array<{ user_id?: string; role?: string; auth_pubkey?: string }>) {
         if (m?.role === "admin" && typeof m.user_id === "string" && m.user_id) {
           adminUserIds.add(m.user_id);
         }
+        if (typeof m?.user_id === "string" && typeof m.auth_pubkey === "string" && m.auth_pubkey) {
+          try {
+            const publicKey = b64uDecode(m.auth_pubkey);
+            if (publicKey.length === 32) memberAuthPubkeys.set(m.user_id, publicKey);
+          } catch {}
+        }
       }
+      const signedGrantProofs = collectRoomKeyEpochGrantProofs(
+        epochCommitProofs,
+        sess.userId,
+        authPublicKey(sess.bundle),
+        memberAuthPubkeys,
+        adminUserIds,
+      );
       let changed = false;
       const nextBundle: UserKeyBundle = {
         ...sess.bundle,
@@ -211,10 +232,22 @@ export function useAuthSession({
         const existingEpochs = Object.keys(nextBundle.room_keys)
           .map(Number)
           .filter((n) => Number.isInteger(n) && n >= 1);
+        const signedGrant = signedGrantProofs.get(epNum);
+        if (signedGrant && (!signedGrant.valid || !signedGrant.actorUserIds.length || !roomKeyEnvelopeHashMatches(k.encrypted_room_key, signedGrant.envelopeHash))) {
+          continue;
+        }
+        // If the server identifies this as a committed epoch, omission of the
+        // recipient's proof is not a legacy fallback: reject the grant.
+        if (committedEpochs.has(epNum) && !hasVerifiedRoomKeyEpochGrantProof(
+          epNum, k.encrypted_room_key, committedEpochs, signedGrantProofs,
+        )) continue;
         if (
           !shouldAcceptSyncedRoomKey({
             epoch: epNum,
-            grantedBy: String(k.granted_by || ""),
+            // Signed transitions are authoritative for grant provenance. This
+            // also permits a later admin to re-attest an immutable historical
+            // envelope whose original granted_by field names an older admin.
+            grantedBy: signedGrant?.actorUserIds[0] || String(k.granted_by || ""),
             selfUserId: sess.userId,
             adminUserIds,
             existingEpochs,
@@ -223,7 +256,12 @@ export function useAuthSession({
           continue;
         }
         try {
-          const rk = await unsealRoomKeyAny(k.encrypted_room_key, nextBundle);
+          const rk = await unsealRoomKeyAny(k.encrypted_room_key, nextBundle, undefined, {
+            roomScope: "global",
+            epoch: epNum,
+            recipientType: "user",
+            recipientId: sess.userId,
+          });
           if (rk.byteLength !== 32) continue;
           nextBundle.room_keys[ep] = b64uEncode(rk);
           changed = true;
@@ -475,25 +513,45 @@ export function useAuthSession({
     [apiFetch, getTabDeviceId, persistSession],
   );
 
-  const handleSavePqcSeed = useCallback(
-    async (seed64: Uint8Array) => {
+  const handleRegisterPqcKey = useCallback(
+    async (seed64: Uint8Array, publicKey: Uint8Array) => {
       const sess = sessionRef.current;
-      if (!sess) throw new Error("Нет активной сессии для сохранения PQC-ключа.");
-      const nextBundle: UserKeyBundle = {
-        ...sess.bundle,
-        mlkem_seed: b64uEncode(seed64),
-      };
+      if (!sess) throw new Error("Нет активной сессии для регистрации PQC-ключа.");
+      if (seed64.length !== 64 || publicKey.length !== 1568) throw new Error("Invalid ML-KEM-1024 keypair size.");
+      if (!sess.kekB64) throw new Error("Encrypted bundle key is unavailable; refusing to register an undecryptable PQC key.");
+      if (sess.bundle.mlkem_seed) {
+        const existingSeed = b64uDecode(sess.bundle.mlkem_seed);
+        if (existingSeed.length !== seed64.length || !existingSeed.every((byte, index) => byte === seed64[index])) {
+          throw new Error("ML-KEM private seed is immutable; replacing it requires an explicit key-rotation protocol.");
+        }
+      }
+      const derived = generateMLKEM1024Keypair(seed64);
+      if (!derived.publicKey.every((byte, index) => byte === publicKey[index])) {
+        throw new Error("ML-KEM public key does not match the private seed.");
+      }
+      const nextBundle: UserKeyBundle = { ...sess.bundle, mlkem_seed: b64uEncode(seed64) };
       const updated: SessionData = { ...sess, bundle: nextBundle };
-      if (sess.kekB64) {
-        const encB = encryptBundle(nextBundle, b64uDecode(sess.kekB64));
-        await apiFetch(
-          "/api/users/me/bundle",
-          {
-            method: "PUT",
-            body: JSON.stringify({ enc_key_bundle: encB, bundle_version: sess.bundleVersion || 1 }),
-          },
-          sess.token,
-        );
+      const encB = encryptBundle(nextBundle, b64uDecode(sess.kekB64));
+      const body = {
+        pqc_kem_pubkey: b64uEncode(publicKey),
+        enc_key_bundle: encB,
+        bundle_version: sess.bundleVersion || 1,
+      };
+      try {
+        await apiFetch("/api/users/me/pqc-key", { method: "PUT", body: JSON.stringify(body) }, sess.token);
+      } catch (error) {
+        // A proxy/transport failure can occur after the atomic DB commit. Verify
+        // both immutable public key and encrypted-bundle digest before treating
+        // any failed response as an idempotent success.
+        try {
+          const status = await apiFetch("/api/users/me/pqc-key", {}, sess.token);
+          if (
+            status?.pqc_kem_pubkey !== body.pqc_kem_pubkey ||
+            status?.enc_key_bundle_sha256 !== sha256Hex(encB)
+          ) throw error;
+        } catch {
+          throw error;
+        }
       }
       persistSession(updated);
     },
@@ -593,6 +651,6 @@ export function useAuthSession({
     handleVerifyTotp,
     handleLogin,
     handlePasskeyLogin,
-    handleSavePqcSeed,
+    handleRegisterPqcKey,
   };
 }

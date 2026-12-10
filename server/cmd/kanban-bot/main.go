@@ -95,6 +95,7 @@ type channelSummary struct {
 
 type roomKeyRecord struct {
 	Epoch            int    `json:"epoch"`
+	UserID           string `json:"user_id"`
 	EncryptedRoomKey string `json:"encrypted_room_key"`
 }
 
@@ -490,6 +491,8 @@ func (b *kanbanBot) ensureRoomKey(ctx context.Context, force bool) error {
 	}
 	var res struct {
 		DeviceID string          `json:"device_id"`
+		UserID   string          `json:"user_id"`
+		KeyScope string          `json:"key_scope"`
 		Keys     []roomKeyRecord `json:"keys"`
 	}
 	if err := b.callTool(ctx, "room_keys_list", nil, &res); err != nil {
@@ -499,7 +502,16 @@ func (b *kanbanBot) ensureRoomKey(ctx context.Context, force bool) error {
 	var bestKey []byte
 	unsealedMap := make(map[int][]byte, len(res.Keys))
 	for _, rk := range res.Keys {
-		plain, err := e2ee.UnsealRoomKeyAny(rk.EncryptedRoomKey, b.privSeed, nil)
+		recipientID := rk.UserID
+		if recipientID == "" {
+			recipientID = res.UserID
+		}
+		recipientType := "user"
+		if res.KeyScope == "mcp_key" {
+			recipientType = "mcp"
+		}
+		context := e2ee.RoomKeyContext{RoomScope: e2ee.GlobalRoomScope, Epoch: rk.Epoch, RecipientType: recipientType, RecipientID: recipientID}
+		plain, err := e2ee.UnsealRoomKeyAny(rk.EncryptedRoomKey, b.privSeed, nil, context)
 		if err != nil || len(plain) != e2ee.KeySize {
 			continue
 		}

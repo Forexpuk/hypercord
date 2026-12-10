@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"hypercord/server/internal/auth"
+	"hypercord/server/internal/e2ee"
 	"hypercord/server/internal/store"
 	"hypercord/server/internal/totp"
 )
@@ -276,8 +277,8 @@ func (s *Server) registerUserTools() {
 				return nil, err
 			}
 			idPub, err := decodeB64Any(idPubStr)
-			if err != nil || len(idPub) != 32 {
-				return nil, fmt.Errorf("%w: identity_pubkey must decode to 32 bytes", errInvalidParams)
+			if err != nil || len(idPub) != 32 || e2ee.ValidateX25519PublicKey(idPub) != nil {
+				return nil, fmt.Errorf("%w: identity_pubkey must be a valid X25519 public key", errInvalidParams)
 			}
 			encBundle, err := reqString(args, "enc_key_bundle")
 			if err != nil {

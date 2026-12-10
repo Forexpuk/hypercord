@@ -84,6 +84,12 @@ func TestSecurityV2RecoveryCodesAuditPrometheusPQCAndSSH(t *testing.T) {
 	if statusBody["version"] != "2.0.0" || statusBody["ssh_failed_total"].(float64) != 3 || statusBody["ssh_failed_since_boot"].(float64) != 2 {
 		t.Fatalf("unexpected status metrics: %+v", statusBody)
 	}
+	if _, ok := statusBody["fips140_enabled"].(bool); !ok {
+		t.Fatalf("/api/status must expose Go FIPS mode state: %+v", statusBody)
+	}
+	if _, ok := statusBody["fips140_enforced"].(bool); !ok {
+		t.Fatalf("/api/status must distinguish strict FIPS enforcement: %+v", statusBody)
+	}
 
 	// 3) Generate TOTP recovery codes and consume one via /api/auth/login-totp
 	req = httptest.NewRequest(http.MethodPost, "/api/users/me/totp/recovery-codes", nil)
@@ -123,7 +129,11 @@ func TestSecurityV2RecoveryCodesAuditPrometheusPQCAndSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pqcBody, _ := json.Marshal(map[string]string{"pqc_kem_pubkey": base64.RawURLEncoding.EncodeToString(mlPub)})
+	pqcBody, _ := json.Marshal(map[string]any{
+		"pqc_kem_pubkey": base64.RawURLEncoding.EncodeToString(mlPub),
+		"enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`,
+		"bundle_version": 2,
+	})
 	req = httptest.NewRequest(http.MethodPut, "/api/users/me/pqc-key", bytes.NewReader(pqcBody))
 	req.Header.Set("Authorization", "Bearer "+rawTok)
 	rr = httptest.NewRecorder()

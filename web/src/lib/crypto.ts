@@ -97,6 +97,305 @@ export function identityPublicKey(bundle: UserKeyBundle): Uint8Array {
   return x25519.getPublicKey(b64uDecode(bundle.identity_seed));
 }
 
+export interface RoomKeyEpochTransitionRecipient {
+  epoch: number;
+  recipientType: "user" | "mcp";
+  recipientId: string;
+  encryptedRoomKey: string;
+}
+
+function appendTransitionField(target: number[], value: string): void {
+  const bytes = enc.encode(value);
+  if (bytes.length > 0xffff) throw new Error("Room-key transition field is too large.");
+  target.push((bytes.length >>> 24) & 0xff, (bytes.length >>> 16) & 0xff, (bytes.length >>> 8) & 0xff, bytes.length & 0xff);
+  for (const byte of bytes) target.push(byte);
+}
+
+function appendTransitionUint64(target: number[], value: number): void {
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error("Invalid room-key transition epoch.");
+  const encoded = new Uint8Array(8);
+  new DataView(encoded.buffer).setBigUint64(0, BigInt(value), false);
+  for (const byte of encoded) target.push(byte);
+}
+
+/** Signs the canonical complete recipient set for a room-key epoch transition. */
+export interface RoomKeyEpochCommitProof {
+  epoch: number;
+  transition_id: string;
+  previous_epoch: number;
+  actor_user_id: string;
+  transition_hash: string;
+  signature: string;
+  actor_auth_pubkey: string;
+  recipients: Array<{
+    epoch: number;
+    recipient_type: "user" | "mcp";
+    recipient_id: string;
+    envelope_hash: string;
+  }>;
+}
+
+function hexToBytes(value: string): Uint8Array | null {
+  if (!/^[0-9a-f]{64}$/i.test(value)) return null;
+  const result = new Uint8Array(32);
+  for (let i = 0; i < 32; i++) result[i] = Number.parseInt(value.slice(i * 2, i * 2 + 2), 16);
+  return result;
+}
+
+function bytesToHex(value: Uint8Array): string {
+  return Array.from(value, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function sha256Hex(value: string): string {
+  if (!value) throw new Error("Cannot hash an empty value.");
+  return bytesToHex(sha256(enc.encode(value)));
+}
+
+export function roomKeyEnvelopeHash(encryptedRoomKey: string): string {
+  if (!encryptedRoomKey) throw new Error("Room-key envelope is empty.");
+  return sha256Hex(encryptedRoomKey);
+}
+
+export function roomKeyEnvelopeHashMatches(encryptedRoomKey: string, expectedHash: string): boolean {
+  try {
+    const expected = hexToBytes(expectedHash);
+    if (!expected) return false;
+    const actual = sha256(enc.encode(encryptedRoomKey));
+    return actual.every((byte, index) => byte === expected[index]);
+  } catch {
+    return false;
+  }
+}
+
+/** Verifies the canonical admin signature using only public recipient envelope hashes. */
+type CanonicalTransitionRecipient = {
+  epoch: number;
+  recipientType: string;
+  recipientId: string;
+  envelopeHash: Uint8Array;
+};
+
+function compareUTF8(left: string, right: string): number {
+  const a = enc.encode(left);
+  const b = enc.encode(right);
+  const length = Math.min(a.length, b.length);
+  for (let i = 0; i < length; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return a.length - b.length;
+}
+
+function canonicalRoomKeyEpochTransitionHash(
+  actorUserId: string,
+  transitionId: string,
+  previousEpoch: number,
+  epoch: number,
+  recipients: CanonicalTransitionRecipient[],
+): Uint8Array {
+  if (
+    !actorUserId || !transitionId || !Number.isSafeInteger(previousEpoch) || previousEpoch < 1 ||
+    !Number.isSafeInteger(epoch) || epoch !== previousEpoch + 1 || recipients.length < 1 || recipients.length > 2000
+  ) throw new Error("Invalid room-key epoch transition.");
+  const ordered = [...recipients].sort((a, b) =>
+    a.epoch - b.epoch || compareUTF8(a.recipientType, b.recipientType) || compareUTF8(a.recipientId, b.recipientId),
+  );
+  const transcript: number[] = [...enc.encode("hypercord:room-key-epoch-transition:v1\0")];
+  appendTransitionField(transcript, "global");
+  appendTransitionField(transcript, transitionId);
+  appendTransitionField(transcript, actorUserId);
+  appendTransitionUint64(transcript, previousEpoch);
+  appendTransitionUint64(transcript, epoch);
+  transcript.push((ordered.length >>> 24) & 0xff, (ordered.length >>> 16) & 0xff, (ordered.length >>> 8) & 0xff, ordered.length & 0xff);
+  let previous: CanonicalTransitionRecipient | undefined;
+  for (const recipient of ordered) {
+    if (
+      !Number.isSafeInteger(recipient.epoch) || recipient.epoch < 1 || recipient.epoch > epoch ||
+      (recipient.recipientType !== "user" && recipient.recipientType !== "mcp") ||
+      typeof recipient.recipientId !== "string" || !recipient.recipientId ||
+      !(recipient.envelopeHash instanceof Uint8Array) || recipient.envelopeHash.length !== 32
+    ) throw new Error("Invalid room-key transition recipient.");
+    if (previous && previous.epoch === recipient.epoch && previous.recipientType === recipient.recipientType && previous.recipientId === recipient.recipientId) {
+      throw new Error("Duplicate room-key transition recipient.");
+    }
+    appendTransitionUint64(transcript, recipient.epoch);
+    appendTransitionField(transcript, recipient.recipientType);
+    appendTransitionField(transcript, recipient.recipientId);
+    for (const byte of recipient.envelopeHash) transcript.push(byte);
+    previous = recipient;
+  }
+  return sha256(new Uint8Array(transcript));
+}
+
+/** Returns the canonical SHA-256 digest signed for a complete room-key epoch transition. */
+export function hashRoomKeyEpochTransition(
+  actorUserId: string,
+  transitionId: string,
+  previousEpoch: number,
+  recipients: RoomKeyEpochTransitionRecipient[],
+): string {
+  const epoch = previousEpoch + 1;
+  const canonicalRecipients = recipients.map((recipient) => {
+    if (!recipient.encryptedRoomKey) throw new Error("Invalid room-key transition recipient.");
+    return {
+      epoch: recipient.epoch,
+      recipientType: recipient.recipientType,
+      recipientId: recipient.recipientId,
+      envelopeHash: sha256(enc.encode(recipient.encryptedRoomKey)),
+    };
+  });
+  return bytesToHex(canonicalRoomKeyEpochTransitionHash(actorUserId, transitionId, previousEpoch, epoch, canonicalRecipients));
+}
+
+/** Verifies the canonical admin signature using public recipient hashes and an independently anchored actor key. */
+export function verifyRoomKeyEpochCommitProof(
+  proof: RoomKeyEpochCommitProof,
+  expectedActorAuthPubkey?: Uint8Array,
+): boolean {
+  try {
+    if (
+      !proof || typeof proof.actor_user_id !== "string" || !proof.actor_user_id ||
+      typeof proof.transition_id !== "string" || !proof.transition_id ||
+      !Number.isSafeInteger(proof.previous_epoch) || proof.previous_epoch < 1 ||
+      !Number.isSafeInteger(proof.epoch) || proof.epoch !== proof.previous_epoch + 1 ||
+      !Array.isArray(proof.recipients) || proof.recipients.length < 1 || proof.recipients.length > 2000
+    ) return false;
+    // A signature is not an identity proof unless its key is anchored in the
+    // caller's independently known key set. Never trust the key carried by the
+    // same server response as the signature on its own.
+    if (!expectedActorAuthPubkey || expectedActorAuthPubkey.length !== 32) return false;
+    const actorPublicKey = b64uDecode(proof.actor_auth_pubkey);
+    const signature = b64uDecode(proof.signature);
+    if (actorPublicKey.length !== 32 || signature.length !== 64) return false;
+    if (!expectedActorAuthPubkey.every((byte, index) => byte === actorPublicKey[index])) return false;
+    const canonicalRecipients = proof.recipients.map((recipient) => {
+      const envelopeHash = hexToBytes(recipient.envelope_hash);
+      if (!envelopeHash) throw new Error("Invalid room-key transition envelope hash.");
+      return {
+        epoch: recipient.epoch,
+        recipientType: recipient.recipient_type,
+        recipientId: recipient.recipient_id,
+        envelopeHash,
+      };
+    });
+    const transitionHash = canonicalRoomKeyEpochTransitionHash(
+      proof.actor_user_id,
+      proof.transition_id,
+      proof.previous_epoch,
+      proof.epoch,
+      canonicalRecipients,
+    );
+    if (bytesToHex(transitionHash) !== proof.transition_hash.toLowerCase()) return false;
+    const signingMessage = new Uint8Array([...enc.encode("hypercord:room-key-epoch-transition-signature:v1\0"), ...transitionHash]);
+    return ed25519.verify(signature, signingMessage, actorPublicKey);
+  } catch {
+    return false;
+  }
+}
+
+/** Returns epochs that carry a non-empty signature field; malformed signed records still require proof and fail closed. */
+export function getSignedRoomKeyEpochs(proofs: RoomKeyEpochCommitProof[]): Set<number> {
+  const epochs = new Set<number>();
+  for (const proof of Array.isArray(proofs) ? proofs : []) {
+    if (
+      proof && Number.isSafeInteger(proof.epoch) && proof.epoch > 1 &&
+      typeof proof.signature === "string" && proof.signature.length > 0
+    ) epochs.add(proof.epoch);
+  }
+  return epochs;
+}
+
+export interface VerifiedRoomKeyEpochGrantProof {
+  valid: boolean;
+  envelopeHash: string;
+  actorUserIds: string[];
+}
+
+/**
+ * Collects the trusted signed proofs for this user's grants. Unknown actor keys
+ * and non-admin signers fail closed; conflicting valid attestations invalidate
+ * the epoch rather than allowing the server to choose a favorable proof.
+ */
+export function collectRoomKeyEpochGrantProofs(
+  proofs: RoomKeyEpochCommitProof[],
+  recipientUserId: string,
+  ownAuthPubkey: Uint8Array,
+  memberAuthPubkeys: ReadonlyMap<string, Uint8Array>,
+  adminUserIds: ReadonlySet<string>,
+): Map<number, VerifiedRoomKeyEpochGrantProof> {
+  const states = new Map<number, {
+    valid: boolean;
+    envelopeHash: string;
+    actorUserIds: Set<string>;
+    conflict: boolean;
+  }>();
+  for (const proof of Array.isArray(proofs) ? proofs : []) {
+    if (!proof || typeof proof !== "object") continue;
+    const actorUserId = typeof proof.actor_user_id === "string" ? proof.actor_user_id : "";
+    const expectedActorKey = actorUserId === recipientUserId
+      ? ownAuthPubkey
+      : memberAuthPubkeys.get(actorUserId);
+    const valid = !!expectedActorKey && adminUserIds.has(actorUserId) &&
+      verifyRoomKeyEpochCommitProof(proof, expectedActorKey);
+    for (const recipient of Array.isArray(proof.recipients) ? proof.recipients : []) {
+      if (!recipient || typeof recipient !== "object" || recipient.recipient_type !== "user" || recipient.recipient_id !== recipientUserId ||
+          !Number.isSafeInteger(recipient.epoch) || recipient.epoch < 1) continue;
+      let state = states.get(recipient.epoch);
+      if (!state) {
+        state = { valid: false, envelopeHash: "", actorUserIds: new Set<string>(), conflict: false };
+        states.set(recipient.epoch, state);
+      }
+      if (!valid || state.conflict) continue;
+      if (!state.valid) {
+        state.valid = true;
+        state.envelopeHash = recipient.envelope_hash;
+        state.actorUserIds.add(actorUserId);
+      } else if (state.envelopeHash !== recipient.envelope_hash) {
+        state.valid = false;
+        state.envelopeHash = "";
+        state.actorUserIds.clear();
+        state.conflict = true;
+      } else {
+        state.actorUserIds.add(actorUserId);
+      }
+    }
+  }
+  return new Map([...states].map(([epoch, state]) => [epoch, {
+    valid: state.valid && !state.conflict,
+    envelopeHash: state.envelopeHash,
+    actorUserIds: [...state.actorUserIds],
+  }]));
+}
+
+/**
+ * New committed epochs must carry a valid proof for this exact recipient and
+ * envelope. Epochs without a commit record are pre-signature legacy data and
+ * remain subject to the separate legacy admin/provenance checks.
+ */
+export function hasVerifiedRoomKeyEpochGrantProof(
+  epoch: number,
+  encryptedRoomKey: string,
+  committedEpochs: ReadonlySet<number>,
+  proofs: ReadonlyMap<number, VerifiedRoomKeyEpochGrantProof>,
+): boolean {
+  if (!committedEpochs.has(epoch)) return false;
+  const proof = proofs.get(epoch);
+  return !!proof && proof.valid && proof.actorUserIds.length > 0 &&
+    roomKeyEnvelopeHashMatches(encryptedRoomKey, proof.envelopeHash);
+}
+
+export function signRoomKeyEpochTransition(
+  bundle: UserKeyBundle,
+  actorUserId: string,
+  transitionId: string,
+  previousEpoch: number,
+  recipients: RoomKeyEpochTransitionRecipient[],
+): string {
+  const transitionHash = hashRoomKeyEpochTransition(actorUserId, transitionId, previousEpoch, recipients);
+  const signingMessage = new Uint8Array([
+    ...enc.encode("hypercord:room-key-epoch-transition-signature:v1\0"),
+    ...hexToBytes(transitionHash)!,
+  ]);
+  return b64uEncode(ed25519.sign(signingMessage, b64uDecode(bundle.auth_seed)));
+}
+
 export function encryptBundle(bundle: UserKeyBundle, key: Uint8Array): string {
   const nonce = randomBytes(24);
   const plain = enc.encode(JSON.stringify(bundle));

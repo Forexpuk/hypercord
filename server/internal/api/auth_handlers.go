@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"hypercord/server/internal/auth"
+	"hypercord/server/internal/e2ee"
 	"hypercord/server/internal/store"
 	"hypercord/server/internal/totp"
 )
@@ -175,7 +176,7 @@ func (s *Server) prepareNewUser(userID string, req registerReq, role string, wit
 		return store.User{}, store.Device{}, nil, "", errInvalidRegistrationFields
 	}
 	idPub, err := decodeB64(req.IdentityPubkey)
-	if err != nil || len(idPub) != 32 {
+	if err != nil || len(idPub) != 32 || e2ee.ValidateX25519PublicKey(idPub) != nil {
 		return store.User{}, store.Device{}, nil, "", errInvalidRegistrationFields
 	}
 	if req.DeviceID == "" {

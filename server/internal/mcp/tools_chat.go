@@ -289,7 +289,7 @@ func (s *Server) registerChatTools() {
 
 	s.registerTool(ToolDef{
 		Name:          "room_keys_list",
-		Description:   "Fetch sealed E2EE room keys granted to the authenticated MCP key, bot, or user",
+		Description:   "Fetch sealed E2EE room keys granted to the authenticated MCP key, bot, or user. For hc-seal-v3 unsealing, use room_scope=global, each keys[].epoch and keys[].user_id, plus key_scope: recipient_type is mcp when key_scope=mcp_key, otherwise user. v3 envelopes require this exact context; legacy v1/v2 envelopes do not.",
 		RequiredScope: ScopeChatRead,
 		InputSchema: map[string]any{
 			"type":       "object",

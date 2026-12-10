@@ -15,3 +15,22 @@ paths = [
   '''^android/app/google-services\.json$''',
 ]
 rules = ["gcp-api-key"]
+
+[[allowlists]]
+description = "Protocol algorithm identifiers are public format labels, not credentials."
+paths = [
+  '''(^|/)server/internal/e2ee/room_key_v3\.go$''',
+  '''(^|/)web/src/lib/pqc-crypto\.ts$''',
+]
+regexes = [
+  '''X25519-(?:MLKEM1024-)?AES256GCM-SHA384''',
+]
+
+[[allowlists]]
+description = "The fixed room_key bytes in the v3 wire-interop fixture are deterministic public test-vector material."
+paths = [
+  '''(^|/)server/internal/e2ee/testdata/pqc-wire-interop-v3\.json$''',
+]
+regexes = [
+  '''AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8''',
+]

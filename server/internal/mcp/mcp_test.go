@@ -610,10 +610,10 @@ func TestMCPExtendedToolsCoverage(t *testing.T) {
 	}
 
 	// Verify room_keys_list strict per-user isolation and kanban_list_events audit log.
-	_ = env.store.SaveRoomKeys([]store.RoomKey{
-		{Epoch: 1, UserID: "admin-1", EncryptedRoomKey: `{"c":"admin-secret"}`, GrantedBy: "admin-1", CreatedAt: 10},
-		{Epoch: 1, UserID: "member-1", EncryptedRoomKey: `{"c":"bob-secret"}`, GrantedBy: "admin-1", CreatedAt: 10},
-	})
+	_, _ = env.store.DB.Exec(
+		`INSERT INTO room_keys (epoch, user_id, encrypted_room_key, granted_by, created_at) VALUES (1, ?, ?, ?, 10), (1, ?, ?, ?, 10)`,
+		"admin-1", `{"c":"admin-secret"}`, "admin-1", "member-1", `{"c":"bob-secret"}`, "admin-1",
+	)
 	recBobRK := callHTTP(t, env.srv, http.MethodPost, "/mcp", bobKey, toolCallBody(t, 20, "room_keys_list", nil), "")
 	rkOut, isErr, rpcErr := decodeToolResult(t, recBobRK)
 	if isErr || rpcErr != nil {

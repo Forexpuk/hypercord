@@ -227,6 +227,48 @@ CREATE TABLE IF NOT EXISTS room_keys (
   PRIMARY KEY (epoch, user_id)
 );
 
+CREATE TABLE IF NOT EXISTS room_key_epoch_commits (
+  epoch             INTEGER PRIMARY KEY CHECK(epoch > 1),
+  transition_id     TEXT NOT NULL UNIQUE,
+  previous_epoch    INTEGER NOT NULL CHECK(previous_epoch > 0),
+  actor_user_id     TEXT NOT NULL REFERENCES users(user_id),
+  request_hash      TEXT NOT NULL,
+  transition_hash   TEXT NOT NULL DEFAULT '',
+  transition_signature BLOB NOT NULL DEFAULT X'',
+  actor_auth_pubkey BLOB NOT NULL DEFAULT X'',
+  created_at        INTEGER NOT NULL,
+  recipient_sequence_snapshot INTEGER NOT NULL DEFAULT -1,
+  CHECK(epoch = previous_epoch + 1)
+);
+
+CREATE TABLE IF NOT EXISTS room_key_epoch_recipients (
+  epoch          INTEGER NOT NULL REFERENCES room_key_epoch_commits(epoch) ON DELETE CASCADE,
+  recipient_type TEXT NOT NULL CHECK(recipient_type IN ('user', 'mcp')),
+  recipient_id   TEXT NOT NULL,
+  PRIMARY KEY (epoch, recipient_type, recipient_id)
+);
+
+CREATE TABLE IF NOT EXISTS room_key_epoch_transition_entries (
+  transition_epoch INTEGER NOT NULL REFERENCES room_key_epoch_commits(epoch) ON DELETE CASCADE,
+  grant_epoch      INTEGER NOT NULL CHECK(grant_epoch > 0),
+  recipient_type   TEXT NOT NULL CHECK(recipient_type IN ('user', 'mcp')),
+  recipient_id     TEXT NOT NULL,
+  envelope_hash    TEXT NOT NULL CHECK(length(envelope_hash) = 64),
+  PRIMARY KEY (transition_epoch, grant_epoch, recipient_type, recipient_id),
+  CHECK(grant_epoch <= transition_epoch)
+);
+
+-- Durable creation ordering for room-key recipients. Unlike Unix-second
+-- timestamps or SQLite rowids, AUTOINCREMENT sequence values are monotonic
+-- across same-second registrations and VACUUM operations.
+CREATE TABLE IF NOT EXISTS room_key_recipient_sequence (
+  seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+  recipient_type TEXT NOT NULL CHECK(recipient_type IN ('user', 'mcp')),
+  recipient_id   TEXT NOT NULL,
+  created_at     INTEGER NOT NULL,
+  UNIQUE (recipient_type, recipient_id)
+);
+
 CREATE TABLE IF NOT EXISTS channels (
   channel_id TEXT PRIMARY KEY,
   name       TEXT NOT NULL,
@@ -531,6 +573,10 @@ CREATE TABLE IF NOT EXISTS module_secrets (
 		{"users", "presence_status", "TEXT NOT NULL DEFAULT 'online'"},
 		{"users", "is_bot", "INTEGER NOT NULL DEFAULT 0"},
 		{"users", "pqc_kem_pubkey", "BLOB"},
+		{"room_key_epoch_commits", "recipient_sequence_snapshot", "INTEGER NOT NULL DEFAULT -1"},
+		{"room_key_epoch_commits", "transition_hash", "TEXT NOT NULL DEFAULT ''"},
+		{"room_key_epoch_commits", "transition_signature", "BLOB NOT NULL DEFAULT X''"},
+		{"room_key_epoch_commits", "actor_auth_pubkey", "BLOB NOT NULL DEFAULT X''"},
 		{"channels", "allowed_users", "TEXT NOT NULL DEFAULT '[]'"},
 		{"channels", "kind", "TEXT NOT NULL DEFAULT 'text'"},
 		{"channels", "max_participants", "INTEGER NOT NULL DEFAULT 10"},
@@ -549,6 +595,26 @@ CREATE TABLE IF NOT EXISTS module_secrets (
 		if err := s.ensureColumn(migration.table, migration.column, migration.definition); err != nil {
 			return fmt.Errorf("migrate %s.%s: %w", migration.table, migration.column, err)
 		}
+	}
+	if _, err := s.DB.Exec(`
+		INSERT OR IGNORE INTO room_key_recipient_sequence (recipient_type, recipient_id, created_at)
+		SELECT recipient_type, recipient_id, created_at FROM (
+			SELECT 'user' AS recipient_type, user_id AS recipient_id, created_at FROM users
+			UNION ALL
+			SELECT 'mcp' AS recipient_type, key_id AS recipient_id, created_at FROM mcp_api_keys
+		) ORDER BY created_at, recipient_type, recipient_id
+	`); err != nil {
+		return fmt.Errorf("seed room-key recipient sequence: %w", err)
+	}
+	if _, err := s.DB.Exec(`
+		UPDATE room_key_epoch_commits
+		SET recipient_sequence_snapshot = COALESCE((
+			SELECT MAX(seq) FROM room_key_recipient_sequence
+			WHERE created_at <= room_key_epoch_commits.created_at
+		), 0)
+		WHERE recipient_sequence_snapshot < 0
+	`); err != nil {
+		return fmt.Errorf("backfill room-key recipient snapshots: %w", err)
 	}
 	if _, err := s.DB.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_has_file_seq ON messages(has_file, seq DESC)`); err != nil {
 		return fmt.Errorf("create has_file index: %w", err)
@@ -627,6 +693,12 @@ func insertUserAndDevice(tx *sql.Tx, u User, d Device, initialRoomKey *RoomKey) 
 		u.UserID, u.Username, u.DisplayName, u.Bio, u.AvatarColor, u.AvatarURL, u.Role, u.KdfSalt, u.AuthPubkey, u.IdentityPubkey, u.EncKeyBundle, bundleVersion, u.SyncKey, u.TotpSecret, boolToInt(u.TotpVerified), u.StatusText, u.StatusColor, u.CreatedAt, boolToInt(u.IsBot),
 	)
 	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO room_key_recipient_sequence (recipient_type, recipient_id, created_at) VALUES ('user', ?, ?)`,
+		u.UserID, u.CreatedAt,
+	); err != nil {
 		return err
 	}
 
@@ -1069,30 +1141,19 @@ func (s *Store) ConsumeInvite(codeHash, usedBy string, now int64) (string, error
 	return role, tx.Commit()
 }
 
-// SaveRoomKeys persists sealed room-key records in append-only mode.
-// Existing (epoch, user_id) entries are strictly immutable and are never overwritten
-// so neither a compromised call nor a race can poison previously distributed epochs.
-func (s *Store) SaveRoomKeys(keys []RoomKey) error {
-	tx, err := s.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, k := range keys {
-		_, err := tx.Exec(
-			`INSERT INTO room_keys (epoch, user_id, encrypted_room_key, granted_by, created_at)
-			 VALUES (?, ?, ?, ?, ?)
-			 ON CONFLICT(epoch, user_id) DO NOTHING`,
-			k.Epoch, k.UserID, k.EncryptedRoomKey, k.GrantedBy, k.CreatedAt,
-		)
-		if err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
+// SaveRoomKeys persists immutable grants for epochs that are already committed.
+// New epochs must be created with SaveRoomKeyTransition so the complete recipient
+// set is committed atomically.
+func (s *Store) SaveRoomKeys(actorUserID string, keys []RoomKey) error {
+	return s.saveRoomKeys(actorUserID, keys)
 }
 
-// MaxRoomKeyEpoch returns the highest epoch recorded in room_keys or mcp_key_room_keys (0 if empty).
+// SaveHistoricalRoomKeys stores grants only for already-committed epochs.
+func (s *Store) SaveHistoricalRoomKeys(actorUserID string, keys []RoomKey) error {
+	return s.saveRoomKeys(actorUserID, keys)
+}
+
+// MaxRoomKeyEpoch returns the highest committed or recorded room-key epoch (0 if empty).
 func (s *Store) MaxRoomKeyEpoch() (int, error) {
 	var maxEp int
 	err := s.DB.QueryRow(
@@ -1100,6 +1161,8 @@ func (s *Store) MaxRoomKeyEpoch() (int, error) {
 			SELECT COALESCE(MAX(epoch), 0) AS ep FROM room_keys
 			UNION ALL
 			SELECT COALESCE(MAX(epoch), 0) AS ep FROM mcp_key_room_keys
+			UNION ALL
+			SELECT COALESCE(MAX(epoch), 0) AS ep FROM room_key_epoch_commits
 		)`,
 	).Scan(&maxEp)
 	return maxEp, err

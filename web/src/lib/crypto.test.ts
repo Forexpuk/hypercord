@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   authPublicKey,
+  collectRoomKeyEpochGrantProofs,
   b64uDecode,
   b64uEncode,
   decryptBundle,
@@ -19,11 +20,19 @@ import {
   encryptMessage,
   encryptSignal,
   generateBundle,
+  hashRoomKeyEpochTransition,
+  getSignedRoomKeyEpochs,
+  hasVerifiedRoomKeyEpochGrantProof,
   identityPublicKey,
   randomBytes,
+  roomKeyEnvelopeHash,
+  roomKeyEnvelopeHashMatches,
+  sha256Hex,
   safeUUID,
   safetyCode,
   sealRoomKey,
+  signRoomKeyEpochTransition,
+  verifyRoomKeyEpochCommitProof,
   unsealRoomKey,
 } from "./crypto";
 
@@ -34,6 +43,165 @@ const flipFirstCharacter = (value: string): string =>
   `${value[0] === "A" ? "B" : "A"}${value.slice(1)}`;
 
 describe("web cryptography", () => {
+  it("computes stable SHA-256 hex digests for encrypted envelope reconciliation", () => {
+    expect(sha256Hex("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    expect(() => sha256Hex("")).toThrow();
+  });
+
+  it("matches the Go canonical Ed25519 room-key epoch transition signature vector", () => {
+    const seed = bytes(0, 32);
+    const bundle = { ...generateBundle(), auth_seed: b64uEncode(seed) };
+    const recipients = [
+      { epoch: 3, recipientType: "mcp" as const, recipientId: "mcp-key-2", encryptedRoomKey: '{"v":3,"c":"mcp-envelope"}' },
+      { epoch: 1, recipientType: "user" as const, recipientId: "user-old", encryptedRoomKey: '{"v":3,"c":"history-envelope"}' },
+      { epoch: 3, recipientType: "user" as const, recipientId: "user-admin", encryptedRoomKey: '{"v":3,"c":"admin-envelope"}' },
+    ];
+    const signature = signRoomKeyEpochTransition(
+      bundle,
+      "admin-123",
+      "123e4567-e89b-42d3-a456-426614174000",
+      2,
+      recipients,
+    );
+    expect(hashRoomKeyEpochTransition(
+      "admin-123", "123e4567-e89b-42d3-a456-426614174000", 2, recipients,
+    )).toBe("c3e7e7df0fdd11a536bfabf4f9466d555e7d8f28323c1105fc04b338d4f0f286");
+    expect(signature).toBe("Eqp9ivQOyQYdo-x1uNpSbt1wemE3DljZpEFTu2wiDMgO178I2fPhbXjamnnbtH2lG_W_9g8ZSyfHP6jOHjLaDw");
+    expect(signRoomKeyEpochTransition(
+      bundle,
+      "admin-123",
+      "123e4567-e89b-42d3-a456-426614174000",
+      2,
+      [recipients[2], recipients[0], recipients[1]],
+    )).toBe(signature);
+    expect(signRoomKeyEpochTransition(
+      bundle,
+      "admin-123",
+      "123e4567-e89b-42d3-a456-426614174001",
+      2,
+      recipients,
+    )).not.toBe(signature);
+    const tampered = [...recipients];
+    tampered[1] = { ...tampered[1], encryptedRoomKey: `${tampered[1].encryptedRoomKey}-tampered` };
+    expect(signRoomKeyEpochTransition(
+      bundle,
+      "admin-123",
+      "123e4567-e89b-42d3-a456-426614174000",
+      2,
+      tampered,
+    )).not.toBe(signature);
+  });
+
+  it("verifies signed epoch commit proofs and binds every recipient envelope hash", () => {
+    const seed = bytes(0, 32);
+    const bundle = { ...generateBundle(), auth_seed: b64uEncode(seed) };
+    const transitionId = "123e4567-e89b-42d3-a456-426614174000";
+    const recipients = [
+      { epoch: 3, recipientType: "mcp" as const, recipientId: "mcp-key-2", encryptedRoomKey: '{"v":3,"c":"mcp-envelope"}' },
+      { epoch: 1, recipientType: "user" as const, recipientId: "user-old", encryptedRoomKey: '{"v":3,"c":"history-envelope"}' },
+      { epoch: 3, recipientType: "user" as const, recipientId: "user-admin", encryptedRoomKey: '{"v":3,"c":"admin-envelope"}' },
+    ];
+    const proof = {
+      epoch: 3,
+      transition_id: transitionId,
+      previous_epoch: 2,
+      actor_user_id: "admin-123",
+      transition_hash: "c3e7e7df0fdd11a536bfabf4f9466d555e7d8f28323c1105fc04b338d4f0f286",
+      signature: "Eqp9ivQOyQYdo-x1uNpSbt1wemE3DljZpEFTu2wiDMgO178I2fPhbXjamnnbtH2lG_W_9g8ZSyfHP6jOHjLaDw",
+      actor_auth_pubkey: b64uEncode(authPublicKey(bundle)),
+      recipients: recipients.map((recipient) => ({
+        epoch: recipient.epoch,
+        recipient_type: recipient.recipientType,
+        recipient_id: recipient.recipientId,
+        envelope_hash: roomKeyEnvelopeHash(recipient.encryptedRoomKey),
+      })),
+    };
+    expect(verifyRoomKeyEpochCommitProof(proof, authPublicKey(bundle))).toBe(true);
+    expect(verifyRoomKeyEpochCommitProof(proof, authPublicKey(generateBundle()))).toBe(false);
+    // A public key shipped beside a signature is not an identity anchor.
+    expect(verifyRoomKeyEpochCommitProof(proof)).toBe(false);
+    const trustedGrants = collectRoomKeyEpochGrantProofs(
+      [proof],
+      "user-admin",
+      authPublicKey(generateBundle()),
+      new Map([["admin-123", authPublicKey(bundle)]]),
+      new Set(["admin-123"]),
+    );
+    expect(trustedGrants.get(3)).toEqual({
+      valid: true,
+      envelopeHash: proof.recipients[2].envelope_hash,
+      actorUserIds: ["admin-123"],
+    });
+    const committedEpochs = getSignedRoomKeyEpochs([proof]);
+    expect(committedEpochs).toEqual(new Set([3]));
+    expect(getSignedRoomKeyEpochs([{ ...proof, signature: "", transition_hash: "" }])).toEqual(new Set());
+    expect(getSignedRoomKeyEpochs([{ ...proof, transition_hash: "malformed" }])).toEqual(new Set([3]));
+    expect(getSignedRoomKeyEpochs([null as unknown as typeof proof])).toEqual(new Set());
+    expect(hasVerifiedRoomKeyEpochGrantProof(
+      3, recipients[2].encryptedRoomKey, committedEpochs, trustedGrants,
+    )).toBe(true);
+    expect(hasVerifiedRoomKeyEpochGrantProof(
+      3, `${recipients[2].encryptedRoomKey}-tampered`, committedEpochs, trustedGrants,
+    )).toBe(false);
+    expect(hasVerifiedRoomKeyEpochGrantProof(
+      3, recipients[2].encryptedRoomKey, committedEpochs, new Map(),
+    )).toBe(false);
+    expect(hasVerifiedRoomKeyEpochGrantProof(
+      2, '{"v":3,"c":"legacy"}', new Set(), new Map(),
+    )).toBe(false);
+    expect(collectRoomKeyEpochGrantProofs(
+      [proof], "user-admin", authPublicKey(generateBundle()), new Map(), new Set(["admin-123"]),
+    ).get(3)?.valid).toBe(false);
+    expect(collectRoomKeyEpochGrantProofs(
+      [proof], "user-admin", authPublicKey(generateBundle()), new Map([["admin-123", authPublicKey(bundle)]]), new Set(),
+    ).get(3)?.valid).toBe(false);
+    const invalidSignature = { ...proof, signature: b64uEncode(bytes(0, 64)) };
+    expect(collectRoomKeyEpochGrantProofs(
+      [invalidSignature, proof],
+      "user-admin",
+      authPublicKey(generateBundle()),
+      new Map([["admin-123", authPublicKey(bundle)]]),
+      new Set(["admin-123"]),
+    ).get(3)?.valid).toBe(true);
+    const conflictingRecipient = {
+      epoch: 3,
+      recipientType: "user" as const,
+      recipientId: "user-admin",
+      encryptedRoomKey: '{"v":3,"c":"different-envelope"}',
+    };
+    const conflictingTransitionId = "123e4567-e89b-42d3-a456-426614174002";
+    const conflictingProof = {
+      epoch: 3,
+      transition_id: conflictingTransitionId,
+      previous_epoch: 2,
+      actor_user_id: "admin-123",
+      transition_hash: hashRoomKeyEpochTransition("admin-123", conflictingTransitionId, 2, [conflictingRecipient]),
+      signature: signRoomKeyEpochTransition(bundle, "admin-123", conflictingTransitionId, 2, [conflictingRecipient]),
+      actor_auth_pubkey: b64uEncode(authPublicKey(bundle)),
+      recipients: [{
+        epoch: 3,
+        recipient_type: "user" as const,
+        recipient_id: "user-admin",
+        envelope_hash: roomKeyEnvelopeHash(conflictingRecipient.encryptedRoomKey),
+      }],
+    };
+    expect(verifyRoomKeyEpochCommitProof(conflictingProof, authPublicKey(bundle))).toBe(true);
+    expect(collectRoomKeyEpochGrantProofs(
+      [proof, conflictingProof],
+      "user-admin",
+      authPublicKey(generateBundle()),
+      new Map([["admin-123", authPublicKey(bundle)]]),
+      new Set(["admin-123"]),
+    ).get(3)?.valid).toBe(false);
+    expect(collectRoomKeyEpochGrantProofs(
+      [null as unknown as typeof proof], "user-admin", authPublicKey(generateBundle()), new Map(), new Set(),
+    ).size).toBe(0);
+    expect(roomKeyEnvelopeHashMatches(recipients[1].encryptedRoomKey, proof.recipients[1].envelope_hash)).toBe(true);
+    expect(roomKeyEnvelopeHashMatches(`${recipients[1].encryptedRoomKey}-tampered`, proof.recipients[1].envelope_hash)).toBe(false);
+    const tamperedProof = { ...proof, recipients: proof.recipients.map((entry, index) => index === 1 ? { ...entry, envelope_hash: "00".repeat(32) } : entry) };
+    expect(verifyRoomKeyEpochCommitProof(tamperedProof, authPublicKey(bundle))).toBe(false);
+  });
+
   it("encodes and decodes unpadded base64url without changing bytes", () => {
     const input = bytes(0, 255);
     expect(b64uDecode(b64uEncode(input))).toEqual(input);

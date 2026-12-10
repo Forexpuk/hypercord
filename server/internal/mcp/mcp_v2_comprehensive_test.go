@@ -28,12 +28,24 @@ func postMCPHTTP(srv *Server, authHeader, body string) *httptest.ResponseRecorde
 }
 
 func TestMCPV2ComprehensiveHTTPProtocolWhoamiAndResolution(t *testing.T) {
-	srv, st, adminID := setupMCPV2TestServer(t)
+	srv, st, adminID, _ := setupMCPV2TestServer(t)
 
 	// Give admin a personal user room key so we verify dedicated E2EE MCP keys do NOT falsely fall back to it!
-	_ = st.SaveRoomKeys([]store.RoomKey{
-		{Epoch: 1, UserID: adminID, EncryptedRoomKey: `{"v":1,"epk":"a","n":"b","c":"c"}`, GrantedBy: adminID, CreatedAt: 100},
+	adminUser, err := st.GetUserByUsername("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminEnvelope, err := e2ee.SealRoomKeyV3(bytes.Repeat([]byte{0x21}, 32), adminUser.IdentityPubkey, nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: adminID,
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveRoomKeys(adminID, []store.RoomKey{
+		{Epoch: 1, UserID: adminID, EncryptedRoomKey: adminEnvelope, GrantedBy: adminID, CreatedAt: 100},
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	// Create a dedicated E2EE MCP key (with its own e2ee_pubkey) without granting MCP-key room keys yet.
 	mcpPriv, _ := ecdh.X25519().GenerateKey(rand.Reader)
@@ -73,7 +85,9 @@ func TestMCPV2ComprehensiveHTTPProtocolWhoamiAndResolution(t *testing.T) {
 	// 5. Grant key-scoped room key via mcp_keys_grant_room_keys -> now e2ee_ready becomes true!
 	rkPlain := make([]byte, 32)
 	_, _ = rand.Read(rkPlain)
-	sealed, err := e2ee.SealRoomKey(rkPlain, mcpPriv.PublicKey().Bytes())
+	sealed, err := e2ee.SealRoomKeyV3(rkPlain, mcpPriv.PublicKey().Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "mcp", RecipientID: kRec.KeyID,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

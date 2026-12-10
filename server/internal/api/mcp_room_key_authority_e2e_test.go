@@ -97,14 +97,16 @@ func TestMCPRoomKeyAuthorityOverHTTP(t *testing.T) {
 		return result
 	}
 	plain := bytes.Repeat([]byte{7}, 32)
-	sealed, err := e2ee.SealRoomKey(plain, priv.PublicKey().Bytes())
+	sealed, err := e2ee.SealRoomKeyV3(plain, priv.PublicKey().Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: bot.UserID,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.SaveRoomKeys([]store.RoomKey{
-		{Epoch: 1, UserID: bot.UserID, EncryptedRoomKey: sealed, GrantedBy: admin.UserID, CreatedAt: 1},
-		{Epoch: 9, UserID: admin.UserID, EncryptedRoomKey: "owner-only-fixture", GrantedBy: admin.UserID, CreatedAt: 1},
-	}); err != nil {
+	if err := srv.store.SaveRoomKeys(admin.UserID, []store.RoomKey{{Epoch: 1, UserID: bot.UserID, EncryptedRoomKey: sealed, GrantedBy: admin.UserID, CreatedAt: 1}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.store.DB.Exec(`INSERT INTO room_keys (epoch, user_id, encrypted_room_key, granted_by, created_at) VALUES (9, ?, 'owner-only-fixture', ?, 1)`, admin.UserID, admin.UserID); err != nil {
 		t.Fatal(err)
 	}
 	read := func(scope, recipient string, epoch int, p *ecdh.PrivateKey) {
@@ -114,7 +116,12 @@ func TestMCPRoomKeyAuthorityOverHTTP(t *testing.T) {
 			t.Errorf("room result: %+v", result)
 			return
 		}
-		decoded, err := e2ee.UnsealRoomKeyAny(result.Keys[0].EncryptedRoomKey, p.Bytes(), nil)
+		recipientType := "user"
+		if scope == "mcp_key" {
+			recipientType = "mcp"
+		}
+		context := e2ee.RoomKeyContext{RoomScope: e2ee.GlobalRoomScope, Epoch: epoch, RecipientType: recipientType, RecipientID: recipient}
+		decoded, err := e2ee.UnsealRoomKeyAny(result.Keys[0].EncryptedRoomKey, p.Bytes(), nil, context)
 		if err != nil || !bytes.Equal(decoded, plain) {
 			t.Errorf("client unseal: %v", err)
 		}
@@ -178,11 +185,13 @@ func TestMCPRoomKeyAuthorityOverHTTP(t *testing.T) {
 	if len(empty.Keys) != 0 || empty.KeyScope != "mcp_key" || empty.LatestEpoch != 0 {
 		t.Errorf("ungranted dedicated key: %+v", empty)
 	}
-	envelope, err := e2ee.SealRoomKey(plain, dedicatedPriv.PublicKey().Bytes())
+	envelope, err := e2ee.SealRoomKeyV3(plain, dedicatedPriv.PublicKey().Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 2, RecipientType: "mcp", RecipientID: dedicated.KeyID,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.SaveMCPKeyRoomKeys(dedicated.KeyID, []store.RoomKey{{Epoch: 2, UserID: dedicated.KeyID, EncryptedRoomKey: envelope, GrantedBy: admin.UserID, CreatedAt: 1}}); err != nil {
+	if err := srv.store.SaveMCPKeyRoomKeys(admin.UserID, dedicated.KeyID, []store.RoomKey{{Epoch: 2, UserID: dedicated.KeyID, EncryptedRoomKey: envelope, GrantedBy: admin.UserID, CreatedAt: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	read("mcp_key", dedicated.KeyID, 2, dedicatedPriv)
@@ -201,7 +210,17 @@ func TestMCPRoomKeyAuthorityOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.SaveMCPKeyRoomKeys(noReadKey.KeyID, []store.RoomKey{{Epoch: 3, UserID: noReadKey.KeyID, EncryptedRoomKey: sealed, GrantedBy: admin.UserID, CreatedAt: 1}}); err != nil {
+	noReadPub, err := base64.RawURLEncoding.DecodeString(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noReadEnvelope, err := e2ee.SealRoomKeyV3(plain, noReadPub, nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 3, RecipientType: "mcp", RecipientID: noReadKey.KeyID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.store.SaveMCPKeyRoomKeys(admin.UserID, noReadKey.KeyID, []store.RoomKey{{Epoch: 3, UserID: noReadKey.KeyID, EncryptedRoomKey: noReadEnvelope, GrantedBy: admin.UserID, CreatedAt: 1}}); err != nil {
 		t.Fatal(err)
 	}
 	key = noRead

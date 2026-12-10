@@ -18,6 +18,7 @@ import (
 func TestPQCComprehensiveSecurityAndEdgeCases(t *testing.T) {
 	// FIPS140Enabled must return cleanly without panicking.
 	_ = FIPS140Enabled()
+	_ = FIPS140Enforced()
 
 	// ValidateMLKEM1024PublicKey accepts genuine key and rejects malformed 1568B all-0xFF (coeff >= 3329).
 	seed64, mlkemPub, err := GenerateMLKEM1024KeyPair()
@@ -88,7 +89,7 @@ func TestPQCComprehensiveSecurityAndEdgeCases(t *testing.T) {
 		t.Fatal("expected wrong alg to fail")
 	}
 
-	// UnsealRoomKeyAny: v1 succeeds, v2 succeeds, unknown v:3 fails closed (no silent downgrade!).
+	// UnsealRoomKeyAny: v1/v2 remain compatible; unknown future versions fail closed.
 	sealedV1, err := SealRoomKey(roomKey, xPriv.PublicKey().Bytes())
 	if err != nil {
 		t.Fatal(err)
@@ -101,8 +102,14 @@ func TestPQCComprehensiveSecurityAndEdgeCases(t *testing.T) {
 	if err != nil || !bytes.Equal(gotV2, roomKey) {
 		t.Fatalf("UnsealRoomKeyAny v2 failed: err=%v", err)
 	}
-	if _, err := UnsealRoomKeyAny(`{"v":3,"epk":"aa","n":"bb","c":"cc"}`, xPriv.Bytes(), seed64); err == nil {
-		t.Fatal("expected UnsealRoomKeyAny to fail closed on unknown version v=3")
+	if _, err := UnsealRoomKeyAny(`{"v":4,"epk":"aa","n":"bb","c":"cc"}`, xPriv.Bytes(), seed64); err == nil {
+		t.Fatal("expected UnsealRoomKeyAny to fail closed on unknown version v=4")
+	}
+	if _, err := UnsealRoomKeyAny(`{"v":0,"epk":"aa","n":"bb","c":"cc"}`, xPriv.Bytes(), seed64); err == nil {
+		t.Fatal("explicit version v=0 must not be treated as a legacy v1 envelope")
+	}
+	if _, err := UnsealRoomKeyAny(`{"v":null,"epk":"aa","n":"bb","c":"cc"}`, xPriv.Bytes(), seed64); err == nil {
+		t.Fatal("explicit null version must not be treated as a legacy v1 envelope")
 	}
 
 	// CNSA 2.0 v3 message AAD binding & nonce length validation.
@@ -176,8 +183,14 @@ func TestPQCDeterministicGoWebInteropVectors(t *testing.T) {
 	ekPub := dk.EncapsulationKey().Bytes()
 	ekHash := sha256.Sum256(ekPub)
 
-	blk, _ := aes.NewCipher(sub)
-	gcm, _ := cipher.NewGCM(blk)
+	blk, err := aes.NewCipher(sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gcm, err := cipher.NewGCM(blk)
+	if err != nil {
+		t.Fatal(err)
+	}
 	padded := Pad256([]byte(`{"text":"CNSA-2.0-INTEROP"}`))
 	aad := []byte("vec-msg-1|vec-dev-1|7")
 	ct := gcm.Seal(nil, fixedNonce, padded, aad)
@@ -216,5 +229,69 @@ func TestPQCDeterministicGoWebInteropVectors(t *testing.T) {
 	}
 	if nonceB64 != wantV3NonceB64 || ctB64 != wantV3CipherB64 {
 		t.Fatalf("CNSA 2.0 v3 AES-256-GCM interop mismatch: nonce=%s ct=%s", nonceB64, ctB64)
+	}
+}
+
+func TestValidateSealedRoomKeyEnvelopeRejectsMalformedAndUnknownFormats(t *testing.T) {
+	roomKey := bytes.Repeat([]byte{0x31}, KeySize)
+	xPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := SealRoomKey(roomKey, xPriv.PublicKey().Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version, err := ValidateSealedRoomKeyEnvelope(legacy); err != nil || version != 1 {
+		t.Fatalf("legacy envelope version=%d err=%v", version, err)
+	}
+	var legacyObject map[string]any
+	if err := json.Unmarshal([]byte(legacy), &legacyObject); err != nil {
+		t.Fatal(err)
+	}
+	legacyObject["v"] = 0
+	versionZero, _ := json.Marshal(legacyObject)
+	if _, err := ValidateSealedRoomKeyEnvelope(string(versionZero)); err == nil {
+		t.Fatal("explicit version v=0 must be rejected instead of being normalized to v1")
+	}
+	if _, err := ValidateSealedRoomKeyEnvelope(strings.Replace(legacy, `{"epk"`, `{"v":null,"epk"`, 1)); err == nil {
+		t.Fatal("explicit null version must be rejected instead of being normalized to v1")
+	}
+	seed, kemPub, err := GenerateMLKEM1024KeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = seed
+	hybrid, err := SealRoomKeyHybridV2(roomKey, xPriv.PublicKey().Bytes(), kemPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if version, err := ValidateSealedRoomKeyEnvelope(hybrid); err != nil || version != 2 {
+		t.Fatalf("hybrid envelope version=%d err=%v", version, err)
+	}
+	for name, raw := range map[string]string{
+		"invalid-json":     "not-json",
+		"unknown-version":  `{"v":3,"epk":"x","n":"y","c":"z"}`,
+		"downgrade-marker": `{"v":1,"alg":"X25519-MLKEM1024-AES256GCM-SHA384","epk":"x","n":"y","c":"z"}`,
+		"short-ciphertext": `{"epk":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","n":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","c":"ccccccccccccccccccccccccccccccccccccccccccc"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ValidateSealedRoomKeyEnvelope(raw); err == nil {
+				t.Fatal("malformed envelope accepted")
+			}
+		})
+	}
+}
+
+func TestValidateX25519PublicKeyRejectsLowOrderPoints(t *testing.T) {
+	if err := ValidateX25519PublicKey(make([]byte, KeySize)); err == nil {
+		t.Fatal("all-zero low-order X25519 public key accepted")
+	}
+	privateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateX25519PublicKey(privateKey.PublicKey().Bytes()); err != nil {
+		t.Fatalf("valid X25519 public key rejected: %v", err)
 	}
 }

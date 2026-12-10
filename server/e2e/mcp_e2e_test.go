@@ -379,7 +379,9 @@ func TestMCPFullPlatformE2E(t *testing.T) {
 	botUserID := botObj["user_id"].(string)
 	botKey := botRes["api_key"].(string)
 
-	sealedForBot, err := e2ee.SealRoomKey(roomKey, botPriv.PublicKey().Bytes())
+	sealedForBot, err := e2ee.SealRoomKeyV3(roomKey, botPriv.PublicKey().Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: botUserID,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +414,9 @@ func TestMCPFullPlatformE2E(t *testing.T) {
 	if len(botKeys) != 1 {
 		t.Fatalf("expected 1 sealed room key for bot, got %v", botKeys)
 	}
-	unsealedForBot, err := e2ee.UnsealRoomKey(botKeys[0].(map[string]any)["encrypted_room_key"].(string), botPriv.Bytes())
+	unsealedForBot, err := e2ee.UnsealRoomKeyAny(botKeys[0].(map[string]any)["encrypted_room_key"].(string), botPriv.Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: botUserID,
+	})
 	if err != nil || !bytes.Equal(unsealedForBot, roomKey) {
 		t.Fatalf("bot failed to unseal room_keys_list entry: err=%v", err)
 	}
@@ -556,7 +560,9 @@ func TestKanbanHistoryBotFullE2E(t *testing.T) {
 	botUserID := botObj["user_id"].(string)
 	botKey := botRes["api_key"].(string)
 
-	sealedForBot, err := e2ee.SealRoomKey(roomKey, botPriv.PublicKey().Bytes())
+	sealedForBot, err := e2ee.SealRoomKeyV3(roomKey, botPriv.PublicKey().Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: botUserID,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,9 +1,14 @@
 package store
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"time"
+
+	"hypercord/server/internal/e2ee"
 )
 
 // AuditLogEntry records security-relevant auth, admin, and key-rotation events (never plaintext/secrets).
@@ -226,10 +231,68 @@ func (s *Store) DeleteWebAuthnCredential(userID, credID string) error {
 	return nil
 }
 
-// SetUserPQCKEMPubkey stores a user's FIPS 203 ML-KEM-1024 encapsulation public key (1568 bytes).
-func (s *Store) SetUserPQCKEMPubkey(userID string, pub []byte) error {
-	_, err := s.DB.Exec(`UPDATE users SET pqc_kem_pubkey = ? WHERE user_id = ?`, pub, userID)
-	return err
+// IsValidEncryptedBundleEnvelope checks the structural XChaCha20-Poly1305
+// bundle envelope produced by the web client. It cannot authenticate or
+// decrypt the bundle; it only rejects malformed nonce/ciphertext framing.
+func IsValidEncryptedBundleEnvelope(encoded string) bool {
+	if encoded == "" || len(encoded) > 1<<20 {
+		return false
+	}
+	var envelope struct {
+		Nonce      string `json:"n"`
+		Ciphertext string `json:"c"`
+	}
+	if err := json.Unmarshal([]byte(encoded), &envelope); err != nil || envelope.Nonce == "" || envelope.Ciphertext == "" {
+		return false
+	}
+	nonce, err := base64.RawURLEncoding.DecodeString(envelope.Nonce)
+	if err != nil || len(nonce) != 24 {
+		return false
+	}
+	ciphertext, err := base64.RawURLEncoding.DecodeString(envelope.Ciphertext)
+	return err == nil && len(ciphertext) >= 16
+}
+
+// RegisterUserPQCKeyAndBundle atomically stores the immutable ML-KEM public
+// key and the encrypted bundle containing its matching private seed. A failed
+// registration can never leave only one half committed.
+func (s *Store) RegisterUserPQCKeyAndBundle(userID string, pub []byte, encBundle string, bundleVersion int) error {
+	if userID == "" || len(pub) != 1568 || e2ee.ValidateMLKEM1024PublicKey(pub) != nil || !IsValidEncryptedBundleEnvelope(encBundle) || (bundleVersion != 1 && bundleVersion != 2) {
+		return ErrConflict
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var existingPub []byte
+	var existingBundle string
+	var currentBundleVersion int
+	if err := tx.QueryRow(`SELECT pqc_kem_pubkey, enc_key_bundle, bundle_version FROM users WHERE user_id = ?`, userID).Scan(&existingPub, &existingBundle, &currentBundleVersion); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if len(existingPub) > 0 {
+		if !bytes.Equal(existingPub, pub) || existingBundle != encBundle || currentBundleVersion != bundleVersion {
+			return ErrConflict
+		}
+		return tx.Commit()
+	}
+	if currentBundleVersion == 2 && bundleVersion != 2 {
+		return ErrConflict
+	}
+	if currentBundleVersion != 1 && currentBundleVersion != 2 {
+		return ErrConflict
+	}
+	if _, err := tx.Exec(
+		`UPDATE users SET pqc_kem_pubkey = ?, enc_key_bundle = ?, bundle_version = ?, sync_key = CASE WHEN ? = 2 THEN '' ELSE sync_key END WHERE user_id = ?`,
+		pub, encBundle, bundleVersion, bundleVersion, userID,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // GetUserPQCKEMPubkey returns the stored ML-KEM-1024 public key for a user, if any.

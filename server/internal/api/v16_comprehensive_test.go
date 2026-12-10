@@ -286,6 +286,8 @@ func TestV16SecurityControlsPQCValidationCSPAndConcurrency(t *testing.T) {
 	}
 	rrGoodPQC := doJSONReq(h, http.MethodPut, "/api/users/me/pqc-key", adminTok, map[string]any{
 		"pqc_kem_pubkey": base64.RawURLEncoding.EncodeToString(validMLKEM),
+		"enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`,
+		"bundle_version": 2,
 	}, nil)
 	if rrGoodPQC.Code != http.StatusOK {
 		t.Fatalf("expected 200 for valid ML-KEM pubkey, got %d %s", rrGoodPQC.Code, rrGoodPQC.Body.String())

@@ -531,7 +531,7 @@ func (s *Server) registerPlatformTools() {
 
 	s.registerTool(ToolDef{
 		Name:          "mcp_keys_grant_room_keys",
-		Description:   "Upload sealed E2EE room keys for a specific MCP API key (admin only)",
+		Description:   "Grant historical room keys to a specific MCP API credential (admin only). New envelopes must be hc-seal-v3 with room_scope=global, recipient_type=mcp, recipient_id equal to key_id, and epoch equal to the key entry epoch. MCP credentials currently use classical X25519 v3; legacy v1/v2 entries are read-only.",
 		RequiredScope: ScopeKeysAdmin,
 		AdminOnly:     true,
 		InputSchema: map[string]any{
@@ -597,7 +597,7 @@ func (s *Server) registerPlatformTools() {
 					CreatedAt:        now,
 				})
 			}
-			if err := s.store.SaveMCPKeyRoomKeys(keyID, toSave); err != nil {
+			if err := s.store.SaveHistoricalMCPKeyRoomKeys(actor.UserID, keyID, toSave); err != nil {
 				return nil, err
 			}
 			s.broadcastEvent("room.key_updated", map[string]any{"granted_by": actor.UserID, "key_id": keyID})
