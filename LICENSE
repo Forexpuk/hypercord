@@ -1,0 +1,131 @@
+HYPERCORD COMMUNITY LICENSE
+Version 1.0
+Draft for review — not yet approved for release
+
+Copyright (c) 2026 HyperCord contributors and other respective copyright holders.
+
+IMPORTANT: This is a custom source-available license, not an OSI-approved Open Source license and not a standard permissive or copyleft license. It has not been reviewed by qualified counsel. Do not treat this draft as legal advice.
+
+1. DEFINITIONS
+
+"Software" means the source code and object code files in this repository that are expressly distributed under this License, together with modifications of those files. It does not include third-party materials governed by their own license terms, independent plugins, user content, or operational data merely because they interact with the Software.
+
+"Licensor" means the copyright holder or holders who make the relevant Software available under this License. Where there are multiple copyright holders, each grants rights only to the material in which that holder owns or controls the necessary rights.
+
+"Recipient" means any person or entity exercising rights under this License.
+
+"Independent Plugin" means a separately identifiable extension that communicates with the Software through documented APIs, SDKs, extension points, protocols, or other interfaces, and that does not contain, copy, or adapt protectable portions of the Software. Merely loading code into the same process, using an API, or being distributed alongside the Software does not by itself determine whether a work is independent; applicable copyright law governs.
+
+"Self-Hosted Deployment" means an installation of the Software operated on infrastructure controlled by the customer, user, or another party on that customer's behalf, rather than a hosted service operated as the provider's own service.
+
+"Managed Hosted Service" means a service in which the provider operates and administers the Software on infrastructure under the provider's operational control and provides the customer with a managed service, such as hosting, maintenance, backups, monitoring, availability, or operational support. A label such as "SaaS", "cloud", or "managed" is not conclusive; the actual operation and substance of the service govern.
+
+"Standalone Software Sale" means charging consideration primarily for a copy, download, licence, or other delivery of the Software or a Fork as software, without a bona fide separately provided service. It includes charging for a modified or rebranded build where the Software or Fork itself is the product being sold.
+
+"Fork" means a modified or unmodified redistribution of the Software, or a product that contains or is derived from the Software, to the extent it includes material governed by this License.
+
+2. GRANT OF RIGHTS
+
+Subject to this License, each Licensor grants each Recipient a worldwide, non-exclusive, royalty-free, perpetual (for the duration of applicable rights), irrevocable copyright licence to:
+
+a. use and run the Software for any purpose, including personal, educational, research, governmental, non-profit, and commercial purposes;
+b. study the Software and access its source code;
+c. reproduce and modify the Software;
+d. create and distribute Forks;
+e. distribute unmodified copies of the Software;
+f. make and distribute source and object-code builds; and
+g. develop, use, distribute, and monetize Independent Plugins and other independent works that do not contain material governed by this License.
+
+You may exercise these rights without asking for permission and without paying royalties, provided you comply with this License.
+
+3. NO STANDALONE SOFTWARE RESALE
+
+You may not, without a separate written commercial licence from the relevant copyright holder:
+
+a. conduct a Standalone Software Sale of the Software or a Fork;
+b. charge a fee, subscription, licence charge, access fee, or other consideration whose substance is payment for a copy or delivery of the Software or a Fork as software; or
+c. sell or resell paid access to a Self-Hosted Deployment operated for, or controlled by, a customer or another third party, where the transaction is in substance the resale of access to that deployment rather than a Managed Hosted Service operated by the provider.
+
+This Section does not prohibit free distribution, including distribution with a nominal or zero software price.
+
+4. COMMERCIAL ACTIVITIES THAT ARE PERMITTED
+
+Nothing in this License prohibits a Recipient from conducting the following activities, including for profit, provided that the Recipient does not conduct an activity prohibited by Section 3:
+
+a. operating and charging for a bona fide Managed Hosted Service;
+b. providing hosting, infrastructure, deployment, installation, migration, configuration, administration, maintenance, monitoring, backup, incident response, consulting, training, or technical support services;
+c. creating, selling, licensing, maintaining, or supporting Independent Plugins, themes, integrations, extensions, connectors, and other independent add-ons;
+d. charging for custom development, integration, or professional services;
+e. monetizing a service through advertising, sponsorship, donations, affiliate links, or other revenue models; and
+f. charging for the provider's own infrastructure, labour, availability, support, or other independently provided service.
+
+A provider may distribute the Software as part of a Managed Hosted Service or provide customers with access to a provider-operated instance. The provider may not use this exception as a pretext for a Standalone Software Sale or for reselling access to a customer's Self-Hosted Deployment.
+
+Independent Plugins may be distributed under their own licence terms. This License does not impose royalties, revenue sharing, mandatory publication of plugin source code, or a requirement to obtain prior approval from the HyperCord project for an Independent Plugin. A plugin that includes or adapts material from the Software remains subject to this License with respect to that material.
+
+5. ATTRIBUTION AND FORKS
+
+If you redistribute the Software or a Fork, you must:
+
+a. retain existing copyright, licence, and attribution notices in the source files you redistribute;
+b. include a copy of this License with the redistributed Software or Fork;
+c. provide a clear, reasonably prominent attribution stating that the work is based on HyperCord;
+d. include a link to the original project repository: https://github.com/Forexpuk/hypercord;
+e. identify that you have modified the Software, if you have made modifications; and
+f. ensure that your attribution does not imply that your Fork is the official HyperCord project or is endorsed by the project.
+
+For a source-code distribution, the attribution and licence must be included in the distributed source tree or accompanying documentation. For a binary or application distribution, the attribution must be available in a reasonably accessible place, such as an About, Credits, Legal, or Notices screen, and in accompanying documentation or notices. If the product has no user-facing interface, include the attribution in the accompanying distribution materials.
+
+You may use your own project name, logo, and visual identity for a Fork, subject to Section 6.
+
+6. TRADEMARKS AND PROJECT IDENTITY
+
+This License does not grant permission to use the names "HyperCord", project logos, service marks, or other branding to imply that a Fork is official, endorsed, sponsored, or maintained by the HyperCord project.
+
+You may make truthful nominative statements such as "based on HyperCord" or "compatible with HyperCord", provided they do not create confusion about project origin or endorsement. See TRADEMARKS.md for project guidance. Any rights in a trademark must be obtained separately from its owner.
+
+7. THIRD-PARTY MATERIALS AND PLUGINS
+
+Third-party libraries, assets, fonts, media, SDKs, and other components remain subject to their own licences and notices. This License does not relicense them.
+
+Independent Plugins are not relicensed by this License merely because they are compatible with, integrate with, or are distributed for use with HyperCord. The author of an Independent Plugin is responsible for selecting and communicating its own licence and for complying with the licences of any material it includes.
+
+8. CONTRIBUTIONS
+
+Unless a contribution is expressly accompanied by a different written agreement accepted by the relevant copyright holders, a contribution submitted for inclusion in the Software is licensed under this License. Contributors retain ownership of their contributions and grant the rights necessary for the project and recipients to exercise the permissions in Section 2, subject to this License.
+
+Submitting a contribution does not, by itself, transfer copyright ownership or grant the project a right to relicense that contribution under a different licence. The project may request a separate written agreement for a contribution intended for a separately licensed commercial product. See CONTRIBUTING.md.
+
+9. DATABASES AND DATA
+
+This License applies only to copyrightable Software materials that are expressly distributed under it. It does not transfer ownership of, or grant rights in, user content, messages, files, account information, operational records, production databases, credentials, encryption keys, or personal data.
+
+Database schema files, migration code, seed data, and other repository materials are covered only to the extent they are Software distributed under this License. Rights in a database as a collection, where applicable, are separate from rights in its contents. Operators remain responsible for lawful handling, access control, retention, export, backup, and deletion of data they control.
+
+10. PATENTS
+
+To the extent a Licensor has the right to grant patent licences covering its contribution to the Software, that Licensor grants you a worldwide, non-exclusive, royalty-free patent licence to make, have made, use, offer to sell, sell, import, and otherwise transfer the Software, but only for patent claims necessarily infringed by that contribution alone or by its combination with the Software to which the contribution was submitted. This grant does not extend to claims infringed by modifications or combinations not made by the Licensor.
+
+If you institute patent litigation (including a cross-claim or counterclaim) alleging that the Software or a contribution incorporated in it constitutes direct or contributory patent infringement, any patent licences granted to you under this Section for the Software terminate as of the date the litigation is filed.
+
+11. DISCLAIMER OF WARRANTY AND LIMITATION OF LIABILITY
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, NO CONTRIBUTOR OR COPYRIGHT HOLDER WILL BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Nothing in this License excludes or limits liability where such exclusion or limitation is prohibited by applicable law.
+
+12. TERMINATION
+
+If you materially violate this License, the permissions granted to you terminate automatically. They will be reinstated provisionally if you cure the violation within 30 days after you become aware of it, and permanently if the relevant copyright holder does not give notice of termination within a reasonable time after the cure. This Section does not limit any other remedies available under applicable law.
+
+13. GENERAL
+
+If any provision of this License is held unenforceable, it will be modified to the minimum extent necessary to make it enforceable, and the remaining provisions will remain in effect.
+
+No provision of this License creates an agency, partnership, joint venture, or employment relationship.
+
+This License is not an offer of support, maintenance, security updates, or any service.
+
+The rights granted by this License are granted by each relevant copyright holder for the material that holder owns or is authorised to license. No person may grant rights in material they do not own or control.
+
+END OF TERMS
