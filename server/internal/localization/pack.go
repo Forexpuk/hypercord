@@ -69,13 +69,67 @@ type PackDocument struct {
 }
 
 // ValidatedPack is the immutable, verified result of ParseAndValidatePack.
+// Its mutable backing data is private; accessors return defensive copies so a
+// caller cannot detach the validated content from its digest.
 type ValidatedPack struct {
-	Metadata       PackMetadata
-	Messages       map[string]string
-	CanonicalJSON  []byte
-	ContentDigest  string
-	TranslatedKeys int
-	ReferenceKeys  int
+	metadata       PackMetadata
+	messages       map[string]string
+	canonicalJSON  []byte
+	contentDigest  string
+	translatedKeys int
+	referenceKeys  int
+}
+
+// Metadata returns the validated metadata by value.
+func (p *ValidatedPack) Metadata() PackMetadata {
+	if p == nil {
+		return PackMetadata{}
+	}
+	return p.metadata
+}
+
+// Messages returns a defensive copy of the validated message catalog.
+func (p *ValidatedPack) Messages() map[string]string {
+	if p == nil {
+		return nil
+	}
+	copy := make(map[string]string, len(p.messages))
+	for key, value := range p.messages {
+		copy[key] = value
+	}
+	return copy
+}
+
+// CanonicalJSON returns a defensive copy of the canonical serialized pack.
+func (p *ValidatedPack) CanonicalJSON() []byte {
+	if p == nil {
+		return nil
+	}
+	return append([]byte(nil), p.canonicalJSON...)
+}
+
+// ContentDigest returns the SHA-256 digest of CanonicalJSON.
+func (p *ValidatedPack) ContentDigest() string {
+	if p == nil {
+		return ""
+	}
+	return p.contentDigest
+}
+
+// TranslatedKeys returns the number of validated translated messages.
+func (p *ValidatedPack) TranslatedKeys() int {
+	if p == nil {
+		return 0
+	}
+	return p.translatedKeys
+}
+
+// ReferenceKeys returns the number of keys in the supplied reference catalog.
+func (p *ValidatedPack) ReferenceKeys() int {
+	if p == nil {
+		return 0
+	}
+	return p.referenceKeys
 }
 
 // ParseAndValidatePack validates a bounded UTF-8 JSON data-only language pack.
@@ -196,7 +250,7 @@ func ParseAndValidatePack(raw []byte, reference map[string]string, requiredCoreS
 	sum := sha256.Sum256(canonicalJSON)
 
 	return &ValidatedPack{
-		Metadata: PackMetadata{
+		metadata: PackMetadata{
 			SchemaVersion:     canonicalDoc.SchemaVersion,
 			PackageID:         canonicalDoc.PackageID,
 			Version:           canonicalDoc.Version,
@@ -207,11 +261,11 @@ func ParseAndValidatePack(raw []byte, reference map[string]string, requiredCoreS
 			Publisher:         canonicalDoc.Publisher,
 			LocalOrigin:       canonicalDoc.LocalOrigin,
 		},
-		Messages:       cleanMessages,
-		CanonicalJSON:  canonicalJSON,
-		ContentDigest:  hex.EncodeToString(sum[:]),
-		TranslatedKeys: len(cleanMessages),
-		ReferenceKeys:  len(reference),
+		messages:       cleanMessages,
+		canonicalJSON:  append([]byte(nil), canonicalJSON...),
+		contentDigest:  hex.EncodeToString(sum[:]),
+		translatedKeys: len(cleanMessages),
+		referenceKeys:  len(reference),
 	}, nil
 }
 

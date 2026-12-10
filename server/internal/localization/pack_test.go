@@ -2,6 +2,8 @@ package localization
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"strings"
 	"testing"
 )
@@ -199,14 +201,36 @@ func TestParseAndValidatePackSuccessAndDigestDeterminism(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseAndValidatePack(rawB) failed: %v", err)
 	}
-	if packA.Metadata.Locale != "ja" {
-		t.Fatalf("expected canonical locale ja, got %q", packA.Metadata.Locale)
+	if packA.Metadata().Locale != "ja" {
+		t.Fatalf("expected canonical locale ja, got %q", packA.Metadata().Locale)
 	}
-	if packA.ContentDigest != packB.ContentDigest {
-		t.Fatalf("expected deterministic canonical digest, got %s vs %s", packA.ContentDigest, packB.ContentDigest)
+	if packA.ContentDigest() != packB.ContentDigest() {
+		t.Fatalf("expected deterministic canonical digest, got %s vs %s", packA.ContentDigest(), packB.ContentDigest())
 	}
-	if packA.TranslatedKeys != 2 || packA.ReferenceKeys != 2 {
-		t.Fatalf("unexpected coverage: %d/%d", packA.TranslatedKeys, packA.ReferenceKeys)
+	if packA.TranslatedKeys() != 2 || packA.ReferenceKeys() != 2 {
+		t.Fatalf("unexpected coverage: %d/%d", packA.TranslatedKeys(), packA.ReferenceKeys())
+	}
+	// Mutating accessor results must never change the validated representation
+	// or make the stored digest disagree with the canonical bytes.
+	originalCanonical := packA.CanonicalJSON()
+	originalDigest := packA.ContentDigest()
+	messageCopy := packA.Messages()
+	messageCopy["settings.title"] = "tampered"
+	canonicalCopy := packA.CanonicalJSON()
+	canonicalCopy[0] ^= 0xff
+	metadataCopy := packA.Metadata()
+	metadataCopy.Locale = "fr"
+	if got := packA.Messages()["settings.title"]; got != "設定" {
+		t.Fatalf("message accessor exposed mutable backing map: %q", got)
+	}
+	if got := packA.Metadata().Locale; got != "ja" {
+		t.Fatalf("metadata accessor exposed internal state: %q", got)
+	}
+	if got := packA.CanonicalJSON(); !bytes.Equal(got, originalCanonical) {
+		t.Fatal("canonical JSON accessor exposed mutable backing bytes")
+	}
+	if got := sha256.Sum256(packA.CanonicalJSON()); hex.EncodeToString(got[:]) != originalDigest {
+		t.Fatal("canonical JSON no longer matches the validated content digest")
 	}
 }
 
