@@ -78,6 +78,20 @@ chmod 0440 "$install_dir/deploy/coturn/turnserver.conf"
 chown root:65533 "$install_dir/deploy/coturn/turnserver.conf"
 bash "$repo/deploy/migrate-turn-secret.sh" --check "$install_dir" >/dev/null
 
+# The resolved Coturn service must not receive TURN credentials through environment.
+cp "$install_dir/deploy/docker-compose.yml" "$qa/docker-compose.yml.original"
+compose_tmp="$qa/docker-compose.yml.injected"
+sed '/^  coturn:$/a\\
+    environment:
+      TURN_SECRET: ${TURN_SECRET}' "$install_dir/deploy/docker-compose.yml" > "$compose_tmp"
+mv "$compose_tmp" "$install_dir/deploy/docker-compose.yml"
+if bash "$repo/deploy/migrate-turn-secret.sh" --check "$install_dir" >/dev/null 2>&1; then
+  echo 'migration check accepted TURN_SECRET in Coturn environment' >&2
+  exit 1
+fi
+cp "$qa/docker-compose.yml.original" "$install_dir/deploy/docker-compose.yml"
+bash "$repo/deploy/migrate-turn-secret.sh" --check "$install_dir" >/dev/null
+
 # An invalid replacement secret must be rejected before the existing config changes.
 config_hash=$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')
 cat > "$install_dir/.env" <<'ENV'
