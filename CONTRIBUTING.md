@@ -7,7 +7,7 @@ Thank you for considering a contribution.
 The proposed licensing model is path-specific:
 
 - First-party software in the paths listed in the root LICENSE is proposed to be covered by the HyperCord Community License (HCL).
-- First-party material under plugins/, except plugins/packages/, is proposed to be covered by the MIT License in plugins/LICENSE. This includes the plugin developer guide, SDK, fixtures, and starter templates.
+- First-party material in plugins/README.md, plugins/sdk/, and plugins/templates/ is proposed to be covered by the MIT License in plugins/LICENSE. This includes the plugin developer guide, SDK, fixtures, and starter templates. Other paths under plugins/ are not covered by this MIT grant.
 - First-party code under plugins/packages/ is proposed to be covered by HCL.
 - Third-party material remains under its own licence and must retain its required notices.
 - Documentation, specifications, branding, and media are not covered by HCL unless a separate notice says otherwise.
@@ -22,7 +22,7 @@ For a contribution to be accepted:
 2. You must identify third-party code, assets, generated content, and other material included in the contribution, and provide their licence information.
 3. You must check the contribution-licensing declaration in the pull request template. The declaration must identify the applicable path-specific licence.
 4. You retain copyright ownership of your contribution. This project does not require copyright assignment or a broad CLA.
-5. For HCL-covered paths, you grant the rights needed to distribute your contribution under HCL. For plugins/ outside plugins/packages/, you grant the rights needed to distribute your contribution under MIT.
+5. For HCL-covered paths, you grant the rights needed to distribute your contribution under HCL. For plugins/README.md, plugins/sdk/, and plugins/templates/, you grant the rights needed to distribute your contribution under MIT.
 6. Your contribution may not be relicensed into a differently licensed commercial product without separate written permission from you or another documented right to do so.
 
 A pull request without the required declaration or third-party licence information must not be merged until the missing information is resolved. Reviewers must verify the declaration; merely opening a public pull request does not override third-party rights or grant rights in material the submitter does not control.
