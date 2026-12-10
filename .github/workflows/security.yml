@@ -94,6 +94,9 @@ jobs:
           go-version: 1.26.11
           cache: true
 
+      - name: Validate reviewed Gitleaks baseline
+        run: python3 scripts/tests/test_gitleaks_baseline.py
+
       - name: Install pinned Gitleaks
         run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
 
