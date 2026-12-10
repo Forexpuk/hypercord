@@ -1,7 +1,7 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { SharedMediaPlayer, type SharedMediaState } from "./SharedMediaPlayer";
+import { deriveSharedMediaTitle, SharedMediaPlayer, type SharedMediaState } from "./SharedMediaPlayer";
 import { CoreMessageProvider } from "@/lib/localization/core-message-context";
 import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
 
@@ -52,5 +52,14 @@ describe("SharedMediaPlayer localization", () => {
     expect(ruHtml).toContain("Пауза");
     expect(ruHtml).toContain('title="Следующий трек (Next {title})"');
     expect(ruHtml).toContain("Очередь:");
+  });
+});
+
+describe("shared media persisted title invariants", () => {
+  it("derives locale-independent titles for shared media payloads", () => {
+    expect(deriveSharedMediaTitle("/api/media/opaque-id")).toBe("Media file");
+    expect(deriveSharedMediaTitle("https://example.com/audio%20track.mp3")).toBe("audio track.mp3");
+    expect(deriveSharedMediaTitle("https://youtu.be/dQw4w9WgXcQ")).toBe("YouTube (dQw4w9WgXcQ)");
+    expect(deriveSharedMediaTitle("not a valid URL")).toBe("Audio Track");
   });
 });
