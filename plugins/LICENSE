@@ -2,7 +2,7 @@ DRAFT — This notice grants no rights while this draft-status preamble remains.
 
 MIT License
 
-Copyright (c) 2026 nexxrt and Forexpuk, in the materials each authored or co-authored
+Copyright (c) 2026 the respective copyright holders, including nexxrt and Forexpuk only in the portions each owns or controls. This notice does not assert joint ownership of every contribution.
 
 Scope: This licence applies only to first-party materials in plugins/README.md, plugins/sdk/, and plugins/templates/. It includes the plugin developer guide, SDK, fixtures, and starter templates. Each copyright holder grants only rights they own or control. It does not apply to plugins/packages/, any other path under plugins/, the HyperCord core, third-party materials, or project trademarks.
 
