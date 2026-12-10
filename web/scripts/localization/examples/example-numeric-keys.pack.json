@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "package_id": "org.example.hypercord.numeric",
+  "version": "1.0.0",
+  "locale": "fr",
+  "display_name": "Français",
+  "direction": "ltr",
+  "core_schema_version": 1,
+  "local_origin": true,
+  "messages": {
+    "2": "two",
+    "10": "ten"
+  }
+}
