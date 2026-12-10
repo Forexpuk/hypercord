@@ -110,6 +110,10 @@ function parseVerifiedMessages(rawText: string): Record<string, string> | null {
   }
 }
 
+function utf8ByteLength(value: string): number {
+  return new TextEncoder().encode(value).byteLength;
+}
+
 function emptyState(instanceOrigin: string, accountId: string): LocalizationClientState {
   return Object.freeze({
     instanceOrigin,
@@ -231,7 +235,7 @@ export class LocalizationCatalogClient {
       }
 
       const compatiblePacks = (Array.isArray(inv.packs) ? inv.packs : []).filter(isCompatiblePack);
-      const resolution = resolveLocale(
+      let resolution = resolveLocale(
         compatiblePacks.map((p) => p.locale),
         inv.server_default,
         inv.user_preference || null,
@@ -252,6 +256,10 @@ export class LocalizationCatalogClient {
             activeCatalog = loaded;
             activeDigest = meta.content_digest.toLowerCase();
             direction = meta.direction;
+          } else {
+            // Never report an optional locale as effective when its catalog
+            // could not be verified and activated; render the embedded English fallback.
+            resolution = Object.freeze({ ...resolution, effectiveLocale: ENGLISH_LOCALE });
           }
         }
       }
@@ -329,7 +337,7 @@ export class LocalizationCatalogClient {
 
     // 1. Check bounded account/instance-scoped cache and verify digest before use.
     const cachedRaw = this.readStorage(cKey);
-    if (cachedRaw && cachedRaw.length <= MAX_CACHED_CATALOG_BYTES) {
+    if (cachedRaw && utf8ByteLength(cachedRaw) <= MAX_CACHED_CATALOG_BYTES) {
       const digest = await this.sha256Hex(new TextEncoder().encode(cachedRaw));
       if (!this.isCurrent(gen, origin, account)) return null;
       if (digest === expectedDigest) {
@@ -372,7 +380,7 @@ export class LocalizationCatalogClient {
   private async applyOfflineFallback(gen: number, origin: string, account: string): Promise<LocalizationClientState> {
     if (!this.isCurrent(gen, origin, account)) return this.state;
     const raw = this.readStorage(scopeKey(origin, account));
-    if (!raw || raw.length > MAX_CACHED_CATALOG_BYTES) return this.state;
+    if (!raw || utf8ByteLength(raw) > MAX_CACHED_CATALOG_BYTES) return this.state;
     try {
       const snap = JSON.parse(raw) as CachedSnapshotPayload;
       if (typeof snap.revision !== "number" || snap.revision < this.state.revision) {
@@ -448,7 +456,7 @@ export class LocalizationCatalogClient {
 
   private writeSnapshot(origin: string, account: string, payload: CachedSnapshotPayload): void {
     const raw = JSON.stringify(payload);
-    if (raw.length <= MAX_CACHED_CATALOG_BYTES) {
+    if (utf8ByteLength(raw) <= MAX_CACHED_CATALOG_BYTES) {
       this.writeStorage(scopeKey(origin, account), raw);
     }
   }
