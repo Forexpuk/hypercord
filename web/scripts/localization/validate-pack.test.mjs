@@ -85,6 +85,23 @@ describe("LOC-08 language-pack validator CLI & library", () => {
     expect(validateLanguagePackBuffer(badBraces, { reference: ref }).ok).toBe(false);
   });
 
+  it("matches Go integer parsing and preserves prototype-sensitive message keys", () => {
+    const baseText = fs.readFileSync(EXAMPLE_PACK, "utf8");
+    const decimalSchema = baseText.replace('"schema_version": 1', '"schema_version": 1.0');
+    expect(validateLanguagePackBuffer(Buffer.from(decimalSchema)).ok).toBe(false);
+
+    const exponentCoreSchema = baseText.replace('"core_schema_version": 1', '"core_schema_version": 1e0');
+    expect(validateLanguagePackBuffer(Buffer.from(exponentCoreSchema)).ok).toBe(false);
+
+    const base = JSON.parse(baseText);
+    const messages = JSON.parse('{"__proto__":"prototype-safe translation"}');
+    const pack = { ...base, messages };
+    const result = validateLanguagePackBuffer(Buffer.from(JSON.stringify(pack)), { reference: null });
+    expect(result.ok).toBe(true);
+    expect(result.translatedKeys).toBe(1);
+    expect(result.canonicalJson).toContain('"__proto__":"prototype-safe translation"');
+  });
+
   it("matches Go canonical JSON escaping, trims display names, and reports unknown coverage without a reference", () => {
     const base = JSON.parse(fs.readFileSync(EXAMPLE_PACK, "utf8"));
     const raw = Buffer.from(JSON.stringify({
