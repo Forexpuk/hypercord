@@ -396,19 +396,19 @@ func TestRejectsNonASCIIMetadataEdgeWhitespace(t *testing.T) {
 	}{
 		{
 			name: "display name with leading BOM",
-			raw: `{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"\\uFEFF日本語","direction":"ltr","core_schema_version":1,"local_origin":true,"messages":{"settings.title":"設定"}}`,
+			raw: `{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"\uFEFF日本語","direction":"ltr","core_schema_version":1,"local_origin":true,"messages":{"settings.title":"設定"}}`,
 		},
 		{
 			name: "publisher with leading BOM",
-			raw: `{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"publisher":"\\uFEFFExample","messages":{"settings.title":"設定"}}`,
+			raw: `{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"publisher":"\uFEFFExample","messages":{"settings.title":"設定"}}`,
 		},
 		{
 			name: "publisher with leading NEL",
-			raw: `{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"publisher":"\\u0085Example","messages":{"settings.title":"設定"}}`,
+			raw: `{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"publisher":"\u0085Example","messages":{"settings.title":"設定"}}`,
 		},
 		{
 			name: "message containing only BOM whitespace",
-			raw: `{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,"messages":{"settings.title":"\\uFEFF"}}`,
+			raw: `{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,"messages":{"settings.title":"\uFEFF"}}`,
 		},
 	}
 	for _, tc := range cases {
