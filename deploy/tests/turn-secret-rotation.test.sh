@@ -51,6 +51,11 @@ if [[ ${1:-} == compose ]]; then
   if [[ " $* " == *' stop server coturn '* ]]; then
     exit 0
   fi
+  if [[ " $* " == *' up '* && " $* " == *' server '* && " $* " == *' coturn '* ]]; then
+    : > "${state_file}-coturn"
+    : > "${state_file}-server"
+    exit 0
+  fi
   if [[ " $* " == *' up '* && " $* " == *' coturn '* ]]; then
     : > "${state_file}-coturn"
     exit 0
@@ -79,9 +84,17 @@ if [[ ${1:-} == inspect ]]; then
     '{{.State.Health.Status}}')
       if [[ ${TEST_FAIL_NEW_SERVER_HEALTH:-0} == 1 && "$id" == server-new ]]; then echo unhealthy; else echo healthy; fi
       ;;
-    '{{json .Config.Cmd}}') echo '["-c","/etc/coturn/turnserver.conf","--pidfile=/tmp/turnserver.pid"]' ;;
+    '{{json .Config.Cmd}}')
+      if [[ ${TEST_LEGACY_COTURN_ARGS:-0} == 1 && "$id" == coturn-* ]]; then
+        echo '["--static-auth-secret=synthetic-test-secret","--realm=turn-qa.invalid"]'
+      else
+        echo '["-c","/etc/coturn/turnserver.conf","--pidfile=/tmp/turnserver.pid"]'
+      fi
+      ;;
     '{{json .Config.Env}}')
-      if [[ "$id" == coturn-* ]]; then
+      if [[ "$id" == coturn-* && ${TEST_LEGACY_COTURN_ARGS:-0} == 1 ]]; then
+        echo '["TURN_SECRET=synthetic-test-secret","TURN_REALM=turn-qa.invalid"]'
+      elif [[ "$id" == coturn-* ]]; then
         echo '[]'
       else
         python3 - "$TEST_INSTALL_DIR/.env" <<'PYENV'
@@ -100,7 +113,11 @@ PYENV
 fi
 if [[ ${1:-} == top ]]; then
   echo 'PID COMMAND'
-  echo '1 turnserver -c /etc/coturn/turnserver.conf --pidfile=/tmp/turnserver.pid'
+  if [[ ${TEST_LEGACY_COTURN_ARGS:-0} == 1 ]]; then
+    echo '1 turnserver --static-auth-secret=synthetic-test-secret --realm=turn-qa.invalid'
+  else
+    echo '1 turnserver -c /etc/coturn/turnserver.conf --pidfile=/tmp/turnserver.pid'
+  fi
   exit 0
 fi
 echo "unexpected docker invocation: $*" >&2
@@ -112,6 +129,14 @@ export TEST_DOCKER_STATE="$qa/recreated"
 export TEST_DOCKER_LOG="$qa/docker.log"
 export TEST_INSTALL_DIR="$install_dir"
 export PATH="$mock_bin:$PATH"
+
+# Refuse to rotate while the currently running Coturn still exposes legacy argv/env.
+export TEST_LEGACY_COTURN_ARGS=1
+if bash "$install_dir/deploy/rotate-turn-secret.sh" --check "$install_dir" >/dev/null 2>&1; then
+  echo 'rotation preflight accepted a Coturn process with legacy secret arguments' >&2
+  exit 1
+fi
+unset TEST_LEGACY_COTURN_ARGS
 
 # Read-only preflight must not alter either credential file.
 env_hash_before=$(sha256sum "$install_dir/.env" | awk '{print $1}')
@@ -132,6 +157,10 @@ new_secret=$(sed -n 's/^TURN_SECRET=//p' "$install_dir/.env")
 [[ "$new_secret" =~ ^[a-f0-9]{64}$ ]]
 [[ "$new_secret" != synthetic-rotation-secret-before-00000000000000000000 ]]
 grep -qx "static-auth-secret=$new_secret" "$install_dir/deploy/coturn/turnserver.conf"
+if grep -Fq "$new_secret" "$TEST_DOCKER_LOG"; then
+  echo 'new TURN secret leaked into Docker command log' >&2
+  exit 1
+fi
 coturn_up_line=$(grep -n -- 'up -d --no-deps --force-recreate --pull never coturn$' "$TEST_DOCKER_LOG" | tail -1 | cut -d: -f1)
 server_up_line=$(grep -n -- 'up -d --no-deps --force-recreate --pull never server$' "$TEST_DOCKER_LOG" | tail -1 | cut -d: -f1)
 [[ -n "$coturn_up_line" && -n "$server_up_line" && $coturn_up_line -lt $server_up_line ]]
@@ -154,5 +183,6 @@ fi
 unset TEST_FAIL_NEW_SERVER_HEALTH
 [[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$old_env_hash" ]]
 [[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$old_config_hash" ]]
+grep -q -- 'up -d --no-deps --force-recreate --pull never coturn server$' "$TEST_DOCKER_LOG"
 
-printf 'TURN rotation tests: PASS (read-only check, successful rotation, required restart, health-failure rollback).\n'
+printf 'TURN rotation tests: PASS (legacy-process refusal, read-only check, successful rotation, Coturn-first restart, secret redaction, health-failure rollback).\n'
