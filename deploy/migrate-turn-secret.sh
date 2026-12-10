@@ -86,6 +86,7 @@ validate_files() {
     any(.services.coturn.command[]; . == "--pidfile=/tmp/turnserver.pid") and
     all(.services.coturn.command[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not))
   ' "$compose_json" >/dev/null || return 11
+  [[ "$(stat -c '%u:%g:%a' "$config_file")" == "0:65533:440" ]] || return 12
 }
 
 if [[ "$mode" == check ]]; then
@@ -96,6 +97,7 @@ if [[ "$mode" == check ]]; then
     case "$rc" in
       10) echo "Coturn config credentials do not match .env; migration is required."; exit 1 ;;
       11) echo "Compose still passes TURN credentials or realm through process arguments; migration is required."; exit 1 ;;
+      12) echo "Coturn config must be owned by root:65533 with mode 0440."; exit 1 ;;
       *) die "Unable to validate the current Coturn configuration (exit $rc)." ;;
     esac
   fi
