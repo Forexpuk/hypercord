@@ -17,6 +17,12 @@
       "file": "examples/example-numeric-keys.pack.json",
       "locale": "fr",
       "digest": "f7e937eaa03294f6734ef13fcb7d3d2cdb962bfdd28a873807f30673cf417a88"
+    },
+    {
+      "name": "ASCII metadata edge whitespace trims identically in Go and Web",
+      "file": "examples/example-ascii-trim.pack.json",
+      "locale": "ja",
+      "digest": "f3bba0821f98e9fd11b4b20e2572a3e34ab98465181237c414d5e4ea9e39b571"
     }
   ]
 }
