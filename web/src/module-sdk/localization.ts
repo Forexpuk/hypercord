@@ -58,8 +58,9 @@ function samePlaceholders(a: string[], b: string[]): boolean {
 // Module translators are scoped, but rejecting Core-owned namespaces makes the
 // package contract explicit and prevents accidental namespace shadowing.
 const RESERVED_CORE_NAMESPACES = new Set([
-  "call", "core", "dialogs", "layout", "markdown", "palette", "preview",
-  "settings", "transfer", "units", "workspace",
+  "app", "auth", "call", "chat", "core", "dialogs", "emojiPicker", "layout",
+  "markdown", "mediaPlayer", "monitor", "p2p", "palette", "preview", "registry",
+  "settings", "transfer", "units", "widget", "workspace", "ws",
 ]);
 
 function isForbiddenCrossNamespaceKey(key: string): boolean {
@@ -71,7 +72,9 @@ function validateMessageValue(key: string, value: unknown): string {
   if (typeof value !== "string" || value.trim() === "") {
     throw new Error(`Module catalog message "${key}" must be a non-empty string`);
   }
-  if (value.length > MAX_MODULE_VALUE_LENGTH) {
+  // Match Go's utf8.RuneCountInString limit: count Unicode code points,
+  // not UTF-16 code units, so astral characters have the same size cross-runtime.
+  if ([...value].length > MAX_MODULE_VALUE_LENGTH) {
     throw new Error(`Module catalog message "${key}" exceeds maximum length`);
   }
   if (UNSAFE_CHAR_RE.test(value)) {
@@ -109,7 +112,7 @@ export function validateModuleCatalogBundle<K extends string = string>(
     throw new Error(`Module "${moduleId}" catalog exceeds maximum of ${MAX_MODULE_CATALOG_KEYS} keys`);
   }
 
-  const cleanEn: Record<string, string> = {};
+  const cleanEn: Record<string, string> = Object.create(null) as Record<string, string>;
   const enPlaceholders = new Map<string, string[]>();
 
   for (const [k, v] of enEntries) {
@@ -128,7 +131,7 @@ export function validateModuleCatalogBundle<K extends string = string>(
     enPlaceholders.set(k, ph);
   }
 
-  const cleanLocales: Record<string, Readonly<Record<string, string>>> = {};
+  const cleanLocales: Record<string, Readonly<Record<string, string>>> = Object.create(null) as Record<string, Readonly<Record<string, string>>>;
   if (rawBundle.locales !== undefined) {
     if (!rawBundle.locales || typeof rawBundle.locales !== "object" || Array.isArray(rawBundle.locales)) {
       throw new Error(`Module "${moduleId}" locales field must be an object`);
@@ -144,7 +147,7 @@ export function validateModuleCatalogBundle<K extends string = string>(
       if (!rawCatalog || typeof rawCatalog !== "object" || Array.isArray(rawCatalog)) {
         throw new Error(`Module "${moduleId}" locale "${canonical}" catalog must be an object`);
       }
-      const cleanLocMap: Record<string, string> = {};
+      const cleanLocMap: Record<string, string> = Object.create(null) as Record<string, string>;
       for (const [k, v] of Object.entries(rawCatalog as Record<string, unknown>)) {
         if (!Object.prototype.hasOwnProperty.call(cleanEn, k)) {
           throw new Error(`Module "${moduleId}" locale "${canonical}" contains unknown key "${k}"`);
