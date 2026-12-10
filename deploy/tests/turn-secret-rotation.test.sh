@@ -160,6 +160,10 @@ fi
 # Migration and rotation must serialize on one lock before either can read/write credentials.
 lock_file="$install_dir/.turn-secret-operation.lock"
 lock_ready="$qa/turn-operation-lock.ready"
+: > "$lock_file"
+chmod 0600 "$lock_file"
+# The child shell must expand $1 after flock starts it, not in this parent shell.
+# shellcheck disable=SC2016
 flock -n "$lock_file" bash -c 'printf ready > "$1"; sleep 2' _ "$lock_ready" &
 lock_pid=$!
 for _ in $(seq 1 100); do
