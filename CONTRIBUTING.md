@@ -4,17 +4,30 @@ Thank you for considering a contribution.
 
 ## Copyright and licence
 
-HyperCord Community Edition is distributed under the [HyperCord Community License 1.0](LICENSE).
+The proposed licensing model is path-specific:
 
-By submitting a contribution intended for inclusion in this repository, you agree that:
+- First-party software in the paths listed in the root LICENSE is proposed to be covered by the HyperCord Community License (HCL).
+- First-party material under plugins/, except plugins/packages/, is proposed to be covered by the MIT License in plugins/LICENSE. This includes the plugin developer guide, SDK, fixtures, and starter templates.
+- First-party code under plugins/packages/ is proposed to be covered by HCL.
+- Third-party material remains under its own licence and must retain its required notices.
+- Documentation, specifications, branding, and media are not covered by HCL unless a separate notice says otherwise.
 
-1. You have the right to submit the contribution.
-2. You identify any third-party code, assets, or other material included in the contribution and provide their applicable licence information.
-3. Unless a separate written agreement is accepted by the relevant rights holders, you license your contribution under the HyperCord Community License.
-4. You retain copyright ownership of your contribution. This project does not require copyright assignment.
-5. Your contribution may be used, modified, and redistributed under the permissions and restrictions of the HyperCord Community License.
+The HCL and MIT notices in this pull request are drafts. They are not effective until both equal project co-authors, nexxrt and Forexpuk, have approved the exact versions and all additional rights holders have authorised the inclusion of their material. See AUTHORS.md.
 
-This repository does not currently require a separate CLA. A future commercial product may use separately developed components or contributions covered by a distinct written agreement. Submission of a contribution under this policy does not grant the project a general right to relicense that contribution under a different licence.
+## Contributor declaration
+
+For a contribution to be accepted:
+
+1. You must have the right to submit the contribution, including any required employer or third-party permission.
+2. You must identify third-party code, assets, generated content, and other material included in the contribution, and provide their licence information.
+3. You must check the contribution-licensing declaration in the pull request template. The declaration must identify the applicable path-specific licence.
+4. You retain copyright ownership of your contribution. This project does not require copyright assignment or a broad CLA.
+5. For HCL-covered paths, you grant the rights needed to distribute your contribution under HCL. For plugins/ outside plugins/packages/, you grant the rights needed to distribute your contribution under MIT.
+6. Your contribution may not be relicensed into a differently licensed commercial product without separate written permission from you or another documented right to do so.
+
+A pull request without the required declaration or third-party licence information must not be merged until the missing information is resolved. Reviewers must verify the declaration; merely opening a public pull request does not override third-party rights or grant rights in material the submitter does not control.
+
+This policy applies prospectively. It does not retroactively change the terms governing earlier commits or contributions. The project must obtain the required permission for existing material before distributing it under HCL or MIT.
 
 ## Third-party code
 
@@ -22,12 +35,16 @@ Do not submit code copied from a source with incompatible terms. Include notices
 
 ## Plugins
 
-Independent plugins may use their own licences and may be commercial or closed-source, provided they are independent works and do not include or adapt HyperCord code in a way that would require compliance with the HyperCord Community License. Compatibility with the SDK or use of documented APIs alone does not require a plugin to be licensed under the HyperCord Community License.
+Independent plugins may use their own licences and may be commercial or closed-source, provided they are independent works and do not include or adapt HCL-covered HyperCord code in a way that would require compliance with HCL. Copying or adapting the SDK, developer guide, fixtures, or starter templates under plugins/LICENSE is proposed to be permitted under MIT once the draft becomes effective, subject to retaining the MIT notice. Compatibility with documented APIs alone does not require a plugin to be licensed under HCL.
+
+## Project-wide licensing decisions
+
+nexxrt and Forexpuk are equal project co-authors. A project-wide commercial licence, a replacement or amendment of the project-wide licence, or a transfer or exclusive licensing of project-wide intellectual property requires written approval from both co-authors and any additional rights holders whose rights are affected. Neither co-author may grant rights in another person's material.
 
 ## Attribution in forks
 
-If you redistribute HyperCord or a fork, follow the attribution and notice requirements in [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
+If you redistribute HyperCord or a fork, follow the attribution and notice requirements in LICENSE and NOTICE.md once HCL is effective.
 
 ## Questions
 
-If you are unsure whether a contribution contains third-party material or whether a component is an independent plugin, raise the question before submitting the code.
+If you are unsure whether a contribution contains third-party material, which path-specific licence applies, or whether a component is an independent plugin, raise the question before submitting the code.
