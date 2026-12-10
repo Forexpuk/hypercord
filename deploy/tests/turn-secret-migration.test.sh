@@ -61,6 +61,7 @@ if grep -qx 'max-port=49350' "$install_dir/deploy/coturn/turnserver.conf"; then 
 backup_dir=$(find "$install_dir/backups" -mindepth 1 -maxdepth 1 -type d -name 'turn-secret-migration.*' -print -quit)
 [[ -n "$backup_dir" ]]
 [[ "$(stat -c '%a' "$backup_dir")" == 700 ]]
+[[ "$(stat -c '%a' "$install_dir/backups")" == 700 ]]
 test -f "$backup_dir/docker-compose.yml"
 test -f "$backup_dir/turnserver.conf"
 
