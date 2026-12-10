@@ -369,7 +369,7 @@ export class LocalizationCatalogClient {
     }
   }
 
-  private applyOfflineFallback(gen: number, origin: string, account: string): LocalizationClientState {
+  private async applyOfflineFallback(gen: number, origin: string, account: string): Promise<LocalizationClientState> {
     if (!this.isCurrent(gen, origin, account)) return this.state;
     const raw = this.readStorage(scopeKey(origin, account));
     if (!raw || raw.length > MAX_CACHED_CATALOG_BYTES) return this.state;
@@ -379,16 +379,55 @@ export class LocalizationCatalogClient {
         return this.state;
       }
       const packs = (Array.isArray(snap.packs) ? snap.packs : []).filter(isCompatiblePack);
-      const resolution = resolveLocale(
+      const resolved = resolveLocale(
         packs.map((p) => p.locale),
         snap.server_default,
         snap.user_preference || null,
       );
-      const meta = packs.find((p) => p.locale === resolution.effectiveLocale);
-      const activeCatalog =
-        resolution.effectiveLocale !== ENGLISH_LOCALE && snap.active_messages
-          ? Object.freeze({ ...snap.active_messages })
-          : null;
+
+      let resolution = resolved;
+      let activeCatalog: MessageCatalog | null = null;
+      let activeDigest: string | null = null;
+      let direction: "ltr" | "rtl" = "ltr";
+
+      if (resolved.effectiveLocale !== ENGLISH_LOCALE) {
+        const meta = packs.find((p) => p.locale === resolved.effectiveLocale);
+        const expectedDigest = meta?.content_digest.toLowerCase() ?? "";
+        const cachedDigest = typeof snap.active_digest === "string" ? snap.active_digest.toLowerCase() : "";
+        const cacheKey = meta && catalogKey(origin, account, meta.locale, expectedDigest);
+        const cachedPack = cacheKey ? this.readStorage(cacheKey) : null;
+
+        // Never activate the duplicated active_messages snapshot. Re-read the
+        // canonical pack bytes from the digest-keyed cache and verify them before
+        // parsing so a modified snapshot cannot inject arbitrary translations.
+        if (
+          meta &&
+          snap.active_locale === resolved.effectiveLocale &&
+          cachedDigest === expectedDigest &&
+          cachedPack &&
+          cachedPack.length <= MAX_CACHED_CATALOG_BYTES
+        ) {
+          const actualDigest = await this.sha256Hex(new TextEncoder().encode(cachedPack));
+          if (!this.isCurrent(gen, origin, account)) return this.state;
+          if (actualDigest === expectedDigest) {
+            const messages = parseVerifiedMessages(cachedPack);
+            if (messages) {
+              activeCatalog = Object.freeze(messages);
+              activeDigest = expectedDigest;
+              direction = meta.direction;
+            }
+          } else if (cacheKey) {
+            this.removeStorage(cacheKey);
+          }
+        }
+
+        // If there is no matching verified catalog cache, use the embedded
+        // English fallback rather than activating unverified snapshot content.
+        if (!activeCatalog) {
+          resolution = Object.freeze({ ...resolved, effectiveLocale: ENGLISH_LOCALE });
+        }
+      }
+
       const next: LocalizationClientState = Object.freeze({
         instanceOrigin: origin,
         accountId: account,
@@ -396,8 +435,8 @@ export class LocalizationCatalogClient {
         packs: Object.freeze([...packs]),
         resolution,
         activeCatalog,
-        activeDigest: activeCatalog ? snap.active_digest : null,
-        direction: meta?.direction ?? "ltr",
+        activeDigest,
+        direction,
         offlineFallback: true,
       });
       this.emit(next);

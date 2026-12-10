@@ -14,6 +14,10 @@ public sealed class ShellMessagesTests
         Assert.Equal("Open HyperCord", ShellMessages.Get("tray.open", "ja"));
         Assert.Equal("Open HyperCord", ShellMessages.Get("tray.open", ""));
         Assert.Equal("Открыть HyperCord", ShellMessages.Get("tray.open", "ru"));
+        Assert.Equal("Production (hc.nexxrt.com)", ShellMessages.Get("tray.production", "en"));
+        Assert.Equal("Продакшен (hc.nexxrt.com)", ShellMessages.Get("tray.production", "ru"));
+        Assert.Equal("Staging (gazenwagen.nexxrt.com)", ShellMessages.Get("tray.staging", "en"));
+        Assert.Equal("Стейджинг (gazenwagen.nexxrt.com)", ShellMessages.Get("tray.staging", "ru"));
     }
 
     [Fact]

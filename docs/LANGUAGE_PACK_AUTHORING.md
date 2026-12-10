@@ -17,7 +17,8 @@ A language pack is a single UTF-8 JSON file (no BOM, maximum 512 KiB) with the f
   "core_schema_version": 1,
   "local_origin": true,
   "messages": {
-    "settings.dialog.title": "設定"
+    "settings.shell.title": "設定",
+    "call.scope.sfu": "Go-SFU · {count} 人"
   }
 }
 ```
@@ -39,7 +40,7 @@ A language pack is a single UTF-8 JSON file (no BOM, maximum 512 KiB) with the f
 
 ## 2. Local Validation CLI
 
-Validate a language pack locally before uploading it to a server:
+Validate a language pack locally before uploading it to a server. By default, the CLI automatically loads the repository's authoritative Core English reference catalog (`server/internal/localization/core_reference_en.json`, shared with the Go server admission handler) to enforce unknown-key rejection, placeholder multiset parity, and coverage reporting:
 
 ```bash
 cd web
@@ -51,6 +52,10 @@ For machine-readable output (including the canonical SHA-256 digest and coverage
 ```bash
 npm run localization:validate-pack -- path/to/pack.json --json
 ```
+
+Optional flags:
+- `--reference <path>`: Validate against an explicit reference catalog JSON file instead of the default Core English reference.
+- `--no-reference`: Run structural/schema validation only without checking key membership or placeholder parity against a reference catalog.
 
 ## 3. Server Installation & Rollback (Admin)
 
