@@ -238,7 +238,7 @@ function toDateInputValue(unix?: number | null): string {
 export function KanbanBoardModal({
   isOpen,
   token,
-  locale = "ru",
+  locale = "en",
   selfUserId,
   selfRole,
   currentRoomKey,
