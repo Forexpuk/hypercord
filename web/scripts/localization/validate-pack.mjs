@@ -115,12 +115,12 @@ function marshalCanonicalJSON(value) {
   // enumerates integer-index object keys numerically, even after insertion in
   // lexical order, so serialize the messages map explicitly to keep both
   // runtimes byte-for-byte compatible for every accepted message key.
-  const safeString = (input) => JSON.stringify(input).replace(/[<>&\\u2028\\u2029]/gu, (ch) => ({
+  const safeString = (input) => JSON.stringify(input).replace(/[<>&\u2028\u2029]/gu, (ch) => ({
     "<": "\\u003c",
     ">": "\\u003e",
     "&": "\\u0026",
-    "\\u2028": "\\u2028",
-    "\\u2029": "\\u2029",
+    "\u2028": "\\u2028",
+    "\u2029": "\\u2029",
   })[ch]);
 
   const fields = [
