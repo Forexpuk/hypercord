@@ -1365,6 +1365,13 @@ export function PluginsDialog({
 }
 
 /* ---------------- 4. THIRD-PARTY MODULE RUNTIME MODAL (ARCH-04 DECLARATIVE ACTIONS) ---------------- */
+type CustomModuleOutputState =
+  | null
+  | { readonly kind: "unbound"; readonly label: string }
+  | { readonly kind: "eventsUnavailable" }
+  | { readonly kind: "execError" }
+  | { readonly kind: "raw"; readonly text: string };
+
 export function CustomModuleDialog({
   mod,
   onClose,
@@ -1382,12 +1389,12 @@ export function CustomModuleDialog({
   ) => Promise<EmitEventAck | void>;
 }) {
   const t = useCoreMessages();
-  const [actionOutput, setActionOutput] = useState<string>("");
+  const [actionOutput, setActionOutput] = useState<CustomModuleOutputState>(null);
   const [actionInputs, setActionInputs] = useState<Record<string, string>>({});
   const [running, setRunning] = useState(false);
 
   useEffect(() => {
-    setActionOutput("");
+    setActionOutput(null);
     setActionInputs({});
   }, [mod?.module_id]);
 
@@ -1461,7 +1468,7 @@ export function CustomModuleDialog({
                       onSubmit={async (e) => {
                         e.preventDefault();
                         if (!hasTarget) {
-                          setActionOutput(formatCoreMessage(t, "dialogs.customModule.unboundAction", { label: act.label }));
+                          setActionOutput({ kind: "unbound", label: act.label });
                           return;
                         }
                         setRunning(true);
@@ -1469,16 +1476,21 @@ export function CustomModuleDialog({
                           const payload: Record<string, unknown> = act.input_label ? { input: val } : {};
                           if (act.server_action) {
                             const res = await onInvokeAction(mod.module_id, act.server_action, payload);
-                            setActionOutput(JSON.stringify(res, null, 2));
+                            setActionOutput({ kind: "raw", text: JSON.stringify(res, null, 2) });
                           } else if (act.event_topic) {
                             if (!onEmitEvent) {
-                              throw new Error(t("dialogs.customModule.eventsUnavailable"));
+                              setActionOutput({ kind: "eventsUnavailable" });
+                              return;
                             }
                             const ack = await onEmitEvent(mod.module_id, act.event_topic, payload);
-                            setActionOutput(JSON.stringify({ ok: true, topic: act.event_topic, ack }, null, 2));
+                            setActionOutput({ kind: "raw", text: JSON.stringify({ ok: true, topic: act.event_topic, ack }, null, 2) });
                           }
                         } catch (err) {
-                          setActionOutput(err instanceof Error ? err.message : t("dialogs.customModule.execError"));
+                          setActionOutput(
+                            err instanceof Error && err.message
+                              ? { kind: "raw", text: err.message }
+                              : { kind: "execError" },
+                          );
                         } finally {
                           setRunning(false);
                         }
@@ -1525,9 +1537,13 @@ export function CustomModuleDialog({
                       setRunning(true);
                       try {
                         const res = await onInvokeAction(mod.module_id, act, {});
-                        setActionOutput(JSON.stringify(res, null, 2));
+                        setActionOutput({ kind: "raw", text: JSON.stringify(res, null, 2) });
                       } catch (err) {
-                        setActionOutput(err instanceof Error ? err.message : t("dialogs.customModule.execError"));
+                        setActionOutput(
+                          err instanceof Error && err.message
+                            ? { kind: "raw", text: err.message }
+                            : { kind: "execError" },
+                        );
                       } finally {
                         setRunning(false);
                       }
@@ -1558,7 +1574,13 @@ export function CustomModuleDialog({
                   margin: 0,
                 }}
               >
-                {actionOutput}
+                {actionOutput.kind === "unbound"
+                  ? formatCoreMessage(t, "dialogs.customModule.unboundAction", { label: actionOutput.label })
+                  : actionOutput.kind === "eventsUnavailable"
+                    ? t("dialogs.customModule.eventsUnavailable")
+                    : actionOutput.kind === "execError"
+                      ? t("dialogs.customModule.execError")
+                      : actionOutput.text}
               </pre>
             )}
           </div>
@@ -2376,6 +2398,12 @@ export function ThreadDialog({
 }
 
 /* ---------------- 12. INVITE MEMBER DIALOG (HC-14) ---------------- */
+type InviteDialogErrorState =
+  | null
+  | { readonly kind: "empty" }
+  | { readonly kind: "failed" }
+  | { readonly kind: "raw"; readonly message: string };
+
 export function InviteDialog({
   open,
   isAdmin,
@@ -2392,7 +2420,7 @@ export function InviteDialog({
   const t = useCoreMessages();
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<InviteDialogErrorState>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -2406,14 +2434,25 @@ export function InviteDialog({
     try {
       const res = await apiFetch("/api/invites", { method: "POST" });
       const code = String(res.invite_code || res.code || "");
-      if (!code) throw new Error(t("dialogs.invite.error.empty"));
+      if (!code) {
+        setError({ kind: "empty" });
+        return;
+      }
       setInviteCode(code);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("dialogs.invite.error.failed"));
+      setError(err instanceof Error && err.message ? { kind: "raw", message: err.message } : { kind: "failed" });
     } finally {
       setBusy(false);
     }
   };
+
+  const renderedError = error
+    ? error.kind === "empty"
+      ? t("dialogs.invite.error.empty")
+      : error.kind === "failed"
+        ? t("dialogs.invite.error.failed")
+        : error.message
+    : null;
 
   return (
     <StudioDialog id="invite-dialog" open={open} onClose={onClose} compact labelledBy="invite-dialog-heading">
@@ -2460,9 +2499,9 @@ export function InviteDialog({
                   </button>
                 </div>
               )}
-              {error && (
+              {renderedError && (
                 <p className="empty" style={{ color: "#f3a8aa" }} role="status">
-                  {error}
+                  {renderedError}
                 </p>
               )}
             </>

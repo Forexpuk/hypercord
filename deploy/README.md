@@ -54,6 +54,18 @@ For multi-user voice channels over the embedded Pion Go-SFU, the server uses `Bu
 
 `deploy/Caddyfile` enforces TLS 1.2–1.3 with `x25519mlkem768` post-quantum hybrid key exchange, HSTS, `Referrer-Policy`, `Permissions-Policy`, and strict `Content-Security-Policy` headers matching the Go backend.
 
+### coturn runtime hardening
+
+The pinned coturn image runs as its existing non-root user with a read-only root filesystem and `no-new-privileges`. All capabilities are dropped except `NET_BIND_SERVICE` in the bounding set: dropping that capability as well prevents the pinned binary from starting. The running process has no effective capabilities. `/tmp` is a restricted tmpfs used for its PID file; the image-provided `/var/lib/coturn` volume, host networking, TURN ports and read-only certificate mount are unchanged.
+
+`bash deploy/tests/coturn-hardening.test.sh` verifies the resolved Compose profile and actual authenticated UDP, TCP and TLS TURN relay traffic with disposable credentials and certificates on an internal Docker network. DTLS is not enabled by the existing configuration. The test does not validate production certificate permissions, public network routing or client calls; check these before and after a separately reviewed infrastructure rollout.
+
+### Caddy runtime hardening
+
+Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_SERVICE` for privileged HTTP/HTTPS ports. A restricted `/tmp` tmpfs is available; `/data` and `/config` remain writable named volumes. The existing image UID is deliberately unchanged to preserve access to existing TLS keys and configuration; migration to a non-root UID requires separate ownership and certificate-access checks.
+
+`bash deploy/tests/caddy-hardening.test.sh` verifies the resolved Compose profile, local-CA HTTPS, TLS 1.2/1.3, HTTP/2 reverse proxying, security headers, HTTP redirect, certificate persistence across container recreation, and configuration reload in an isolated Docker network. Public ACME issuance/renewal, external routing and application WebSocket/voice flows require separate rollout checks.
+
 ## One-time server setup
 
 1. Install Docker Engine, the Docker Compose v2 plugin and `flock` (provided by `util-linux`). Confirm `docker compose version` and `flock --version` work.
@@ -110,7 +122,9 @@ The health check currently validates the server and SQLite query path. It does n
 
 ## Recovery
 
-- Backups are stored in `/opt/hypercord/backups` (or the configured app directory) with mode `0700`; files older than the configured retention are pruned only after the new server passes its health check. Failed rollouts retain both the previous and current pre-deployment backups.
+For separately provisioned encrypted off-site copies of completed deployment archives, see [Encrypted off-site backups](offsite-backup.md). This is an opt-in procedure; it does not run during deployment or replace a scheduled consistent snapshot policy.
+
+- Backups are stored in `/opt/hypercord/backups` (or the configured app directory) with directory mode `0700` and archive mode `0600`; files older than the configured retention are pruned only after the new server passes its health check. Failed rollouts retain both the previous and current pre-deployment backups.
 - Do not automatically restore a database backup merely because the previous binary failed to start. First inspect migration compatibility and application logs. Restore the data archive only under an explicit recovery procedure, with the server stopped and a second copy of the current volume preserved.
 - Keep the previous image in GHCR for rollback. Do not run `docker image prune -a` as part of deployment.
 - A change to the Caddyfile, coturn configuration, ports, project name or volume topology is an infrastructure change and requires separate review; this image rollout does not overwrite those server-specific files.

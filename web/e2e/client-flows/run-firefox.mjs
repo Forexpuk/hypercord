@@ -1,12 +1,14 @@
 import { createServer } from "node:http";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { extname, resolve, sep } from "node:path";
+import { extname, join, resolve, sep } from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import net from "node:net";
 import { generateKeyPairSync } from "node:crypto";
 import { signWidgetPackage } from "../../../plugins/sdk/sign-widget-package.mjs";
+import { driverTimeout } from "../live-app/webdriver-request.mjs";
 
 const here = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const webRoot = resolve(here, "../..");
@@ -44,8 +46,8 @@ await writeFile(resolve(distRoot, "signed-widget-test-trust.json"),
 
 const gecko =
   process.env.GECKODRIVER ||
-  spawnSync("which", ["geckodriver"], { encoding: "utf8" }).stdout.trim() ||
-  "/snap/bin/geckodriver";
+  spawnSync("which", ["geckodriver"], { encoding: "utf8" }).stdout?.trim() ||
+  "geckodriver";
 
 async function reservePort() {
   const server = net.createServer();
@@ -61,7 +63,7 @@ async function reservePort() {
 async function fetchJson(url, options = {}) {
   const response = await fetch(url, {
     ...options,
-    signal: options.signal ?? AbortSignal.timeout(15_000),
+    signal: options.signal ?? AbortSignal.timeout(driverTimeout(options.method ?? "GET", new URL(url).pathname)),
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -102,25 +104,46 @@ const staticPort = await reservePort();
 staticServer.listen(staticPort, "127.0.0.1");
 await once(staticServer, "listening");
 const driverPort = await reservePort();
-const driver = spawn(gecko, ["--host", "127.0.0.1", "--port", String(driverPort)], {
-  stdio: "ignore",
-});
+// Use a profile accessible to both geckodriver and packaged Firefox, as in live-app E2E.
+const profileRoot = await mkdtemp(join(homedir(), "hypercord-client-flows-"));
+const driver = spawn(gecko, [
+  "--host", "127.0.0.1", "--port", String(driverPort),
+  "--websocket-port", "0", "--profile-root", profileRoot, "--log", "warn",
+], { stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
 const driverUrl = `http://127.0.0.1:${driverPort}`;
 let sessionId;
+let spawnError;
+let startupLog = "";
+driver.on("error", (error) => { spawnError = error; });
+for (const stream of [driver.stdout, driver.stderr]) {
+  stream.on("data", (chunk) => {
+    if (!sessionId) startupLog = (startupLog + chunk.toString()).slice(-2048);
+  });
+}
+const exited = () => driver.exitCode !== null || driver.signalCode !== null;
+const sleep = (ms) => new Promise((resolveWait) => setTimeout(resolveWait, ms));
+function stop(signal) {
+  if (!driver.pid) return;
+  try {
+    if (process.platform === "win32") driver.kill(signal);
+    else process.kill(-driver.pid, signal);
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+}
 
 try {
   let ready = false;
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    if (driver.exitCode !== null) {
-      throw new Error(`geckodriver exited with ${driver.exitCode}`);
-    }
+    if (spawnError || exited()) throw new Error("geckodriver failed to start", { cause: spawnError });
     try {
-      await fetchJson(`${driverUrl}/status`);
-      ready = true;
-      break;
-    } catch {
-      await new Promise((resolveWait) => setTimeout(resolveWait, 100));
-    }
+      const status = await fetchJson(`${driverUrl}/status`);
+      if (status.value?.ready === true) {
+        ready = true;
+        break;
+      }
+    } catch { /* wait for driver readiness */ }
+    await sleep(100);
   }
   if (!ready) throw new Error("geckodriver did not become ready");
 
@@ -185,10 +208,22 @@ try {
   });
 
   console.log(JSON.stringify({ browser: "Firefox", ...result }));
+} catch (error) {
+  if (!sessionId && startupLog.trim()) console.error("Driver startup diagnostics:\n" + startupLog.trim());
+  throw error;
 } finally {
-  if (sessionId) {
-    await fetchJson(`${driverUrl}/session/${sessionId}`, { method: "DELETE" }).catch(() => {});
+  try {
+    if (sessionId) {
+      await fetchJson(`${driverUrl}/session/${sessionId}`, { method: "DELETE" }).catch(() => {});
+    }
+    stop("SIGTERM");
+    if (!exited() && driver.pid) await Promise.race([once(driver, "exit"), sleep(3000)]);
+    if (process.platform !== "win32" || !exited()) stop("SIGKILL");
+    if (!exited() && driver.pid) await Promise.race([once(driver, "exit"), sleep(3000)]);
+  } finally {
+    await Promise.all([
+      rm(profileRoot, { recursive: true, force: true }),
+      new Promise((resolveClose) => staticServer.close(() => resolveClose())),
+    ]);
   }
-  driver.kill("SIGTERM");
-  await new Promise((resolveClose) => staticServer.close(() => resolveClose()));
 }
