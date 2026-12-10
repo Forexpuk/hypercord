@@ -167,3 +167,19 @@ describe("LOC-08 language-pack validator CLI & library", () => {
     }
   });
 });
+
+describe("shared Go/Web canonical pack vectors", () => {
+  it("matches the same locale and canonical SHA-256 vectors as the Go admission validator", () => {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(__dirname, "testdata", "cross-runtime-vectors.json"), "utf8"),
+    );
+    expect(manifest.vectors.length).toBeGreaterThanOrEqual(2);
+    for (const vector of manifest.vectors) {
+      const raw = fs.readFileSync(path.join(__dirname, vector.file));
+      const result = validateLanguagePackBuffer(raw, { reference: null });
+      expect(result.ok, vector.name + ": " + result.errors.join("; ")).toBe(true);
+      expect(result.metadata.locale, vector.name).toBe(vector.locale);
+      expect(result.contentDigest, vector.name).toBe(vector.digest);
+    }
+  });
+});
