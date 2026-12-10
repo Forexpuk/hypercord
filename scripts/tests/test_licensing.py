@@ -35,6 +35,8 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("plugins/sdk/", license_text)
         self.assertIn("plugins/templates/", license_text)
         self.assertIn("nexxrt and Forexpuk", license_text)
+        self.assertIn("does not apply to plugins/packages/", license_text)
+        self.assertIn("any other path under plugins/", license_text)
 
     def test_hcl_documents_the_plugin_license_boundary(self) -> None:
         license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
@@ -52,7 +54,6 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("both Project Authors", license_text)
         self.assertIn("DRAFT FOR REVIEW", license_text)
         self.assertIn("grants no rights", license_text)
-        self.assertIn("both Project Authors", license_text)
         self.assertIn("express authorisation to distribute", license_text)
         self.assertIn("Notice is deemed received", license_text)
 
