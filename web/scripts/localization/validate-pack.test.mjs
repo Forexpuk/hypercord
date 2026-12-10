@@ -100,6 +100,10 @@ describe("LOC-08 language-pack validator CLI & library", () => {
     expect(result.ok).toBe(true);
     expect(result.translatedKeys).toBe(1);
     expect(result.canonicalJson).toContain('"__proto__":"prototype-safe translation"');
+
+    const escaped = { ...base, messages: { "test.escape": "line one\\nquote \\"ok\\"\\tend" } };
+    const escapedResult = validateLanguagePackBuffer(Buffer.from(JSON.stringify(escaped)), { reference: null });
+    expect(escapedResult.ok).toBe(true);
   });
 
   it("matches Go canonical JSON escaping, trims display names, and reports unknown coverage without a reference", () => {
