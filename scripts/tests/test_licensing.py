@@ -56,6 +56,8 @@ class LicensingMetadataTests(unittest.TestCase):
         authors = (ROOT / "AUTHORS.md").read_text(encoding="utf-8")
         license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
 
+        self.assertIn("distinct individuals", authors)
+        self.assertIn("two distinct individuals", license_text)
         self.assertIn("nexxrt", authors)
         self.assertIn("Forexpuk", authors)
         self.assertIn("both Project Authors", license_text)
