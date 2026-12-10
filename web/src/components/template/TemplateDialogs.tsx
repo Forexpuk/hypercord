@@ -533,6 +533,16 @@ export function SettingsDialog({
 }
 
 /* ---------------- 3. MODULES / PLUGINS DIALOG (v14 TWO-COLUMN CATALOG + REAL MODULAR ARCH) ---------------- */
+/**
+ * These values are serialized into a shared ModuleManifest. Keep them stable
+ * across UI locales so one administrator's language cannot change module data.
+ */
+export const PERSISTED_PLUGIN_MANIFEST_DEFAULTS = Object.freeze({
+  description: "Third-party HyperCord module",
+  declarativeMarkdown: "Installed module uses Core API v2.0.",
+  pingActionLabel: "Check server (ping)",
+});
+
 export function PluginsDialog({
   open,
   onClose,
@@ -676,7 +686,7 @@ export function PluginsDialog({
           id: cleanId,
           name: newName.trim(),
           version: newVersion.trim() || "1.0.0",
-          description: newDesc.trim() || t("dialogs.plugins.install.defaultDescription"),
+          description: newDesc.trim() || PERSISTED_PLUGIN_MANIFEST_DEFAULTS.description,
           kind: targetKind,
           api_version: CORE_API_VERSION,
           icon: "puzzle",
@@ -693,8 +703,8 @@ export function PluginsDialog({
                     slot: "modal",
                     view_type: "declarative",
                     title: newName.trim(),
-                    declarative_markdown: newDesc.trim() || t("dialogs.plugins.install.defaultMarkdown"),
-                    actions: targetKind === "hybrid" ? [{ id: "ping", label: t("dialogs.plugins.install.defaultPingAction"), server_action: "ping" }] : [],
+                    declarative_markdown: newDesc.trim() || PERSISTED_PLUGIN_MANIFEST_DEFAULTS.declarativeMarkdown,
+                    actions: targetKind === "hybrid" ? [{ id: "ping", label: PERSISTED_PLUGIN_MANIFEST_DEFAULTS.pingActionLabel, server_action: "ping" }] : [],
                   },
                 }
               : {}),
