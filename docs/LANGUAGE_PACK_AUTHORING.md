@@ -59,7 +59,7 @@ Optional flags:
 
 ## 3. Server Installation & Rollback (Admin)
 
-1. Open **Settings → Language** as a server administrator (or call `POST /api/admin/localization/packs`).
-2. Upload the validated JSON file. For locally authored packs (`"local_origin": true`), explicitly check **Approve local-origin pack** (`approve_local_origin: true`).
+1. Until the Settings → Language panel is wired into the settings dialog, use `POST /api/admin/localization/packs` as a server administrator.
+2. Upload the validated JSON file. For locally authored packs (`"local_origin": true`), explicitly set `approve_local_origin: true` in the API request.
 3. To update an installed locale, check **Replace existing pack** (`replace: true`) and supply the current `expected_revision` to prevent stale overwrites.
-4. To roll back or remove a pack, click **Remove** (`DELETE /api/admin/localization/packs/{locale}?expected_revision=<rev>`). If the removed pack was the server default, the server atomically resets the default to `en`, and users whose preference pointed to the removed locale fall back cleanly while retaining their dormant preference if the pack is later reinstalled.
+4. To roll back or remove a pack, call `DELETE /api/admin/localization/packs/{locale}?expected_revision=<rev>`. If the removed pack was the server default, the server atomically resets the default to `en`, and users whose preference pointed to the removed locale fall back cleanly while retaining their dormant preference if the pack is later reinstalled.
