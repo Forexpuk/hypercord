@@ -82,5 +82,53 @@
   "Message": "fix(server): scope SFU disconnect cleanup to captured peer",
   "Tags": [],
   "Fingerprint": "1734a160286def9880eeb5252015157322bef20b:server/internal/ws/sfu_ice_delivery_test.go:generic-api-key:1531"
+ },
+ {
+  "RuleID": "generic-api-key",
+  "Description": "Detected a Generic API Key, potentially exposing access to various services and sensitive operations.",
+  "StartLine": 357,
+  "EndLine": 357,
+  "StartColumn": 47,
+  "EndColumn": 94,
+  "Match": "[REDACTED: synthetic test-only Coturn static-auth-secret]",
+  "Secret": "[REDACTED]",
+  "File": "scripts/tests/test_installers.py",
+  "SymlinkFile": "",
+  "Commit": "98ecb23217be8074758bc04d8aad846b06db773a",
+  "Entropy": 4,
+  "Author": "Forexpuk",
+  "Email": "362463852+Forexpuk@users.noreply.github.com",
+  "Date": "2026-12-10T10:59:23Z",
+  "Message": "fix(security): remove TURN secrets from Coturn argv",
+  "Tags": [
+   "reviewed-false-positive",
+   "synthetic-installer-test-secret"
+  ],
+  "Link": "https://github.com/Forexpuk/hypercord/blob/98ecb23217be8074758bc04d8aad846b06db773a/scripts/tests/test_installers.py#L357",
+  "Fingerprint": "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:357"
+ },
+ {
+  "RuleID": "generic-api-key",
+  "Description": "Detected a Generic API Key, potentially exposing access to various services and sensitive operations.",
+  "StartLine": 365,
+  "EndLine": 365,
+  "StartColumn": 119,
+  "EndColumn": 156,
+  "Match": "[REDACTED: synthetic .env preservation sentinel]",
+  "Secret": "[REDACTED]",
+  "File": "scripts/tests/test_installers.py",
+  "SymlinkFile": "",
+  "Commit": "98ecb23217be8074758bc04d8aad846b06db773a",
+  "Entropy": 4.5014926,
+  "Author": "Forexpuk",
+  "Email": "362463852+Forexpuk@users.noreply.github.com",
+  "Date": "2026-12-10T10:59:23Z",
+  "Message": "fix(security): remove TURN secrets from Coturn argv",
+  "Tags": [
+   "reviewed-false-positive",
+   "synthetic-installer-preservation-sentinel"
+  ],
+  "Link": "https://github.com/Forexpuk/hypercord/blob/98ecb23217be8074758bc04d8aad846b06db773a/scripts/tests/test_installers.py#L365",
+  "Fingerprint": "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:365"
  }
 ]
