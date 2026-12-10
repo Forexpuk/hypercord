@@ -126,6 +126,110 @@ function marshalCanonicalJSON(value) {
  * Lightweight strict JSON duplicate-key scanner for objects.
  * Returns the first duplicate key path found, or null if all object keys are unique.
  */
+function readTopLevelRawValue(text, targetKey) {
+  let i = 0;
+  const n = text.length;
+
+  function skipWs() {
+    while (i < n && (text[i] === " " || text[i] === "\\t" || text[i] === "\\r" || text[i] === "\\n")) i++;
+  }
+
+  function readString() {
+    if (text[i] !== '"') throw new Error("Expected JSON string");
+    const start = i++;
+    while (i < n) {
+      if (text[i] === "\\\\") {
+        i += 2;
+      } else if (text[i] === '"') {
+        i++;
+        return JSON.parse(text.slice(start, i));
+      } else {
+        i++;
+      }
+    }
+    throw new Error("Unterminated JSON string");
+  }
+
+  function skipValue() {
+    skipWs();
+    if (text[i] === '"') {
+      readString();
+      return;
+    }
+    if (text[i] === "{") {
+      i++;
+      skipWs();
+      if (text[i] === "}") {
+        i++;
+        return;
+      }
+      while (i < n) {
+        skipWs();
+        readString();
+        skipWs();
+        if (text[i++] !== ":") throw new Error("Expected colon");
+        skipValue();
+        skipWs();
+        if (text[i] === ",") {
+          i++;
+          continue;
+        }
+        if (text[i] === "}") {
+          i++;
+          return;
+        }
+        throw new Error("Expected ',' or '}'");
+      }
+      throw new Error("Unterminated object");
+    }
+    if (text[i] === "[") {
+      i++;
+      skipWs();
+      if (text[i] === "]") {
+        i++;
+        return;
+      }
+      while (i < n) {
+        skipValue();
+        skipWs();
+        if (text[i] === ",") {
+          i++;
+          continue;
+        }
+        if (text[i] === "]") {
+          i++;
+          return;
+        }
+        throw new Error("Expected ',' or ']'");
+      }
+      throw new Error("Unterminated array");
+    }
+    while (i < n && !",}] \\t\\r\\n".includes(text[i])) i++;
+  }
+
+  skipWs();
+  if (text[i++] !== "{") return null;
+  while (i < n) {
+    skipWs();
+    if (text[i] === "}") return null;
+    const key = readString();
+    skipWs();
+    if (text[i++] !== ":") throw new Error("Expected colon");
+    skipWs();
+    const start = i;
+    skipValue();
+    if (key === targetKey) return text.slice(start, i).trim();
+    skipWs();
+    if (text[i] === ",") {
+      i++;
+      continue;
+    }
+    if (text[i] === "}") return null;
+    throw new Error("Expected ',' or '}'");
+  }
+  return null;
+}
+
 function findDuplicateJsonKey(text) {
   let i = 0;
   const n = text.length;
@@ -264,6 +368,13 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
     return { ok: false, errors: ["language pack root must be a JSON object"] };
   }
 
+  for (const field of ["schema_version", "core_schema_version"]) {
+    const rawNumber = readTopLevelRawValue(text, field);
+    if (rawNumber !== null && !/^-?(?:0|[1-9][0-9]*)$/u.test(rawNumber)) {
+      errors.push(`${field} must be an integer`);
+    }
+  }
+
   try {
     const dupKey = findDuplicateJsonKey(text);
     if (dupKey) {
@@ -336,7 +447,7 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
   }
 
   const messages = parsed.messages;
-  const cleanMessages = {};
+  const cleanMessages = Object.create(null);
   if (!messages || typeof messages !== "object" || Array.isArray(messages)) {
     errors.push("messages must be a JSON object");
   } else {
@@ -375,7 +486,7 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
     return { ok: false, errors };
   }
 
-  const sortedMessages = {};
+  const sortedMessages = Object.create(null);
   for (const k of Object.keys(cleanMessages).sort()) {
     sortedMessages[k] = cleanMessages[k];
   }
