@@ -142,7 +142,14 @@ case "${1:-}" in
     empty="$state/empty"
     mkdir -p "$empty"
     printf 'test backup payload\n' > "$empty/hypercord.db"
-    tar -czf "$backup_mount/$backup_name" -C "$empty" .
+    # A Docker container does not inherit the deploy script's host umask.
+    (
+      umask 022
+      if [[ "${@: -3:1}" == 'umask 077; tar -czf "/backup/$1" -C /data .' ]]; then
+        umask 077
+      fi
+      tar -czf "$backup_mount/$backup_name" -C "$empty" .
+    )
     exit 0
     ;;
   *)
@@ -193,6 +200,8 @@ if run_deploy "$app" "$state" healthy; then :; else fail 'successful deployment 
 assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'new immutable image reference was not recorded'
 backup_count="$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' | wc -l)"
 assert_eq "$backup_count" '1' 'data-volume backup was not created or stale backup was not pruned after success'
+backup_mode="$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' -printf '%m')"
+assert_eq "$backup_mode" '600' 'backup archive must be owner-readable and writable only'
 config_path="$(cat "$state/docker-config-path")"
 [[ -n "$config_path" && ! -e "$config_path" ]] || fail 'temporary Docker credential directory was not removed'
 if grep -q 'synthetic-ghcr-token' "$state/commands.log"; then
