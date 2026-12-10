@@ -141,11 +141,11 @@ async function liveSignedWidgetFlow(){
     const activationButton=activation+' button.primary';
     assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),true,
       "activation must remain disabled until required display consent is explicit");
-    assert.equal((await state())?.enabled,false,"permission review must not activate the installed widget");
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"widget must remain hidden before activation consent");
     await click(activationReview+' input[type="checkbox"]:nth-of-type(1)');
     assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
       "required display consent enables activation");
-    assert.equal((await state())?.enabled,false,"checking consent alone must not activate the widget");
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"consent acknowledgement alone must not activate the widget");
     // Opening the optional action remains an independent, optional permission.
     await click(activationReview+' label.choice:nth-of-type(2) input');
     assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
