@@ -76,6 +76,11 @@ fi
 chown root:10001 "${INSTALL_DIR}/firebase-sa.json"
 chmod 0440 "${INSTALL_DIR}/firebase-sa.json"
 
+[[ ! -L "${INSTALL_DIR}/.env" ]] || die ".env must not be a symlink."
+if [[ -e "${INSTALL_DIR}/.env" && ! -f "${INSTALL_DIR}/.env" ]]; then
+  die ".env must be a regular file."
+fi
+
 if [[ ! -f "${INSTALL_DIR}/.env" ]]; then
   SETUP_TOKEN="$(openssl rand -hex 24)"
   TURN_SECRET="$(openssl rand -hex 32)"
@@ -109,7 +114,7 @@ else
 fi
 
 # The environment file is consumed by Docker and must remain root-only.
-[[ ! -L "${INSTALL_DIR}/.env" && -f "${INSTALL_DIR}/.env" ]] || die ".env must be a regular file, not a symlink."
+[[ -f "${INSTALL_DIR}/.env" ]] || die ".env must be a regular file."
 chown root:root "${INSTALL_DIR}/.env"
 chmod 0600 "${INSTALL_DIR}/.env"
 
