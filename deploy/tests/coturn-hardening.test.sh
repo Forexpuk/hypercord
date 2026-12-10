@@ -24,15 +24,16 @@ TURN_SECRET=synthetic-local-qa-only-0123456789abcdef
 TURN_REALM=turn-qa.invalid
 ENV
 bash "$repo/deploy/render-coturn-config.sh" "$qa/.env" "$qa/deploy/coturn/turnserver.conf"
-# The test-only container runs as nobody; the synthetic config contains no production secret.
-chmod 0644 "$qa/deploy/coturn/turnserver.conf"
+# Match the production root:65533 / 0440 secret-file contract. The pinned
+# Coturn image runs as nobody:nogroup, so its primary group must read the file.
+chown root:65533 "$qa/deploy/coturn/turnserver.conf"
+chmod 0440 "$qa/deploy/coturn/turnserver.conf"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=turn-qa.invalid \
   -keyout "$qa/tls/key.pem" -out "$qa/tls/cert.pem" 2>/dev/null
 # This disposable fixture is readable by the image's non-root UID only through
 # the bind mount; its host parent is a private mktemp directory.
 chmod 0644 "$qa/tls/key.pem" "$qa/tls/cert.pem"
 chmod 0755 "$qa/deploy" "$qa/deploy/coturn"
-chmod 0644 "$qa/deploy/coturn/turnserver.conf"
 docker compose --env-file "$qa/.env" -f "$qa/deploy/docker-compose.yml" config --format json > "$qa/resolved.json"
 if ! jq -e '.services.coturn | .read_only == true and .cap_drop == ["ALL"] and .cap_add == ["NET_BIND_SERVICE"] and (.security_opt | index("no-new-privileges:true") != null) and (.command | index("--pidfile=/tmp/turnserver.pid") != null) and (all(.command[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not)))' "$qa/resolved.json" >/dev/null; then
   echo 'coturn runtime hardening profile is missing or incomplete' >&2
@@ -50,6 +51,8 @@ jq --arg config "$qa/deploy/coturn/turnserver.conf" --arg tls "$qa/tls" '
 ' "$qa/resolved.json" > "$qa/isolated.json"
 "${compose[@]}" up -d --no-deps coturn
 cid=$("${compose[@]}" ps -q coturn)
+# Verify the image's configured non-root user can read the production-mode config.
+docker exec "$cid" sh -ec 'test "$(id -g)" -eq 65533; test -r /etc/coturn/turnserver.conf'
 docker inspect "$cid" | jq -e '
   .[0].Config.Cmd
   | all(.[]; (contains("static-auth-secret") | not) and (startswith("--realm=") | not))
