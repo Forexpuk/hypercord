@@ -39,6 +39,20 @@ describe("LOC-06 Plugin SDK module localization contract", () => {
     expect(timerJa.t("title")).toBe("Timer");
   });
 
+  it("counts Unicode code points rather than UTF-16 code units at the value-length boundary", () => {
+    const withinLimit = "😀".repeat(1024);
+    expect(withinLimit.length).toBe(2048);
+    expect([...withinLimit]).toHaveLength(1024);
+    expect(() => validateModuleCatalogBundle("community.unicode", { en: { title: withinLimit } })).not.toThrow();
+
+    const astralWithinLimit = "😀".repeat(2048);
+    expect(astralWithinLimit.length).toBe(4096);
+    expect(() => validateModuleCatalogBundle("community.unicode", { en: { title: astralWithinLimit } })).not.toThrow();
+
+    const overLimit = "😀".repeat(2049);
+    expect(() => validateModuleCatalogBundle("community.unicode", { en: { title: overLimit } })).toThrow(/maximum length/i);
+  });
+
   it("preserves prototype-named keys and rejects the special __proto__ key", () => {
     const catalog = validateModuleCatalogBundle("community.prototype", {
       en: JSON.parse('{"constructor":"Constructor English","toString":"ToString English"}'),
