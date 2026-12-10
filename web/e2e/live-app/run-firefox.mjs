@@ -353,7 +353,9 @@ try {
   await type('input[autocomplete="username"]',"browser-e2e-peer");
   await click(".hc-auth-primary");
   const peerSecret=await wait("peer TOTP enrollment",()=>evaluate("return document.querySelector('.hc-auth-body code')?.textContent?.trim() || null"));
-  await type(codeSelector,totp(peerSecret));
+  const enrollmentStep=Math.floor(Date.now()/30000);
+  const enrollmentCode=totp(peerSecret);
+  await type(codeSelector,enrollmentCode);
   await click(".hc-auth-primary");
   await find('[aria-label="Мой профиль"]');
   const peerToken=await wait("peer authenticated session",()=>evaluate("return JSON.parse(localStorage.getItem('hc_web_session')||'null')?.token||null"));
@@ -401,6 +403,80 @@ try {
   activeBrowser=peer;
   await wait("legacy authorized history after reload",()=>evaluate("return (document.querySelector('#messages')?.innerText || '').split(arguments[0]).length === 3",[text]));
   checks.push("peer retains authorized legacy history after reload");
+
+  // A fresh device must authenticate independently, not clone a browser profile
+  // or copy an authenticated session. Wait for a genuinely fresh TOTP step.
+  const deviceIdentity=()=>evaluate("const s=JSON.parse(localStorage.getItem('hc_web_session')||'null');return s?{userId:s.userId,deviceId:s.deviceId}:null");
+  const peerIdentity=await deviceIdentity();
+  const secondDevice=await createBrowser();
+  activeBrowser=secondDevice;
+  assert.equal(await deviceIdentity(),null,"second profile inherited an authenticated session");
+  await type('input[autocomplete="username"]',"browser-e2e-peer");
+  const loginCode=await wait("fresh authenticator time step",()=>{
+    const code=totp(peerSecret);
+    return Math.floor(Date.now()/30000)>enrollmentStep&&code!==enrollmentCode?code:false;
+  },35000);
+  await type(codeSelector,loginCode);
+  await click(".hc-auth-primary");
+  await find('[aria-label="Мой профиль"]');
+  const secondToken=await wait("second device authenticated",()=>evaluate("return JSON.parse(localStorage.getItem('hc_web_session')||'null')?.token||null"));
+  assert.ok(secondToken!==peerToken&&secondToken!==token,"second device reused an existing session");
+  const secondIdentity=await deviceIdentity();
+  assert.equal(secondIdentity.userId,peerIdentity.userId,"second device signed into the wrong account");
+  assert.ok(secondIdentity.deviceId&&secondIdentity.deviceId!==peerIdentity.deviceId,"second device identity not independent");
+  assert.equal((await api("/api/users/me/permissions",secondToken)).status,200);
+  assert.equal((await api("/api/users/me/permissions",peerToken)).status,200);
+  checks.push("same account independently authenticates two device identities");
+  await wait("new device restores authorized encrypted history",async()=>await latestEpoch()===peerEpoch&&await visible(fromPrimary)&&await visible(fromPeer));
+  await wait("new device restores legacy history",()=>evaluate("return (document.querySelector('#messages')?.innerText || '').split(arguments[0]).length === 3",[text]));
+  checks.push("second device recovers current and legacy authorized history");
+
+  // Exercise an ordinary administrator-initiated room-key reissue through UI.
+  activeBrowser=primary;
+  await click('[aria-label="Настройки"]');
+  await click('#settings-tab-security');
+  await clickText("Перевыпустить ключ");
+  await wait("admin reissue advances epoch",async()=>await latestEpoch()===peerEpoch+1);
+  await click('#settings-dialog [aria-label="Закрыть настройки"]');
+  for(const browser of [peer,secondDevice]) {
+    activeBrowser=browser;
+    await wait("device receives rotated epoch",async()=>await latestEpoch()===peerEpoch+1);
+  }
+  checks.push("administrator reissue converges on both devices without reload");
+  const fromDeviceOne="browser-e2e-device-one-after-rotation";
+  const fromDeviceTwo="browser-e2e-device-two-after-rotation";
+  activeBrowser=peer;
+  await send(fromDeviceOne);
+  activeBrowser=secondDevice;
+  await wait("second device decrypts first device message",()=>visible(fromDeviceOne));
+  await send(fromDeviceTwo);
+  activeBrowser=peer;
+  await wait("first device decrypts second device message",()=>visible(fromDeviceTwo));
+  activeBrowser=primary;
+  await wait("admin decrypts both rotated messages",async()=>await visible(fromDeviceOne)&&await visible(fromDeviceTwo));
+  checks.push("both devices and admin decrypt rotated live messages");
+  const rotated=await wait("rotated messages persisted",()=>storedEncryptedMessages(6));
+  const newEpochMessages=rotated.filter(m=>m.key_epoch===peerEpoch+1);
+  assert.equal(newEpochMessages.length,2,"rotated messages not stored under agreed epoch");
+  assert.deepEqual(newEpochMessages.map(m=>m.sender_device_id).sort(),[peerIdentity.deviceId,secondIdentity.deviceId].sort(),"rotated messages did not originate from distinct devices");
+  assert.ok(!JSON.stringify(rotated).includes(fromDeviceOne)&&!JSON.stringify(rotated).includes(fromDeviceTwo),"server history exposes synthetic plaintext");
+  checks.push("rotated messages persist as ciphertext from distinct devices");
+  for(const browser of [peer,secondDevice]) {
+    activeBrowser=browser;
+    await command("/refresh","POST",{});
+    await wait("device restores pre- and post-rotation history",async()=>await visible(fromPrimary)&&await visible(fromPeer)&&await visible(fromDeviceOne)&&await visible(fromDeviceTwo));
+  }
+  checks.push("both devices recover history spanning key rotation");
+  activeBrowser=secondDevice;
+  await click('[aria-label="Мой профиль"]');
+  await clickText("Выйти");
+  await find(".hc-auth-card");
+  await wait("second device session revoked",async()=>(await api("/api/users/me/permissions",secondToken)).status===401);
+  assert.equal(await evaluate("return localStorage.getItem('hc_web_session') === null"),true,"second device session retained after logout");
+  activeBrowser=peer;
+  assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"second device logout revoked first device");
+  assert.equal(await visible(fromDeviceTwo),true,"remaining device lost history after independent logout");
+  checks.push("same-account device logout preserves other device session");
   activeBrowser=primary;
   await click('[aria-label="Мой профиль"]');
   await clickText("Выйти");
