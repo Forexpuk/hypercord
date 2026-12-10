@@ -121,26 +121,26 @@ describe("LOC-08 language-pack validator CLI & library", () => {
 
   it("uses a shared Unicode whitespace policy and rejects non-ASCII metadata edge whitespace", () => {
     const base = JSON.parse(fs.readFileSync(EXAMPLE_PACK, "utf8"));
-    const badDisplayName = Buffer.from(JSON.stringify({ ...base, display_name: "\\uFEFF日本語" }));
+    const badDisplayName = Buffer.from(JSON.stringify({ ...base, display_name: "\uFEFF日本語" }));
     expect(validateLanguagePackBuffer(badDisplayName).ok).toBe(false);
 
     const badPublisher = Buffer.from(JSON.stringify({
       ...base,
       local_origin: false,
-      publisher: "\\uFEFFExample",
+      publisher: "\uFEFFExample",
     }));
     expect(validateLanguagePackBuffer(badPublisher).ok).toBe(false);
 
     const badNelPublisher = Buffer.from(JSON.stringify({
       ...base,
       local_origin: false,
-      publisher: "\\u0085Example",
+      publisher: "\u0085Example",
     }));
     expect(validateLanguagePackBuffer(badNelPublisher).ok).toBe(false);
 
     const bomOnlyMessage = Buffer.from(JSON.stringify({
       ...base,
-      messages: { "settings.title": "\\uFEFF" },
+      messages: { "settings.title": "\uFEFF" },
     }));
     expect(validateLanguagePackBuffer(bomOnlyMessage).ok).toBe(false);
   });
