@@ -103,6 +103,8 @@ jobs:
       - name: Scan Git history against reviewed redacted baseline
         shell: bash
         run: |
+          # PRs scan the complete target-to-head commit range; branch and scheduled
+          # runs scan the current branch history without traversing unrelated refs.
           if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
             log_opts="origin/${GITHUB_BASE_REF}..HEAD"
           else
