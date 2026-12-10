@@ -61,6 +61,8 @@ class LicensingMetadataTests(unittest.TestCase):
         template = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
         self.assertIn("Contribution licensing", template)
         self.assertIn("I agree to license my contribution", template)
+        self.assertIn("MIT only for plugins/README.md, plugins/sdk/, and plugins/templates/", template)
+        self.assertNotIn("plugins/ outside plugins/packages/", template)
 
 
 if __name__ == "__main__":
