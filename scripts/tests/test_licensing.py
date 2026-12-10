@@ -34,6 +34,7 @@ class LicensingMetadataTests(unittest.TestCase):
         scope = license_text.split('"Licensor" means', 1)[0]
         expected_paths = (
             "docs/",
+            "plugins/packages/",
             ".github/PULL_REQUEST_TEMPLATE.md",
             "README.md",
             "SPEC.md",
