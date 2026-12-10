@@ -78,6 +78,27 @@ function hasUnpairedSurrogate(value) {
   }
   return false;
 }
+function trimASCIIWhitespace(value) {
+  return value.replace(/^[\\u0009-\\u000D\\u0020]+|[\\u0009-\\u000D\\u0020]+$/gu, "");
+}
+function isCrossRuntimeWhitespace(codePoint) {
+  return (codePoint >= 0x09 && codePoint <= 0x0d) || codePoint === 0x20 ||
+    codePoint === 0x85 || codePoint === 0xa0 || codePoint === 0x1680 ||
+    (codePoint >= 0x2000 && codePoint <= 0x200a) ||
+    codePoint === 0x2028 || codePoint === 0x2029 || codePoint === 0x202f ||
+    codePoint === 0x205f || codePoint === 0x3000 || codePoint === 0xfeff;
+}
+function isWhitespaceOnly(value) {
+  return Array.from(value).every((character) => isCrossRuntimeWhitespace(character.codePointAt(0)));
+}
+function hasNonASCIIEdgeWhitespace(value) {
+  const characters = Array.from(value);
+  if (characters.length === 0) return false;
+  const first = characters[0].codePointAt(0);
+  const last = characters[characters.length - 1].codePointAt(0);
+  return (first > 0x7f && isCrossRuntimeWhitespace(first)) ||
+    (last > 0x7f && isCrossRuntimeWhitespace(last));
+}
 function validateSafeText(fieldName, value, maxRunes, allowNewlineTab) {
   if (typeof value !== "string") {
     return `${fieldName} must be a string`;
@@ -85,7 +106,7 @@ function validateSafeText(fieldName, value, maxRunes, allowNewlineTab) {
   if (hasUnpairedSurrogate(value)) {
     return fieldName + " contains an unpaired UTF-16 surrogate";
   }
-  if (value.trim().length === 0) {
+  if (isWhitespaceOnly(value)) {
     return `${fieldName} must not be empty`;
   }
   const codePoints = Array.from(value);
@@ -453,7 +474,11 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
     errors.push("embedded English (en) locale cannot be overridden by a language pack");
   }
 
-  const displayErr = validateSafeText("display_name", parsed.display_name, MAX_DISPLAY_NAME_RUNES, false);
+  const displayName = typeof parsed.display_name === "string" ? trimASCIIWhitespace(parsed.display_name) : parsed.display_name;
+  if (typeof displayName === "string" && hasNonASCIIEdgeWhitespace(displayName)) {
+    errors.push("display_name must not have non-ASCII whitespace at its edges");
+  }
+  const displayErr = validateSafeText("display_name", displayName, MAX_DISPLAY_NAME_RUNES, false);
   if (displayErr) errors.push(displayErr);
 
   if (parsed.direction !== "ltr" && parsed.direction !== "rtl") {
@@ -470,7 +495,10 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
   if (parsed.publisher !== undefined && typeof parsed.publisher !== "string") {
     errors.push("publisher must be a string");
   }
-  const publisher = typeof parsed.publisher === "string" ? parsed.publisher.trim() : "";
+  const publisher = typeof parsed.publisher === "string" ? trimASCIIWhitespace(parsed.publisher) : "";
+  if (hasNonASCIIEdgeWhitespace(publisher)) {
+    errors.push("publisher must not have non-ASCII whitespace at its edges");
+  }
   if (parsed.local_origin !== undefined && typeof parsed.local_origin !== "boolean") {
     errors.push("local_origin must be a boolean");
   }
@@ -537,7 +565,7 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
     package_id: parsed.package_id,
     version: parsed.version,
     locale: canonicalLoc,
-    display_name: parsed.display_name.trim(),
+    display_name: displayName,
     direction: parsed.direction,
     core_schema_version: parsed.core_schema_version,
     ...(publisher ? { publisher } : {}),
