@@ -31,7 +31,9 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("DRAFT", license_text)
         self.assertIn("MIT License", license_text)
         self.assertIn("Permission is hereby granted, free of charge", license_text)
-        self.assertIn("except plugins/packages/", license_text)
+        self.assertIn("plugins/README.md", license_text)
+        self.assertIn("plugins/sdk/", license_text)
+        self.assertIn("plugins/templates/", license_text)
         self.assertIn("nexxrt and Forexpuk", license_text)
 
     def test_hcl_documents_the_plugin_license_boundary(self) -> None:
