@@ -211,7 +211,7 @@ export function AdminMcpKeysTab({
   channels,
   isOpen,
   onGrantMcpKeyRoomKeys,
-  locale = "ru",
+  locale = "en",
 }: {
   token?: string;
   currentUserId: string;
