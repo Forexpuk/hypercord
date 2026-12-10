@@ -101,6 +101,17 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("not reasonably capable of cure", license_text)
         self.assertIn("affects only the permissions granted by the notifying Licensor", license_text)
 
+    def test_ci_generates_multiecosystem_and_container_license_reports(self) -> None:
+        security = (ROOT / ".github" / "workflows" / "security.yml").read_text(encoding="utf-8")
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+        self.assertIn("licenses:", security)
+        self.assertIn("cargo-license-report.json", security)
+        self.assertIn("--scanners license", security)
+        self.assertIn("LICENSES_RESULT: ${{ needs.licenses.result }}", security)
+        self.assertIn("hypercord-container-license-report.json", ci)
+        self.assertIn("image --scanners license", ci)
+
     def test_pull_request_template_requires_a_license_declaration(self) -> None:
         template = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
         self.assertIn("Contribution licensing", template)
