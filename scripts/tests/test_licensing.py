@@ -61,7 +61,7 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("both Project Authors", license_text)
         self.assertIn("DRAFT FOR REVIEW", license_text)
         self.assertIn("entire draft-status line removed", license_text)
-        self.assertIn("updates README.md, NOTICE.md, and plugins/README.md", license_text)
+        self.assertIn("updates README.md, NOTICE.md, CONTRIBUTING.md, TRADEMARKS.md, and plugins/README.md", license_text)
         self.assertIn("grants no rights", license_text)
         self.assertIn("express authorisation to distribute", license_text)
         self.assertIn("30 calendar days after receipt", license_text)
