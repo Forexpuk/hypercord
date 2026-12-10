@@ -116,7 +116,7 @@ Contributors retain ownership of their contributions. This project does not requ
 
 Submitting a contribution does not, by itself, transfer copyright ownership or grant the project a right to relicense that contribution under different terms. A future commercial product under a different licence may include a contribution only with separate written permission from that contribution's copyright holder or another documented right to do so.
 
-This License does not retroactively change the terms governing earlier contributions. Material for which the relevant rights have not been confirmed or licensed must be excluded from a distribution under this License until the required permission is obtained. See CONTRIBUTING.md.
+This License does not automatically or retroactively change the terms governing earlier contributions. For existing material authored or co-authored by a Project Author, the explicit approval described in Section 14 may authorise its distribution under this License going forward, but only to the extent that author owns or controls the relevant rights. It does not alter rights already granted to others or cover material owned by another contributor. Material for which the relevant rights have not been confirmed or licensed must be excluded from a distribution under this License until the required permission is obtained. See CONTRIBUTING.md.
 
 9. DATABASES AND DATA
 
@@ -140,6 +140,8 @@ Nothing in this License excludes or limits liability where such exclusion or lim
 
 If you materially violate this License, a Licensor may give you written notice describing the violation and the action reasonably required to cure it. If the violation is curable, you have 30 days after receipt of that notice to cure it. The permissions granted to you terminate only if you fail to cure the violation within that period. If you cure it within the period, the permissions continue or, if they were suspended by mandatory law or court order, are reinstated automatically upon cure.
 
+A notice must be delivered to an email address or account the Recipient has designated for legal notices. If no such contact has been designated, notice may be sent through the account or distribution platform through which the Recipient obtained the Software. Notice is deemed received when the relevant service records delivery or, if no delivery record is available, when the Recipient confirms receipt.
+
 A notice of termination must be in writing and must identify the uncured material violation. Nothing in this Section limits any other remedies available under applicable law.
 
 13. PROJECT GOVERNANCE
@@ -158,7 +160,9 @@ a. both Project Authors have recorded explicit written approval of this exact ve
 b. each additional copyright holder whose material is included has accepted this License or has otherwise authorised distribution of that material under it; and
 c. the relevant Licensor makes the covered Software available together with this License.
 
-Until all applicable conditions above are met, this draft grants no rights and must not be described as the effective licence for the Software. Its publication does not retroactively license earlier contributions or third-party materials.
+For existing material authored or co-authored by a Project Author, that author's written approval under paragraph (a) is also that author's express authorisation to distribute the existing material under this License going forward, limited to rights that author owns or controls. It does not cover material owned by another contributor or any third-party material.
+
+Until all applicable conditions above are met, this draft grants no rights and must not be described as the effective licence for the Software. Its publication does not retroactively alter prior grants or license third-party materials.
 
 15. GENERAL
 
