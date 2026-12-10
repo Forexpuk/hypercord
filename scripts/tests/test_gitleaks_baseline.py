@@ -43,6 +43,8 @@ class GitleaksBaselineTests(unittest.TestCase):
                 self.assertIn(classification, entry["Tags"])
                 self.assertEqual(entry["Secret"], "[REDACTED]")
                 self.assertTrue(entry["Match"].startswith("[REDACTED:"))
+                for field in ("Description", "StartLine", "EndLine", "StartColumn", "EndColumn", "File", "Commit", "Author", "Email", "Date", "Message", "Entropy", "Fingerprint", "Link"):
+                    self.assertIn(field, entry)
 
 
 if __name__ == "__main__":
