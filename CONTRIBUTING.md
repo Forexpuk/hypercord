@@ -4,7 +4,7 @@ Thank you for considering a contribution.
 
 ## Copyright and licence
 
-HyperCord Community Edition is distributed under the [HyperCord Community License 1.0](../LICENSE).
+HyperCord Community Edition is distributed under the [HyperCord Community License 1.0](LICENSE).
 
 By submitting a contribution intended for inclusion in this repository, you agree that:
 
@@ -26,7 +26,7 @@ Independent plugins may use their own licences and may be commercial or closed-s
 
 ## Attribution in forks
 
-If you redistribute HyperCord or a fork, follow the attribution and notice requirements in [LICENSE](../LICENSE) and [NOTICE.md](../NOTICE.md).
+If you redistribute HyperCord or a fork, follow the attribution and notice requirements in [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
 
 ## Questions
 
