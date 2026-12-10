@@ -34,6 +34,8 @@ Suggested attribution for a modified Fork:
 
 This notice is not a complete third-party licence inventory. Before publishing a release or redistributing a binary, maintainers must review all shipped dependencies and assets across Go, npm, Cargo, NuGet, Gradle, containers, and other packaging systems, and include every required licence text, copyright notice, attribution, and source offer. An SBOM or automated licence scan alone does not establish that all licence obligations have been satisfied. Machine-generated reports are triage inputs: reviewers must verify the actual licence texts, declared SPDX expressions, distribution terms, and bundled assets, including fonts and media that package scanners may not identify.
 
+The following repository assets are explicitly outside the HCL grant in this draft and must not be redistributed under HCL alone: `hypercord_banner.png`, `linux/icons/icon.ico`, `linux/icons/icon.png`, `web/public/favicon.svg`, `web/public/fonts/geist-local.woff2`, and `web/public/fonts/geist-mono-local.woff2`. Their copyright and licence provenance must be confirmed, and any required separate notices or permissions must accompany a release that includes them.
+
 ## Plugins
 
 Independent plugins are not automatically covered by HCL merely because they integrate with HyperCord. Plugin authors should publish their own licence and third-party notices. A plugin that copies or adapts HCL-covered HyperCord code must comply with HCL for that code. SDK and starter-template material is proposed to be licensed separately under MIT as described above.
