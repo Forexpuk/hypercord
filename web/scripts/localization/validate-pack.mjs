@@ -131,14 +131,14 @@ function readTopLevelRawValue(text, targetKey) {
   const n = text.length;
 
   function skipWs() {
-    while (i < n && (text[i] === " " || text[i] === "\\t" || text[i] === "\\r" || text[i] === "\\n")) i++;
+    while (i < n && (text[i] === " " || text[i] === "\t" || text[i] === "\r" || text[i] === "\n")) i++;
   }
 
   function readString() {
     if (text[i] !== '"') throw new Error("Expected JSON string");
     const start = i++;
     while (i < n) {
-      if (text[i] === "\\\\") {
+      if (text[i] === "\\") {
         i += 2;
       } else if (text[i] === '"') {
         i++;
@@ -204,7 +204,7 @@ function readTopLevelRawValue(text, targetKey) {
       }
       throw new Error("Unterminated array");
     }
-    while (i < n && !",}] \\t\\r\\n".includes(text[i])) i++;
+    while (i < n && !",}] \t\r\n".includes(text[i])) i++;
   }
 
   skipWs();
