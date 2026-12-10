@@ -125,3 +125,19 @@ node plugins/sdk/validate-manifest.mjs plugins/templates
    ```
    Не передавайте манифест пользователю, пока валидатор не вернёт код выхода `0` (`OK`).
 4. **Приложите краткую инструкцию установки:** готовый JSON-манифест + если это `server`/`hybrid` с вебхуком, перечислите переменные окружения (`WEBHOOK_SECRET`) и команду запуска обработчика.
+
+
+---
+
+## Plugin licensing and commercial distribution
+
+Independent plugins are not automatically subject to the HyperCord Community License merely because they use the documented HyperCord SDK, APIs, events, or extension points.
+
+- Plugin authors retain the rights to their own plugin code.
+- Plugins may be free, paid, subscription-based, or closed-source.
+- No royalty, revenue share, or prior approval from the HyperCord project is required for an independent plugin.
+- Plugin authors must choose and communicate their own licence and comply with licences for all included third-party materials.
+- A plugin that copies, adapts, or redistributes code from HyperCord itself must comply with the HyperCord Community License for that code.
+- Do not imply that a third-party plugin is an official HyperCord component or endorsed by the project unless explicit permission has been granted.
+
+See the repository-root [LICENSE](../LICENSE), [NOTICE.md](../NOTICE.md), and [TRADEMARKS.md](../TRADEMARKS.md).
