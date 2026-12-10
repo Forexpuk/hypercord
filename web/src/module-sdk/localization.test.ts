@@ -39,6 +39,18 @@ describe("LOC-06 Plugin SDK module localization contract", () => {
     expect(timerJa.t("title")).toBe("Timer");
   });
 
+  it("preserves prototype-sensitive message keys without inheriting object properties", () => {
+    const catalog = validateModuleCatalogBundle("community.prototype", {
+      en: JSON.parse('{"__proto__":"Prototype-safe English","constructor":"Constructor English"}'),
+      locales: {
+        ja: JSON.parse('{"__proto__":"プロトタイプ安全","constructor":"コンストラクタ"}'),
+      },
+    });
+    const ja = createScopedModuleTranslator(catalog, "ja");
+    expect(ja.t("__proto__")).toBe("プロトタイプ安全");
+    expect(ja.t("constructor")).toBe("コンストラクタ");
+  });
+
   it("canonicalizes deprecated BCP 47 aliases consistently with Core locale resolution", () => {
     const alias = validateModuleCatalogBundle("community.notes", {
       en: { title: "Notes" },
