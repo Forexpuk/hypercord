@@ -512,13 +512,16 @@ jobs:
 
           # ZAP baseline performs spidering and passive checks only; it does not
           # actively exploit the ephemeral CI container. High-risk findings fail.
+          zap_work="$RUNNER_TEMP/zap-work"
+          mkdir -p "$zap_work"
+          chmod 0777 "$zap_work" # The pinned ZAP image runs as a different non-root UID.
           docker run --rm --network host \
-            -v "$RUNNER_TEMP:/zap/wrk:rw" \
+            -v "$zap_work:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
             zap-baseline.py -t "$base" -m 1 -I \
             -J hypercord-zap-baseline.json \
             -r hypercord-zap-baseline.html
-          python3 scripts/check_zap_report.py "$RUNNER_TEMP/hypercord-zap-baseline.json"
+          python3 scripts/check_zap_report.py "$zap_work/hypercord-zap-baseline.json"
 
       - name: Scan built server image filesystem with YARA-X
         shell: bash
@@ -538,8 +541,8 @@ jobs:
         with:
           name: hypercord-zap-baseline
           path: |
-            ${{ runner.temp }}/hypercord-zap-baseline.json
-            ${{ runner.temp }}/hypercord-zap-baseline.html
+            ${{ runner.temp }}/zap-work/hypercord-zap-baseline.json
+            ${{ runner.temp }}/zap-work/hypercord-zap-baseline.html
           if-no-files-found: ignore
           retention-days: 14
 
