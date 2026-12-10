@@ -2,8 +2,8 @@ HYPERCORD COMMUNITY LICENSE
 Version 1.0
 DRAFT FOR REVIEW — NOT EFFECTIVE UNTIL APPROVED BY BOTH PROJECT AUTHORS
 
-Copyright (c) 2026 nexxrt and Forexpuk, as equal project co-authors, in the materials each authored or co-authored.
-Other contributors retain copyright in their respective contributions.
+Copyright (c) 2026 the respective copyright holders, including nexxrt and Forexpuk only in the portions each owns or controls.
+This notice does not assert joint ownership of every contribution; other contributors retain their respective rights.
 
 IMPORTANT: This is a custom source-available license, not an OSI-approved Open Source license and not a standard permissive or copyleft license. It has not been reviewed by qualified counsel. Do not treat this draft as legal advice. This draft grants no rights until it becomes effective under Section 14.
 
@@ -11,11 +11,11 @@ IMPORTANT: This is a custom source-available license, not an OSI-approved Open S
 
 "Project Authors" means nexxrt and Forexpuk, two distinct individuals and the two equal co-authors of the HyperCord project. This designation records project authorship and governance; it does not transfer copyright or determine ownership of any particular contribution.
 
-"Software" means first-party source code, object code, executable scripts, build, deployment, configuration, migration, test, and packaging code in the following paths: android/, deploy/, linux/, plugins/packages/, scripts/, security/, server/, web/, windows/, .githooks/, .github/actions/, and .github/workflows/, together with the root-level files .dockerignore, .env.example, Dockerfile, and Directory.Build.props. It includes only material that the relevant Licensor owns or is authorised to license and that is distributed under this License.
+"Software" means first-party source code, object code, executable scripts, build, deployment, configuration, migration, test, and packaging code, together with accompanying first-party project documentation, in the following paths: `android/`, `deploy/`, `linux/`, `plugins/packages/`, `scripts/`, `security/`, `server/`, `web/`, `windows/`, `.githooks/`, `.github/actions/`, `.github/workflows/`, and `docs/`, together with `.github/PULL_REQUEST_TEMPLATE.md` and the root-level files `.dockerignore`, `.env.example`, `.gitattributes`, `.gitignore`, `.gitleaks-baseline.json`, `.gitleaks.toml`, `.release-please-manifest.json`, `AGENTS.md`, `AUTHORS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `Directory.Build.props`, `Dockerfile`, `NOTICE.md`, `README.md`, `SECURITY.md`, `SPEC.md`, `TRADEMARKS.md`, `VERSION`, and `release-please-config.json`. Documentation files located within a listed Software directory are included unless a file or path is expressly excluded or separately licensed. It includes only material that the relevant Licensor owns or is authorised to license and that is distributed under this License.
 
 The following first-party materials are excluded from the Software and are proposed to be licensed under MIT by the notice in plugins/LICENSE: plugins/README.md, all material under plugins/sdk/, and all material under plugins/templates/. This includes the plugin developer guide, SDK, fixtures, and starter templates. The MIT grant does not extend to plugins/packages/, any other path under plugins/, the rest of the Software, third-party components, or HyperCord trademarks. Other paths under plugins/ must carry their own licence or be expressly added to a future licence notice.
 
-Documentation, specifications, changelogs, project instructions, branding, images, fonts, media, and other assets are not included in the Software unless a file or path-specific notice expressly places them under this License. Third-party material remains governed by its own terms even when stored inside a path listed above.
+Documentation, specifications, changelogs, and project instructions outside the paths and files expressly listed above are not included in the Software. The first-party materials in `plugins/README.md`, `plugins/sdk/`, and `plugins/templates/` remain excluded from HCL and are proposed to be licensed separately under MIT as stated below. Branding, images, fonts, media, and other assets are not included unless a file- or path-specific notice expressly places them under this License. Third-party material remains governed by its own terms even when stored inside a path listed above.
 
 "Licensor" means the copyright holder or holders who make the relevant Software available under this License. Each Licensor grants rights only to material in which that Licensor owns or controls the necessary rights.
 
@@ -127,7 +127,7 @@ Database schema files, migration code, seed data, and other repository materials
 
 10. PATENTS
 
-To the extent a Licensor has the right to grant patent licences covering its contribution to the Software, that Licensor grants you a worldwide, non-exclusive, royalty-free patent licence to make, have made, use, offer to sell, sell, import, and otherwise transfer the Software, but only for patent claims necessarily infringed by that contribution alone or by its combination with the Software to which the contribution was submitted. This grant does not extend to claims infringed by modifications or combinations not made by the Licensor.
+To the extent a Licensor has the right to grant patent licences covering its contribution to the Software, that Licensor grants you a worldwide, non-exclusive, royalty-free patent licence to make, have made, use, offer to sell, sell, import, and otherwise transfer the Software, but only for patent claims necessarily infringed by that contribution alone or by its combination with the Software to which the contribution was submitted. This grant does not extend to claims infringed by modifications or combinations not made by the Licensor. It is subject to all other restrictions in this License and does not itself grant any copyright or distribution right prohibited by Section 3.
 
 If you institute patent litigation (including a cross-claim or counterclaim) alleging that the Software or a contribution incorporated in it constitutes direct or contributory patent infringement, any patent licences granted to you under this Section for the Software terminate as of the date the litigation is filed.
 
@@ -170,6 +170,8 @@ Until all applicable conditions above are met, this draft grants no rights and m
 15. GENERAL
 
 If any provision of this License is held unenforceable, it will be modified to the minimum extent necessary to make it enforceable, and the remaining provisions will remain in effect.
+
+Nothing in this License excludes or limits any right, exception, limitation, exhaustion of rights, or remedy that cannot lawfully be excluded or limited under applicable law. Each restriction applies only to the maximum extent permitted by applicable law.
 
 No provision of this License creates an agency, partnership, joint venture, or employment relationship.
 
