@@ -18,7 +18,7 @@ nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant
 
 ## Attribution for redistributions
 
-Once HCL is effective, every redistribution of the Software or a Fork must retain applicable copyright and licence notices, include HCL and applicable third-party notices, and provide clear attribution identifying HyperCord as the original project with a link to the repository. A modified Fork must additionally identify material modifications and must not imply official status or endorsement. See Section 5 of LICENSE.
+Once HCL is effective, every redistribution of the Software or a Fork must retain applicable copyright and licence notices, include HCL and applicable third-party notices, and provide clear attribution identifying HyperCord as the original project with a link to the repository. A modified Fork must additionally identify material modifications and must not imply official status or endorsement. See Section 5 of LICENSE. Operators of a Managed Hosted Service must provide the same attribution in a reasonably accessible About, Credits, Legal, or Notices page or service documentation; modified hosted Forks must also be identified as independently operated and not official or endorsed.
 
 Suggested attribution for an unmodified copy:
 
