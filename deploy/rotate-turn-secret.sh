@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# Rotate HyperCord's TURN shared secret and recreate only server + Coturn.
+# Default is read-only. A production rotation requires explicit --apply --restart.
+set -Eeuo pipefail
+umask 077
+
+usage() {
+  cat >&2 <<'USAGE'
+Usage: rotate-turn-secret.sh [--check | --apply --restart] [INSTALL_DIR]
+
+  --check     Verify the current migrated TURN configuration without changing it.
+  --apply     Generate a new 256-bit TURN secret, update .env and Coturn config.
+  --restart   Required with --apply; recreate only server and Coturn, then verify.
+              This invalidates existing TURN credentials and interrupts active
+              TURN relay sessions.
+USAGE
+  exit 2
+}
+die() { printf '[hypercord-turn-rotation] ERROR: %s\n' "$*" >&2; exit 1; }
+
+mode=check
+restart=0
+install_dir=/opt/hypercord
+while (($#)); do
+  case "$1" in
+    --check) mode=check ;;
+    --apply) mode=apply ;;
+    --restart) restart=1 ;;
+    --help|-h) usage ;;
+    --*) usage ;;
+    *) install_dir=$1 ;;
+  esac
+  shift
+done
+[[ "$mode" == apply && $restart -eq 1 || "$mode" == check && $restart -eq 0 ]] \
+  || die 'Use --check alone or --apply --restart. A file-only rotation is not supported.'
+[[ "$mode" == check || $EUID -eq 0 ]] || die 'Run --apply as root.'
+
+for cmd in docker jq openssl flock realpath stat mktemp cp mv chown chmod python3; do
+  command -v "$cmd" >/dev/null 2>&1 || die "Required command is missing: $cmd"
+done
+install_dir=$(realpath -e -- "$install_dir")
+env_file="$install_dir/.env"
+image_env="$install_dir/deploy/image.env"
+compose_file="$install_dir/deploy/docker-compose.yml"
+config_file="$install_dir/deploy/coturn/turnserver.conf"
+[[ ! -L "${BASH_SOURCE[0]}" ]] || die 'The rotation script must not be a symlink.'
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+rotation_script=$(realpath -e -- "${BASH_SOURCE[0]}")
+renderer="$script_dir/render-coturn-config.sh"
+migration="$script_dir/migrate-turn-secret.sh"
+for path in "$env_file" "$image_env" "$compose_file" "$config_file" "$renderer" "$migration"; do
+  [[ -f "$path" && ! -L "$path" ]] || die "Required regular file is missing: $path"
+done
+for dir in "$install_dir" "$install_dir/deploy" "$install_dir/deploy/coturn"; do
+  [[ -d "$dir" && ! -L "$dir" ]] || die "Deployment directory must not be a symlink: $dir"
+  [[ "$(stat -c '%u' "$dir")" == 0 ]] || die "Deployment directory must be root-owned: $dir"
+  dir_mode=$(stat -c '%a' "$dir")
+  (( (8#$dir_mode & 022) == 0 )) || die "Deployment directory must not be group/world writable: $dir"
+done
+for path in "$image_env" "$compose_file" "$renderer" "$migration" "$rotation_script"; do
+  [[ "$(stat -c '%u' "$path")" == 0 ]] || die "Deployment file must be root-owned: $path"
+  file_mode=$(stat -c '%a' "$path")
+  (( (8#$file_mode & 022) == 0 )) || die "Deployment file must not be group/world writable: $path"
+done
+
+[[ "$(stat -c '%u:%g:%a' "$env_file")" == '0:0:600' ]] \
+  || die '.env must be owned by root:root with mode 0600.'
+[[ "$(stat -c '%u:%g:%a' "$config_file")" == '0:65533:440' ]] \
+  || die 'Coturn config must be owned by root:65533 with mode 0440.'
+
+compose() {
+  docker compose \
+    --env-file "$env_file" \
+    --env-file "$image_env" \
+    -p "${HYPERCORD_COMPOSE_PROJECT:-deploy}" \
+    --project-directory "$install_dir/deploy" \
+    -f "$compose_file" "$@"
+}
+
+container_id() {
+  local service=$1 ids
+  ids=$(compose ps -q "$service") || die "Unable to inspect the $service Compose service."
+  [[ -n "$ids" && "$ids" != *$'\n'* ]] || die "Expected exactly one $service container."
+  printf '%s' "$ids"
+}
+
+verify_coturn_runtime() {
+  local coturn_id=$1 process_args
+  docker inspect --format '{{json .Config.Cmd}}' "$coturn_id" \
+    | jq -e 'all(.[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not))' >/dev/null || return 1
+  docker inspect --format '{{json .Config.Env}}' "$coturn_id" \
+    | jq -e 'all(.[]; (startswith("TURN_SECRET=") | not) and (startswith("TURN_REALM=") | not))' >/dev/null || return 1
+  process_args=$(docker top "$coturn_id" -eo pid,args) || return 1
+  ! grep -Eq -- '--static-auth-secret=|--realm=' <<<"$process_args"
+}
+
+verify_server_environment() {
+  local server_id=$1
+  python3 - "$env_file" "$server_id" <<'PY'
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+env_path, container_id = sys.argv[1:]
+values = {}
+for line in Path(env_path).read_text(encoding="utf-8").splitlines():
+    if not line or line.lstrip().startswith("#") or "=" not in line:
+        continue
+    key, value = line.split("=", 1)
+    if key in {"TURN_SECRET", "TURN_REALM"}:
+        if key in values:
+            raise SystemExit(f"duplicate {key} entry in .env")
+        values[key] = value
+if set(values) != {"TURN_SECRET", "TURN_REALM"}:
+    raise SystemExit(".env must contain exactly one TURN_SECRET and TURN_REALM")
+result = subprocess.run(
+    ["docker", "inspect", "--format", "{{json .Config.Env}}", container_id],
+    check=True,
+    capture_output=True,
+    text=True,
+)
+container_env = json.loads(result.stdout)
+for key, value in values.items():
+    if container_env.count(f"{key}={value}") != 1:
+        raise SystemExit(f"server container does not have the expected {key}")
+PY
+}
+
+# This shared preflight verifies that the Coturn file matches .env, the Compose
+# command/environment does not expose TURN credentials, and file ownership is safe.
+bash "$migration" --check "$install_dir" >/dev/null || die 'Coturn migration preflight failed; migrate argv/environment exposure before rotating.'
+compose config --quiet || die 'Resolved Docker Compose configuration is invalid.'
+server_id=$(container_id server)
+coturn_id=$(container_id coturn)
+for id in "$server_id" "$coturn_id"; do
+  [[ "$(docker inspect --format '{{.State.Running}}' "$id")" == true ]] \
+    || die 'Both server and Coturn must be running before rotation.'
+done
+[[ "$(docker inspect --format '{{.State.Health.Status}}' "$server_id")" == healthy ]] \
+  || die 'HyperCord server must be healthy before rotation.'
+verify_coturn_runtime "$coturn_id" \
+  || die 'Running Coturn container/process still exposes TURN credentials; apply the Coturn migration first.'
+old_server_id=$server_id
+old_coturn_id=$coturn_id
+
+if [[ "$mode" == check ]]; then
+  echo 'TURN rotation preflight passed. No files or services were changed.'
+  exit 0
+fi
+
+command -v flock >/dev/null 2>&1 || die 'flock is required.'
+exec 9>"$install_dir/.turn-secret-rotation.lock"
+flock -n 9 || die 'Another TURN rotation is already running.'
+
+backup_root="$install_dir/backups"
+[[ ! -L "$backup_root" ]] || die 'The backups path must not be a symlink.'
+mkdir -p -- "$backup_root"
+chown root:root "$backup_root"
+chmod 0700 "$backup_root"
+backup_dir=$(mktemp -d "$backup_root/turn-secret-rotation.XXXXXX")
+chmod 0700 "$backup_dir"
+cp -p -- "$env_file" "$backup_dir/.env"
+cp -p -- "$config_file" "$backup_dir/turnserver.conf"
+
+new_secret=''
+env_tmp=''
+changed=0
+rollback() {
+  local status=$?
+  trap - EXIT
+  if [[ $status -ne 0 && $changed -eq 1 ]]; then
+    echo '[hypercord-turn-rotation] Restoring the previous TURN credentials and restarting both services.' >&2
+    if cp -p -- "$backup_dir/.env" "$env_file" \
+      && chown root:root "$env_file" && chmod 0600 "$env_file" \
+      && cp -p -- "$backup_dir/turnserver.conf" "$config_file" \
+      && chown root:65533 "$config_file" && chmod 0440 "$config_file"; then
+      compose up -d --no-deps --force-recreate --pull never coturn server >/dev/null \
+        || echo '[hypercord-turn-rotation] WARNING: automatic service rollback failed; inspect Docker Compose manually.' >&2
+    else
+      echo '[hypercord-turn-rotation] WARNING: file rollback failed; do not assume the previous credentials are active.' >&2
+    fi
+  fi
+  [[ -z "$env_tmp" ]] || rm -f -- "$env_tmp"
+  unset new_secret
+  exit "$status"
+}
+trap rollback EXIT
+
+new_secret=$(openssl rand -hex 32)
+[[ "$new_secret" =~ ^[a-f0-9]{64}$ ]] || die 'OpenSSL returned an invalid TURN secret.'
+env_tmp=$(mktemp "$install_dir/.env.rotate.XXXXXX")
+secret_count=0
+while IFS= read -r line || [[ -n "$line" ]]; do
+  if [[ "$line" == TURN_SECRET=* ]]; then
+    secret_count=$((secret_count + 1))
+    printf 'TURN_SECRET=%s\n' "$new_secret" >> "$env_tmp"
+  else
+    printf '%s\n' "$line" >> "$env_tmp"
+  fi
+done < "$env_file"
+[[ $secret_count -eq 1 ]] || die 'Expected exactly one TURN_SECRET entry in .env.'
+chown root:root "$env_tmp"
+chmod 0600 "$env_tmp"
+mv -f -- "$env_tmp" "$env_file"
+env_tmp=''
+changed=1
+
+bash "$renderer" "$env_file" "$config_file" >/dev/null
+chown root:65533 "$config_file"
+chmod 0440 "$config_file"
+bash "$migration" --check "$install_dir" >/dev/null \
+  || die 'Post-rotation file validation failed.'
+
+# Do not pull a new release as a side effect of credential rotation. Stop both
+# consumers, start Coturn with the new secret first, then bring the API back.
+# This prevents the server from issuing new credentials while Coturn still has
+# the previous shared secret.
+compose stop server coturn >/dev/null
+compose up -d --no-deps --force-recreate --pull never coturn >/dev/null
+coturn_id=$(container_id coturn)
+[[ "$coturn_id" != "$old_coturn_id" ]] || die 'Compose did not recreate Coturn.'
+[[ "$(docker inspect --format '{{.State.Running}}' "$coturn_id")" == true ]] \
+  || die 'Coturn did not start with the rotated secret.'
+verify_coturn_runtime "$coturn_id" \
+  || die 'New Coturn process exposes TURN credentials in argv or environment.'
+
+compose up -d --no-deps --force-recreate --pull never server >/dev/null
+server_id=$(container_id server)
+[[ "$server_id" != "$old_server_id" ]] || die 'Compose did not recreate the HyperCord server.'
+
+healthy=false
+for _ in $(seq 1 30); do
+  state=$(docker inspect --format '{{.State.Health.Status}}' "$server_id" 2>/dev/null || echo missing)
+  if [[ "$state" == healthy ]]; then healthy=true; break; fi
+  [[ "$state" != unhealthy && "$state" != missing ]] || die "HyperCord server health check failed after rotation (state: $state)."
+  sleep 2
+done
+[[ "$healthy" == true ]] || die 'HyperCord server did not become healthy within 60 seconds.'
+[[ "$(docker inspect --format '{{.State.Running}}' "$coturn_id")" == true ]] \
+  || die 'Coturn is not running after rotation.'
+
+verify_coturn_runtime "$coturn_id" \
+  || die 'Coturn container/process still exposes TURN credentials in argv or environment.'
+verify_server_environment "$server_id" || die 'Server container did not receive the rotated TURN credentials.'
+bash "$migration" --check "$install_dir" >/dev/null \
+  || die 'Final TURN credential/configuration validation failed.'
+
+changed=0
+trap - EXIT
+unset new_secret
+printf 'TURN secret rotated successfully. HyperCord is healthy, Coturn is running, and Coturn argv/environment are clean.\n'
+printf 'Root-only rollback backup: %s\n' "$backup_dir"

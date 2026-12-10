@@ -1,0 +1,158 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+[[ $EUID -eq 0 ]] || { echo 'Run this test as root.' >&2; exit 1; }
+real_docker=$(command -v docker)
+qa=$(mktemp -d)
+cleanup() { rm -rf -- "$qa"; }
+trap cleanup EXIT
+
+install_dir="$qa/install"
+mkdir -p "$install_dir/deploy/coturn" "$install_dir/deploy/coturn/certs" "$install_dir/deploy"
+cp "$repo/deploy/docker-compose.yml" "$install_dir/deploy/docker-compose.yml"
+cp "$repo/deploy/Caddyfile" "$install_dir/deploy/Caddyfile"
+cp "$repo/deploy/coturn/turnserver.conf" "$install_dir/deploy/coturn/turnserver.conf"
+cp "$repo/deploy/render-coturn-config.sh" "$install_dir/deploy/render-coturn-config.sh"
+cp "$repo/deploy/migrate-turn-secret.sh" "$install_dir/deploy/migrate-turn-secret.sh"
+cp "$repo/deploy/rotate-turn-secret.sh" "$install_dir/deploy/rotate-turn-secret.sh"
+printf '{}\n' > "$install_dir/firebase-sa.json"
+cat > "$install_dir/.env" <<'ENV'
+DOMAIN=turn-qa.invalid
+TURN_REALM=turn-qa.invalid
+TURN_SECRET=synthetic-rotation-secret-before-00000000000000000000
+SFU_UDP_PORT=50000
+SFU_TCP_PORT=50000
+SFU_NAT_1TO1_IP=auto
+ENV
+cat > "$install_dir/deploy/image.env" <<'ENV'
+HYPERCORD_IMAGE=hypercord:qa-unused
+ENV
+bash "$install_dir/deploy/render-coturn-config.sh" "$install_dir/.env" "$install_dir/deploy/coturn/turnserver.conf" >/dev/null
+chown root:root "$install_dir/.env"
+chmod 0600 "$install_dir/.env"
+chown root:65533 "$install_dir/deploy/coturn/turnserver.conf"
+chmod 0440 "$install_dir/deploy/coturn/turnserver.conf"
+chmod 0640 "$install_dir/deploy/image.env"
+
+mock_bin="$qa/mock-bin"
+mkdir -p "$mock_bin"
+cat > "$mock_bin/docker" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+state_file=${TEST_DOCKER_STATE:?}
+log_file=${TEST_DOCKER_LOG:?}
+if [[ ${1:-} == compose ]]; then
+  shift
+  printf 'compose %s\n' "$*" >> "$log_file"
+  if [[ " $* " == *' config '* ]]; then
+    exec "$TEST_REAL_DOCKER" compose "$@"
+  fi
+  if [[ " $* " == *' stop server coturn '* ]]; then
+    exit 0
+  fi
+  if [[ " $* " == *' up '* && " $* " == *' coturn '* ]]; then
+    : > "${state_file}-coturn"
+    exit 0
+  fi
+  if [[ " $* " == *' up '* && " $* " == *' server '* ]]; then
+    : > "${state_file}-server"
+    exit 0
+  fi
+  if [[ " $* " == *' ps -q server '* ]]; then
+    if [[ -e "${state_file}-server" ]]; then echo server-new; else echo server-old; fi
+    exit 0
+  fi
+  if [[ " $* " == *' ps -q coturn '* ]]; then
+    if [[ -e "${state_file}-coturn" ]]; then echo coturn-new; else echo coturn-old; fi
+    exit 0
+  fi
+  echo "unexpected docker compose invocation: $*" >&2
+  exit 90
+fi
+if [[ ${1:-} == inspect ]]; then
+  shift
+  format=$2
+  id=$3
+  case "$format" in
+    '{{.State.Running}}') echo true ;;
+    '{{.State.Health.Status}}')
+      if [[ ${TEST_FAIL_NEW_SERVER_HEALTH:-0} == 1 && "$id" == server-new ]]; then echo unhealthy; else echo healthy; fi
+      ;;
+    '{{json .Config.Cmd}}') echo '["-c","/etc/coturn/turnserver.conf","--pidfile=/tmp/turnserver.pid"]' ;;
+    '{{json .Config.Env}}')
+      if [[ "$id" == coturn-* ]]; then
+        echo '[]'
+      else
+        python3 - "$TEST_INSTALL_DIR/.env" <<'PYENV'
+import json, sys
+values = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    if line.startswith(("TURN_SECRET=", "TURN_REALM=")):
+        values.append(line.rstrip("\n"))
+print(json.dumps(values))
+PYENV
+      fi
+      ;;
+    *) echo "unexpected docker inspect format: $format" >&2; exit 91 ;;
+  esac
+  exit 0
+fi
+if [[ ${1:-} == top ]]; then
+  echo 'PID COMMAND'
+  echo '1 turnserver -c /etc/coturn/turnserver.conf --pidfile=/tmp/turnserver.pid'
+  exit 0
+fi
+echo "unexpected docker invocation: $*" >&2
+exit 92
+MOCK
+chmod 0755 "$mock_bin/docker"
+export TEST_REAL_DOCKER="$real_docker"
+export TEST_DOCKER_STATE="$qa/recreated"
+export TEST_DOCKER_LOG="$qa/docker.log"
+export TEST_INSTALL_DIR="$install_dir"
+export PATH="$mock_bin:$PATH"
+
+# Read-only preflight must not alter either credential file.
+env_hash_before=$(sha256sum "$install_dir/.env" | awk '{print $1}')
+config_hash_before=$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')
+bash "$install_dir/deploy/rotate-turn-secret.sh" --check "$install_dir" >/dev/null
+[[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$env_hash_before" ]]
+[[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$config_hash_before" ]]
+
+# A file-only rotation must be rejected; the operation always recreates both consumers.
+if bash "$install_dir/deploy/rotate-turn-secret.sh" --apply "$install_dir" >/dev/null 2>&1; then
+  echo 'rotation accepted --apply without --restart' >&2
+  exit 1
+fi
+
+# Successful rotation must replace the secret, update Coturn config, and recreate both services.
+bash "$install_dir/deploy/rotate-turn-secret.sh" --apply --restart "$install_dir" >/dev/null
+new_secret=$(sed -n 's/^TURN_SECRET=//p' "$install_dir/.env")
+[[ "$new_secret" =~ ^[a-f0-9]{64}$ ]]
+[[ "$new_secret" != synthetic-rotation-secret-before-00000000000000000000 ]]
+grep -qx "static-auth-secret=$new_secret" "$install_dir/deploy/coturn/turnserver.conf"
+coturn_up_line=$(grep -n -- 'up -d --no-deps --force-recreate --pull never coturn$' "$TEST_DOCKER_LOG" | tail -1 | cut -d: -f1)
+server_up_line=$(grep -n -- 'up -d --no-deps --force-recreate --pull never server$' "$TEST_DOCKER_LOG" | tail -1 | cut -d: -f1)
+[[ -n "$coturn_up_line" && -n "$server_up_line" && $coturn_up_line -lt $server_up_line ]]
+[[ -d "$install_dir/backups" ]]
+backup=$(find "$install_dir/backups" -mindepth 1 -maxdepth 1 -type d -name 'turn-secret-rotation.*' -print -quit)
+[[ -n "$backup" ]]
+[[ "$(stat -c '%u:%g:%a' "$backup")" == '0:0:700' ]]
+[[ "$(stat -c '%u:%g:%a' "$backup/.env")" == '0:0:600' ]]
+[[ "$(stat -c '%u:%g:%a' "$backup/turnserver.conf")" == '0:65533:440' ]]
+
+# A failed new server health check must restore the previous secret and config.
+old_env_hash=$(sha256sum "$install_dir/.env" | awk '{print $1}')
+old_config_hash=$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')
+rm -f "$TEST_DOCKER_STATE-server" "$TEST_DOCKER_STATE-coturn"
+export TEST_FAIL_NEW_SERVER_HEALTH=1
+if bash "$install_dir/deploy/rotate-turn-secret.sh" --apply --restart "$install_dir" >/dev/null 2>&1; then
+  echo 'rotation unexpectedly succeeded with an unhealthy replacement server' >&2
+  exit 1
+fi
+unset TEST_FAIL_NEW_SERVER_HEALTH
+[[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$old_env_hash" ]]
+[[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$old_config_hash" ]]
+
+printf 'TURN rotation tests: PASS (read-only check, successful rotation, required restart, health-failure rollback).\n'
