@@ -158,7 +158,7 @@ function hitTest(el: WbElement, px: number, py: number): boolean {
 export function WhiteboardModal({
   isOpen,
   token,
-  locale = "ru",
+  locale = "en",
   wsConnected = true,
   remoteEvent,
   remoteCursors,
