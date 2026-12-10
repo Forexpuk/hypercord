@@ -26,8 +26,8 @@ ENV
 bash "$repo/deploy/render-coturn-config.sh" "$qa/.env" "$qa/deploy/coturn/turnserver.conf"
 # Match the production root:65533 / 0440 secret-file contract. The pinned
 # Coturn image runs as nobody:nogroup, so its primary group must read the file.
-chown root:65533 "$qa/deploy/coturn/turnserver.conf"
-chmod 0440 "$qa/deploy/coturn/turnserver.conf"
+sudo chown root:65533 "$qa/deploy/coturn/turnserver.conf"
+sudo chmod 0440 "$qa/deploy/coturn/turnserver.conf"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=turn-qa.invalid \
   -keyout "$qa/tls/key.pem" -out "$qa/tls/cert.pem" 2>/dev/null
 # This disposable fixture is readable by the image's non-root UID only through
@@ -39,10 +39,10 @@ if ! jq -e '.services.coturn | .read_only == true and .cap_drop == ["ALL"] and .
   echo 'coturn runtime hardening profile is missing or incomplete' >&2
   exit 1
 fi
-grep -qx 'realm=turn-qa.invalid' "$qa/deploy/coturn/turnserver.conf"
-grep -qx 'static-auth-secret=synthetic-local-qa-only-0123456789abcdef' "$qa/deploy/coturn/turnserver.conf"
-grep -qx 'min-port=49160' "$qa/deploy/coturn/turnserver.conf"
-grep -qx 'max-port=49200' "$qa/deploy/coturn/turnserver.conf"
+sudo grep -qx 'realm=turn-qa.invalid' "$qa/deploy/coturn/turnserver.conf"
+sudo grep -qx 'static-auth-secret=synthetic-local-qa-only-0123456789abcdef' "$qa/deploy/coturn/turnserver.conf"
+sudo grep -qx 'min-port=49160' "$qa/deploy/coturn/turnserver.conf"
+sudo grep -qx 'max-port=49200' "$qa/deploy/coturn/turnserver.conf"
 image=$(jq -er '.services.coturn.image' "$qa/resolved.json")
 # Keep all runtime hardening options and the real TURN config. Change only
 # network isolation, restart policy and the mounts/arguments for test TLS.
