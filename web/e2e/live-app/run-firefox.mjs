@@ -138,7 +138,7 @@ async function liveSignedWidgetFlow(){
     await type(activation+' input:not([type="checkbox"])',pin);
     await clickText("Проверить ключ и права");
     await find(activationReview);
-    const activationButton=activation+' button';
+    const activationButton=activation+' button.primary';
     assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),true,
       "activation must remain disabled until required display consent is explicit");
     assert.equal((await state())?.enabled,false,"permission review must not activate the installed widget");
