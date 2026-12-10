@@ -78,6 +78,7 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("Project-wide Commercial Licence", license_text)
         self.assertIn("\"Fork\" means a modified version of the Software", license_text)
         self.assertIn("original project and linking to", license_text)
+        self.assertIn("If you operate a Managed Hosted Service", license_text)
         self.assertNotIn("modified or unmodified redistribution of the Software", license_text)
         self.assertIn("A contribution to plugins/README.md, plugins/sdk/, or plugins/templates/", license_text)
         self.assertIn("any other plugins/ path is not covered by either notice", license_text)
