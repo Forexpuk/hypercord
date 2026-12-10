@@ -32,7 +32,7 @@ Suggested attribution for a modified Fork:
 
 ## Third-party components
 
-This notice is not a complete third-party licence inventory. Before publishing a release or redistributing a binary, maintainers must review all shipped dependencies and assets across Go, npm, Cargo, NuGet, Gradle, containers, and other packaging systems, and include every required licence text, copyright notice, attribution, and source offer. An SBOM alone does not establish that all licence obligations have been satisfied.
+This notice is not a complete third-party licence inventory. Before publishing a release or redistributing a binary, maintainers must review all shipped dependencies and assets across Go, npm, Cargo, NuGet, Gradle, containers, and other packaging systems, and include every required licence text, copyright notice, attribution, and source offer. An SBOM or automated licence scan alone does not establish that all licence obligations have been satisfied. Machine-generated reports are triage inputs: reviewers must verify the actual licence texts, declared SPDX expressions, distribution terms, and bundled assets, including fonts and media that package scanners may not identify.
 
 ## Plugins
 
