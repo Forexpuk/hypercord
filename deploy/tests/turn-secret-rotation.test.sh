@@ -209,6 +209,42 @@ wait "$lock_pid"
 [[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$locked_env_hash" ]]
 [[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$locked_config_hash" ]]
 
+# A renderer failure after the .env replacement but before service stop must
+# restore files without disrupting the still-running old containers.
+renderer_original="$qa/render-coturn-config.original.sh"
+renderer_fail_marker="$qa/render-coturn-config.first-call"
+cp "$install_dir/deploy/render-coturn-config.sh" "$renderer_original"
+cat > "$install_dir/deploy/render-coturn-config.sh" <<'FAIL_RENDERER'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ ! -e "${TEST_RENDER_FAIL_MARKER:?}" ]]; then
+  : > "$TEST_RENDER_FAIL_MARKER"
+  exec bash "$TEST_RENDER_ORIGINAL" "$@"
+fi
+exit 88
+FAIL_RENDERER
+chown root:root "$install_dir/deploy/render-coturn-config.sh"
+chmod 0755 "$install_dir/deploy/render-coturn-config.sh"
+export TEST_RENDER_ORIGINAL="$renderer_original"
+export TEST_RENDER_FAIL_MARKER="$renderer_fail_marker"
+: > "$TEST_DOCKER_LOG"
+pre_stop_env_hash=$(sha256sum "$install_dir/.env" | awk '{print $1}')
+pre_stop_config_hash=$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')
+if bash "$install_dir/deploy/rotate-turn-secret.sh" --apply --restart "$install_dir" >/dev/null 2>&1; then
+  echo 'rotation unexpectedly succeeded when the second renderer invocation failed' >&2
+  exit 1
+fi
+[[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$pre_stop_env_hash" ]]
+[[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$pre_stop_config_hash" ]]
+if grep -Eq 'compose (stop server coturn|up -d --no-deps --force-recreate --pull never (coturn|server))' "$TEST_DOCKER_LOG"; then
+  echo 'pre-stop validation failure unnecessarily restarted live services' >&2
+  exit 1
+fi
+cp "$renderer_original" "$install_dir/deploy/render-coturn-config.sh"
+chown root:root "$install_dir/deploy/render-coturn-config.sh"
+chmod 0755 "$install_dir/deploy/render-coturn-config.sh"
+unset TEST_RENDER_ORIGINAL TEST_RENDER_FAIL_MARKER
+
 # Successful rotation must replace the secret, update Coturn config, and recreate both services.
 bash "$install_dir/deploy/rotate-turn-secret.sh" --apply --restart "$install_dir" >/dev/null
 new_secret=$(sed -n 's/^TURN_SECRET=//p' "$install_dir/.env")
@@ -241,6 +277,14 @@ fi
 unset TEST_FAIL_NEW_SERVER_HEALTH
 [[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$old_env_hash" ]]
 [[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$old_config_hash" ]]
-grep -q -- 'up -d --no-deps --force-recreate --pull never coturn server$' "$TEST_DOCKER_LOG"
+rollback_coturn_line=$(grep -n -- 'compose up -d --no-deps --force-recreate --pull never coturn
+
+printf 'TURN rotation tests: PASS (legacy-process refusal, read-only check, pre-stop failure isolation, successful rotation, Coturn-first restart, secret redaction, health-failure rollback).\n'
+ "$TEST_DOCKER_LOG" | tail -1 | cut -d: -f1)
+rollback_server_line=$(grep -n -- 'compose up -d --no-deps --force-recreate --pull never server
+
+printf 'TURN rotation tests: PASS (legacy-process refusal, read-only check, successful rotation, Coturn-first restart, secret redaction, health-failure rollback).\n'
+ "$TEST_DOCKER_LOG" | tail -1 | cut -d: -f1)
+[[ -n "$rollback_coturn_line" && -n "$rollback_server_line" && $rollback_coturn_line -lt $rollback_server_line ]]
 
 printf 'TURN rotation tests: PASS (legacy-process refusal, read-only check, successful rotation, Coturn-first restart, secret redaction, health-failure rollback).\n'
