@@ -34,14 +34,14 @@ export function canonicalModuleLocale(raw: unknown): string | null {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > 32 || !BCP47_SHAPE.test(raw)) {
     return null;
   }
-  const parts = raw.split("-");
-  parts[0] = parts[0].toLowerCase();
-  for (let i = 1; i < parts.length; i++) {
-    parts[i] = parts[i].length === 4
-      ? parts[i][0].toUpperCase() + parts[i].slice(1).toLowerCase()
-      : parts[i].toUpperCase();
+  try {
+    // Match Core's Intl-based canonicalization, including deprecated BCP 47
+    // aliases (for example, "iw" -> "he") before catalog keys are stored.
+    const [canonical] = Intl.getCanonicalLocales(raw);
+    return canonical && BCP47_SHAPE.test(canonical) ? canonical : null;
+  } catch {
+    return null;
   }
-  return parts.join("-");
 }
 
 function extractPlaceholders(pattern: string): string[] | null {
