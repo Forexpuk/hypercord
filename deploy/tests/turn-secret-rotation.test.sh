@@ -81,12 +81,15 @@ if [[ ${1:-} == inspect ]]; then
   id=$3
   case "$format" in
     '{{.State.Running}}') echo true ;;
+    '{{.Image}}')
+      if [[ "$id" == server-* ]]; then echo sha256:server-image; else echo sha256:coturn-image; fi
+      ;;
     '{{.State.Health.Status}}')
       if [[ ${TEST_FAIL_NEW_SERVER_HEALTH:-0} == 1 && "$id" == server-new ]]; then echo unhealthy; else echo healthy; fi
       ;;
     '{{json .Config.Cmd}}')
       if [[ ${TEST_LEGACY_COTURN_ARGS:-0} == 1 && "$id" == coturn-* ]]; then
-        echo '["--static-auth-secret=synthetic-test-secret","--realm=turn-qa.invalid"]'
+        echo '["--static-auth-secret","synthetic-test-secret","--realm","turn-qa.invalid"]'
       else
         echo '["-c","/etc/coturn/turnserver.conf","--pidfile=/tmp/turnserver.pid"]'
       fi
@@ -114,7 +117,7 @@ fi
 if [[ ${1:-} == top ]]; then
   echo 'PID COMMAND'
   if [[ ${TEST_LEGACY_COTURN_ARGS:-0} == 1 ]]; then
-    echo '1 turnserver --static-auth-secret=synthetic-test-secret --realm=turn-qa.invalid'
+    echo '1 turnserver --static-auth-secret synthetic-test-secret --realm turn-qa.invalid'
   else
     echo '1 turnserver -c /etc/coturn/turnserver.conf --pidfile=/tmp/turnserver.pid'
   fi

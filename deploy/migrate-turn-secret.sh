@@ -2,6 +2,7 @@
 # Move an existing Coturn static secret from Compose argv into turnserver.conf.
 # The default is read-only. --apply changes files; --restart also recreates Coturn.
 set -euo pipefail
+set +x
 
 usage() {
   cat >&2 <<'USAGE'
@@ -84,7 +85,7 @@ validate_files() {
   jq -e '
     (.services.coturn.command | type == "array") and
     any(.services.coturn.command[]; . == "--pidfile=/tmp/turnserver.pid") and
-    all(.services.coturn.command[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not)) and
+    all(.services.coturn.command[]; ((. == "--static-auth-secret" or startswith("--static-auth-secret=") or . == "--realm" or startswith("--realm=")) | not)) and
     ((.services.coturn.environment // {}) | type == "object") and
     all(((.services.coturn.environment // {}) | keys[]); . != "TURN_SECRET" and . != "TURN_REALM")
   ' "$compose_json" >/dev/null || return 11
@@ -160,13 +161,13 @@ if [[ $restart -eq 1 ]]; then
   done
   [[ "$running" == true ]] || die "Coturn did not reach the running state."
   docker inspect --format '{{json .Config.Cmd}}' "$container_id" \
-    | jq -e 'all(.[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not))' >/dev/null \
+    | jq -e 'all(.[]; ((. == "--static-auth-secret" or startswith("--static-auth-secret=") or . == "--realm" or startswith("--realm=")) | not))' >/dev/null \
     || die "Coturn container still exposes a credential argument."
   docker inspect --format '{{json .Config.Env}}' "$container_id" \
     | jq -e 'all(.[]; (startswith("TURN_SECRET=") | not) and (startswith("TURN_REALM=") | not))' >/dev/null \
     || die "Coturn container environment still exposes TURN credentials or realm."
   process_args=$(docker top "$container_id" -eo pid,args) || die "Unable to inspect the running Coturn process arguments."
-  if grep -Eq -- '--static-auth-secret=|--realm=' <<<"$process_args"; then
+  if grep -Eq -- '--static-auth-secret($|=|[[:space:]])|--realm($|=|[[:space:]])' <<<"$process_args"; then
     die "The running Coturn process still exposes a credential argument."
   fi
   echo "Coturn was recreated and no TURN secret or realm is present in its configured or running process arguments."

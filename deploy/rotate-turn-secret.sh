@@ -2,6 +2,7 @@
 # Rotate HyperCord's TURN shared secret and recreate only server + Coturn.
 # Default is read-only. A production rotation requires explicit --apply --restart.
 set -Eeuo pipefail
+set +x
 umask 077
 
 usage() {
@@ -34,7 +35,7 @@ while (($#)); do
 done
 [[ "$mode" == apply && $restart -eq 1 || "$mode" == check && $restart -eq 0 ]] \
   || die 'Use --check alone or --apply --restart. A file-only rotation is not supported.'
-[[ "$mode" == check || $EUID -eq 0 ]] || die 'Run --apply as root.'
+[[ $EUID -eq 0 ]] || die 'Run this script as root; the TURN environment and Docker socket are root-only.'
 
 for cmd in docker jq openssl flock realpath stat mktemp cp mv chown chmod python3; do
   command -v "$cmd" >/dev/null 2>&1 || die "Required command is missing: $cmd"
@@ -88,11 +89,11 @@ container_id() {
 verify_coturn_runtime() {
   local coturn_id=$1 process_args
   docker inspect --format '{{json .Config.Cmd}}' "$coturn_id" \
-    | jq -e 'all(.[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not))' >/dev/null || return 1
+    | jq -e 'all(.[]; ((. == "--static-auth-secret" or startswith("--static-auth-secret=") or . == "--realm" or startswith("--realm=")) | not))' >/dev/null || return 1
   docker inspect --format '{{json .Config.Env}}' "$coturn_id" \
     | jq -e 'all(.[]; (startswith("TURN_SECRET=") | not) and (startswith("TURN_REALM=") | not))' >/dev/null || return 1
   process_args=$(docker top "$coturn_id" -eo pid,args) || return 1
-  ! grep -Eq -- '--static-auth-secret=|--realm=' <<<"$process_args"
+  ! grep -Eq -- '--static-auth-secret($|=|[[:space:]])|--realm($|=|[[:space:]])' <<<"$process_args"
 }
 
 verify_server_environment() {
@@ -144,6 +145,8 @@ verify_coturn_runtime "$coturn_id" \
   || die 'Running Coturn container/process still exposes TURN credentials; apply the Coturn migration first.'
 old_server_id=$server_id
 old_coturn_id=$coturn_id
+old_server_image=$(docker inspect --format '{{.Image}}' "$server_id")
+old_coturn_image=$(docker inspect --format '{{.Image}}' "$coturn_id")
 
 if [[ "$mode" == check ]]; then
   echo 'TURN rotation preflight passed. No files or services were changed.'
@@ -221,6 +224,8 @@ compose stop server coturn >/dev/null
 compose up -d --no-deps --force-recreate --pull never coturn >/dev/null
 coturn_id=$(container_id coturn)
 [[ "$coturn_id" != "$old_coturn_id" ]] || die 'Compose did not recreate Coturn.'
+[[ "$(docker inspect --format '{{.Image}}' "$coturn_id")" == "$old_coturn_image" ]] \
+  || die 'Coturn image changed during secret rotation; refusing an unrelated image rollout.'
 [[ "$(docker inspect --format '{{.State.Running}}' "$coturn_id")" == true ]] \
   || die 'Coturn did not start with the rotated secret.'
 verify_coturn_runtime "$coturn_id" \
@@ -229,6 +234,8 @@ verify_coturn_runtime "$coturn_id" \
 compose up -d --no-deps --force-recreate --pull never server >/dev/null
 server_id=$(container_id server)
 [[ "$server_id" != "$old_server_id" ]] || die 'Compose did not recreate the HyperCord server.'
+[[ "$(docker inspect --format '{{.Image}}' "$server_id")" == "$old_server_image" ]] \
+  || die 'HyperCord server image changed during secret rotation; refusing an unrelated image rollout.'
 
 healthy=false
 for _ in $(seq 1 30); do
