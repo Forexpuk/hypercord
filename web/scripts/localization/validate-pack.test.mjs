@@ -85,7 +85,7 @@ describe("LOC-08 language-pack validator CLI & library", () => {
     expect(validateLanguagePackBuffer(badBraces, { reference: ref }).ok).toBe(false);
   });
 
-  it("matches Go integer parsing and preserves prototype-sensitive message keys", () => {
+  it("matches Go integer parsing and rejects prototype-sensitive __proto__ keys", () => {
     const baseText = fs.readFileSync(EXAMPLE_PACK, "utf8");
     const decimalSchema = baseText.replace('"schema_version": 1', '"schema_version": 1.0');
     expect(validateLanguagePackBuffer(Buffer.from(decimalSchema)).ok).toBe(false);
@@ -97,9 +97,8 @@ describe("LOC-08 language-pack validator CLI & library", () => {
     const messages = JSON.parse('{"__proto__":"prototype-safe translation"}');
     const pack = { ...base, messages };
     const result = validateLanguagePackBuffer(Buffer.from(JSON.stringify(pack)), { reference: null });
-    expect(result.ok).toBe(true);
-    expect(result.translatedKeys).toBe(1);
-    expect(result.canonicalJson).toContain('"__proto__":"prototype-safe translation"');
+    expect(result.ok).toBe(false);
+    expect(result.errors).toContain('invalid message key "__proto__"');
 
     const escaped = { ...base, messages: { "test.escape": "line one\nquote \"ok\"\tend" } };
     const escapedResult = validateLanguagePackBuffer(Buffer.from(JSON.stringify(escaped)), { reference: null });
