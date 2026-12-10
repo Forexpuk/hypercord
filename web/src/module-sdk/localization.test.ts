@@ -39,6 +39,21 @@ describe("LOC-06 Plugin SDK module localization contract", () => {
     expect(timerJa.t("title")).toBe("Timer");
   });
 
+  it("canonicalizes deprecated BCP 47 aliases consistently with Core locale resolution", () => {
+    const alias = validateModuleCatalogBundle("community.notes", {
+      en: { title: "Notes" },
+      locales: { iw: { title: "הערות" } },
+    });
+    const he = createScopedModuleTranslator(alias, "he");
+    expect(he.locale).toBe("he");
+    expect(he.t("title")).toBe("הערות");
+
+    expect(() => validateModuleCatalogBundle("community.notes", {
+      en: { title: "Notes" },
+      locales: { iw: { title: "First" }, he: { title: "Second" } },
+    })).toThrow(/duplicate canonical locale/i);
+  });
+
   it("rejects missing en, cross-namespace keys, unknown optional keys, placeholder mismatch, duplicate locales, and bidi injection", () => {
     expect(() => validateModuleCatalogBundle("community.x", {})).toThrow(/missing mandatory English/i);
     expect(() => validateModuleCatalogBundle("community.x", { en: {} })).toThrow(/must not be empty/i);

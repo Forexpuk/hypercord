@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { SLASH_COMMANDS } from "../app-types";
 import { describe, expect, it } from "vitest";
 import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderNames, matchingCorePlaceholders, formatCoreDateTime, formatCoreBytes, describeCoreSlashCommand, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
@@ -815,4 +817,14 @@ it("formats call-surface scope, stream and ms templates with strict placeholders
   expect(formatCoreMessage(ja, "call.units.ms", {value: 24})).toBe("24 ミリ秒");
   expect(formatCoreMessage(ja, "call.stream.number", {number: 2})).toBe("Stream 2");
   expect(formatCoreMessage(createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN}), "call.scope.sfu", {count: 2})).toBe("Go-SFU · 2 уч.");
+});
+
+it("keeps server/internal/localization/core_reference_en.json in exact parity with CORE_ENGLISH", () => {
+  const refPath = path.resolve(__dirname, "../../../../server/internal/localization/core_reference_en.json");
+  const parsed = JSON.parse(fs.readFileSync(refPath, "utf8")) as {
+    core_schema_version: number;
+    messages: Record<string, string>;
+  };
+  expect(parsed.core_schema_version).toBe(1);
+  expect(parsed.messages).toEqual(CORE_ENGLISH);
 });
