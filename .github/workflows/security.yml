@@ -268,7 +268,9 @@ jobs:
           cargo fetch --locked --manifest-path linux/Cargo.toml
 
       - name: Install pinned Cargo license reporter
-        run: cargo install cargo-license --version 0.7.0 --locked
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          cargo install cargo-license --version 0.7.0 --locked
 
       - name: Generate Cargo dependency licence inventory
         run: cargo license --all-features --json --manifest-path linux/Cargo.toml --color never > cargo-license-report.json
