@@ -134,7 +134,7 @@ func (s *Server) handleAdminInstallLanguagePack(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	validated, err := localization.ParseAndValidatePack(req.Pack, nil, coreLocalizationSchemaVersion)
+	validated, err := localization.ParseAndValidatePack(req.Pack, localization.CoreEnglishReference(), coreLocalizationSchemaVersion)
 	if err != nil {
 		s.auditLog(r, userID, role, "localization.pack.install", "", "deny", "validation_failed")
 		writeErr(w, http.StatusBadRequest, err.Error())
