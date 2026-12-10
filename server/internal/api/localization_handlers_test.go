@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"hypercord/server/internal/localization"
 )
 
 func TestLocalizationHTTPAuthorizationAndLifecycle(t *testing.T) {
@@ -28,7 +30,8 @@ func TestLocalizationHTTPAuthorizationAndLifecycle(t *testing.T) {
 		"core_schema_version": 1,
 		"local_origin": true,
 		"messages": {
-			"settings.title": "設定"
+			"settings.appearance.title": "外観",
+			"call.scope.sfu": "Go-SFU · {count} 人"
 		}
 	}`)
 	if rr := doJSON(t, h, http.MethodPost, "/api/admin/localization/packs", memberTok, map[string]any{
@@ -60,6 +63,47 @@ func TestLocalizationHTTPAuthorizationAndLifecycle(t *testing.T) {
 		t.Fatalf("expected 400 on digest mismatch, got %d", rr.Code)
 	}
 
+	// 4b. Unknown catalog key and placeholder mismatch are rejected with 400 against server-owned Core English reference.
+	unknownKeyPack := json.RawMessage(`{
+		"schema_version": 1,
+		"package_id": "community.ja",
+		"version": "1.0.0",
+		"locale": "ja",
+		"display_name": "日本語",
+		"direction": "ltr",
+		"core_schema_version": 1,
+		"local_origin": true,
+		"messages": {
+			"nonexistent.arbitrary.key": "外観"
+		}
+	}`)
+	if rr := doJSON(t, h, http.MethodPost, "/api/admin/localization/packs", adminTok, map[string]any{
+		"pack":                 unknownKeyPack,
+		"approve_local_origin": true,
+	}); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on unknown message key, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	placeholderMismatchPack := json.RawMessage(`{
+		"schema_version": 1,
+		"package_id": "community.ja",
+		"version": "1.0.0",
+		"locale": "ja",
+		"display_name": "日本語",
+		"direction": "ltr",
+		"core_schema_version": 1,
+		"local_origin": true,
+		"messages": {
+			"call.scope.sfu": "Go-SFU · {wrong_placeholder} 人"
+		}
+	}`)
+	if rr := doJSON(t, h, http.MethodPost, "/api/admin/localization/packs", adminTok, map[string]any{
+		"pack":                 placeholderMismatchPack,
+		"approve_local_origin": true,
+	}); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on placeholder mismatch, got %d: %s", rr.Code, rr.Body.String())
+	}
+
 	// 5. Admin installs valid Japanese pack at revision 0 -> 201 Created, revision 1.
 	rev0 := int64(0)
 	rr := doJSON(t, h, http.MethodPost, "/api/admin/localization/packs", adminTok, map[string]any{
@@ -73,15 +117,21 @@ func TestLocalizationHTTPAuthorizationAndLifecycle(t *testing.T) {
 	var installResp struct {
 		Revision int64 `json:"revision"`
 		Pack     struct {
-			Locale        string `json:"locale"`
-			ContentDigest string `json:"content_digest"`
+			Locale         string `json:"locale"`
+			ContentDigest  string `json:"content_digest"`
+			TranslatedKeys int    `json:"translated_keys"`
+			ReferenceKeys  int    `json:"reference_keys"`
 		} `json:"pack"`
 	}
 	if err := json.Unmarshal(rr.Body.Bytes(), &installResp); err != nil {
 		t.Fatalf("decode installResp: %v", err)
 	}
+	expectedRefCount := localization.CoreEnglishReferenceCount()
 	if installResp.Revision != 1 || installResp.Pack.Locale != "ja" || installResp.Pack.ContentDigest == "" {
 		t.Fatalf("unexpected install response: %+v", installResp)
+	}
+	if installResp.Pack.TranslatedKeys != 2 || installResp.Pack.ReferenceKeys != expectedRefCount {
+		t.Fatalf("expected translated_keys=2 and reference_keys=%d, got %+v", expectedRefCount, installResp.Pack)
 	}
 
 	// 6. Ambiguous duplicate install without replace=true -> 409 Conflict.
@@ -126,12 +176,17 @@ func TestLocalizationHTTPAuthorizationAndLifecycle(t *testing.T) {
 		t.Fatalf("expected 400 unavailable preference, got %d", rr.Code)
 	}
 
-	// Verify two-account isolation in /api/localization/inventory.
+	// Verify two-account isolation and persisted reference_keys in /api/localization/inventory.
 	adminInvRR := doJSON(t, h, http.MethodGet, "/api/localization/inventory", adminTok, nil)
 	memberInvRR := doJSON(t, h, http.MethodGet, "/api/localization/inventory", memberTok, nil)
 	var adminInv, memberInv struct {
 		ServerDefault string `json:"server_default"`
-		Resolution    struct {
+		Packs         []struct {
+			Locale         string `json:"locale"`
+			TranslatedKeys int    `json:"translated_keys"`
+			ReferenceKeys  int    `json:"reference_keys"`
+		} `json:"packs"`
+		Resolution struct {
 			EffectiveLocale string `json:"effective_locale"`
 			ShowSelector    bool   `json:"show_selector"`
 		} `json:"resolution"`
@@ -140,6 +195,9 @@ func TestLocalizationHTTPAuthorizationAndLifecycle(t *testing.T) {
 	_ = json.Unmarshal(memberInvRR.Body.Bytes(), &memberInv)
 	if adminInv.Resolution.EffectiveLocale != "ja" || memberInv.Resolution.EffectiveLocale != "en" || !memberInv.Resolution.ShowSelector {
 		t.Fatalf("account isolation mismatch: admin=%+v member=%+v", adminInv, memberInv)
+	}
+	if len(adminInv.Packs) != 1 || adminInv.Packs[0].ReferenceKeys != expectedRefCount || adminInv.Packs[0].TranslatedKeys != 2 {
+		t.Fatalf("expected persisted pack reference_keys=%d translated_keys=2, got %+v", expectedRefCount, adminInv.Packs)
 	}
 
 	// 9. Stale expected_revision on DELETE returns 409; valid revision deletes and resets default to en.
