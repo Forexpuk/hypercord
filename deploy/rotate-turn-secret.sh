@@ -129,6 +129,18 @@ for key, value in values.items():
 PY
 }
 
+# Migration and rotation must hold the same lock before reading or changing
+# credential state. Otherwise a migration can rewrite Coturn config while a
+# rotation is generating and deploying a new secret.
+if [[ "$mode" == apply ]]; then
+  command -v flock >/dev/null 2>&1 || die 'flock is required.'
+  lock_file="$install_dir/.turn-secret-operation.lock"
+  [[ ! -L "$lock_file" ]] || die 'The TURN operation lock must not be a symlink.'
+  exec 9>>"$lock_file"
+  chmod 0600 "$lock_file"
+  flock -n 9 || die 'Another TURN migration or rotation is already running.'
+fi
+
 # This shared preflight verifies that the Coturn file matches .env, the Compose
 # command/environment does not expose TURN credentials, and file ownership is safe.
 bash "$migration" --check "$install_dir" >/dev/null || die 'Coturn migration preflight failed; migrate argv/environment exposure before rotating.'
@@ -152,10 +164,6 @@ if [[ "$mode" == check ]]; then
   echo 'TURN rotation preflight passed. No files or services were changed.'
   exit 0
 fi
-
-command -v flock >/dev/null 2>&1 || die 'flock is required.'
-exec 9>"$install_dir/.turn-secret-rotation.lock"
-flock -n 9 || die 'Another TURN rotation is already running.'
 
 backup_root="$install_dir/backups"
 [[ ! -L "$backup_root" ]] || die 'The backups path must not be a symlink.'

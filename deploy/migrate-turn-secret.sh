@@ -53,8 +53,11 @@ done
 umask 077
 if [[ "$mode" == apply ]]; then
   command -v flock >/dev/null 2>&1 || die "flock is required for --apply."
-  exec 9>"$install_dir/.turn-secret-migration.lock"
-  flock -n 9 || die "Another TURN migration is already running."
+  lock_file="$install_dir/.turn-secret-operation.lock"
+  [[ ! -L "$lock_file" ]] || die "The TURN operation lock must not be a symlink."
+  exec 9>>"$lock_file"
+  chmod 0600 "$lock_file"
+  flock -n 9 || die "Another TURN migration or rotation is already running."
 fi
 
 compose() {

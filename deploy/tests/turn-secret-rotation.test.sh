@@ -157,6 +157,30 @@ if bash "$install_dir/deploy/rotate-turn-secret.sh" --apply "$install_dir" >/dev
   exit 1
 fi
 
+# Migration and rotation must serialize on one lock before either can read/write credentials.
+lock_file="$install_dir/.turn-secret-operation.lock"
+lock_ready="$qa/turn-operation-lock.ready"
+flock -n "$lock_file" bash -c 'printf ready > "$1"; sleep 2' _ "$lock_ready" &
+lock_pid=$!
+for _ in $(seq 1 100); do
+  [[ -e "$lock_ready" ]] && break
+  sleep 0.02
+done
+[[ -e "$lock_ready" ]] || { echo 'failed to acquire shared TURN operation lock' >&2; exit 1; }
+locked_env_hash=$(sha256sum "$install_dir/.env" | awk '{print $1}')
+locked_config_hash=$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')
+if bash "$install_dir/deploy/rotate-turn-secret.sh" --apply --restart "$install_dir" >/dev/null 2>&1; then
+  echo 'rotation proceeded while another TURN operation held the shared lock' >&2
+  exit 1
+fi
+if bash "$install_dir/deploy/migrate-turn-secret.sh" --apply "$install_dir" >/dev/null 2>&1; then
+  echo 'migration proceeded while another TURN operation held the shared lock' >&2
+  exit 1
+fi
+wait "$lock_pid"
+[[ "$(sha256sum "$install_dir/.env" | awk '{print $1}')" == "$locked_env_hash" ]]
+[[ "$(sha256sum "$install_dir/deploy/coturn/turnserver.conf" | awk '{print $1}')" == "$locked_config_hash" ]]
+
 # Successful rotation must replace the secret, update Coturn config, and recreate both services.
 bash "$install_dir/deploy/rotate-turn-secret.sh" --apply --restart "$install_dir" >/dev/null
 new_secret=$(sed -n 's/^TURN_SECRET=//p' "$install_dir/.env")
