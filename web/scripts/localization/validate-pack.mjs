@@ -111,15 +111,36 @@ function placeholdersMatch(a, b) {
 }
 
 function marshalCanonicalJSON(value) {
-  // Match Go encoding/json's default HTML-safe escaping so the CLI digest is
-  // byte-for-byte compatible with server/internal/localization/pack.go.
-  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/gu, (ch) => ({
+  // Go encoding/json sorts map keys lexicographically. JavaScript JSON.stringify
+  // enumerates integer-index object keys numerically, even after insertion in
+  // lexical order, so serialize the messages map explicitly to keep both
+  // runtimes byte-for-byte compatible for every accepted message key.
+  const safeString = (input) => JSON.stringify(input).replace(/[<>&\\u2028\\u2029]/gu, (ch) => ({
     "<": "\\u003c",
     ">": "\\u003e",
     "&": "\\u0026",
-    "\u2028": "\\u2028",
-    "\u2029": "\\u2029",
+    "\\u2028": "\\u2028",
+    "\\u2029": "\\u2029",
   })[ch]);
+
+  const fields = [
+    `"schema_version":${JSON.stringify(value.schema_version)}`,
+    `"package_id":${safeString(value.package_id)}`,
+    `"version":${safeString(value.version)}`,
+    `"locale":${safeString(value.locale)}`,
+    `"display_name":${safeString(value.display_name)}`,
+    `"direction":${safeString(value.direction)}`,
+    `"core_schema_version":${JSON.stringify(value.core_schema_version)}`,
+  ];
+  if (value.publisher) fields.push(`"publisher":${safeString(value.publisher)}`);
+  if (value.local_origin) fields.push('"local_origin":true');
+
+  const messages = Object.keys(value.messages)
+    .sort()
+    .map((key) => `${safeString(key)}:${safeString(value.messages[key])}`)
+    .join(",");
+  fields.push(`"messages":{${messages}}`);
+  return `{${fields.join(",")}}`;
 }
 
 /**
