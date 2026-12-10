@@ -164,6 +164,7 @@ func TestParseAndValidatePackSuccessAndDigestDeterminism(t *testing.T) {
 	ref := map[string]string{
 		"settings.title":   "Settings",
 		"dialogs.greeting": "Hello, {name} ({count})",
+		"emoji.title":      "Emoji",
 	}
 	rawA := []byte(`{
 		"schema_version": 1,
@@ -176,13 +177,15 @@ func TestParseAndValidatePackSuccessAndDigestDeterminism(t *testing.T) {
 		"local_origin": true,
 		"messages": {
 			"dialogs.greeting": "{count}件: こんにちは、{name}",
-			"settings.title": "設定"
+			"settings.title": "設定",
+			"emoji.title": "\uD83D\uDE00"
 		}
 	}`)
 	rawB := []byte(`{
 		"messages": {
 			"settings.title": "設定",
-			"dialogs.greeting": "{count}件: こんにちは、{name}"
+			"dialogs.greeting": "{count}件: こんにちは、{name}",
+			"emoji.title": "\uD83D\uDE00"
 		},
 		"local_origin": true,
 		"core_schema_version": 1,
@@ -208,7 +211,7 @@ func TestParseAndValidatePackSuccessAndDigestDeterminism(t *testing.T) {
 	if packA.ContentDigest != packB.ContentDigest {
 		t.Fatalf("expected deterministic canonical digest, got %s vs %s", packA.ContentDigest, packB.ContentDigest)
 	}
-	if packA.TranslatedKeys != 2 || packA.ReferenceKeys != 2 {
+	if packA.TranslatedKeys != 3 || packA.ReferenceKeys != 3 {
 		t.Fatalf("unexpected coverage: %d/%d", packA.TranslatedKeys, packA.ReferenceKeys)
 	}
 }
@@ -238,6 +241,14 @@ func TestParseAndValidatePackRejections(t *testing.T) {
 		{
 			name: "invalid UTF-8 rejected",
 			raw:  []byte{0x7B, 0xFF, 0x7D},
+		},
+		{
+			name: "unpaired high UTF-16 surrogate rejected",
+			raw: []byte(`{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,"messages":{"settings.title":"\uD800"}}`),
+		},
+		{
+			name: "unpaired low UTF-16 surrogate rejected",
+			raw: []byte(`{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,"messages":{"settings.title":"\uDC00"}}`),
 		},
 		{
 			name: "duplicate top-level key",
