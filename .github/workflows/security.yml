@@ -97,11 +97,34 @@ jobs:
       - name: Install pinned Gitleaks
         run: go install github.com/zricethezav/gitleaks/v8@v8.30.1
 
+      - name: Validate reviewed Gitleaks baseline metadata
+        run: python3 -m unittest discover -s scripts/tests -p 'test_gitleaks_baseline.py' -v
+
       - name: Scan current source tree
         run: gitleaks dir . --config .gitleaks.toml --redact --no-banner
 
       - name: Scan Git history against reviewed redacted baseline
-        run: gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/gitleaks-history.json"
+          set +e
+          gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner \
+            --report-format json --report-path "$report"
+          status=$?
+          python3 - "$report" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              findings = json.load(handle)
+          for finding in findings:
+              metadata = {
+                  key: finding.get(key)
+                  for key in ("Fingerprint", "RuleID", "File", "Commit", "StartLine", "EndLine", "StartColumn", "EndColumn", "Description", "Entropy", "Author", "Email", "Date", "Message", "Link")
+              }
+              print(json.dumps(metadata, sort_keys=True))
+          PY
+          exit "$status"
 
   dependencies:
     name: Dependencies / Vulnerability and SBOM
