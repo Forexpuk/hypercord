@@ -44,6 +44,9 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("plugins/LICENSE", license_text)
         self.assertIn("MIT", license_text)
         self.assertIn("Project-wide Commercial Licence", license_text)
+        self.assertIn("A contribution to plugins/README.md, plugins/sdk/, or plugins/templates/", license_text)
+        self.assertIn("any other plugins/ path is not covered by either notice", license_text)
+        self.assertNotIn("material under plugins/ outside plugins/packages/", license_text)
 
     def test_equal_authors_and_draft_approval_are_recorded(self) -> None:
         authors = (ROOT / "AUTHORS.md").read_text(encoding="utf-8")
