@@ -27,7 +27,11 @@ describe("LOC-06 AdminMcpKeysTab module-owned localization", () => {
     expect(jaHtml).toContain("Issue new MCP key");
     expect(jaHtml).toContain("Create MCP key");
 
-    const ruHtml = renderToStaticMarkup(<AdminMcpKeysTab {...baseProps} />);
+    const defaultHtml = renderToStaticMarkup(<AdminMcpKeysTab {...baseProps} />);
+    expect(defaultHtml).toContain("Issue new MCP key");
+    expect(defaultHtml).not.toMatch(/[А-Яа-яЁё]/u);
+
+    const ruHtml = renderToStaticMarkup(<AdminMcpKeysTab {...baseProps} locale="ru" />);
     expect(ruHtml).toContain("Выпустить новый MCP-ключ");
     expect(ruHtml).toContain("Создать MCP-ключ");
     expect(ruHtml).toContain("Нет активных MCP-ключей.");
