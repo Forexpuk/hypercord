@@ -185,6 +185,8 @@ jobs:
       - name: Run Firefox client-flow regression tests
         working-directory: web
         timeout-minutes: 10
+        env:
+          HC_CRYPTO_WIRE_EXCHANGE: '1'
         run: npm run test:e2e:client-flows
 
       - name: Build static web client
