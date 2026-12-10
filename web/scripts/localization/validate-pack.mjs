@@ -419,16 +419,39 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
   };
 }
 
+const DEFAULT_CORE_REFERENCE_PATH = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "..",
+  "server",
+  "internal",
+  "localization",
+  "core_reference_en.json",
+);
+
+export function loadReferenceCatalogFromFile(filePath) {
+  const refRaw = JSON.parse(fs.readFileSync(path.resolve(filePath), "utf8"));
+  return refRaw?.messages && typeof refRaw.messages === "object" ? refRaw.messages : refRaw;
+}
+
+export function loadDefaultCoreReference() {
+  return loadReferenceCatalogFromFile(DEFAULT_CORE_REFERENCE_PATH);
+}
+
 function runCli(argv) {
   const args = argv.slice(2);
   let packPath = null;
   let referencePath = null;
+  let noReference = false;
   let jsonOutput = false;
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === "--json") {
       jsonOutput = true;
+    } else if (arg === "--no-reference") {
+      noReference = true;
     } else if (arg === "--reference" && args[i + 1]) {
       referencePath = args[++i];
     } else if (!arg.startsWith("-")) {
@@ -437,16 +460,19 @@ function runCli(argv) {
   }
 
   if (!packPath) {
-    console.error("Usage: node scripts/localization/validate-pack.mjs <pack.json> [--reference <en.json>] [--json]");
+    console.error("Usage: node scripts/localization/validate-pack.mjs <pack.json> [--reference <en.json> | --no-reference] [--json]");
+    process.exit(2);
+  }
+  if (noReference && referencePath) {
+    console.error("Cannot combine --reference and --no-reference.");
     process.exit(2);
   }
 
   const resolvedPack = path.resolve(packPath);
   const rawBytes = fs.readFileSync(resolvedPack);
   let reference = null;
-  if (referencePath) {
-    const refRaw = JSON.parse(fs.readFileSync(path.resolve(referencePath), "utf8"));
-    reference = refRaw?.messages && typeof refRaw.messages === "object" ? refRaw.messages : refRaw;
+  if (!noReference) {
+    reference = referencePath ? loadReferenceCatalogFromFile(referencePath) : loadDefaultCoreReference();
   }
 
   const result = validateLanguagePackBuffer(rawBytes, { reference });

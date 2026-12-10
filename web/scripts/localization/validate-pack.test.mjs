@@ -1,9 +1,10 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { MAX_PACK_BYTES, validateLanguagePackBuffer } from "./validate-pack.mjs";
+import { MAX_PACK_BYTES, loadDefaultCoreReference, validateLanguagePackBuffer } from "./validate-pack.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EXAMPLE_PACK = path.join(__dirname, "examples", "example-ja.pack.json");
@@ -99,13 +100,50 @@ describe("LOC-08 language-pack validator CLI & library", () => {
     expect(result.coveragePct).toBeNull();
   });
 
-  it("exits 0 on valid pack via CLI and returns structured JSON with --json", () => {
+  it("exits 0 on valid pack via CLI using default Core English reference and rejects unknown keys or placeholder mismatch", () => {
+    const defaultRef = loadDefaultCoreReference();
+    const expectedRefCount = Object.keys(defaultRef).length;
+    expect(expectedRefCount).toBeGreaterThan(500);
+
     const out = execFileSync(process.execPath, [CLI_SCRIPT, EXAMPLE_PACK, "--json"], {
       encoding: "utf8",
     });
     const parsed = JSON.parse(out);
     expect(parsed.ok).toBe(true);
     expect(parsed.metadata.locale).toBe("ja");
+    expect(parsed.referenceKeys).toBe(expectedRefCount);
+    expect(parsed.coveragePct).not.toBeNull();
     expect(parsed.contentDigest).toMatch(/^[0-9a-f]{64}$/);
+
+    // Default documented CLI command (without --reference) must reject unknown keys and placeholder mismatches
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "hc-pack-cli-"));
+    try {
+      const base = JSON.parse(fs.readFileSync(EXAMPLE_PACK, "utf8"));
+      const unknownKeyPath = path.join(tmpDir, "unknown-key.json");
+      fs.writeFileSync(
+        unknownKeyPath,
+        JSON.stringify({ ...base, messages: { "nonexistent.unknown.key": "設定" } }),
+        "utf8",
+      );
+      const unknownRun = spawnSync(process.execPath, [CLI_SCRIPT, unknownKeyPath, "--json"], {
+        encoding: "utf8",
+      });
+      expect(unknownRun.status).toBe(1);
+      expect(JSON.parse(unknownRun.stdout).errors.some((e) => e.includes("unknown message key"))).toBe(true);
+
+      const badPhPath = path.join(tmpDir, "bad-placeholder.json");
+      fs.writeFileSync(
+        badPhPath,
+        JSON.stringify({ ...base, messages: { "call.scope.sfu": "Go-SFU · {wrong} 人" } }),
+        "utf8",
+      );
+      const badPhRun = spawnSync(process.execPath, [CLI_SCRIPT, badPhPath, "--json"], {
+        encoding: "utf8",
+      });
+      expect(badPhRun.status).toBe(1);
+      expect(JSON.parse(badPhRun.stdout).errors.some((e) => e.includes("placeholder mismatch"))).toBe(true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });
