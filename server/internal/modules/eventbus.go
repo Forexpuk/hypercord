@@ -2,6 +2,7 @@ package modules
 
 import (
 	"log/slog"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -101,14 +102,15 @@ func (b *EventBus) Publish(ev Event) int {
 	if ev.Timestamp == 0 {
 		ev.Timestamp = time.Now().Unix()
 	}
+	stored := cloneEvent(ev)
 	b.mu.Lock()
-	b.history = append(b.history, ev)
+	b.history = append(b.history, stored)
 	if len(b.history) > b.maxHist {
 		b.history = b.history[len(b.history)-b.maxHist:]
 	}
 	matched := make([]subscription, 0, len(b.subs))
 	for _, s := range b.subs {
-		if matchTopic(s.pattern, ev.Topic) {
+		if matchTopic(s.pattern, stored.Topic) {
 			matched = append(matched, s)
 		}
 	}
@@ -116,10 +118,24 @@ func (b *EventBus) Publish(ev Event) int {
 
 	delivered := 0
 	for _, s := range matched {
-		b.invokeSafe(s, ev)
+		if !b.isSubscribed(s.id) {
+			continue
+		}
+		b.invokeSafe(s, cloneEvent(stored))
 		delivered++
 	}
 	return delivered
+}
+
+func (b *EventBus) isSubscribed(subID uint64) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for _, s := range b.subs {
+		if s.id == subID {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *EventBus) Recent(limit int) []Event {
@@ -129,8 +145,103 @@ func (b *EventBus) Recent(limit int) []Event {
 		limit = len(b.history)
 	}
 	out := make([]Event, limit)
-	copy(out, b.history[len(b.history)-limit:])
+	src := b.history[len(b.history)-limit:]
+	for i := range src {
+		out[i] = cloneEvent(src[i])
+	}
 	return out
+}
+
+const maxEventCloneDepth = 32
+
+func cloneEvent(ev Event) Event {
+	ev.Payload = clonePayload(ev.Payload, 0)
+	return ev
+}
+
+func clonePayload(src map[string]any, depth int) map[string]any {
+	if src == nil {
+		return nil
+	}
+	out := make(map[string]any, len(src))
+	if depth >= maxEventCloneDepth {
+		for k, v := range src {
+			out[k] = v
+		}
+		return out
+	}
+	for k, v := range src {
+		out[k] = cloneValue(v, depth+1)
+	}
+	return out
+}
+
+func cloneValue(v any, depth int) any {
+	if v == nil || depth >= maxEventCloneDepth {
+		return v
+	}
+	switch x := v.(type) {
+	case map[string]any:
+		return clonePayload(x, depth)
+	case []any:
+		if x == nil {
+			return nil
+		}
+		out := make([]any, len(x))
+		for i := range x {
+			out[i] = cloneValue(x[i], depth+1)
+		}
+		return out
+	case []string:
+		if x == nil {
+			return nil
+		}
+		out := make([]string, len(x))
+		copy(out, x)
+		return out
+	case []byte:
+		if x == nil {
+			return nil
+		}
+		out := make([]byte, len(x))
+		copy(out, x)
+		return out
+	}
+
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Map:
+		if rv.IsNil() {
+			return v
+		}
+		out := reflect.MakeMapWithSize(rv.Type(), rv.Len())
+		iter := rv.MapRange()
+		for iter.Next() {
+			clonedVal := cloneValue(iter.Value().Interface(), depth+1)
+			if clonedVal == nil {
+				out.SetMapIndex(iter.Key(), reflect.Zero(rv.Type().Elem()))
+			} else {
+				out.SetMapIndex(iter.Key(), reflect.ValueOf(clonedVal))
+			}
+		}
+		return out.Interface()
+	case reflect.Slice:
+		if rv.IsNil() {
+			return v
+		}
+		out := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
+		for i := 0; i < rv.Len(); i++ {
+			clonedElem := cloneValue(rv.Index(i).Interface(), depth+1)
+			if clonedElem == nil {
+				out.Index(i).Set(reflect.Zero(rv.Type().Elem()))
+			} else {
+				out.Index(i).Set(reflect.ValueOf(clonedElem))
+			}
+		}
+		return out.Interface()
+	default:
+		return v
+	}
 }
 
 func (b *EventBus) invokeSafe(s subscription, ev Event) {

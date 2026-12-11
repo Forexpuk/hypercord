@@ -15,6 +15,53 @@ function matchTopicPattern(pattern: string, topic: string): boolean {
   return false;
 }
 
+const MAX_EVENT_CLONE_DEPTH = 32;
+
+function cloneEventValue(
+  value: unknown,
+  seen = new WeakMap<object, unknown>(),
+  depth = 0,
+): unknown {
+  if (value === null || typeof value !== "object" || depth >= MAX_EVENT_CLONE_DEPTH) {
+    return value;
+  }
+  if (seen.has(value)) {
+    return seen.get(value);
+  }
+  if (value instanceof Date) {
+    return new Date(value.getTime());
+  }
+  if (value instanceof Uint8Array) {
+    return new Uint8Array(value);
+  }
+  if (Array.isArray(value)) {
+    const out: unknown[] = [];
+    seen.set(value, out);
+    for (let i = 0; i < value.length; i++) {
+      out.push(cloneEventValue(value[i], seen, depth + 1));
+    }
+    return out;
+  }
+  const out: Record<string, unknown> = {};
+  seen.set(value, out);
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    Object.defineProperty(out, k, {
+      value: cloneEventValue(v, seen, depth + 1),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return out;
+}
+
+function cloneModuleEvent(event: ModuleEvent): ModuleEvent {
+  return {
+    ...event,
+    payload: (cloneEventValue(event.payload ?? {}) as Record<string, unknown>) || {},
+  };
+}
+
 /**
  * Centralized error-isolated EventBus connecting HyperCord Core and client/hybrid modules.
  * Throwing handlers are caught and reported without interrupting Core or other modules.
@@ -41,13 +88,15 @@ export class ModuleEventBus {
   }
 
   publish(event: ModuleEvent): void {
+    const baseEvent = cloneModuleEvent(event);
     const snapshot = this.subs.slice();
     for (const sub of snapshot) {
-      if (!matchTopicPattern(sub.pattern, event.topic)) continue;
+      if (!matchTopicPattern(sub.pattern, baseEvent.topic)) continue;
+      if (!this.subs.some((active) => active.id === sub.id)) continue;
       try {
-        sub.handler(event);
+        sub.handler(cloneModuleEvent(baseEvent));
       } catch (err) {
-        this.onError?.(sub.moduleId, event.topic, err);
+        this.onError?.(sub.moduleId, baseEvent.topic, err);
       }
     }
   }
