@@ -279,6 +279,83 @@ class LicensingMetadataTests(unittest.TestCase):
         for copy in ("linux/LICENSE", "plugins/packages/LICENSE"):
             self.assertEqual((ROOT / copy).read_bytes(), (ROOT / "LICENSE").read_bytes())
 
+    def test_qualifying_product_transfer_requires_no_second_founder_veto(self) -> None:
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        transfer = agreement.split("## 4. Operating entities, customers and business transfers", 1)[1].split("## 5.", 1)[0]
+        founder = (ROOT / "LICENSE").read_text(encoding="utf-8").split("16. SEPARATE FOUNDER INDEPENDENCE GRANTS", 1)[1]
+        for phrase in (
+            "The other Founder has no veto over a Qualifying Product Transfer",
+            "without further approval, consent, countersignature, payment or right of first refusal",
+            "no minimum age, revenue or customer count applies",
+            "Before closing, identify the transferred product and its exact source revision(s)",
+            "Before closing, the buyer must execute a written assumption",
+            "This assumption does not require the other Founder's signature",
+            "product-specific successor licence",
+            "Successive bona fide transfers of the same product business are permitted",
+            "within 30 calendar days after closing",
+            "Notice is informational, not a condition of prior consent or validity",
+            "The selling Founder retains their own previously granted non-exclusive founder permissions",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, transfer)
+        self.assertIn("without further consent, subject to a product-specific successor licence", founder)
+        self.assertIn("including all consideration from a Qualifying Product Transfer", agreement)
+
+    def test_product_transfer_cannot_be_used_to_sell_common_base_or_expand_grants(self) -> None:
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        transfer = agreement.split("## 4. Operating entities, customers and business transfers", 1)[1].split("## 5.", 1)[0]
+        for phrase in (
+            "A sale of a bare common-code licence, repository mirror, shell entity",
+            "is not a Qualifying Product Transfer",
+            "acquires no general founder privilege",
+            "or automatic entitlement to common material admitted after closing",
+            "cannot subdivide or sublicense the common base as a standalone commercial asset",
+            "not an unrestricted licence to create unrelated products",
+            "No transfer makes the common rights exclusive",
+            "rights holder expressly accepted this version of the transfer clause",
+            "A prior HCL-only grant or narrower founder grant is not expanded retroactively",
+            "Exclude, replace or separately clear any material lacking the permissions",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, transfer)
+        self.assertIn("The public HCL grant remains unchanged for everyone else", (ROOT / "LICENSE").read_text(encoding="utf-8"))
+
+    def test_unilateral_withdrawal_freezes_both_pools_without_revoking_grants(self) -> None:
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        separation = agreement.split("## 9. Unilateral withdrawal and separation", 1)[1].split("## Schedule A", 1)[0]
+        for phrase in (
+            "Either Founder may withdraw from joint project governance and cooperation at any time",
+            "without cause, the other's consent or a financial settlement",
+            "does not terminate the agreement or any vested copyright, patent or product-specific successor permissions",
+            "documented time of delivery",
+            "it cannot be backdated",
+            "A recipient's acknowledgement, signature or agreement is not required",
+            "freeze the reciprocal common-material pool for both Founders at all valid admissions",
+            "the snapshot is evidence only and does not add uncleared rights",
+            "Neither receives automatic special rights to the other's post-separation work",
+            "resumption of the ordinary joint admission procedure requires written agreement of both",
+            "an unresolved settlement does not suspend withdrawal or vested independent permissions",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, separation)
+        self.assertIn("reciprocal common-material pool then freezes at valid prior admissions", (ROOT / "LICENSE").read_text(encoding="utf-8"))
+
+    def test_post_separation_governance_and_contribution_scope_are_consistent(self) -> None:
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        template = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
+        self.assertIn("No automatic transfer of the official repository", agreement)
+        self.assertIn("neither party may claim a new official designation unilaterally", agreement)
+        self.assertIn("without further participation by the departing Founder", agreement)
+        self.assertIn("existing branch protections and reviews still apply", governance)
+        self.assertIn("Qualifying Product Transfers under Section 4, which are not reserved decisions", governance)
+        self.assertIn("ordinary official HCL contributions require public licence clearance", governance)
+        self.assertIn("ordinary official HCL contributions require public HCL consent", contributing)
+        self.assertIn("ordinary post-separation HCL contributions not admitted to the common pool", template)
+        self.assertIn("Qualifying Product Transfers under Section 4", template)
+        self.assertIn("Qualifying Product Transfers under Section 4", contributing)
+
     def test_ci_generates_multiecosystem_and_container_license_reports(self) -> None:
         security = (ROOT / ".github" / "workflows" / "security.yml").read_text(encoding="utf-8")
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")

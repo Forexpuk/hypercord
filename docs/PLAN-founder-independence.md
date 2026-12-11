@@ -11,10 +11,13 @@ Acceptance criteria:
 - [x] Reconcile HCL Sections 2–5, 6, 8, 10, 12–14 and new Section 16, retain all existing public restrictions and MIT plugin scope.
 - [x] Separate founder grant effectiveness from later public HCL publication, while keeping public adoption contingent on execution.
 - [x] Preserve prior third-party licence work, notices and tests; add textual consistency regressions.
-- [ ] Verify CI at the published revision.
+- [x] Verify CI and Security at revision 83b1ff6: CI run 48779410776 and Security run 48779338548 passed.
+- [x] Add advance permission for qualifying product business sales/change of control, including written assumption, product-specific successor rights, anti-circumvention and non-retroactivity.
+- [x] Define unilateral withdrawal, objective notice/cutoff, frozen reciprocal pool, continuing routine governance and preservation of vested grants.
+- [ ] Verify CI at the revised transfer/withdrawal revision.
 - [ ] Complete rights schedule, identify parties, choose law/forum, obtain both signatures and affected rights-holder consent, and review legal enforceability before public adoption.
 - [ ] Resolve existing third-party licence audit release blockers independently.
 
 Out of scope: signing for either Founder, changing repository ownership/branch protections, releasing software, altering runtime code, changing pre-existing contracts or user-data rights.
 
-Next action: review the exact draft together, complete the rights schedule with immutable scoped snapshots and consent evidence, settle execution details, and independently review enforceability. Do not equate green textual tests with legal effectiveness.
+Next action: review the exact revised draft together, complete the rights schedule with immutable scoped snapshots and consent evidence, settle execution details, and independently review enforceability. Do not equate green textual tests with legal effectiveness.
