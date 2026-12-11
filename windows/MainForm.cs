@@ -90,19 +90,19 @@ public sealed class MainForm : Form
         };
         Controls.Add(_webView);
 
-        var serverMenu = new ToolStripMenuItem("Сервер");
-        serverMenu.DropDownItems.Add("Production (hc.nexxrt.com)", null, (_, _) => SwitchServer(UrlPolicy.DefaultServerUrl));
-        serverMenu.DropDownItems.Add("Staging (gazenwagen.nexxrt.com)", null, (_, _) => SwitchServer(UrlPolicy.StagingServerUrl));
+        var serverMenu = new ToolStripMenuItem(ShellMessages.Get("tray.server"));
+        serverMenu.DropDownItems.Add(ShellMessages.Get("tray.production"), null, (_, _) => SwitchServer(UrlPolicy.DefaultServerUrl));
+        serverMenu.DropDownItems.Add(ShellMessages.Get("tray.staging"), null, (_, _) => SwitchServer(UrlPolicy.StagingServerUrl));
         serverMenu.DropDownItems.Add(new ToolStripSeparator());
-        serverMenu.DropDownItems.Add("Указать другой HTTPS URL...", null, (_, _) => PromptCustomServerUrl());
+        serverMenu.DropDownItems.Add(ShellMessages.Get("tray.customServerUrl"), null, (_, _) => PromptCustomServerUrl());
 
         var trayMenu = new ContextMenuStrip();
-        trayMenu.Items.Add("Открыть HyperCord", null, (_, _) => RestoreFromTray());
-        trayMenu.Items.Add("Перезагрузить", null, (_, _) => _webView.CoreWebView2?.Reload());
+        trayMenu.Items.Add(ShellMessages.Get("tray.open"), null, (_, _) => RestoreFromTray());
+        trayMenu.Items.Add(ShellMessages.Get("tray.reload"), null, (_, _) => _webView.CoreWebView2?.Reload());
         trayMenu.Items.Add(serverMenu);
-        trayMenu.Items.Add("Проверить обновления...", null, async (_, _) => await CheckForUpdatesAsync());
+        trayMenu.Items.Add(ShellMessages.Get("tray.checkUpdates"), null, async (_, _) => await CheckForUpdatesAsync());
         trayMenu.Items.Add(new ToolStripSeparator());
-        trayMenu.Items.Add("Выход", null, (_, _) =>
+        trayMenu.Items.Add(ShellMessages.Get("tray.exit"), null, (_, _) =>
         {
             SaveWindowBounds();
             _reallyExiting = true;
@@ -203,7 +203,7 @@ public sealed class MainForm : Form
     {
         using var dialog = new Form
         {
-            Text = "Адрес сервера HyperCord",
+            Text = ShellMessages.Get("serverDialog.title"),
             Width = 440,
             Height = 160,
             FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -213,10 +213,10 @@ public sealed class MainForm : Form
             BackColor = Color.FromArgb(43, 45, 49),
             ForeColor = Color.White
         };
-        var lbl = new Label { Left = 14, Top = 14, Width = 400, Text = "Введите HTTPS URL сервера (например https://hc.nexxrt.com):" };
+        var lbl = new Label { Left = 14, Top = 14, Width = 400, Text = ShellMessages.Get("serverDialog.prompt") };
         var box = new TextBox { Left = 14, Top = 38, Width = 396, Text = _config.ServerUrl, BackColor = Color.FromArgb(30, 31, 34), ForeColor = Color.White };
-        var ok = new Button { Text = "Подключиться", Left = 220, Top = 78, Width = 100, DialogResult = DialogResult.OK };
-        var cancel = new Button { Text = "Отмена", Left = 330, Top = 78, Width = 80, DialogResult = DialogResult.Cancel };
+        var ok = new Button { Text = ShellMessages.Get("serverDialog.connect"), Left = 220, Top = 78, Width = 100, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = ShellMessages.Get("serverDialog.cancel"), Left = 330, Top = 78, Width = 80, DialogResult = DialogResult.Cancel };
         dialog.Controls.AddRange(new Control[] { lbl, box, ok, cancel });
         dialog.AcceptButton = ok;
         dialog.CancelButton = cancel;
@@ -229,7 +229,7 @@ public sealed class MainForm : Form
             }
             else
             {
-                MessageBox.Show(this, "Некорректный адрес. Требуется валидный HTTPS URL без логина/пароля в ссылке.", "HyperCord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, ShellMessages.Get("serverDialog.invalidUrl"), "HyperCord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
         }
     }
@@ -287,7 +287,7 @@ public sealed class MainForm : Form
             using var resp = await UpdateHttp.SendAsync(req);
             if (!resp.IsSuccessStatusCode)
             {
-                MessageBox.Show(this, "Не удалось проверить обновления на GitHub Releases.", "Обновления HyperCord", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, ShellMessages.Get("updates.checkFailed"), ShellMessages.Get("updates.title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
@@ -302,8 +302,8 @@ public sealed class MainForm : Form
             {
                 var choice = MessageBox.Show(
                     this,
-                    $"Доступна новая версия HyperCord: v{latestClean} (установлена v{curVer}).\nОткрыть страницу релиза с SHA256SUMS?",
-                    "Обновление HyperCord",
+                    ShellMessages.Format("updates.available", null, ("latest", latestClean), ("current", curVer)),
+                    ShellMessages.Get("updates.updateTitle"),
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Information);
                 if (choice == DialogResult.Yes && UrlPolicy.IsSafeExternalUrl(htmlUrl))
@@ -313,12 +313,12 @@ public sealed class MainForm : Form
             }
             else
             {
-                MessageBox.Show(this, $"Установлена актуальная версия HyperCord (v{curVer}).", "Обновления HyperCord", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, ShellMessages.Format("updates.upToDate", null, ("current", curVer)), ShellMessages.Get("updates.title"), MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
         catch
         {
-            MessageBox.Show(this, "Ошибка сети при проверке обновлений.", "Обновления HyperCord", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, ShellMessages.Get("updates.networkError"), ShellMessages.Get("updates.title"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
     }
 
@@ -475,7 +475,7 @@ public sealed class MainForm : Form
                             _trayIcon.ShowBalloonTip(
                                 kind == "call" ? 8000 : 4000,
                                 title,
-                                string.IsNullOrWhiteSpace(body) ? "Новое событие в HyperCord" : body,
+                                string.IsNullOrWhiteSpace(body) ? ShellMessages.Get("notify.defaultBody") : body,
                                 kind == "call" ? ToolTipIcon.Warning : ToolTipIcon.Info
                             );
                             FlashTaskbar();
@@ -493,8 +493,8 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             MessageBox.Show(
-                $"Не удалось запустить WebView2 Runtime.\nУстановите Microsoft Edge WebView2 Runtime.\n\nДетали: {ex.Message}",
-                "HyperCord — Ошибка",
+                ShellMessages.Format("webview.initError", null, ("details", ex.Message)),
+                ShellMessages.Get("webview.errorTitle"),
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error
             );
@@ -508,7 +508,7 @@ public sealed class MainForm : Form
         {
             e.Cancel = true;
             Hide();
-            _trayIcon.ShowBalloonTip(2000, "HyperCord", "Приложение свёрнуто в трей", ToolTipIcon.None);
+            _trayIcon.ShowBalloonTip(2000, "HyperCord", ShellMessages.Get("tray.minimizedNotice"), ToolTipIcon.None);
         }
         else
         {
