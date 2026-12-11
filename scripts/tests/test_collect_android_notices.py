@@ -42,12 +42,20 @@ class AndroidNoticesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             collect(self.manifest, self.lock)
 
-    def test_unsafe_duplicate_and_empty_entries(self):
-        for entries in [[("../LICENSE", b"bad")], [("LICENSE", b"")], [("LICENSE", b"a"), ("LICENSE", b"b")]]:
+    def test_unsafe_and_duplicate_entries_rejected(self):
+        for entries in [[("../LICENSE", b"bad")], [("LICENSE", b"a"), ("LICENSE", b"b")]]:
             with self.subTest(entries=entries):
                 make_zip(self.aar, entries)
                 with self.assertRaises(ValueError):
                     collect(self.manifest, self.lock)
+
+    def test_empty_notice_is_preserved_and_flagged(self):
+        make_zip(self.aar, [("META-INF/third_party_licenses.txt", b"")])
+        report, notices = collect(self.manifest, self.lock)
+        package = next(p for p in report["packages"] if p["coordinate"] == "g:library:1")
+        self.assertEqual(package["empty_notice_file_count"], 1)
+        self.assertTrue(package["notice_text_missing"])
+        self.assertIn(b"third_party_licenses.txt", notices)
 
     def test_apk_exact_contents(self):
         apk = self.root / "app.apk"

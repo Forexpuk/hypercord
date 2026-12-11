@@ -27,9 +27,7 @@ def archive_notices(archive, prefix="", nested=False):
             if item.file_size > MAX_NOTICE:
                 raise ValueError(f"oversized notice: {name}")
             data = archive.read(item)
-            if not data.strip():
-                raise ValueError(f"empty notice: {name}")
-            yield prefix + name, data
+            yield prefix + name, data, not bool(data.strip())
         elif nested and (name == "classes.jar" or (name.startswith("libs/") and name.endswith(".jar"))):
             if item.file_size > MAX_JAR:
                 raise ValueError(f"oversized embedded JAR: {name}")
@@ -63,13 +61,15 @@ def collect(manifest, lock_text):
             notices = []
             if path.suffix.lower() in (".aar", ".jar"):
                 with zipfile.ZipFile(path) as archive:
-                    for name, data in archive_notices(archive, nested=path.suffix.lower() == ".aar"):
-                        notices.append({"path": name, "sha256": hashlib.sha256(data).hexdigest()})
+                    for name, data, empty in archive_notices(archive, nested=path.suffix.lower() == ".aar"):
+                        notices.append({"path": name, "sha256": hashlib.sha256(data).hexdigest(), "empty": empty})
                         chunks.extend([f"\n===== {coordinate} / {path.name} / {name} =====\n".encode(), data, b"\n"])
             artifacts.append({"name": path.name, "sha256": digest, "notices": notices})
         records.append({"coordinate": coordinate, "locked": coordinate in locked,
                         "resolved_component": coordinate in components, "artifacts": artifacts,
                         "missing_notice": not any(a["notices"] for a in artifacts),
+                        "empty_notice_file_count": sum(1 for a in artifacts for n in a["notices"] if n["empty"]),
+                        "notice_text_missing": not any(a["notices"] and any(not n["empty"] for n in a["notices"]) for a in artifacts),
                         "review_required": True})
     if not manifest["artifacts"]:
         raise ValueError("no resolved runtime artifacts")
