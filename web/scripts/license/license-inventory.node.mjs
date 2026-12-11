@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -62,6 +63,32 @@ test("manifest mismatch and symlinked notice are rejected", (t) => {
   const outside = path.join(data.root, "outside.txt"); writeFileSync(outside, "outside");
   symlinkSync(outside, license);
   assert.throws(() => collect(data), /symlinked notice/);
+});
+
+test("licence metadata disagreement is rejected", (t) => {
+  const data = fixture(); t.after(() => rmSync(data.root, { recursive: true, force: true }));
+  writeFileSync(path.join(data.root, "node_modules/next/package.json"),
+    JSON.stringify({ name: "next", version: "16.4.6", license: "Apache-2.0" }));
+  assert.throws(() => collect(data), /licence metadata mismatch/);
+});
+
+test("CLI writes both notice outputs to the static export directory", (t) => {
+  const data = fixture(); t.after(() => rmSync(data.root, { recursive: true, force: true }));
+  const lockPath = path.join(data.root, "package-lock.json");
+  const modulesPath = path.join(data.root, "module-inventory.json");
+  const output = path.join(data.root, "out", "licenses");
+  writeFileSync(lockPath, JSON.stringify(data.lock));
+  writeFileSync(modulesPath, JSON.stringify(data.modules));
+  const script = new URL("./collect.mjs", import.meta.url);
+  const result = spawnSync(process.execPath, [
+    script.pathname, "--root", data.root, "--lock", lockPath,
+    "--modules", modulesPath, "--out", output,
+  ], { cwd: data.root, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Collected 3 browser package/);
+  const inventory = JSON.parse(readFileSync(path.join(output, "CLIENT_LICENSE_INVENTORY.json"), "utf8"));
+  assert.equal(inventory.package_count, 3);
+  assert.ok(readFileSync(path.join(output, "THIRD_PARTY_NOTICES.txt")).length > 0);
 });
 
 test("missing licence metadata and notice files are explicitly reported", (t) => {
