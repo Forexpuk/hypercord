@@ -412,6 +412,66 @@ jobs:
             hypercord-monitor-migrate-linux-arm64 \
             hypercord-sbom.cdx.json > SHA256SUMS
 
+      - name: Scan release binaries and packaged files with YARA-X
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/hypercord-release-root"
+          mkdir -p "$root/android" "$root/linux"
+          unzip -q release/HyperCord-android.apk -d "$root/android"
+          tar -xzf release/HyperCord-linux-x86_64.tar.gz -C "$root/linux"
+          cp release/HyperCord-win-x64.exe "$root/HyperCord-win-x64.exe"
+          bash scripts/scan-yara.sh "$root"
+
+      - name: Check release binary reputation with VirusTotal (hash lookup only)
+        if: ${{ vars.VT_REPUTATION_SCAN_ENABLED == 'true' }}
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -n "${VT_API_KEY:-}" ]] || { echo '::error::VT_REPUTATION_SCAN_ENABLED is true but VT_API_KEY is missing from the release-management Environment.'; exit 1; }
+          [[ "$VT_API_KEY" =~ ^[A-Za-z0-9_-]+$ ]] || {
+            echo '::error::VT_API_KEY contains characters unsafe for a curl config value.'
+            exit 1
+          }
+          curl_config="$RUNNER_TEMP/virustotal-curl.conf"
+          printf 'header = "x-apikey: %s"\n' "$VT_API_KEY" > "$curl_config"
+          chmod 0600 "$curl_config"
+          trap 'rm -f "$curl_config"' EXIT
+          unset VT_API_KEY
+          for artifact in HyperCord-android.apk HyperCord-win-x64.exe HyperCord-linux-x86_64.tar.gz; do
+            digest="$(sha256sum "release/$artifact" | awk '{print $1}')"
+            response="$RUNNER_TEMP/vt-${digest}.json"
+            status="$(curl --config "$curl_config" --proto '=https' --tlsv1.2 -sS -o "$response" -w '%{http_code}' \
+              "https://www.virustotal.com/api/v3/files/${digest}")"
+            case "$status" in
+              200)
+                malicious="$(jq -er '.data.attributes.last_analysis_stats.malicious | select(type == "number" and . >= 0 and floor == .)' "$response")"
+                suspicious="$(jq -er '.data.attributes.last_analysis_stats.suspicious | select(type == "number" and . >= 0 and floor == .)' "$response")"
+                printf '%s: VirusTotal malicious=%s suspicious=%s\n' "$artifact" "$malicious" "$suspicious"
+                if (( malicious > 0 )); then
+                  echo "::error::VirusTotal reports malicious detections for $artifact (SHA-256 $digest)."
+                  exit 1
+                fi
+                if (( suspicious > 0 )); then
+                  echo "::error::VirusTotal reports suspicious detections for $artifact (SHA-256 $digest); release is blocked pending triage."
+                  exit 1
+                fi
+                ;;
+              404)
+                echo "::warning::VirusTotal has no existing reputation record for $artifact (SHA-256 $digest); no file was uploaded."
+                ;;
+              *)
+                echo "::error::VirusTotal API returned HTTP $status for $artifact. Check API quota, permissions and service availability."
+                cat "$response" | jq -c 'del(.error.details, .error.code)' 2>/dev/null || true
+                exit 1
+                ;;
+            esac
+            sleep 16
+          done
+
       - name: Attest release artifacts
         if: ${{ github.repository_visibility == 'public' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

@@ -86,8 +86,6 @@ services:
     command:
       - -c
       - /etc/coturn/turnserver.conf
-      - --static-auth-secret=${TURN_SECRET}
-      - --realm=${TURN_REALM}
       - --pidfile=/tmp/turnserver.pid
 
 volumes:

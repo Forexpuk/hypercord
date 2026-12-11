@@ -28,7 +28,7 @@ The default is `/opt/hypercord`; adjust `/etc/hypercord-deploy.conf` if the exis
 
 The Compose project name defaults to `deploy`, matching the existing README procedure (`cd deploy && docker compose ...`). **Before migration, inspect `docker compose ls`, the existing server container and its named volumes.** Set `HYPERCORD_COMPOSE_PROJECT` to the current project name. Changing it creates different named volumes and can make existing data appear to be missing.
 
-The application directory, runtime secrets and Compose files remain root-owned. Keep .env mode 0600 and firebase-sa.json owner-readable only. The server process runs as UID/GID 10001. The hypercord-deploy account has a locked password, no writable home or SSH configuration, no Docker-group membership and no direct Docker socket access. Its only SSH key is root-owned and forces one exact sudo -n /usr/local/sbin/hypercord-deploy command. A sudoers rule permits only that root-owned script with no arguments and preserves only SSH_ORIGINAL_COMMAND; do not grant general sudo or add the account to docker.
+The application directory, runtime secrets and Compose files remain root-owned. Keep `.env` owned by `root:root` with mode `0600`; keep `firebase-sa.json` owned by `root:10001` with mode `0440`, so only root and the server's supplementary application group can read it. The server process runs as UID/GID 10001. The hypercord-deploy account has a locked password, no writable home or SSH configuration, no Docker-group membership and no direct Docker socket access. Its only SSH key is root-owned and forces one exact sudo -n /usr/local/sbin/hypercord-deploy command. A sudoers rule permits only that root-owned script with no arguments and preserves only SSH_ORIGINAL_COMMAND; do not grant general sudo or add the account to docker.
 
 Open the production firewall ports used by the stack: `80/tcp`, `443/tcp`, `3478/tcp+udp`, `5349/tcp`, and `49160-49200/udp`. Keep any existing host-specific firewall restrictions; do not expose the Docker API.
 
@@ -40,7 +40,7 @@ For a fresh Ubuntu/Debian VPS with Docker Engine + Docker Compose v2 installed:
 curl -fsSL https://raw.githubusercontent.com/nexxrt/safkjkgfasgfkdjalkaffa/main/scripts/install-server.sh | sudo HYPERCORD_DOMAIN=hc.example.com bash
 ```
 
-The installer fetches Compose/Caddy/coturn configs over HTTPS, generates a random `TURN_SECRET` into mode `0600` `.env` (preserving any existing `.env`), pulls the release image, starts the stack, and verifies `/healthz`.
+The installer fetches Compose/Caddy/coturn configs over HTTPS, generates a random `TURN_SECRET` into mode `0600` `.env` (preserving any existing `.env`), renders the secret and realm into `deploy/coturn/turnserver.conf` as `root:65533` mode `0440`, pulls the release image, starts the stack, and verifies `/healthz`. Compose passes Coturn only the config path and PID-file path; the shared secret is never included in the Coturn process arguments or Docker `Config.Cmd`. The HyperCord server still receives `TURN_SECRET` through its protected `.env` because it must mint time-limited TURN credentials.
 
 ### Optional read-only SSH failure counter (Tamagotchi monitor)
 
@@ -53,6 +53,31 @@ For multi-user voice channels over the embedded Pion Go-SFU, the server uses `Bu
 ### TLS 1.3 PQC & strict CSP
 
 `deploy/Caddyfile` enforces TLS 1.2–1.3 with `x25519mlkem768` post-quantum hybrid key exchange, HSTS, `Referrer-Policy`, `Permissions-Policy`, and strict `Content-Security-Policy` headers matching the Go backend.
+
+### Existing Coturn installations: remove the command-line secret
+
+The production Compose file is intentionally copied once and is not overwritten by normal application deployments. Existing installations must therefore migrate separately after updating to this release. Run the following from a trusted checkout of this repository, or copy the renderer, migration, and rotation scripts into the same directory on the VPS; each script resolves its companion scripts relative to its own location. First inspect without changing anything:
+
+```bash
+sudo bash deploy/migrate-turn-secret.sh --check /opt/hypercord
+```
+
+Then, during a maintenance window, apply the file migration and recreate only Coturn:
+
+```bash
+sudo bash deploy/migrate-turn-secret.sh --apply --restart /opt/hypercord
+```
+
+The script creates a root-only backup of the current Compose and Coturn config, preserves the existing TURN secret, writes it into `turnserver.conf`, normalizes the relay range to the host firewall allowlist (`49160-49200/udp`), removes both the secret and redundant realm from Compose arguments, validates the resolved Compose config, and optionally recreates Coturn. Recreating Coturn interrupts active TURN relay sessions. The migration does **not** rotate the existing secret. After migration succeeds, run the separate rotation preflight and schedule a maintenance window:
+
+```bash
+sudo bash deploy/rotate-turn-secret.sh --check /opt/hypercord
+sudo bash deploy/rotate-turn-secret.sh --apply --restart /opt/hypercord
+```
+
+The rotation script generates a fresh 256-bit secret internally, updates `.env` and `turnserver.conf` without putting the value in argv or logs, creates a root-only rollback backup, and recreates only the HyperCord server and Coturn containers without pulling a new image. Both scripts read the same optional root-owned `/etc/hypercord-deploy.conf` as `remote-deploy.sh`, including `HYPERCORD_DEPLOY_DIR` and `HYPERCORD_COMPOSE_PROJECT`; an explicit `INSTALL_DIR` argument overrides the configured directory. They acquire the production `.deploy.lock` before the shared `.turn-secret-operation.lock`, serializing credential changes against image deployments and against each other. Before changing files, rotation resolves both configured Compose image references and refuses to proceed unless they still resolve to the exact image IDs of the running server and Coturn containers. It verifies server health, the new server environment, Coturn's running state, and the absence of TURN credentials from Coturn argv/environment. If the replacement server fails its health check, it restores the previous files, recreates Coturn before HyperCord, and verifies the original image IDs, Coturn runtime, server environment, and server health. Failures before service restart do not bounce the still-running production containers. If rollback verification itself fails, the script emits an explicit warning requiring manual inspection. Rotation invalidates existing TURN credentials and interrupts active TURN relay sessions. Do not paste secrets into shell commands or tickets.
+
+The relay allocation range is `49160-49200/udp`, matching the host firewall allowlist. Coturn must not allocate ports outside that range. The `max-port` setting is tested against this documented firewall range.
 
 ### coturn runtime hardening
 
@@ -69,7 +94,17 @@ Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_
 ## One-time server setup
 
 1. Install Docker Engine, the Docker Compose v2 plugin and `flock` (provided by `util-linux`). Confirm `docker compose version` and `flock --version` work.
-2. Create the deployment directory and copy the production Compose/Caddy/coturn files from the approved release. Preserve the current `.env`, `firebase-sa.json`, Docker Compose project name and named volumes.
+2. Create the deployment directory and copy the production Compose/Caddy/coturn files plus `render-coturn-config.sh`, `migrate-turn-secret.sh`, and `rotate-turn-secret.sh` from the approved release. Preserve the current `.env`, `firebase-sa.json`, Docker Compose project name and named volumes. Before starting the updated server, enforce the runtime-file ownership contract (the container runs as UID/GID 10001):
+
+   ```bash
+   sudo chown root:root /opt/hypercord/.env
+   sudo chmod 0600 /opt/hypercord/.env
+   sudo chown root:10001 /opt/hypercord/firebase-sa.json
+   sudo chmod 0440 /opt/hypercord/firebase-sa.json
+   sudo bash deploy/render-coturn-config.sh /opt/hypercord/.env /opt/hypercord/deploy/coturn/turnserver.conf
+   sudo chown root:65533 /opt/hypercord/deploy/coturn/turnserver.conf
+   sudo chmod 0440 /opt/hypercord/deploy/coturn/turnserver.conf
+   ```
 3. Do not create image.env manually for the first deployment. The root-owned deployment script writes a pending image environment file for validation and pull, leaving the active rollback reference untouched until the offline data backup has been created and verified. Existing image.env values must be either an immutable ghcr.io/nexxrt/hypercord@sha256:<64 lowercase hex> digest or the exact local bootstrap rollback tag.
 4. The first automated deployment can migrate the existing locally built server without a manual container recreation. Before stopping it, the script reads the running container immutable image config ID, creates hypercord-local:rollback-<full 64-hex image ID>, and verifies that the tag resolves to the same ID. It then stops only server, backs up and validates the existing /data volume archive, switches to the scanned GHCR digest, and health-checks the new container. If rollout fails, it restores the local image tag and restarts the previous server. Caddy, coturn, the Compose project, and the existing named volume are not recreated. Verify /healthz, login, messaging, uploads and calls after the first rollout.
 5. Install the deployment command and the exact sudoers rule as root.
@@ -128,3 +163,40 @@ For separately provisioned encrypted off-site copies of completed deployment arc
 - Do not automatically restore a database backup merely because the previous binary failed to start. First inspect migration compatibility and application logs. Restore the data archive only under an explicit recovery procedure, with the server stopped and a second copy of the current volume preserved.
 - Keep the previous image in GHCR for rollback. Do not run `docker image prune -a` as part of deployment.
 - A change to the Caddyfile, coturn configuration, ports, project name or volume topology is an infrastructure change and requires separate review; this image rollout does not overwrite those server-specific files.
+
+
+## CI/CD security scanning
+
+The Security workflow runs the repository's first-party YARA-X rules; the
+container CI job scans the extracted Linux server image filesystem; and the
+release workflow scans the extracted Android APK, Windows executable, and
+Linux package before publishing. The current rules are a small,
+conservative starter set, not a complete malware feed; keep rules under review,
+add provenance and fixtures, and triage matches before expanding the blocking
+policy. YARA-X is pinned by release version and SHA-256.
+
+The container smoke test also runs an OWASP ZAP Baseline scan against the
+ephemeral local server. This is spidering plus passive analysis, not an active
+exploit scan. CI fails on High-risk alerts and stores the JSON/HTML report for
+review; Medium/Low findings remain reportable and should be triaged. Run
+authenticated active DAST separately against a disposable staging deployment,
+with test accounts and synthetic data. Never point an active scan at production.
+
+An optional VirusTotal hash-reputation check can be enabled for the three main
+release binaries by setting the `release-management` Environment secret
+`VT_API_KEY` and the Environment variable `VT_REPUTATION_SCAN_ENABLED=true`.
+The workflow only queries existing SHA-256 records; it never uploads binaries.
+A malicious detection blocks publication, a suspicious result produces a
+warning, and an unknown hash is reported as unknown rather than treated as
+clean. Enable this only with an API plan whose terms and quota permit CI use;
+the public API is rate-limited and is not intended for commercial CI/CD use.
+Do not upload private builds or customer data to public scanning services.
+
+## Infrastructure as code
+
+Terraform adoption guidance and migration phases are in
+[`security/infrastructure-as-code.md`](../security/infrastructure-as-code.md).
+Terraform should initially import provider-side resources in a no-op plan;
+Ansible/cloud-init should own guest OS hardening, and Docker Compose should
+continue to own application services. Do not put runtime secrets or TLS private
+keys in Terraform state.

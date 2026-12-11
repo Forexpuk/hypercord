@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # HyperCord Self-Hosted Server One-Line Installer (HTTPS-only, Docker Compose + Caddy + coturn)
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/nexxrt/safkjkgfasgfkdjalkaffa/main/scripts/install-server.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/nexxrt/safkjkgfasgfkdjalkaffa/main/scripts/install-server.sh | sudo bash
 # Or with options:
-#   HYPERCORD_DOMAIN=chat.example.com HYPERCORD_DIR=/opt/hypercord bash install-server.sh
+#   sudo env HYPERCORD_DOMAIN=chat.example.com HYPERCORD_DIR=/opt/hypercord bash install-server.sh
 set -euo pipefail
 
 REPO="${HYPERCORD_REPO:-nexxrt/safkjkgfasgfkdjalkaffa}"
@@ -23,6 +23,7 @@ require_cmd() {
 require_cmd curl
 require_cmd docker
 require_cmd openssl
+require_cmd chown
 
 if ! docker compose version >/dev/null 2>&1; then
   die "'docker compose' plugin is required (Docker Engine v24+)."
@@ -57,17 +58,27 @@ TMP_FETCH="$(mktemp -d)"
 trap 'rm -rf "$TMP_FETCH"' EXIT
 
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${TAG}"
-for rel in deploy/docker-compose.yml deploy/Caddyfile deploy/coturn/turnserver.conf .env.example; do
+for rel in deploy/docker-compose.yml deploy/Caddyfile deploy/coturn/turnserver.conf deploy/render-coturn-config.sh deploy/migrate-turn-secret.sh deploy/rotate-turn-secret.sh .env.example; do
   log "Fetching ${rel}..."
   tmp_file="${TMP_FETCH}/$(basename "$rel")"
   curl --proto '=https' --tlsv1.2 -fsSL "${RAW_BASE}/${rel}" -o "$tmp_file"
   mv -f "$tmp_file" "${INSTALL_DIR}/${rel}"
 done
 
+if [[ -L "${INSTALL_DIR}/firebase-sa.json" ]]; then
+  die "firebase-sa.json must not be a symlink."
+fi
 if [[ ! -f "${INSTALL_DIR}/firebase-sa.json" ]]; then
   printf '{}\n' > "${INSTALL_DIR}/firebase-sa.json"
-  # Container runs as non-root UID 10001; placeholder {} must be readable by it.
-  chmod 644 "${INSTALL_DIR}/firebase-sa.json"
+fi
+# The server runs as UID/GID 10001. Keep the credential root-owned and readable
+# only by that application group; never leave a service-account key world-readable.
+chown root:10001 "${INSTALL_DIR}/firebase-sa.json"
+chmod 0440 "${INSTALL_DIR}/firebase-sa.json"
+
+[[ ! -L "${INSTALL_DIR}/.env" ]] || die ".env must not be a symlink."
+if [[ -e "${INSTALL_DIR}/.env" && ! -f "${INSTALL_DIR}/.env" ]]; then
+  die ".env must be a regular file."
 fi
 
 if [[ ! -f "${INSTALL_DIR}/.env" ]]; then
@@ -101,6 +112,16 @@ EOF
 else
   log "Preserving existing ${INSTALL_DIR}/.env (never overwriting secrets)."
 fi
+
+# The environment file is consumed by Docker and must remain root-only.
+[[ -f "${INSTALL_DIR}/.env" ]] || die ".env must be a regular file."
+chown root:root "${INSTALL_DIR}/.env"
+chmod 0600 "${INSTALL_DIR}/.env"
+
+# Coturn reads the shared secret from its root-owned config file, never argv.
+bash "${INSTALL_DIR}/deploy/render-coturn-config.sh" "${INSTALL_DIR}/.env" "${INSTALL_DIR}/deploy/coturn/turnserver.conf"
+chown root:65533 "${INSTALL_DIR}/deploy/coturn/turnserver.conf"
+chmod 0440 "${INSTALL_DIR}/deploy/coturn/turnserver.conf"
 
 if [[ -n "$IMAGE_DIGEST" ]]; then
   [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || die "Invalid HYPERCORD_IMAGE_DIGEST format."
