@@ -52,7 +52,7 @@ irm https://raw.githubusercontent.com/nexxrt/safkjkgfasgfkdjalkaffa/main/scripts
 
 | Path | Description |
 |:---|:---|
-| `server/` | Go `1.26.11` backend (`coder/websocket`, `modernc.org/sqlite`, embedded `pion/webrtc` Go-SFU, PQC `crypto/mlkem`, Zero-Knowledge MCP, `cmd/mcp`, `cmd/kanban-bot`). |
+| `server/` | Go `1.26.12` backend (`coder/websocket`, `modernc.org/sqlite`, embedded `pion/webrtc` Go-SFU, PQC `crypto/mlkem`, Zero-Knowledge MCP, `cmd/mcp`, `cmd/kanban-bot`). |
 | `web/` | Next.js web & PWA client (`web/out` static export, `manifest.webmanifest`, static-only `sw.js`, AudioWorklet RNNoise, Media E2EE worker). |
 | `windows/` | Native Windows desktop client (.NET 10, WinForms, WebView2, DPAPI KEK vault, server switcher, tray unread badge, global hotkeys). |
 | `linux/` | Native Linux desktop client (**Rust / Tauri v2 / WebKitGTK**, strict `url_policy`, system tray, global shortcuts, server switcher). |
