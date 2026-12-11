@@ -4,7 +4,9 @@ WORKDIR /src/web
 COPY web/package.json web/package-lock.json* ./
 RUN npm ci
 COPY web/ ./
-RUN npm run build
+RUN npm run build && npm run license:collect && \
+    test -s out/licenses/CLIENT_LICENSE_INVENTORY.json && \
+    test -s out/licenses/THIRD_PARTY_NOTICES.txt
 
 # Stage 2: Cross-compile Go binaries natively for the requested target architecture.
 FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.23@sha256:f70850ef6ce341e8b6427f677049145d63c0b7ce002d4d7e3d464828b1b96dcd AS server-builder
