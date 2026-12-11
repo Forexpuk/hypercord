@@ -1029,6 +1029,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const moduleContributions = useMemo<ModuleContributions[]>(() => {
     const ctx: ModuleContributionContext = {
       isAdmin: session.role === "admin",
+      locale: t.locale,
       widgetSnapshot,
       openSettingsTab: openUnifiedSettings,
       openCustomModule: (mod) => setActiveCustomModule(mod),
@@ -1075,6 +1076,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     resolveModuleContributions,
     session.role,
     showNotice,
+    t.locale,
     widgetSnapshot,
   ]);
 

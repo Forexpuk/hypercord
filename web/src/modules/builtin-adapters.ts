@@ -1,4 +1,9 @@
 import {
+  createScopedModuleTranslator,
+  MODULE_ENGLISH_LOCALE,
+  validateModuleCatalogBundle,
+} from "@/module-sdk/localization";
+import {
   BUILTIN_MODULE_IDS,
   type ClientModuleAdapter,
   type ModuleContributionContext,
@@ -6,6 +11,31 @@ import {
   type ModuleState,
   type ScopedCoreAPI,
 } from "./contracts";
+
+export const BUILTIN_ADAPTERS_CATALOG = validateModuleCatalogBundle("builtin.adapters", {
+  en: {
+    "whiteboard.detailFallback": "Shared infinite whiteboard",
+    "kanban.detailFallback": "Team Kanban board",
+    "kanban.msgActionLabel": "Create Kanban task",
+    "kanban.msgDraftDescription": "From message by {author} (#{channel}):\n\n{preview}",
+    "soundpad.detailFallback": "Shared room sound effects and samples",
+    "soundpad.callActionLabel": "Sounds",
+    "mcp.adminOnlyNotice": "MCP management is available to administrators only",
+    "mcp.detailFallback": "Zero-Knowledge E2EE MCP server and bots",
+  },
+  locales: {
+    ru: {
+      "whiteboard.detailFallback": "Совместная бесконечная доска",
+      "kanban.detailFallback": "Командная Kanban-доска",
+      "kanban.msgActionLabel": "Создать задачу в Kanban",
+      "kanban.msgDraftDescription": "Из сообщения {author} (#{channel}):\n\n{preview}",
+      "soundpad.detailFallback": "Общие звуковые эффекты и сэмплы комнаты",
+      "soundpad.callActionLabel": "Звуки",
+      "mcp.adminOnlyNotice": "Управление MCP доступно только администраторам",
+      "mcp.detailFallback": "Zero-Knowledge E2EE MCP-сервер и боты",
+    },
+  },
+});
 
 export const DEFAULT_PINNED_MODULE_IDS: readonly string[] = [
   BUILTIN_MODULE_IDS.WHITEBOARD,
@@ -55,7 +85,8 @@ function makeStatefulBuiltinAdapter(
 }
 
 export function createWhiteboardAdapter(openWhiteboard?: () => void) {
-  return makeStatefulBuiltinAdapter(BUILTIN_MODULE_IDS.WHITEBOARD, (state) => {
+  return makeStatefulBuiltinAdapter(BUILTIN_MODULE_IDS.WHITEBOARD, (state, ctx) => {
+    const tr = createScopedModuleTranslator(BUILTIN_ADAPTERS_CATALOG, ctx.locale ?? MODULE_ENGLISH_LOCALE);
     const open = () => openWhiteboard?.();
     const title = state.manifest.entrypoints.client?.title || state.manifest.name;
     const icon = state.manifest.icon || "board";
@@ -73,7 +104,7 @@ export function createWhiteboardAdapter(openWhiteboard?: () => void) {
           id: `mod-${state.module_id}`,
           moduleId: state.module_id,
           title: state.manifest.name,
-          detail: state.manifest.description || "Совместная бесконечная доска",
+          detail: state.manifest.description || tr.t("whiteboard.detailFallback"),
           icon,
           keys: `module plugin whiteboard доска ${state.module_id} ${state.manifest.name}`,
           onRun: open,
@@ -88,7 +119,8 @@ export function createKanbanAdapter(
   openKanban?: () => void,
   createKanbanFromMessage?: (draft: { title: string; description: string }) => void,
 ) {
-  return makeStatefulBuiltinAdapter(BUILTIN_MODULE_IDS.KANBAN, (state) => {
+  return makeStatefulBuiltinAdapter(BUILTIN_MODULE_IDS.KANBAN, (state, ctx) => {
+    const tr = createScopedModuleTranslator(BUILTIN_ADAPTERS_CATALOG, ctx.locale ?? MODULE_ENGLISH_LOCALE);
     const open = () => openKanban?.();
     const title = state.manifest.entrypoints.client?.title || state.manifest.name;
     const icon = state.manifest.icon || "check";
@@ -106,7 +138,7 @@ export function createKanbanAdapter(
           id: `mod-${state.module_id}`,
           moduleId: state.module_id,
           title: state.manifest.name,
-          detail: state.manifest.description || "Командная Kanban-доска",
+          detail: state.manifest.description || tr.t("kanban.detailFallback"),
           icon,
           keys: `module plugin kanban задачи ${state.module_id} ${state.manifest.name}`,
           onRun: open,
@@ -117,12 +149,16 @@ export function createKanbanAdapter(
             {
               id: `msg-act-${state.module_id}`,
               moduleId: state.module_id,
-              label: "Создать задачу в Kanban",
+              label: tr.t("kanban.msgActionLabel"),
               icon: "check",
               onRun: (payload) => {
                 createKanbanFromMessage?.({
                   title: payload.previewText.slice(0, 140),
-                  description: `Из сообщения ${payload.authorName} (#${payload.channelTitle}):\n\n${payload.previewText}`,
+                  description: tr.format("kanban.msgDraftDescription", {
+                    author: payload.authorName,
+                    channel: payload.channelTitle,
+                    preview: payload.previewText,
+                  }),
                 });
               },
             },
@@ -134,7 +170,8 @@ export function createKanbanAdapter(
 }
 
 export function createSoundpadAdapter(openSoundpad?: () => void) {
-  return makeStatefulBuiltinAdapter(BUILTIN_MODULE_IDS.SOUNDPAD, (state) => {
+  return makeStatefulBuiltinAdapter(BUILTIN_MODULE_IDS.SOUNDPAD, (state, ctx) => {
+    const tr = createScopedModuleTranslator(BUILTIN_ADAPTERS_CATALOG, ctx.locale ?? MODULE_ENGLISH_LOCALE);
     const open = () => openSoundpad?.();
     const title = state.manifest.entrypoints.client?.title || state.manifest.name;
     const icon = state.manifest.icon || "music";
@@ -152,7 +189,7 @@ export function createSoundpadAdapter(openSoundpad?: () => void) {
           id: `mod-${state.module_id}`,
           moduleId: state.module_id,
           title: state.manifest.name,
-          detail: state.manifest.description || "Общие звуковые эффекты и сэмплы комнаты",
+          detail: state.manifest.description || tr.t("soundpad.detailFallback"),
           icon,
           keys: `module plugin soundpad звуки саундпад ${state.module_id} ${state.manifest.name}`,
           onRun: open,
@@ -160,7 +197,7 @@ export function createSoundpadAdapter(openSoundpad?: () => void) {
       ],
       callActions: openSoundpad ? [{
         id: "soundpad-open", moduleId: state.module_id,
-        label: "Звуки", title: "Soundpad", icon: "music", onRun: open,
+        label: tr.t("soundpad.callActionLabel"), title: "Soundpad", icon: "music", onRun: open,
       }] : [],
       open,
     };
@@ -169,9 +206,10 @@ export function createSoundpadAdapter(openSoundpad?: () => void) {
 
 export function createMcpAdapter() {
   return makeStatefulBuiltinAdapter(BUILTIN_MODULE_IDS.MCP, (state, ctx) => {
+    const tr = createScopedModuleTranslator(BUILTIN_ADAPTERS_CATALOG, ctx.locale ?? MODULE_ENGLISH_LOCALE);
     const open = () => {
       if (ctx.isAdmin) ctx.openSettingsTab?.("mcp");
-      else ctx.notify?.("Управление MCP доступно только администраторам");
+      else ctx.notify?.(tr.t("mcp.adminOnlyNotice"));
     };
     const icon = "tiles";
     return {
@@ -182,7 +220,7 @@ export function createMcpAdapter() {
               id: `mod-${state.module_id}`,
               moduleId: state.module_id,
               title: state.manifest.name,
-              detail: state.manifest.description || "Zero-Knowledge E2EE MCP-сервер и боты",
+              detail: state.manifest.description || tr.t("mcp.detailFallback"),
               icon,
               keys: `module plugin mcp bots боты ${state.module_id} ${state.manifest.name}`,
               onRun: open,

@@ -8,6 +8,7 @@ import { createCoreMessageLookup, LEGACY_RUSSIAN } from "../../src/lib/localizat
 
 export async function runLocalManifestRetentionFlow(): Promise<string[]> {
   const account = "synthetic-retention-browser";
+  const ruLookup = createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN });
   const key = "hc_local_client_plugins_v1:" + account;
   const good: ModuleManifest = {
     id: "community.retention-good", name: "Synthetic fixture", version: "1.0.0",
@@ -27,6 +28,7 @@ export async function runLocalManifestRetentionFlow(): Promise<string[]> {
   async function open() {
     const ctrl = new ModuleRuntimeController(async () => ({modules: []}));
     controllers.push(ctrl);
+    ctrl.setMessageLookup(ruLookup);
     ctrl.setUserId(account);
     await ctrl.setToken("synthetic-session");
     return ctrl;
@@ -64,7 +66,7 @@ export async function runLocalManifestRetentionFlow(): Promise<string[]> {
       root.render(
         React.createElement(
           CoreMessageProvider,
-          { value: createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN }) },
+          { value: ruLookup },
           React.createElement(PluginsDialog, {
             open: true, onClose: noop, isAdmin: false, modules: partial.getSnapshot().modules,
             pinnedIds: [], onTogglePin: noop, onOpenModule: noop,

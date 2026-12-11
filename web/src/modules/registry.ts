@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
-import { createCoreMessageLookup, formatCoreMessage, LEGACY_RUSSIAN, type CoreMessageLookup } from "@/lib/localization/core-messages";
+import { createCoreMessageLookup, formatCoreMessage, type CoreMessageLookup } from "@/lib/localization/core-messages";
 import {
   CORE_API_VERSION,
   ModulePermissionError,
@@ -366,7 +366,7 @@ export class ModuleRuntimeController {
   readonly deduper = new BoundedEventDeduper();
 
   private apiFetch: ApiFetchFn;
-  private messageLookup: CoreMessageLookup = createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN });
+  private messageLookup: CoreMessageLookup = createCoreMessageLookup("en");
   private adapters: ClientModuleAdapter[];
   private token: string | null = null;
   private userId: string | null = null;
@@ -834,7 +834,8 @@ export class ModuleRuntimeController {
       });
 
       if (adapter?.getContributions) {
-        out.push(protect({ moduleId: mod.module_id, ...adapter.getContributions(mod, ctx) }));
+        const effectiveCtx = ctx.locale ? ctx : { ...ctx, locale: this.messageLookup.locale };
+        out.push(protect({ moduleId: mod.module_id, ...adapter.getContributions(mod, effectiveCtx) }));
       } else if (!mod.builtin) {
         const openFn = () => ctx.openCustomModule?.(mod);
         const contrib: ModuleContributions = { moduleId: mod.module_id, open: openFn };
