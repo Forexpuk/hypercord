@@ -8,6 +8,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "localization:inventory": "node scripts/localization/inventory.mjs",
+    "localization:validate-pack": "node scripts/localization/validate-pack.mjs",
     "localization:check": "npm run typecheck && vitest run src/lib/localization scripts/localization",
     "test": "vitest run && node --test security-tests/*.node.mjs",
     "test:security": "node --test security-tests/*.node.mjs",

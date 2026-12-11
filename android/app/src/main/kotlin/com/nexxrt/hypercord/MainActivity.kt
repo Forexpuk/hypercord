@@ -515,7 +515,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     android.widget.Toast.makeText(
                         this@MainActivity,
-                        "Сохранено в Загрузки: $safeName",
+                        AndroidShellMessages.format("download.saved", null, "filename" to safeName),
                         android.widget.Toast.LENGTH_SHORT,
                     ).show()
                 }
@@ -527,7 +527,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     android.widget.Toast.makeText(
                         this@MainActivity,
-                        "Ошибка сохранения файла",
+                        AndroidShellMessages.get("download.error"),
                         android.widget.Toast.LENGTH_SHORT,
                     ).show()
                 }

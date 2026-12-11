@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -16,15 +16,20 @@ import {
 } from "lucide-react";
 import { copyToClipboard } from "@/lib/sound";
 import {
-  MCP_PRESET_META,
+  createScopedModuleTranslator,
+  MODULE_ENGLISH_LOCALE,
+  validateModuleCatalogBundle,
+} from "@/module-sdk/localization";
+import {
   MCP_PRESET_SCOPES,
-  MCP_SCOPE_GROUPS,
   buildCompositeMcpKey,
   buildCreateMCPKeyPayload,
   buildMcpConnectionSnippets,
   filterAssignableScopes,
   formatUnixTimestamp,
   generateLocalMcpE2EEKeypair,
+  getMcpPresetMeta,
+  getMcpScopeGroups,
   getPresetsForRole,
   isAdminOnlyScope,
   resolveKeyStatus,
@@ -43,6 +48,163 @@ interface CreatedKeyReveal {
   e2eeEpochsGranted?: number;
 }
 
+export const ADMIN_MCP_KEYS_CATALOG = validateModuleCatalogBundle("builtin.mcp-admin", {
+  en: {
+    "mcpKeys.err.loadHttp": "Failed to load keys ({status})",
+    "mcpKeys.err.loadFallback": "Failed to load MCP keys",
+    "mcpKeys.err.createHttp": "Failed to create key ({status})",
+    "mcpKeys.err.createFallback": "Failed to create MCP key",
+    "mcpKeys.err.grantRoomKeys": "Key created, but automatic room E2EE key grant failed: {message}",
+    "mcpKeys.err.revokeHttp": "Failed to revoke key ({status})",
+    "mcpKeys.err.revokeFallback": "Failed to revoke key",
+    "mcpKeys.test.ok": "Connection succeeded: @{username} • scopes: {scopesCount} • E2EE epochs: {epochs}",
+    "mcpKeys.test.noEpochs": "none",
+    "mcpKeys.test.err": "Connection check failed: {message}",
+    "mcpKeys.summary.total": "Total keys: ",
+    "mcpKeys.summary.active": "Active: ",
+    "mcpKeys.summary.revoked": "Revoked / expired: ",
+    "mcpKeys.action.showRevoked": "Show revoked",
+    "mcpKeys.action.refresh": "Refresh",
+    "mcpKeys.created.title": "Key “{name}” created",
+    "mcpKeys.created.warning": "Save this secret key now — it cannot be viewed again after closing.",
+    "mcpKeys.created.hide": "Hide key",
+    "mcpKeys.created.e2eeLabel": "Unified Zero-Knowledge key for E2EE chat (local hypercord-mcp / bots only — epochs granted: {count})",
+    "mcpKeys.action.copied": "Copied",
+    "mcpKeys.action.copyE2ee": "Copy E2EE",
+    "mcpKeys.action.copy": "Copy",
+    "mcpKeys.created.httpWithE2ee": "Standard HTTP API key (direct HTTP MCP without E2EE chat: Kanban, channels, FX, metrics)",
+    "mcpKeys.created.httpOnly": "API key (URL + this key only)",
+    "mcpKeys.action.testing": "Checking...",
+    "mcpKeys.action.testConn": "Test connection (mcp_whoami)",
+    "mcpKeys.wizard.toggle": "Connection wizard (Direct HTTP / Local E2EE / Bot / cURL)",
+    "mcpKeys.wizard.tab.http": "Direct HTTP (Antigravity / Cursor)",
+    "mcpKeys.wizard.tab.stdio": "Local E2EE (hypercord-mcp)",
+    "mcpKeys.wizard.tab.bot": "Kanban Bot (.env)",
+    "mcpKeys.wizard.tab.cli": "cURL / PowerShell",
+    "mcpKeys.wizard.httpCaption": "Streamable HTTP MCP JSON (URL + API key only)",
+    "mcpKeys.wizard.stdioCaption": "hypercord-mcp stdio (URL + 1 key, auto-E2EE for all epochs)",
+    "mcpKeys.wizard.botCaption": "hypercord-kanban-bot .env (2 lines, no ROOM_KEY or EPOCH)",
+    "mcpKeys.form.title": "Issue new MCP key",
+    "mcpKeys.form.hint": "Server-side SHA-256 • Authorization: Bearer header",
+    "mcpKeys.form.nameLabel": "Key name",
+    "mcpKeys.form.namePlaceholder": "Example: cursor-kanban",
+    "mcpKeys.form.ownerLabel": "Owner",
+    "mcpKeys.form.expiryLabel": "Expiration",
+    "mcpKeys.expiry.24h": "24 hours",
+    "mcpKeys.expiry.7d": "7 days",
+    "mcpKeys.expiry.30d": "30 days",
+    "mcpKeys.expiry.90d": "90 days",
+    "mcpKeys.expiry.never": "Never",
+    "mcpKeys.expiry.custom": "Custom (hours)",
+    "mcpKeys.form.presetLabel": "Scope preset",
+    "mcpKeys.form.scopesCount": "Selected scopes: {count}",
+    "mcpKeys.form.customizeScopes": "Customize scopes manually",
+    "mcpKeys.form.nonAdminNote": "Administrative scopes (users:write, bots:write, channels:write, keys:admin) are unavailable for owner role “{role}”.",
+    "mcpKeys.form.channelsLabel": "Channel restriction (optional)",
+    "mcpKeys.form.allChannels": "All available channels",
+    "mcpKeys.form.selectedChannels": "Selected: {count}",
+    "mcpKeys.action.creating": "Creating...",
+    "mcpKeys.action.create": "Create MCP key",
+    "mcpKeys.list.title": "Issued keys ({count})",
+    "mcpKeys.list.loading": "Loading MCP keys...",
+    "mcpKeys.list.emptyAll": "No MCP keys have been created yet.",
+    "mcpKeys.list.emptyActive": "No active MCP keys.",
+    "mcpKeys.status.active": "Active",
+    "mcpKeys.status.revoked": "Revoked",
+    "mcpKeys.status.expired": "Expired",
+    "mcpKeys.meta.owner": "Owner: ",
+    "mcpKeys.meta.created": "Created: {time}",
+    "mcpKeys.meta.lastUsed": "Last used: {time}",
+    "mcpKeys.meta.expires": "Expires: {time}",
+    "mcpKeys.meta.revoked": "Revoked: {time}",
+    "mcpKeys.action.revoking": "Revoking...",
+    "mcpKeys.action.confirm": "Confirm",
+    "mcpKeys.action.cancel": "Cancel",
+    "mcpKeys.action.revoke": "Revoke",
+    "mcpKeys.meta.scopes": "Scopes:",
+    "mcpKeys.meta.channels": "Channels:",
+    "mcpKeys.meta.allChannels": "All available",
+  },
+  locales: {
+    ru: {
+      "mcpKeys.err.loadHttp": "Ошибка загрузки ключей ({status})",
+      "mcpKeys.err.loadFallback": "Не удалось загрузить MCP-ключи",
+      "mcpKeys.err.createHttp": "Ошибка создания ключа ({status})",
+      "mcpKeys.err.createFallback": "Не удалось создать MCP-ключ",
+      "mcpKeys.err.grantRoomKeys": "Ключ создан, но не удалось автоматически выдать E2EE-ключи комнаты: {message}",
+      "mcpKeys.err.revokeHttp": "Ошибка отзыва ключа ({status})",
+      "mcpKeys.err.revokeFallback": "Не удалось отозвать ключ",
+      "mcpKeys.test.ok": "Подключение успешно: @{username} • прав: {scopesCount} • E2EE эпох: {epochs}",
+      "mcpKeys.test.noEpochs": "нет",
+      "mcpKeys.test.err": "Ошибка проверки: {message}",
+      "mcpKeys.summary.total": "Всего ключей: ",
+      "mcpKeys.summary.active": "Активных: ",
+      "mcpKeys.summary.revoked": "Отозванных / истёкших: ",
+      "mcpKeys.action.showRevoked": "Показать отозванные",
+      "mcpKeys.action.refresh": "Обновить",
+      "mcpKeys.created.title": "Ключ «{name}» создан",
+      "mcpKeys.created.warning": "Сохраните этот секретный ключ сейчас — повторно посмотреть его после закрытия будет невозможно.",
+      "mcpKeys.created.hide": "Скрыть ключ",
+      "mcpKeys.created.e2eeLabel": "Единый Zero-Knowledge ключ для E2EE-чата (только для локального hypercord-mcp / ботов — эпох выдано: {count})",
+      "mcpKeys.action.copied": "Скопировано",
+      "mcpKeys.action.copyE2ee": "Копировать E2EE",
+      "mcpKeys.action.copy": "Копировать",
+      "mcpKeys.created.httpWithE2ee": "Стандартный HTTP API-ключ (для прямого HTTP MCP без E2EE-чата: Kanban, каналы, FX, метрики)",
+      "mcpKeys.created.httpOnly": "API-ключ (только URL + этот ключ)",
+      "mcpKeys.action.testing": "Проверка...",
+      "mcpKeys.action.testConn": "Проверить подключение (mcp_whoami)",
+      "mcpKeys.wizard.toggle": "Мастер подключения (Прямой HTTP / Локальный E2EE / Bot / cURL)",
+      "mcpKeys.wizard.tab.http": "Прямой HTTP (Antigravity / Cursor)",
+      "mcpKeys.wizard.tab.stdio": "Локальный E2EE (hypercord-mcp)",
+      "mcpKeys.wizard.tab.bot": "Kanban Bot (.env)",
+      "mcpKeys.wizard.tab.cli": "cURL / PowerShell",
+      "mcpKeys.wizard.httpCaption": "Streamable HTTP MCP JSON (только URL + API-ключ)",
+      "mcpKeys.wizard.stdioCaption": "hypercord-mcp stdio (URL + 1 ключ, авто-E2EE всех эпох)",
+      "mcpKeys.wizard.botCaption": "hypercord-kanban-bot .env (2 строки, без ROOM_KEY и EPOCH)",
+      "mcpKeys.form.title": "Выпустить новый MCP-ключ",
+      "mcpKeys.form.hint": "SHA-256 на сервере • Заголовок Authorization: Bearer",
+      "mcpKeys.form.nameLabel": "Название ключа",
+      "mcpKeys.form.namePlaceholder": "Например: cursor-kanban",
+      "mcpKeys.form.ownerLabel": "Владелец",
+      "mcpKeys.form.expiryLabel": "Срок действия",
+      "mcpKeys.expiry.24h": "24 часа",
+      "mcpKeys.expiry.7d": "7 дней",
+      "mcpKeys.expiry.30d": "30 дней",
+      "mcpKeys.expiry.90d": "90 дней",
+      "mcpKeys.expiry.never": "Бессрочный",
+      "mcpKeys.expiry.custom": "Свой (часы)",
+      "mcpKeys.form.presetLabel": "Профиль прав (Preset)",
+      "mcpKeys.form.scopesCount": "Выбрано прав: {count}",
+      "mcpKeys.form.customizeScopes": "Настроить права вручную",
+      "mcpKeys.form.nonAdminNote": "Для владельца с ролью «{role}» административные права (users:write, bots:write, channels:write, keys:admin) недоступны.",
+      "mcpKeys.form.channelsLabel": "Ограничение по каналам (опционально)",
+      "mcpKeys.form.allChannels": "Все доступные каналы",
+      "mcpKeys.form.selectedChannels": "Выбрано: {count}",
+      "mcpKeys.action.creating": "Создание...",
+      "mcpKeys.action.create": "Создать MCP-ключ",
+      "mcpKeys.list.title": "Выпущенные ключи ({count})",
+      "mcpKeys.list.loading": "Загрузка MCP-ключей...",
+      "mcpKeys.list.emptyAll": "MCP-ключи ещё не создавались.",
+      "mcpKeys.list.emptyActive": "Нет активных MCP-ключей.",
+      "mcpKeys.status.active": "Активен",
+      "mcpKeys.status.revoked": "Отозван",
+      "mcpKeys.status.expired": "Истёк",
+      "mcpKeys.meta.owner": "Владелец: ",
+      "mcpKeys.meta.created": "Создан: {time}",
+      "mcpKeys.meta.lastUsed": "Использован: {time}",
+      "mcpKeys.meta.expires": "Истекает: {time}",
+      "mcpKeys.meta.revoked": "Отозван: {time}",
+      "mcpKeys.action.revoking": "Отзыв...",
+      "mcpKeys.action.confirm": "Подтвердить",
+      "mcpKeys.action.cancel": "Отмена",
+      "mcpKeys.action.revoke": "Отозвать",
+      "mcpKeys.meta.scopes": "Права:",
+      "mcpKeys.meta.channels": "Каналы:",
+      "mcpKeys.meta.allChannels": "Все доступные",
+    },
+  },
+});
+
 export function AdminMcpKeysTab({
   token,
   currentUserId,
@@ -50,6 +212,7 @@ export function AdminMcpKeysTab({
   channels,
   isOpen,
   onGrantMcpKeyRoomKeys,
+  locale = MODULE_ENGLISH_LOCALE,
 }: {
   token?: string;
   currentUserId: string;
@@ -57,7 +220,15 @@ export function AdminMcpKeysTab({
   channels: AdminChannelOption[];
   isOpen: boolean;
   onGrantMcpKeyRoomKeys?: (keyId: string, e2eePubkeyB64: string) => Promise<number>;
+  locale?: string;
 }) {
+  const translator = useMemo(() => createScopedModuleTranslator(ADMIN_MCP_KEYS_CATALOG, locale), [locale]);
+  const { t, format } = translator;
+  // Language changes affect presentation, not the lifetime of the data request.
+  const translatorRef = useRef(translator);
+  translatorRef.current = translator;
+  const presetMeta = useMemo(() => getMcpPresetMeta(locale), [locale]);
+  const scopeGroups = useMemo(() => getMcpScopeGroups(locale), [locale]);
   const [keys, setKeys] = useState<MCPAPIKeyRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -136,11 +307,11 @@ export function AdminMcpKeysTab({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error || data?.message || `Ошибка загрузки ключей (${res.status})`);
+        throw new Error(data?.error || data?.message || translatorRef.current.format("mcpKeys.err.loadHttp", { status: res.status }));
       }
       setKeys(Array.isArray(data?.keys) ? data.keys : []);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Не удалось загрузить MCP-ключи");
+      setError(e instanceof Error ? e.message : translatorRef.current.t("mcpKeys.err.loadFallback"));
     } finally {
       setLoading(false);
     }
@@ -219,7 +390,7 @@ export function AdminMcpKeysTab({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error || data?.message || `Ошибка создания ключа (${res.status})`);
+        throw new Error(data?.error || data?.message || format("mcpKeys.err.createHttp", { status: res.status }));
       }
       if (data?.key && typeof data?.api_key === "string") {
         let compositeE2EEKey: string | undefined;
@@ -230,9 +401,9 @@ export function AdminMcpKeysTab({
             compositeE2EEKey = buildCompositeMcpKey(data.api_key, localPair.seedB64);
           } catch (grantErr: unknown) {
             setError(
-              `Ключ создан, но не удалось автоматически выдать E2EE-ключи комнаты: ${
-                grantErr instanceof Error ? grantErr.message : String(grantErr)
-              }`,
+              format("mcpKeys.err.grantRoomKeys", {
+                message: grantErr instanceof Error ? grantErr.message : String(grantErr),
+              }),
             );
           }
         }
@@ -249,7 +420,7 @@ export function AdminMcpKeysTab({
       setAllowedChannels([]);
       await fetchKeys();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Не удалось создать MCP-ключ");
+      setError(e instanceof Error ? e.message : t("mcpKeys.err.createFallback"));
     } finally {
       setCreating(false);
     }
@@ -283,12 +454,16 @@ export function AdminMcpKeysTab({
       const scopesCount = Array.isArray(parsed.scopes) ? parsed.scopes.length : 0;
       setTestResult({
         ok: true,
-        text: `Подключение успешно: @${parsed.username || "?"} • прав: ${scopesCount} • E2EE эпох: ${epochs.length > 0 ? epochs.join(", ") : "нет"}`,
+        text: format("mcpKeys.test.ok", {
+          username: parsed.username || "?",
+          scopesCount,
+          epochs: epochs.length > 0 ? epochs.join(", ") : t("mcpKeys.test.noEpochs"),
+        }),
       });
     } catch (e: unknown) {
       setTestResult({
         ok: false,
-        text: `Ошибка проверки: ${e instanceof Error ? e.message : String(e)}`,
+        text: format("mcpKeys.test.err", { message: e instanceof Error ? e.message : String(e) }),
       });
     } finally {
       setTestingConn(false);
@@ -306,12 +481,12 @@ export function AdminMcpKeysTab({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error || data?.message || `Ошибка отзыва ключа (${res.status})`);
+        throw new Error(data?.error || data?.message || format("mcpKeys.err.revokeHttp", { status: res.status }));
       }
       setConfirmRevokeId(null);
       await fetchKeys();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Не удалось отозвать ключ");
+      setError(e instanceof Error ? e.message : t("mcpKeys.err.revokeFallback"));
     } finally {
       setRevokingId(null);
     }
@@ -341,15 +516,15 @@ export function AdminMcpKeysTab({
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-700/80 bg-[#1a1a1f] px-4 py-3">
         <div className="flex flex-wrap items-center gap-4 text-xs">
           <div>
-            <span className="text-zinc-400">Всего ключей: </span>
+            <span className="text-zinc-400">{t("mcpKeys.summary.total")}</span>
             <span className="font-bold text-white">{keys.length}</span>
           </div>
           <div>
-            <span className="text-zinc-400">Активных: </span>
+            <span className="text-zinc-400">{t("mcpKeys.summary.active")}</span>
             <span className="font-bold text-emerald-400">{activeCount}</span>
           </div>
           <div>
-            <span className="text-zinc-400">Отозванных / истёкших: </span>
+            <span className="text-zinc-400">{t("mcpKeys.summary.revoked")}</span>
             <span className="font-bold text-zinc-300">{keys.length - activeCount}</span>
           </div>
         </div>
@@ -361,7 +536,7 @@ export function AdminMcpKeysTab({
               onChange={(e) => setShowRevoked(e.target.checked)}
               className="rounded border-zinc-600 bg-zinc-800 accent-[#6986a8]"
             />
-            Показать отозванные
+            {t("mcpKeys.action.showRevoked")}
           </label>
           <button
             type="button"
@@ -370,7 +545,7 @@ export function AdminMcpKeysTab({
             className="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Обновить
+            {t("mcpKeys.action.refresh")}
           </button>
         </div>
       </div>
@@ -394,10 +569,10 @@ export function AdminMcpKeysTab({
             <div>
               <div className="flex items-center gap-2 text-sm font-bold text-emerald-300">
                 <Key className="h-4 w-4" />
-                Ключ «{createdSecret.key.name}» создан
+                {format("mcpKeys.created.title", { name: createdSecret.key.name })}
               </div>
               <p className="mt-1 text-xs text-zinc-300">
-                Сохраните этот секретный ключ сейчас — повторно посмотреть его после закрытия будет невозможно.
+                {t("mcpKeys.created.warning")}
               </p>
             </div>
             <button
@@ -405,7 +580,7 @@ export function AdminMcpKeysTab({
               onClick={() => setCreatedSecret(null)}
               className="rounded-lg bg-zinc-800/80 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-700 hover:text-white"
             >
-              Скрыть ключ
+              {t("mcpKeys.created.hide")}
             </button>
           </div>
 
@@ -413,7 +588,7 @@ export function AdminMcpKeysTab({
             {createdSecret.compositeE2EEKey && (
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px] font-semibold text-emerald-300">
-                  <span>Единый Zero-Knowledge ключ для E2EE-чата (только для локального hypercord-mcp / ботов — эпох выдано: {createdSecret.e2eeEpochsGranted ?? 0})</span>
+                  <span>{format("mcpKeys.created.e2eeLabel", { count: createdSecret.e2eeEpochsGranted ?? 0 })}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/40 bg-[#1a1a1f] px-3 py-2">
                   <code
@@ -428,7 +603,7 @@ export function AdminMcpKeysTab({
                     className="flex shrink-0 items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
                   >
                     {copiedId === "secret-e2ee" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                    {copiedId === "secret-e2ee" ? "Скопировано" : "Копировать E2EE"}
+                    {copiedId === "secret-e2ee" ? t("mcpKeys.action.copied") : t("mcpKeys.action.copyE2ee")}
                   </button>
                 </div>
               </div>
@@ -437,8 +612,8 @@ export function AdminMcpKeysTab({
             <div className="space-y-1">
               <div className="text-[11px] font-semibold text-zinc-400">
                 {createdSecret.compositeE2EEKey
-                  ? "Стандартный HTTP API-ключ (для прямого HTTP MCP без E2EE-чата: Kanban, каналы, FX, метрики)"
-                  : "API-ключ (только URL + этот ключ)"}
+                  ? t("mcpKeys.created.httpWithE2ee")
+                  : t("mcpKeys.created.httpOnly")}
               </div>
               <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/30 bg-[#1a1a1f] px-3 py-2">
                 <code
@@ -453,7 +628,7 @@ export function AdminMcpKeysTab({
                   className="flex shrink-0 items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
                 >
                   {copiedId === "secret" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copiedId === "secret" ? "Скопировано" : "Копировать"}
+                  {copiedId === "secret" ? t("mcpKeys.action.copied") : t("mcpKeys.action.copy")}
                 </button>
               </div>
             </div>
@@ -467,7 +642,7 @@ export function AdminMcpKeysTab({
                 className="flex items-center gap-1.5 rounded-lg bg-[#6986a8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#7b97b8] disabled:opacity-50"
               >
                 <Shield className="h-3.5 w-3.5" />
-                {testingConn ? "Проверка..." : "Проверить подключение (mcp_whoami)"}
+                {testingConn ? t("mcpKeys.action.testing") : t("mcpKeys.action.testConn")}
               </button>
               {testResult && (
                 <span className={`text-xs ${testResult.ok ? "text-emerald-300" : "text-rose-300"}`}>
@@ -484,7 +659,7 @@ export function AdminMcpKeysTab({
               className="flex items-center gap-1.5 text-xs font-medium text-emerald-300 hover:text-emerald-200"
             >
               <Terminal className="h-3.5 w-3.5" />
-              Мастер подключения (Прямой HTTP / Локальный E2EE / Bot / cURL)
+              {t("mcpKeys.wizard.toggle")}
               {showSnippets ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
 
@@ -492,10 +667,10 @@ export function AdminMcpKeysTab({
               <div className="mt-2.5 space-y-2 text-xs">
                 <div className="flex flex-wrap gap-1.5">
                   {[
-                    { id: "http" as const, label: "Прямой HTTP (Antigravity / Cursor)" },
-                    { id: "stdio" as const, label: "Локальный E2EE (hypercord-mcp)" },
-                    { id: "bot" as const, label: "Kanban Bot (.env)" },
-                    { id: "cli" as const, label: "cURL / PowerShell" },
+                    { id: "http" as const, label: t("mcpKeys.wizard.tab.http") },
+                    { id: "stdio" as const, label: t("mcpKeys.wizard.tab.stdio") },
+                    { id: "bot" as const, label: t("mcpKeys.wizard.tab.bot") },
+                    { id: "cli" as const, label: t("mcpKeys.wizard.tab.cli") },
                   ].map((tab) => (
                     <button
                       key={tab.id}
@@ -515,14 +690,14 @@ export function AdminMcpKeysTab({
                 {snippetTab === "http" && (
                   <div className="rounded-lg border border-zinc-700/80 bg-[#1a1a1f] p-2.5">
                     <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-zinc-400">
-                      <span>Streamable HTTP MCP JSON (только URL + API-ключ)</span>
+                      <span>{t("mcpKeys.wizard.httpCaption")}</span>
                       <button
                         type="button"
                         onClick={() => markCopied("http", snippets.httpConfigJson)}
                         className="flex items-center gap-1 text-[#89acd7] hover:text-[#a4c3e8]"
                       >
                         {copiedId === "http" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                        {copiedId === "http" ? "Скопировано" : "Копировать"}
+                        {copiedId === "http" ? t("mcpKeys.action.copied") : t("mcpKeys.action.copy")}
                       </button>
                     </div>
                     <pre className="overflow-x-auto font-mono text-[11px] text-zinc-200 whitespace-pre-wrap break-all">
@@ -534,14 +709,14 @@ export function AdminMcpKeysTab({
                 {snippetTab === "stdio" && (
                   <div className="rounded-lg border border-zinc-700/80 bg-[#1a1a1f] p-2.5">
                     <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-zinc-400">
-                      <span>hypercord-mcp stdio (URL + 1 ключ, авто-E2EE всех эпох)</span>
+                      <span>{t("mcpKeys.wizard.stdioCaption")}</span>
                       <button
                         type="button"
                         onClick={() => markCopied("stdio", snippets.stdioConfigJson)}
                         className="flex items-center gap-1 text-[#89acd7] hover:text-[#a4c3e8]"
                       >
                         {copiedId === "stdio" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                        {copiedId === "stdio" ? "Скопировано" : "Копировать"}
+                        {copiedId === "stdio" ? t("mcpKeys.action.copied") : t("mcpKeys.action.copy")}
                       </button>
                     </div>
                     <pre className="overflow-x-auto font-mono text-[11px] text-zinc-200 whitespace-pre-wrap break-all">
@@ -553,14 +728,14 @@ export function AdminMcpKeysTab({
                 {snippetTab === "bot" && (
                   <div className="rounded-lg border border-zinc-700/80 bg-[#1a1a1f] p-2.5">
                     <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-zinc-400">
-                      <span>hypercord-kanban-bot .env (2 строки, без ROOM_KEY и EPOCH)</span>
+                      <span>{t("mcpKeys.wizard.botCaption")}</span>
                       <button
                         type="button"
                         onClick={() => markCopied("bot-env", snippets.kanbanBotEnv)}
                         className="flex items-center gap-1 text-[#89acd7] hover:text-[#a4c3e8]"
                       >
                         {copiedId === "bot-env" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                        {copiedId === "bot-env" ? "Скопировано" : "Копировать"}
+                        {copiedId === "bot-env" ? t("mcpKeys.action.copied") : t("mcpKeys.action.copy")}
                       </button>
                     </div>
                     <pre className="overflow-x-auto font-mono text-[11px] text-zinc-200 whitespace-pre-wrap break-all">
@@ -584,7 +759,7 @@ export function AdminMcpKeysTab({
                             className="flex items-center gap-1 text-[#89acd7] hover:text-[#a4c3e8]"
                           >
                             {copiedId === item.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                            {copiedId === item.id ? "Скопировано" : "Копировать"}
+                            {copiedId === item.id ? t("mcpKeys.action.copied") : t("mcpKeys.action.copy")}
                           </button>
                         </div>
                         <pre className="overflow-x-auto font-mono text-[11px] text-zinc-200 whitespace-pre-wrap break-all">
@@ -608,27 +783,27 @@ export function AdminMcpKeysTab({
         <div className="flex items-center justify-between">
           <h3 className="flex items-center gap-2 text-sm font-bold text-white">
             <Plus className="h-4 w-4 text-[#89acd7]" />
-            Выпустить новый MCP-ключ
+            {t("mcpKeys.form.title")}
           </h3>
-          <span className="text-[11px] text-zinc-400">SHA-256 на сервере • Заголовок Authorization: Bearer</span>
+          <span className="text-[11px] text-zinc-400">{t("mcpKeys.form.hint")}</span>
         </div>
 
         <div className="grid gap-3 md:grid-cols-3">
           <div>
-            <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">Название ключа</label>
+            <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">{t("mcpKeys.form.nameLabel")}</label>
             <input
               data-testid="mcp-key-name-input"
               type="text"
               value={keyName}
               onChange={(e) => setKeyName(e.target.value)}
-              placeholder="Например: cursor-kanban"
+              placeholder={t("mcpKeys.form.namePlaceholder")}
               maxLength={80}
               className="w-full rounded-lg border border-zinc-700 bg-[#242429] px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-[#6986a8] focus:outline-none"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">Владелец</label>
+            <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">{t("mcpKeys.form.ownerLabel")}</label>
             <select
               data-testid="mcp-key-owner-select"
               value={ownerUserId}
@@ -644,19 +819,19 @@ export function AdminMcpKeysTab({
           </div>
 
           <div>
-            <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">Срок действия</label>
+            <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">{t("mcpKeys.form.expiryLabel")}</label>
             <div className="flex gap-2">
               <select
                 value={expiryMode}
                 onChange={(e) => setExpiryMode(e.target.value as typeof expiryMode)}
                 className="w-full rounded-lg border border-zinc-700 bg-[#242429] px-3 py-2 text-sm text-white focus:border-[#6986a8] focus:outline-none"
               >
-                <option value="24">24 часа</option>
-                <option value="168">7 дней</option>
-                <option value="720">30 дней</option>
-                <option value="2160">90 дней</option>
-                <option value="never">Бессрочный</option>
-                <option value="custom">Свой (часы)</option>
+                <option value="24">{t("mcpKeys.expiry.24h")}</option>
+                <option value="168">{t("mcpKeys.expiry.7d")}</option>
+                <option value="720">{t("mcpKeys.expiry.30d")}</option>
+                <option value="2160">{t("mcpKeys.expiry.90d")}</option>
+                <option value="never">{t("mcpKeys.expiry.never")}</option>
+                <option value="custom">{t("mcpKeys.expiry.custom")}</option>
               </select>
               {expiryMode === "custom" && (
                 <input
@@ -675,8 +850,8 @@ export function AdminMcpKeysTab({
         {/* Presets */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase text-zinc-400">Профиль прав (Preset)</span>
-            <span className="text-[11px] text-zinc-400">Выбрано прав: {selectedScopes.length}</span>
+            <span className="text-[11px] font-semibold uppercase text-zinc-400">{t("mcpKeys.form.presetLabel")}</span>
+            <span className="text-[11px] text-zinc-400">{format("mcpKeys.form.scopesCount", { count: selectedScopes.length })}</span>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {availablePresets.map((preset) => {
@@ -686,14 +861,14 @@ export function AdminMcpKeysTab({
                   key={preset}
                   type="button"
                   onClick={() => applyPreset(preset)}
-                  title={MCP_PRESET_META[preset].description}
+                  title={presetMeta[preset].description}
                   className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                     active
                       ? "border-[#6986a8] bg-[#6986a8]/25 text-[#cfe0f5]"
                       : "border-zinc-700 bg-[#242429] text-zinc-300 hover:border-zinc-500"
                   }`}
                 >
-                  {MCP_PRESET_META[preset].label}
+                  {presetMeta[preset].label}
                 </button>
               );
             })}
@@ -702,14 +877,14 @@ export function AdminMcpKeysTab({
               onClick={() => setShowCustomScopes((v) => !v)}
               className="flex items-center gap-1 rounded-lg border border-zinc-700 bg-[#242429] px-2.5 py-1.5 text-xs font-medium text-zinc-300 hover:border-zinc-500"
             >
-              Настроить права вручную
+              {t("mcpKeys.form.customizeScopes")}
               {showCustomScopes ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
           </div>
           {selectedOwnerRole !== "admin" && (
             <div className="flex items-center gap-1.5 text-[11px] text-amber-300/90">
               <Lock className="h-3 w-3 shrink-0" />
-              Для владельца с ролью «{selectedOwnerRole}» административные права (users:write, bots:write, channels:write, keys:admin) недоступны.
+              {format("mcpKeys.form.nonAdminNote", { role: selectedOwnerRole })}
             </div>
           )}
         </div>
@@ -717,7 +892,7 @@ export function AdminMcpKeysTab({
         {/* Granular scopes grid */}
         {showCustomScopes && (
           <div className="grid gap-3 rounded-lg border border-zinc-700/70 bg-[#242429]/70 p-3 md:grid-cols-2">
-            {MCP_SCOPE_GROUPS.map((group) => (
+            {scopeGroups.map((group) => (
               <div key={group.id} className="space-y-1.5">
                 <div className="text-[11px] font-bold uppercase text-zinc-400">{group.label}</div>
                 <div className="space-y-1">
@@ -759,10 +934,10 @@ export function AdminMcpKeysTab({
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-semibold uppercase text-zinc-400">
-                Ограничение по каналам (опционально)
+                {t("mcpKeys.form.channelsLabel")}
               </span>
               <span className="text-[11px] text-zinc-400">
-                {allowedChannels.length === 0 ? "Все доступные каналы" : `Выбрано: ${allowedChannels.length}`}
+                {allowedChannels.length === 0 ? t("mcpKeys.form.allChannels") : format("mcpKeys.form.selectedChannels", { count: allowedChannels.length })}
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -795,7 +970,7 @@ export function AdminMcpKeysTab({
             className="flex items-center gap-1.5 rounded-lg bg-[#6986a8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7b97b8] disabled:opacity-50"
           >
             <Key className="h-3.5 w-3.5" />
-            {creating ? "Создание..." : "Создать MCP-ключ"}
+            {creating ? t("mcpKeys.action.creating") : t("mcpKeys.action.create")}
           </button>
         </div>
       </form>
@@ -803,16 +978,16 @@ export function AdminMcpKeysTab({
       {/* Existing keys list */}
       <div className="space-y-2.5">
         <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-          Выпущенные ключи ({visibleKeys.length})
+          {format("mcpKeys.list.title", { count: visibleKeys.length })}
         </h3>
 
         {loading && keys.length === 0 ? (
           <div className="rounded-xl border border-zinc-700/80 bg-[#1a1a1f] p-6 text-center text-xs text-zinc-400">
-            Загрузка MCP-ключей...
+            {t("mcpKeys.list.loading")}
           </div>
         ) : visibleKeys.length === 0 ? (
           <div className="rounded-xl border border-zinc-700/80 bg-[#1a1a1f] p-6 text-center text-xs text-zinc-400">
-            {showRevoked ? "MCP-ключи ещё не создавались." : "Нет активных MCP-ключей."}
+            {showRevoked ? t("mcpKeys.list.emptyAll") : t("mcpKeys.list.emptyActive")}
           </div>
         ) : (
           <div className="space-y-2">
@@ -841,7 +1016,11 @@ export function AdminMcpKeysTab({
                                 : "bg-amber-500/20 text-amber-300"
                           }`}
                         >
-                          {status === "active" ? "Активен" : status === "revoked" ? "Отозван" : "Истёк"}
+                          {status === "active"
+                            ? t("mcpKeys.status.active")
+                            : status === "revoked"
+                              ? t("mcpKeys.status.revoked")
+                              : t("mcpKeys.status.expired")}
                         </span>
                         {k.bot_id && (
                           <span className="rounded bg-emerald-600/25 px-1.5 py-0.5 text-[10px] font-bold text-emerald-300">
@@ -851,15 +1030,15 @@ export function AdminMcpKeysTab({
                       </div>
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-zinc-400">
                         <span>
-                          Владелец:{" "}
+                          {t("mcpKeys.meta.owner")}
                           <span className="text-zinc-200">
                             @{owner?.username || k.owner_user_id}
                           </span>
                         </span>
-                        <span>Создан: {formatUnixTimestamp(k.created_at)}</span>
-                        <span>Использован: {formatUnixTimestamp(k.last_used_at)}</span>
-                        {k.expires_at && <span>Истекает: {formatUnixTimestamp(k.expires_at)}</span>}
-                        {k.revoked_at && <span className="text-rose-300">Отозван: {formatUnixTimestamp(k.revoked_at)}</span>}
+                        <span>{format("mcpKeys.meta.created", { time: formatUnixTimestamp(k.created_at) })}</span>
+                        <span>{format("mcpKeys.meta.lastUsed", { time: formatUnixTimestamp(k.last_used_at) })}</span>
+                        {k.expires_at && <span>{format("mcpKeys.meta.expires", { time: formatUnixTimestamp(k.expires_at) })}</span>}
+                        {k.revoked_at && <span className="text-rose-300">{format("mcpKeys.meta.revoked", { time: formatUnixTimestamp(k.revoked_at) })}</span>}
                       </div>
                     </div>
 
@@ -873,14 +1052,14 @@ export function AdminMcpKeysTab({
                               onClick={() => handleRevokeKey(k.key_id)}
                               className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
                             >
-                              {revokingId === k.key_id ? "Отзыв..." : "Подтвердить"}
+                              {revokingId === k.key_id ? t("mcpKeys.action.revoking") : t("mcpKeys.action.confirm")}
                             </button>
                             <button
                               type="button"
                               onClick={() => setConfirmRevokeId(null)}
                               className="rounded-lg bg-zinc-700 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-600"
                             >
-                              Отмена
+                              {t("mcpKeys.action.cancel")}
                             </button>
                           </>
                         ) : (
@@ -891,7 +1070,7 @@ export function AdminMcpKeysTab({
                             className="flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-300 hover:bg-rose-500/20"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
-                            Отозвать
+                            {t("mcpKeys.action.revoke")}
                           </button>
                         )}
                       </div>
@@ -900,7 +1079,7 @@ export function AdminMcpKeysTab({
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
-                      <Shield className="h-3 w-3" /> Права:
+                      <Shield className="h-3 w-3" /> {t("mcpKeys.meta.scopes")}
                     </span>
                     {k.scopes.map((s) => (
                       <code
@@ -913,9 +1092,9 @@ export function AdminMcpKeysTab({
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
-                    <span>Каналы:</span>
+                    <span>{t("mcpKeys.meta.channels")}</span>
                     {k.allowed_channels.length === 0 ? (
-                      <span className="text-zinc-300">Все доступные</span>
+                      <span className="text-zinc-300">{t("mcpKeys.meta.allChannels")}</span>
                     ) : (
                       k.allowed_channels.map((chId) => (
                         <span

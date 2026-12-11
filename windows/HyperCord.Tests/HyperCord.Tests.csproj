@@ -21,5 +21,6 @@
     <Compile Include="../UrlPolicy.cs" Link="UrlPolicy.cs" />
     <Compile Include="../DesktopConfig.cs" Link="DesktopConfig.cs" />
     <Compile Include="../DpapiVault.cs" Link="DpapiVault.cs" />
+    <Compile Include="../ShellMessages.cs" Link="ShellMessages.cs" />
   </ItemGroup>
 </Project>

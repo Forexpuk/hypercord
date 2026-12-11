@@ -925,9 +925,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const getSignedHost=useSignedWidgetHost(session.userId,session.token,signedHostAllowed,
     (mod,bindingId)=>{setNavOpenMobile(false);setPluginsOpen(false);setSignedDetail({id:mod.module_id,bindingId});});
   const activateSignedWidget=useCallback(async(consent:WidgetActivationConsent)=>{
-    if(!onActivateSignedWidget)throw new Error("Активация недоступна");
+    if(!onActivateSignedWidget)throw new Error(t("workspace.signedWidget.activationUnavailable"));
     await onActivateSignedWidget(consent,getSignedHost());
-  },[onActivateSignedWidget,getSignedHost]);
+  },[onActivateSignedWidget,getSignedHost,t]);
   const textChannels = useMemo(
     () => channels.filter((c) => !c.kind || c.kind === "text"),
     [channels],
@@ -1029,6 +1029,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const moduleContributions = useMemo<ModuleContributions[]>(() => {
     const ctx: ModuleContributionContext = {
       isAdmin: session.role === "admin",
+      locale: t.locale,
       widgetSnapshot,
       openSettingsTab: openUnifiedSettings,
       openCustomModule: (mod) => setActiveCustomModule(mod),
@@ -1075,6 +1076,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     resolveModuleContributions,
     session.role,
     showNotice,
+    t.locale,
     widgetSnapshot,
   ]);
 
@@ -1131,18 +1133,18 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const openModuleByState = useCallback(
     (mod: ModuleState) => {
       if (!mod.enabled || !isModuleEnabled(mod.module_id)) {
-        showNotice(`Модуль «${mod.manifest.name}» отключён`);
+        showNotice(formatCoreMessage(t, "dialogs.plugins.card.moduleDisabled", { name: mod.manifest.name }));
         return;
       }
       const contrib = contribByModuleId.get(mod.module_id);
       if (!contrib?.open) {
-        showNotice(`Интерфейс модуля «${mod.manifest.name}» недоступен`);
+        showNotice(formatCoreMessage(t, "workspace.notice.moduleUiUnavailable", { name: mod.manifest.name }));
         return;
       }
       setPluginsOpen(false);
       contrib.open();
     },
-    [contribByModuleId, isModuleEnabled, showNotice],
+    [contribByModuleId, isModuleEnabled, showNotice, t],
   );
 
   const togglePinModule = useCallback(
@@ -1752,9 +1754,6 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     callError ||
     (showReconnectingBanner ? t("workspace.notice.reconnecting") : null);
 
-  const peerTitle = isDMChannel
-    ? memberDisplayName(dmPeerMember, "Личные сообщения")
-    : activeChannel?.name || "общий";
   const displayPeerTitle = isDMChannel
     ? memberDisplayName(dmPeerMember, t("workspace.dm.direct"))
     : activeChannel?.name || t("workspace.header.general");
@@ -2845,7 +2844,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                                 type="button"
                                 className="media-open"
                                 aria-label={formatCoreMessage(t, "workspace.message.openImage", {name: m.file_name || t("dialogs.files.preview.image")})}
-                                onClick={() => setMediaViewer({ url: imgUrl, name: m.file_name || "Изображение" })}
+                                onClick={() => setMediaViewer({ url: imgUrl, name: m.file_name || t("dialogs.files.preview.image") })}
                               >
                                 <img src={imgUrl} alt={m.file_name || t("dialogs.files.preview.image")} draggable={false} />
                               </button>
@@ -3492,7 +3491,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     const preview = formatMessagePreview(ctxMenuState.msg, members);
                     const author = memberDisplayName(
                       members.find((u) => u.user_id === ctxMenuState.msg.sender_user_id),
-                      "Участник",
+                      t("dialogs.search.member"),
                     );
                     const msgId = ctxMenuState.msg.message_id;
                     closeCtxMenu(false);
@@ -3500,7 +3499,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       messageId: msgId,
                       previewText: preview,
                       authorName: author,
-                      channelTitle: peerTitle,
+                      channelTitle: displayPeerTitle,
                     });
                   }}
                 >
@@ -3894,7 +3893,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         labelledBy="signed-widget-details-title">
         {signedDetailMod && <section className="modal">
           <header className="modal-head"><h3 id="signed-widget-details-title">{signedDetailMod.manifest.name}</h3>
-            <button type="button" className="x" aria-label="Закрыть сведения" onClick={()=>setSignedDetail(null)}><TIcon id="studio-x"/></button>
+            <button type="button" className="x" aria-label={t("workspace.signedWidget.closeDetails")} onClick={()=>setSignedDetail(null)}><TIcon id="studio-x"/></button>
           </header>
           <div className="modal-body">
             <p>{signedDetailMod.module_id} · v{signedDetailMod.version}</p>

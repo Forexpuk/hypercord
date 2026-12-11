@@ -2,6 +2,82 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  createScopedModuleTranslator,
+  MODULE_ENGLISH_LOCALE,
+  validateModuleCatalogBundle,
+} from "@/module-sdk/localization";
+
+export const WHITEBOARD_CATALOG = validateModuleCatalogBundle("builtin.whiteboard", {
+  en: {
+    "wb.defaultNote": "Note",
+    "wb.tool.select": "Select / move",
+    "wb.tool.pan": "Pan canvas",
+    "wb.tool.rect": "Box (rectangle)",
+    "wb.tool.diamond": "Condition (diamond)",
+    "wb.tool.ellipse": "Ellipse",
+    "wb.tool.arrow": "Arrow / link",
+    "wb.tool.text": "Text / sticky note",
+    "wb.tool.pen": "Pencil",
+    "wb.ariaLabel": "Whiteboard",
+    "wb.defaultBoard": "Main",
+    "wb.newBoardPrompt": "New board name:",
+    "wb.newBoardTitle": "Create new board tab",
+    "wb.newBoardButton": "Board",
+    "wb.shortcutsHint": "Keys: V select • R box • D diamond • O ellipse • A arrow • T text • P pen • Space hand • Ctrl+Z/D • Del",
+    "wb.title": "🎨 Diagram board",
+    "wb.autosave": "● Autosave",
+    "wb.undo": "Undo",
+    "wb.redo": "Redo",
+    "wb.zoomOut": "Zoom out",
+    "wb.zoomIn": "Zoom in",
+    "wb.exportPng": "Download PNG",
+    "wb.sendToChatTitle": "Send board snapshot to chat",
+    "wb.sendToChat": "To chat",
+    "wb.clear": "Clear",
+    "wb.strokeLabel": "Stroke:",
+    "wb.fillLabel": "Fill:",
+    "wb.noFill": "No fill",
+    "wb.widthLabel": "Width:",
+    "wb.deleteSelected": "Delete selected (Del)",
+    "wb.textPlaceholder": "Block text...",
+  },
+  locales: {
+    ru: {
+      "wb.defaultNote": "Заметка",
+      "wb.tool.select": "Выбор / перемещение",
+      "wb.tool.pan": "Перемещение холста",
+      "wb.tool.rect": "Блок (прямоугольник)",
+      "wb.tool.diamond": "Условие (ромб)",
+      "wb.tool.ellipse": "Эллипс",
+      "wb.tool.arrow": "Стрелка / связь",
+      "wb.tool.text": "Текст / стикер",
+      "wb.tool.pen": "Карандаш",
+      "wb.ariaLabel": "Доска (Whiteboard)",
+      "wb.defaultBoard": "Основная",
+      "wb.newBoardPrompt": "Название новой доски:",
+      "wb.newBoardTitle": "Создать новую вкладку доски",
+      "wb.newBoardButton": "Доска",
+      "wb.shortcutsHint": "Клавиши: V выбор • R блок • D ромб • O эллипс • A стрелка • T текст • P перо • Space рука • Ctrl+Z/D • Del",
+      "wb.title": "🎨 Доска схем",
+      "wb.autosave": "● Автосохранение",
+      "wb.undo": "Отменить",
+      "wb.redo": "Повторить",
+      "wb.zoomOut": "Уменьшить",
+      "wb.zoomIn": "Увеличить",
+      "wb.exportPng": "Скачать PNG",
+      "wb.sendToChatTitle": "Отправить снимок доски в чат",
+      "wb.sendToChat": "В чат",
+      "wb.clear": "Очистить",
+      "wb.strokeLabel": "Контур:",
+      "wb.fillLabel": "Заливка:",
+      "wb.noFill": "Без заливки",
+      "wb.widthLabel": "Толщина:",
+      "wb.deleteSelected": "Удалить выбранный (Del)",
+      "wb.textPlaceholder": "Текст блока...",
+    },
+  },
+});
+import {
   ArrowRight,
   Circle,
   Diamond,
@@ -83,6 +159,7 @@ function hitTest(el: WbElement, px: number, py: number): boolean {
 export function WhiteboardModal({
   isOpen,
   token,
+  locale = MODULE_ENGLISH_LOCALE,
   wsConnected = true,
   remoteEvent,
   remoteCursors,
@@ -95,6 +172,7 @@ export function WhiteboardModal({
 }: {
   isOpen: boolean;
   token: string;
+  locale?: string;
   wsConnected?: boolean;
   remoteEvent?: { seq: number; type: "upsert" | "delete" | "clear"; boardId?: string; element?: WbElement; id?: string } | null;
   remoteCursors?: Record<string, { name: string; color: string; boardId: string; x: number; y: number; ts: number }>;
@@ -109,6 +187,7 @@ export function WhiteboardModal({
   onSendImageToChat?: (file: File) => Promise<void>;
   onClose: () => void;
 }) {
+  const tr = createScopedModuleTranslator(WHITEBOARD_CATALOG, locale);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [boardId, setBoardId] = useState("default");
   const [boards, setBoards] = useState<string[]>(["default"]);
@@ -479,7 +558,7 @@ export function WhiteboardModal({
         stroke: strokeColor,
         fill: fillColor === "transparent" ? "#27272a" : fillColor,
         strokeWidth: 2,
-        text: "Заметка",
+        text: tr.t("wb.defaultNote"),
       };
       setUndoStack((s) => [...s.slice(-20), elements]);
       setRedoStack([]);
@@ -487,7 +566,7 @@ export function WhiteboardModal({
       onUpsertElement(newEl, boardId);
       setSelectedId(newEl.id);
       setEditingTextId(newEl.id);
-      setEditingTextVal("Заметка");
+      setEditingTextVal(tr.t("wb.defaultNote"));
       setTool("select");
       return;
     }
@@ -653,14 +732,14 @@ export function WhiteboardModal({
   };
 
   const TOOLS: { id: WbTool; icon: React.ReactNode; label: string }[] = [
-    { id: "select", icon: <MousePointer2 className="h-4 w-4" />, label: "Выбор / перемещение" },
-    { id: "pan", icon: <Hand className="h-4 w-4" />, label: "Перемещение холста" },
-    { id: "rect", icon: <Square className="h-4 w-4" />, label: "Блок (прямоугольник)" },
-    { id: "diamond", icon: <Diamond className="h-4 w-4" />, label: "Условие (ромб)" },
-    { id: "ellipse", icon: <Circle className="h-4 w-4" />, label: "Эллипс" },
-    { id: "arrow", icon: <ArrowRight className="h-4 w-4" />, label: "Стрелка / связь" },
-    { id: "text", icon: <Type className="h-4 w-4" />, label: "Текст / стикер" },
-    { id: "pen", icon: <Pencil className="h-4 w-4" />, label: "Карандаш" },
+    { id: "select", icon: <MousePointer2 className="h-4 w-4" />, label: tr.t("wb.tool.select") },
+    { id: "pan", icon: <Hand className="h-4 w-4" />, label: tr.t("wb.tool.pan") },
+    { id: "rect", icon: <Square className="h-4 w-4" />, label: tr.t("wb.tool.rect") },
+    { id: "diamond", icon: <Diamond className="h-4 w-4" />, label: tr.t("wb.tool.diamond") },
+    { id: "ellipse", icon: <Circle className="h-4 w-4" />, label: tr.t("wb.tool.ellipse") },
+    { id: "arrow", icon: <ArrowRight className="h-4 w-4" />, label: tr.t("wb.tool.arrow") },
+    { id: "text", icon: <Type className="h-4 w-4" />, label: tr.t("wb.tool.text") },
+    { id: "pen", icon: <Pencil className="h-4 w-4" />, label: tr.t("wb.tool.pen") },
   ];
 
   return (
@@ -669,7 +748,7 @@ export function WhiteboardModal({
       data-theme="graphite"
       role="dialog"
       aria-modal="true"
-      aria-label="Доска (Whiteboard)"
+      aria-label={tr.t("wb.ariaLabel")}
       className="animate-backdrop-in fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
       style={{ background: "#07070875", backdropFilter: "blur(2px)" }}
       onClick={onClose}
@@ -694,12 +773,12 @@ export function WhiteboardModal({
                 boardId === b ? "bg-indigo-600 text-white" : "bg-zinc-800/80 text-zinc-400 hover:bg-zinc-700 hover:text-zinc-200"
               }`}
             >
-              {b === "default" ? "Основная" : b}
+              {b === "default" ? tr.t("wb.defaultBoard") : b}
             </button>
           ))}
           <button
             onClick={() => {
-              const name = prompt("Название новой доски:")?.trim();
+              const name = prompt(tr.t("wb.newBoardPrompt"))?.trim();
               if (!name) return;
               const clean = name.slice(0, 40);
               setBoards((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
@@ -707,22 +786,22 @@ export function WhiteboardModal({
               setElements([]);
               setSelectedId(null);
             }}
-            title="Создать новую вкладку доски"
+            title={tr.t("wb.newBoardTitle")}
             className="flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-zinc-400 hover:bg-zinc-700 hover:text-white"
           >
-            <Plus className="h-3.5 w-3.5" /> Доска
+            <Plus className="h-3.5 w-3.5" /> {tr.t("wb.newBoardButton")}
           </button>
           <span className="ml-auto hidden md:inline text-[10px] text-zinc-500">
-            Клавиши: V выбор • R блок • D ромб • O эллипс • A стрелка • T текст • P перо • Space рука • Ctrl+Z/D • Del
+            {tr.t("wb.shortcutsHint")}
           </span>
         </div>
 
         {/* Top Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-[#232428] px-3 py-2">
           <div className="flex items-center gap-2">
-            <span className="text-sm font-bold text-white">🎨 Доска схем</span>
+            <span className="text-sm font-bold text-white">{tr.t("wb.title")}</span>
             <span className="hidden sm:inline text-[11px] text-emerald-400">
-              ● Автосохранение
+              {tr.t("wb.autosave")}
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-1">
@@ -739,31 +818,31 @@ export function WhiteboardModal({
               </button>
             ))}
             <div className="mx-1 h-5 w-px bg-zinc-700" />
-            <button onClick={handleUndo} disabled={undoStack.length === 0} title="Отменить" className="rounded p-1.5 text-zinc-300 hover:bg-zinc-700 disabled:opacity-30">
+            <button onClick={handleUndo} disabled={undoStack.length === 0} title={tr.t("wb.undo")} className="rounded p-1.5 text-zinc-300 hover:bg-zinc-700 disabled:opacity-30">
               <Undo2 className="h-4 w-4" />
             </button>
-            <button onClick={handleRedo} disabled={redoStack.length === 0} title="Повторить" className="rounded p-1.5 text-zinc-300 hover:bg-zinc-700 disabled:opacity-30">
+            <button onClick={handleRedo} disabled={redoStack.length === 0} title={tr.t("wb.redo")} className="rounded p-1.5 text-zinc-300 hover:bg-zinc-700 disabled:opacity-30">
               <Redo2 className="h-4 w-4" />
             </button>
-            <button onClick={() => setZoom((z) => Math.max(0.4, +(z - 0.15).toFixed(2)))} title="Уменьшить" className="rounded p-1.5 text-zinc-300 hover:bg-zinc-700">
+            <button onClick={() => setZoom((z) => Math.max(0.4, +(z - 0.15).toFixed(2)))} title={tr.t("wb.zoomOut")} className="rounded p-1.5 text-zinc-300 hover:bg-zinc-700">
               <ZoomOut className="h-4 w-4" />
             </button>
             <span className="w-10 text-center text-[11px] text-zinc-300">{Math.round(zoom * 100)}%</span>
-            <button onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))} title="Увеличить" className="rounded p-1.5 text-zinc-300 hover:bg-zinc-700">
+            <button onClick={() => setZoom((z) => Math.min(2.5, +(z + 0.15).toFixed(2)))} title={tr.t("wb.zoomIn")} className="rounded p-1.5 text-zinc-300 hover:bg-zinc-700">
               <ZoomIn className="h-4 w-4" />
             </button>
             <div className="mx-1 h-5 w-px bg-zinc-700" />
-            <button onClick={() => exportPng(false)} title="Скачать PNG" className="flex items-center gap-1 rounded-lg bg-zinc-700 px-2 py-1 text-xs text-zinc-100 hover:bg-zinc-600">
+            <button onClick={() => exportPng(false)} title={tr.t("wb.exportPng")} className="flex items-center gap-1 rounded-lg bg-zinc-700 px-2 py-1 text-xs text-zinc-100 hover:bg-zinc-600">
               <Download className="h-3.5 w-3.5" /> PNG
             </button>
             {onSendImageToChat && (
               <button
                 onClick={() => exportPng(true)}
                 disabled={sendingToChat}
-                title="Отправить снимок доски в чат"
+                title={tr.t("wb.sendToChatTitle")}
                 className="flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-500 disabled:opacity-50"
               >
-                <Send className="h-3.5 w-3.5" /> {sendingToChat ? "..." : "В чат"}
+                <Send className="h-3.5 w-3.5" /> {sendingToChat ? "..." : tr.t("wb.sendToChat")}
               </button>
             )}
             <button
@@ -776,7 +855,7 @@ export function WhiteboardModal({
               }}
               className="flex items-center gap-1 rounded-lg bg-rose-600/90 px-2 py-1 text-xs font-semibold text-white hover:bg-rose-500"
             >
-              <Trash2 className="h-3.5 w-3.5" /> Очистить
+              <Trash2 className="h-3.5 w-3.5" /> {tr.t("wb.clear")}
             </button>
             <button onClick={onClose} className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-700 hover:text-white">
               <X className="h-4 w-4" />
@@ -787,7 +866,7 @@ export function WhiteboardModal({
         {/* Style Bar */}
         <div className="flex flex-wrap items-center gap-3 border-b border-zinc-800 bg-[#2b2d31] px-3 py-1.5 text-xs">
           <div className="flex items-center gap-1">
-            <span className="text-zinc-400">Контур:</span>
+            <span className="text-zinc-400">{tr.t("wb.strokeLabel")}</span>
             {STROKE_COLORS.map((c) => (
               <button
                 key={c}
@@ -808,7 +887,7 @@ export function WhiteboardModal({
             ))}
           </div>
           <div className="flex items-center gap-1">
-            <span className="text-zinc-400">Заливка:</span>
+            <span className="text-zinc-400">{tr.t("wb.fillLabel")}</span>
             {FILL_COLORS.map((c) => (
               <button
                 key={c}
@@ -824,13 +903,13 @@ export function WhiteboardModal({
                   }
                 }}
                 style={{ backgroundColor: c === "transparent" ? "#18191c" : c }}
-                title={c === "transparent" ? "Без заливки" : c}
+                title={c === "transparent" ? tr.t("wb.noFill") : c}
                 className={`h-4 w-4 rounded border border-zinc-600 ${fillColor === c ? "ring-2 ring-indigo-400 scale-110" : ""}`}
               />
             ))}
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="text-zinc-400">Толщина:</span>
+            <span className="text-zinc-400">{tr.t("wb.widthLabel")}</span>
             <input
               type="range"
               min={1}
@@ -850,7 +929,7 @@ export function WhiteboardModal({
               }}
               className="ml-auto rounded bg-rose-600/20 px-2 py-0.5 text-rose-300 hover:bg-rose-600/40"
             >
-              Удалить выбранный (Del)
+              {tr.t("wb.deleteSelected")}
             </button>
           )}
         </div>
@@ -889,7 +968,7 @@ export function WhiteboardModal({
                     setEditingTextId(null);
                   }
                 }}
-                placeholder="Текст блока..."
+                placeholder={tr.t("wb.textPlaceholder")}
                 className="w-60 resize-none rounded bg-[#2b2d31] px-2 py-1 text-xs text-white outline-none"
               />
               <button onClick={commitTextEdit} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500">

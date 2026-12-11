@@ -41,6 +41,8 @@ import { formatFileMessageText, normalizeAttachmentFileName } from "@/lib/compos
 import { hasP2PRoomKeyChanged, sanitizeP2PFilename } from "@/lib/p2p-file-transfer";
 import { sendWsEvent } from "@/lib/ws-send";
 import type { VirtualizedMessageListHandle } from "@/components/VirtualizedMessageList";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { formatCoreMessage } from "@/lib/localization/core-messages";
 import {
   computeEmojiFingerprint,
   dayKeyFromUnix,
@@ -213,6 +215,9 @@ export function useChatMessages({
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [hasMoreByChannel, setHasMoreByChannel] = useState<Record<string, boolean>>({});
   const [hasNewerByChannel, setHasNewerByChannel] = useState<Record<string, boolean>>({});
+  const t = useCoreMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -441,7 +446,7 @@ export function useChatMessages({
     if (raw.deleted) return null;
     const epoch = Number(raw.key_epoch || 1);
     const rkB64 = bundle.room_keys[String(epoch)];
-    let text = `[Зашифровано: эпоха ${epoch}]`;
+    let text = formatCoreMessage(tRef.current, "chat.encryptedEpoch", { epoch });
     let reply_to: string | undefined;
     let thread_root_id: string | undefined;
     let poll: PollData | undefined;
@@ -512,7 +517,7 @@ export function useChatMessages({
             typeof parsedChunkCount === "number" && Number.isSafeInteger(parsedChunkCount) ? parsedChunkCount : -1;
         }
       } catch {
-        text = "[Ошибка расшифровки]";
+        text = tRef.current("chat.decryptError");
       }
     }
 
@@ -731,7 +736,7 @@ export function useChatMessages({
       }
       if (trimmed === "/cipher") {
         if (!currentRoomKey) {
-          setCallError("Нет ключа комнаты для расчёта отпечатка.");
+          setCallError(tRef.current("chat.fingerprintNoRoomKey"));
           return;
         }
         const emojis = await computeEmojiFingerprint(currentRoomKey.key);
@@ -762,7 +767,7 @@ export function useChatMessages({
         const rawBody = trimmed.slice(6).trim();
         const parts = rawBody.split(/\s*\|\s*|\n/).map((s) => s.trim()).filter(Boolean);
         if (parts.length > 0) {
-          const title = parts.length > 1 ? parts[0] : "Список задач";
+          const title = parts.length > 1 ? parts[0] : tRef.current("chat.todoDefaultTitle");
           const items = parts.length > 1 ? parts.slice(1) : parts;
           finalText = `📋TODO:::${title}:::${items.join("|||")}`;
         }
@@ -776,19 +781,19 @@ export function useChatMessages({
           pollPayload = { question, options, multi: false };
           finalText = `📊POLL:::${question}:::${options.join("|||")}`;
         } else {
-          setCallError("Формат опроса: /poll Вопрос | Вариант 1 | Вариант 2");
+          setCallError(tRef.current("chat.pollFormatHint"));
           return;
         }
       }
 
       if (!currentRoomKey) {
-        alert("Нет ключа комнаты. Если вы админ, нажмите «Перевыпустить ключ комнаты» в Настройках.");
+        alert(tRef.current("chat.noRoomKeyAdminHint"));
         return;
       }
       if (editingMsg) {
         const epochKeyB64 = session.bundle.room_keys[String(editingMsg.key_epoch)];
         if (!epochKeyB64) {
-          alert("Нет ключа комнаты для эпохи этого сообщения.");
+          alert(tRef.current("app.edit.missingEpochKey"));
           return;
         }
         const editBody: Record<string, unknown> = {
@@ -821,7 +826,7 @@ export function useChatMessages({
         );
         if (!sendWsEvent(wsRef.current, "msg.edit", { message_id: editingMsg.message_id, ciphertext, nonce })) {
           forceReconnectRef.current?.();
-          alert("Нет соединения с сервером. Попробуйте сохранить чуть позже.");
+          alert(tRef.current("app.edit.disconnected"));
           return;
         }
         setMessages((prev) =>
@@ -993,7 +998,7 @@ export function useChatMessages({
   const uploadEncryptedFile = useCallback(
     async (rawFile: File, caption = ""): Promise<boolean> => {
       if (!session || !currentRoomKey) {
-        setCallError("Нет активного ключа комнаты для отправки файла.");
+        setCallError(tRef.current("chat.fileNoRoomKey"));
         return false;
       }
       const uploadSession = session;
@@ -1140,7 +1145,7 @@ export function useChatMessages({
           }
         }
         if (!ws || ws.readyState !== WebSocket.OPEN) {
-          throw new Error("Соединение с сервером потеряно — повторите отправку.");
+          throw new Error(tRef.current("chat.fileDisconnected"));
         }
         try {
           await sendWebSocketMessageWithAck(
@@ -1187,7 +1192,7 @@ export function useChatMessages({
             await apiFetch(`/api/files/${cleanupBlobId}`, { method: "DELETE" }, uploadSession.token);
           } catch {}
         }
-        const msg = error instanceof Error ? error.message : "Не удалось отправить файл.";
+        const msg = error instanceof Error ? error.message : tRef.current("chat.fileSendError");
         setActiveUploadProgress({
           id: transferId,
           direction: "upload",
@@ -1364,7 +1369,7 @@ export function useChatMessages({
             loadedBytes: 0,
             totalBytes: totalExpected,
             percent: 0,
-            error: err instanceof Error ? err.message : "Ошибка скачивания",
+            error: err instanceof Error ? err.message : tRef.current("chat.fileDownloadError"),
           });
         }
         throw err;
@@ -1471,7 +1476,7 @@ export function useChatMessages({
             loadedBytes: 0,
             totalBytes: m.file_size ?? 0,
             percent: 0,
-            error: error instanceof Error ? error.message : "Ошибка скачивания",
+            error: error instanceof Error ? error.message : tRef.current("chat.fileDownloadError"),
           });
           setTimeout(() => updateFileTransfer(m.message_id, null), 4000);
           throw error;
@@ -1509,7 +1514,7 @@ export function useChatMessages({
       if (!bytes) {
         if (m.file_size !== undefined && m.file_size > maxBytes) {
           alert(
-            `Для скачивания файлов больше ${Math.floor(maxBytes / (1024 * 1024))} МиБ используйте браузер с потоковой записью или нативный клиент.`,
+            formatCoreMessage(tRef.current, "chat.fileLargeDownloadHint", { mib: Math.floor(maxBytes / (1024 * 1024)) }),
           );
         }
         return;

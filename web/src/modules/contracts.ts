@@ -349,6 +349,7 @@ export interface ModuleContributions {
 
 export interface ModuleContributionContext {
   isAdmin: boolean;
+  locale?: string;
   widgetSnapshot?: ModuleWidgetSnapshot;
   openSettingsTab?: (tab: UnifiedSettingsTab) => void;
   openCustomModule?: (mod: ModuleState) => void;

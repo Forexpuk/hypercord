@@ -20,6 +20,10 @@ import {
 } from "./registry";
 import { createBuiltinClientAdapters } from "./builtin-adapters";
 import { CustomModuleDialog, PluginsDialog } from "@/components/template/TemplateDialogs";
+import { CoreMessageProvider } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
+
+const LEGACY_RU_LOOKUP = createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN });
 
 function makeMemoryStorage() {
   const map = new Map<string, string>();
@@ -388,35 +392,39 @@ describe("PR 4 Modular Runtime, Lifecycle, Storage, EventBus, and Architecture B
     });
 
     const customHtml = renderToStaticMarkup(
-      <CustomModuleDialog
-        mod={customMod}
-        onClose={() => {}}
-        onInvokeAction={async () => ({ ok: true })}
-        onEmitEvent={async () => ({ eventId: "evt-1" })}
-      />,
+      <CoreMessageProvider value={LEGACY_RU_LOOKUP}>
+        <CustomModuleDialog
+          mod={customMod}
+          onClose={() => {}}
+          onInvokeAction={async () => ({ ok: true })}
+          onEmitEvent={async () => ({ eventId: "evt-1" })}
+        />
+      </CoreMessageProvider>,
     );
     expect(customHtml).toContain("Что сделано?");
     expect(customHtml).toContain("Отправить статус");
     expect(customHtml).toContain("mod.community.standup.posted");
 
     const pluginsErrorHtml = renderToStaticMarkup(
-      <PluginsDialog
-        open={true}
-        onClose={() => {}}
-        isAdmin={true}
-        modules={[makeModule(BUILTIN_MODULE_IDS.WHITEBOARD), customMod]}
-        registryState="error"
-        registryError="Сервер недоступен (503)"
-        onRefreshModules={async () => {}}
-        pinnedIds={[]}
-        onTogglePin={() => {}}
-        onOpenModule={() => {}}
-        onSetModuleEnabled={async () => {}}
-        onInstallModule={async () => {}}
-        onUpdateModule={async () => {}}
-        onUninstallModule={async () => {}}
-        onUpdateModuleSettings={async () => {}}
-      />,
+      <CoreMessageProvider value={LEGACY_RU_LOOKUP}>
+        <PluginsDialog
+          open={true}
+          onClose={() => {}}
+          isAdmin={true}
+          modules={[makeModule(BUILTIN_MODULE_IDS.WHITEBOARD), customMod]}
+          registryState="error"
+          registryError="Сервер недоступен (503)"
+          onRefreshModules={async () => {}}
+          pinnedIds={[]}
+          onTogglePin={() => {}}
+          onOpenModule={() => {}}
+          onSetModuleEnabled={async () => {}}
+          onInstallModule={async () => {}}
+          onUpdateModule={async () => {}}
+          onUninstallModule={async () => {}}
+          onUpdateModuleSettings={async () => {}}
+        />
+      </CoreMessageProvider>,
     );
     expect(pluginsErrorHtml).toContain("Реестр модулей недоступен");
     expect(pluginsErrorHtml).toContain("Сервер недоступен (503)");

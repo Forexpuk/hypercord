@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TemplateWorkspace } from "../../src/components/template/TemplateWorkspace";
 import { makeWorkspaceProps } from "../../src/components/template/__tests__/workspace-fixture";
+import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "../../src/lib/localization/core-messages";
 import { useModules } from "../../src/modules/registry";
 import { createLegacyMonitorAdapter } from "../../src/modules/legacy-monitor-adapter";
 import { monitorRegistryCompatibility } from "../../src/composition/monitor-compatibility";
@@ -82,7 +84,7 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
   const priorPreference = JSON.stringify([pet.module_id,"community.unrelated-disabled"]);
   localStorage.setItem(prefKey,priorPreference);
   try {
-    root.render(<Fixture />);
+    root.render(<CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}><Fixture /></CoreMessageProvider>);
     await waitFor(() => runtime?.registryState === "ready", "loaded old preference");
     if(widget() || localStorage.getItem(prefKey)!==priorPreference)
       throw new Error("Old monitor disable preference not preserved read-only");

@@ -276,7 +276,7 @@ describe("Composition-bound module routing", () => {
       expect(openWhiteboard).toHaveBeenCalledTimes(2);
       expect(openKanban).toHaveBeenCalledTimes(1);
       expect(createKanbanFromMessage).toHaveBeenCalledWith({
-        title: "Task", description: "Из сообщения User (#Room):\n\nTask",
+        title: "Task", description: "From message by User (#Room):\n\nTask",
       });
       ctrl.setModuleLocallyDisabled(kanban.module_id, true);
       invoke(kb);

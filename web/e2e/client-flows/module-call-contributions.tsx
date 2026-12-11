@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TemplateWorkspace } from "../../src/components/template/TemplateWorkspace";
 import { makeWorkspaceProps, ADMIN_SESSION, MEMBER_SESSION } from "../../src/components/template/__tests__/workspace-fixture";
+import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "../../src/lib/localization/core-messages";
 import { useModules } from "../../src/modules/registry";
 import { createBuiltinClientAdapters } from "../../src/modules/builtin-adapters";
 import { BUILTIN_MODULE_IDS, SOUNDPAD_PLUGIN_MANIFEST, type ModuleState } from "../../src/modules/contracts";
@@ -74,7 +76,7 @@ export async function runModuleCallContributionsFlow(): Promise<string[]> {
     click('[data-catalog-plugin="' + mcp.module_id + '"] button.item');
   }
   try {
-    root.render(<Fixture />);
+    root.render(<CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}><Fixture /></CoreMessageProvider>);
     await waitFor(() => runtime?.adapterStates[soundpad.module_id] === "failed", "failed adapter");
     if (button()) throw new Error("Failed Soundpad adapter still has call control");
     await waitFor(() => Boolean(host.querySelector('button.call-action[aria-label="Synthetic call extension"]')), "generic call action");

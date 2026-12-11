@@ -3,11 +3,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe,it,expect,vi } from "vitest";
 import { LegacyMonitorButton,createLegacyMonitorAdapter } from "./legacy-monitor-adapter";
 import { BUILTIN_MODULE_IDS,type ModuleState,type ModuleWidgetSnapshot } from "./contracts";
+import { CoreMessageProvider } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
 
 const snapshot:ModuleWidgetSnapshot={lastMessageAt:0,connected:true,latencyMs:24,loadHigh:false,
   clientVersion:"1.0.0",serverVersion:"1.0.0",ramPercent:42.7};
+const LEGACY_RU_LOOKUP = createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN });
 const render=(patch:Partial<ModuleWidgetSnapshot>={})=>renderToStaticMarkup(
-  <LegacyMonitorButton snapshot={{...snapshot,...patch}} onOpen={()=>{}}/>);
+  <CoreMessageProvider value={LEGACY_RU_LOOKUP}>
+    <LegacyMonitorButton snapshot={{...snapshot,...patch}} onOpen={()=>{}}/>
+  </CoreMessageProvider>);
 describe("Legacy monitor compatibility without compiled pet",()=>{
   it("preserves monitoring tooltip with ping and RAM and uses only fixed navigation artwork",()=>{
     const html=render();
@@ -27,7 +32,7 @@ describe("Legacy monitor compatibility without compiled pet",()=>{
   });
   it("retains the old registry identity only for the existing monitor navigation",()=>{
     const open=vi.fn();
-    const adapter=createLegacyMonitorAdapter(open);
+    const adapter=createLegacyMonitorAdapter(open, BUILTIN_MODULE_IDS.TAMAGOTCHI, LEGACY_RU_LOOKUP);
     const m={module_id:BUILTIN_MODULE_IDS.TAMAGOTCHI} as ModuleState;
     expect(adapter.id).toBe(m.module_id);
     expect(adapter.getContributions!(m,{isAdmin:false})).toEqual({moduleId:m.module_id});
@@ -37,5 +42,22 @@ describe("Legacy monitor compatibility without compiled pet",()=>{
     expect(result.widgets![0].mobile).toEqual({label:"Монитор",icon:"activity"});
     result.widgets![0].onOpen();
     expect(open).toHaveBeenCalledTimes(1);
+  });
+  it("renders localized English and partial Japanese labels when provided via CoreMessageProvider",()=>{
+    const enHtml=renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("en")}>
+        <LegacyMonitorButton snapshot={{...snapshot,serverVersion:"v1.0.1"}} compact={false} onOpen={()=>{}}/>
+      </CoreMessageProvider>,
+    );
+    expect(enHtml).toContain("Server monitoring");
+    expect(enHtml).toContain("Server updated to v1.0.1 (you have v1.0.0)");
+    expect(enHtml).not.toMatch(/[А-Яа-яЁё]/u);
+
+    const adapter=createLegacyMonitorAdapter(()=>{},BUILTIN_MODULE_IDS.SERVER_MONITOR,createCoreMessageLookup("en"));
+    const m={module_id:BUILTIN_MODULE_IDS.SERVER_MONITOR} as ModuleState;
+    expect(adapter.getContributions!(m,{isAdmin:false,widgetSnapshot:snapshot}).widgets![0].mobile).toEqual({
+      label:"Monitor",
+      icon:"activity",
+    });
   });
 });

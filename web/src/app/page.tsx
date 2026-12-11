@@ -42,6 +42,8 @@ import { createBuiltinClientAdapters } from "@/modules/builtin-adapters";
 import { createLegacyMonitorAdapter } from "@/modules/legacy-monitor-adapter";
 import { monitorRegistryCompatibility } from "@/composition/monitor-compatibility";
 import { useTypingIndicator } from "@/hooks/useTypingIndicator";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { useLocalizationRuntime } from "@/lib/localization/LocalizationRuntimeProvider";
 import { useOutboxAndSync } from "@/hooks/useOutboxAndSync";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useP2PFileTransfer } from "@/hooks/useP2PFileTransfer";
@@ -67,6 +69,7 @@ export default function HyperCordPage() {
   const wsRef = useRef<WebSocket | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const forceReconnectRef = useRef<(() => void) | null>(null);
+  const t = useCoreMessages();
   const [activeChannelId, setActiveChannelId] = useState("general");
   const activeChannelRef = useRef(activeChannelId);
   activeChannelRef.current = activeChannelId;
@@ -139,6 +142,20 @@ export default function HyperCordPage() {
     onInitialChannelRestored: (channelId) => setActiveChannelId(channelId),
     onLogoutCleanup: () => logoutCleanupRef.current(),
   });
+  const localizationRuntime = useLocalizationRuntime();
+  const setLocalizationSession = localizationRuntime?.setAuthSession;
+  useEffect(() => {
+    if (!setLocalizationSession) return;
+    if (auth.session?.token && auth.session.userId && typeof window !== "undefined") {
+      setLocalizationSession({
+        token: auth.session.token,
+        accountId: auth.session.userId,
+        instanceOrigin: window.location.origin,
+      });
+    } else {
+      setLocalizationSession(null);
+    }
+  }, [setLocalizationSession, auth.session?.token, auth.session?.userId]);
 
   // Transitional trusted bindings live at the composition root, not in the Shell context.
   // The runtime guards each contributed action; modal mounting remains gated below.
@@ -433,7 +450,7 @@ export default function HyperCordPage() {
       if (!sess) return;
       const epochKeyB64 = sess.bundle.room_keys[String(msg.key_epoch)];
       if (!epochKeyB64) {
-        setCallError("Нет ключа комнаты для эпохи этого сообщения.");
+        setCallError(t("app.edit.missingEpochKey"));
         return;
       }
       const editBody: Record<string, unknown> = {
@@ -466,7 +483,7 @@ export default function HyperCordPage() {
       );
       if (!sendWsEvent(wsRef.current, "msg.edit", { message_id: msg.message_id, ciphertext, nonce })) {
         forceReconnectRef.current?.();
-        setCallError("Нет соединения с сервером. Попробуйте сохранить чуть позже.");
+        setCallError(t("app.edit.disconnected"));
         return;
       }
       chat.setMessages((prev) =>
@@ -735,13 +752,13 @@ export default function HyperCordPage() {
         onGrantMcpKeyRoomKeys={async (keyId, e2eePubkeyB64) => {
           const pubBytes = b64uDecode(e2eePubkeyB64);
           if (pubBytes.length !== 32) {
-            throw new Error("Некорректный X25519 e2ee_pubkey MCP-ключа");
+            throw new Error(t("app.keys.invalidMcpPubkey"));
           }
           const entries = Object.entries(session.bundle.room_keys)
             .map(([epochStr, rkB64]) => ({ epoch: Number(epochStr), rkB64 }))
             .filter((item) => Number.isInteger(item.epoch) && item.epoch > 0 && Boolean(item.rkB64));
           if (entries.length === 0) {
-            throw new Error("Локальные ключи комнаты отсутствуют");
+            throw new Error(t("app.keys.missingLocalRoomKeys"));
           }
           const keysPayload = await Promise.all(entries.map(async ({ epoch, rkB64 }) => ({
             epoch,
@@ -787,13 +804,13 @@ export default function HyperCordPage() {
           if (!bot?.identity_pubkey || bot.identity_pubkey !== identityPubkeyB64 ||
               !botRecord?.bot_id || botRecord.owner_user_id !== session.userId ||
               botRecord.identity_pubkey !== identityPubkeyB64 || botRecord.has_client_e2ee_key !== true) {
-            throw new Error("Не удалось подтвердить актуальный E2EE identity key или владельца бота.");
+            throw new Error(t("app.keys.botVerifyFailed"));
           }
           const owner = members.find((member) => member.user_id === session.userId && member.is_bot !== true);
-          if (!owner) throw new Error("Не найдена учётная запись владельца бота.");
+          if (!owner) throw new Error(t("app.keys.botOwnerNotFound"));
           await verifyAndPinMemberKeyRecord(owner);
           const pubBytes = b64uDecode(bot.identity_pubkey);
-          if (pubBytes.length !== 32) throw new Error("Некорректный X25519 identity_pubkey бота");
+          if (pubBytes.length !== 32) throw new Error(t("app.keys.invalidBotPubkey"));
           const botSignature = signBotAccountKeyRecord(session.bundle, botUserId, session.userId, 1, pubBytes);
           await auth.apiFetch(`/api/bots/${encodeURIComponent(botRecord.bot_id)}/key-record`, {
             method: "PUT",
@@ -806,12 +823,14 @@ export default function HyperCordPage() {
             key_record_signer_user_id?: string;
           }>;
           const refreshedBot = refreshedMembers.find((member) => member.user_id === botUserId);
-          if (!refreshedBot) throw new Error("Не удалось получить подтверждённую запись бота после регистрации подписи владельца.");
+          if (!refreshedBot) throw new Error(t("app.keys.botSignatureRefreshFailed"));
           await verifyAndPinMemberKeyRecord(refreshedBot, undefined, new Map(refreshedMembers.filter((member) => member.user_id).map((member) => [member.user_id!, member])));
           const entries = Object.entries(session.bundle.room_keys)
             .map(([epochStr, rkB64]) => ({ epoch: Number(epochStr), rkB64 }))
             .filter((item) => Number.isInteger(item.epoch) && item.epoch > 0 && Boolean(item.rkB64));
-          if (entries.length === 0) throw new Error("Локальные ключи комнаты отсутствуют");
+          if (entries.length === 0) {
+            throw new Error(t("app.keys.missingLocalRoomKeys"));
+          }
           const keysPayload = await Promise.all(entries.map(async ({ epoch, rkB64 }) => ({
             epoch,
             user_id: botUserId,
@@ -842,15 +861,15 @@ export default function HyperCordPage() {
         }}
         onReissueRoomKey={async () => {
           const currentSession = auth.sessionRef.current;
-          if (!currentSession) throw new Error("Нет активной сессии администратора.");
+          if (!currentSession) throw new Error(t("app.keys.noAdminSession"));
           await auth.syncRoomKeys(currentSession);
           const syncedSession = auth.sessionRef.current;
           if (!syncedSession || syncedSession.token !== currentSession.token) {
-            throw new Error("Сессия изменилась во время синхронизации ключей.");
+            throw new Error(t("app.keys.sessionChangedDuringSync"));
           }
           const epochs = Object.keys(syncedSession.bundle.room_keys).map(Number).filter(Number.isSafeInteger);
           const currentEpoch = epochs.length ? Math.max(...epochs) : 0;
-          if (currentEpoch < 1) throw new Error("Текущая эпоха ключей комнаты не найдена.");
+          if (currentEpoch < 1) throw new Error(t("app.keys.currentEpochNotFound"));
 
           // The server snapshot is authoritative. It rejects the transition if
           // membership or active MCP recipients change before the transaction.
@@ -862,27 +881,27 @@ export default function HyperCordPage() {
                 key_record_signer_user_id?: string;
               }>).filter((member) => member.is_bot !== true || Boolean(member.identity_pubkey))
             : [];
-          if (activeMembers.length === 0) throw new Error("Список получателей ключей пуст.");
+          if (activeMembers.length === 0) throw new Error(t("app.keys.emptyRecipients"));
           await verifyAndPinMemberKeyRecords(activeMembers);
           const selfMember = activeMembers.find((member) => member.user_id === syncedSession.userId);
           if (selfMember?.pqc_kem_pubkey) {
             const mlkemSeed = syncedSession.bundle.mlkem_seed ? b64uDecode(syncedSession.bundle.mlkem_seed) : new Uint8Array();
             if (mlkemSeed.length !== 64) {
-              throw new Error("На сервере зарегистрирован ML-KEM-1024 ключ администратора, но приватный seed отсутствует в локальном bundle.");
+              throw new Error(t("app.keys.missingAdminMlkemSeed"));
             }
           }
           const newKey = randomBytes(32);
           const newEpoch = currentEpoch + 1;
           const keysPayload = await Promise.all(activeMembers.map(async (member) => {
             if (!member.user_id || !member.identity_pubkey) {
-              throw new Error("У активного участника отсутствует E2EE identity key.");
+              throw new Error(t("app.keys.memberMissingIdentityKey"));
             }
             const publicKey = b64uDecode(member.identity_pubkey);
-            if (publicKey.length !== 32) throw new Error("Некорректный E2EE identity key участника.");
+            if (publicKey.length !== 32) throw new Error(t("app.keys.memberInvalidIdentityKey"));
             let encryptedRoomKey: string;
             if (member.pqc_kem_pubkey) {
               const kemPublicKey = b64uDecode(member.pqc_kem_pubkey);
-              if (kemPublicKey.length !== 1568) throw new Error("Некорректный ML-KEM-1024 public key участника.");
+              if (kemPublicKey.length !== 1568) throw new Error(t("app.keys.memberInvalidMlkemKey"));
               encryptedRoomKey = await sealRoomKeyV3ForRecipient(newKey, publicKey, {
                 roomScope: "global", epoch: newEpoch, recipientType: "user", recipientId: member.user_id,
               }, kemPublicKey);
@@ -899,9 +918,9 @@ export default function HyperCordPage() {
             ? (membersRes.e2ee_mcp_keys as Array<{ key_id: string; e2ee_pubkey: string }>)
             : [];
           const mcpKeysPayload = await Promise.all(activeMcpKeys.map(async (key) => {
-            if (!key.key_id || !key.e2ee_pubkey) throw new Error("Некорректный E2EE recipient MCP key.");
+            if (!key.key_id || !key.e2ee_pubkey) throw new Error(t("app.keys.invalidMcpRecipient"));
             const publicKey = b64uDecode(key.e2ee_pubkey);
-            if (publicKey.length !== 32) throw new Error("Некорректный публичный ключ MCP recipient.");
+            if (publicKey.length !== 32) throw new Error(t("app.keys.invalidMcpRecipientPubkey"));
             return {
               key_id: key.key_id,
               encrypted_room_key: await sealRoomKeyV3ForRecipient(newKey, publicKey, {
@@ -942,7 +961,7 @@ export default function HyperCordPage() {
           await auth.syncRoomKeys(syncedSession);
           const updatedSession = auth.sessionRef.current;
           if (!updatedSession || !Object.hasOwn(updatedSession.bundle.room_keys, String(currentEpoch + 1))) {
-            throw new Error("Новая эпоха сохранена сервером, но не удалось восстановить локальный ключ.");
+            throw new Error(t("app.keys.reissueSelfRecoveryFailed"));
           }
         }}
         onRegisterPqcKey={auth.handleRegisterPqcKey}
@@ -954,6 +973,7 @@ export default function HyperCordPage() {
       <ServerMonitorModal
         isOpen={showServerMonitor}
         onClose={() => setShowServerMonitor(false)}
+        locale={t.locale}
         wsConnected={wsConnected}
         pingMs={wsConn.pingMs}
         packetLossPct={call.packetLossPct}
@@ -1031,7 +1051,7 @@ export default function HyperCordPage() {
             }}
             className="h-full w-full flex items-center justify-center"
           >
-            <VideoTile stream={call.fullscreenStream} mirror={false} muted={true} label="Полноэкранный режим" />
+            <VideoTile stream={call.fullscreenStream} mirror={false} muted={true} label={t("app.fullscreen.label")} />
           </div>
           <div className="absolute right-4 top-4 z-10 flex items-center gap-1.5">
             <button
@@ -1040,7 +1060,7 @@ export default function HyperCordPage() {
                 setFsZoom(nextZ);
                 if (nextZ <= 1.01) setFsPan({ x: 0, y: 0 });
               }}
-              title="Уменьшить"
+              title={t("app.fullscreen.zoomOut")}
               className="rounded-lg bg-zinc-800/90 p-2 text-white hover:bg-zinc-700"
             >
               <ZoomOut className="h-4 w-4" />
@@ -1050,14 +1070,14 @@ export default function HyperCordPage() {
                 setFsZoom(1);
                 setFsPan({ x: 0, y: 0 });
               }}
-              title="Сбросить масштаб"
+              title={t("app.fullscreen.resetZoom")}
               className="rounded-lg bg-zinc-800/90 px-2.5 py-2 text-xs font-semibold text-white hover:bg-zinc-700"
             >
               {Math.round(fsZoom * 100)}%
             </button>
             <button
               onClick={() => setFsZoom((z) => Math.min(4, +(z + 0.5).toFixed(2)))}
-              title="Приблизить"
+              title={t("app.fullscreen.zoomIn")}
               className="rounded-lg bg-zinc-800/90 p-2 text-white hover:bg-zinc-700"
             >
               <ZoomIn className="h-4 w-4" />
@@ -1070,7 +1090,7 @@ export default function HyperCordPage() {
               }}
               className="flex items-center gap-1.5 rounded-lg bg-zinc-800/90 px-3 py-2 text-sm text-white hover:bg-zinc-700"
             >
-              <Minimize2 className="h-4 w-4" /> Свернуть
+              <Minimize2 className="h-4 w-4" /> {t("app.fullscreen.minimize")}
             </button>
           </div>
         </div>
@@ -1096,9 +1116,9 @@ export default function HyperCordPage() {
             className="w-full max-w-md rounded-2xl border border-white/10 bg-[#242429] p-6 text-center shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <h3 className="text-lg font-bold text-[#f3f3f6]">Отпечаток ключа шифрования (E2EE)</h3>
+            <h3 className="text-lg font-bold text-[#f3f3f6]">{t("app.e2eeFingerprint.title")}</h3>
             <p className="mt-1 text-xs text-[#a4a4b0]">
-              Сравните этот набор эмодзи с собеседником. Если он совпадает, MITM-атака исключена:
+              {t("app.e2eeFingerprint.description")}
             </p>
             <div
               data-testid="cipher-emoji-hash"
@@ -1116,7 +1136,7 @@ export default function HyperCordPage() {
               onClick={() => setCipherEmojis(null)}
               className="rounded-lg bg-[#6986a8] px-5 py-2 text-xs font-semibold text-white hover:bg-[#7b97b8]"
             >
-              Закрыть
+              {t("app.e2eeFingerprint.close")}
             </button>
           </div>
         </div>
@@ -1126,6 +1146,7 @@ export default function HyperCordPage() {
         <SoundpadModal
           isOpen={showSoundpad}
           token={session.token}
+          locale={t.locale}
           onPlay={(soundId, soundName) => {
             sendWsEvent(wsRef.current, "fx.trigger", {
               effect: "soundpad",
@@ -1142,6 +1163,7 @@ export default function HyperCordPage() {
         <WhiteboardModal
           isOpen={showBoard}
           token={session.token}
+          locale={t.locale}
           wsConnected={wsConnected}
           remoteEvent={wbRemoteEvent}
           remoteCursors={wbRemoteCursors}
@@ -1180,6 +1202,7 @@ export default function HyperCordPage() {
         <KanbanBoardModal
           isOpen={showKanban}
           token={session.token}
+          locale={t.locale}
           selfUserId={session.userId}
           selfRole={session.role}
           currentRoomKey={auth.currentRoomKey}

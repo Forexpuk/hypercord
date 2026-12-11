@@ -106,7 +106,7 @@ describe("Signed widget local installation",()=>{
     try{
       const m=await install(ctrl);
       await ctrl.setModuleEnabled(id,true);
-      await expect(ctrl.installLocalClientModule(source)).rejects.toThrow("уже установлен");
+      await expect(ctrl.installLocalClientModule(source)).rejects.toThrow("already installed");
       await expect(ctrl.updateModule(id,{...source,version:"2.0.0"})).rejects.toThrow("signed update");
       await expect(ctrl.bindWidgetPresentation(id,artifact,()=>true,()=>{})).rejects.toThrow("unavailable");
       await expect(ctrl.createManagedWidgetPresentation(id,artifact,{authorize:()=>true,subscribe:()=>()=>{}},()=>{})).rejects.toThrow("unavailable");
@@ -171,7 +171,7 @@ describe("Signed widget local installation",()=>{
         const latest=values.get(key);
         expect(session.open()).toBe(false);
         expect(session.select(facts)).toBeNull();
-        await expect(install(second,revised("1.0.2"))).rejects.toThrow("изменился");
+        await expect(install(second,revised("1.0.2"))).rejects.toThrow("has changed");
         expect(values.get(key)).toBe(latest);
         expect(row(second)?.version).toBe("1.0.0");
       }finally{await second.dispose();}

@@ -171,7 +171,11 @@ func ParseAndValidatePack(raw []byte, reference map[string]string, requiredCoreS
 	if canonicalLoc == EnglishLocale {
 		return nil, errors.New("embedded English (en) locale cannot be overridden by a language pack")
 	}
-	if err := validateSafeText("display_name", doc.DisplayName, MaxDisplayNameRunes, false); err != nil {
+	displayName := trimASCIIWhitespace(doc.DisplayName)
+	if hasNonASCIIEdgeWhitespace(displayName) {
+		return nil, errors.New("display_name must not have non-ASCII whitespace at its edges")
+	}
+	if err := validateSafeText("display_name", displayName, MaxDisplayNameRunes, false); err != nil {
 		return nil, err
 	}
 	if doc.Direction != "ltr" && doc.Direction != "rtl" {
@@ -184,7 +188,10 @@ func ParseAndValidatePack(raw []byte, reference map[string]string, requiredCoreS
 		return nil, fmt.Errorf("incompatible core_schema_version %d (expected %d)", doc.CoreSchemaVersion, requiredCoreSchemaVersion)
 	}
 
-	publisher := strings.TrimSpace(doc.Publisher)
+	publisher := trimASCIIWhitespace(doc.Publisher)
+	if hasNonASCIIEdgeWhitespace(publisher) {
+		return nil, errors.New("publisher must not have non-ASCII whitespace at its edges")
+	}
 	if doc.LocalOrigin {
 		if publisher != "" {
 			return nil, errors.New("local_origin packs must not claim an external publisher")
@@ -235,7 +242,7 @@ func ParseAndValidatePack(raw []byte, reference map[string]string, requiredCoreS
 		PackageID:         doc.PackageID,
 		Version:           doc.Version,
 		Locale:            canonicalLoc,
-		DisplayName:       strings.TrimSpace(doc.DisplayName),
+		DisplayName:       displayName,
 		Direction:         doc.Direction,
 		CoreSchemaVersion: doc.CoreSchemaVersion,
 		Publisher:         publisher,
@@ -300,8 +307,41 @@ func equalStringSlices(a, b []string) bool {
 	return true
 }
 
+func trimASCIIWhitespace(value string) string {
+	return strings.Trim(value, "\t\n\v\f\r ")
+}
+
+func isCrossRuntimeWhitespace(r rune) bool {
+	switch r {
+	case '\t', '\n', '\v', '\f', '\r', ' ',
+		'\u0085', '\u00A0', '\u1680', '\u2028', '\u2029',
+		'\u202F', '\u205F', '\u3000', '\uFEFF':
+		return true
+	}
+	return r >= 0x2000 && r <= 0x200A
+}
+
+func isWhitespaceOnly(value string) bool {
+	for _, r := range value {
+		if !isCrossRuntimeWhitespace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasNonASCIIEdgeWhitespace(value string) bool {
+	if value == "" {
+		return false
+	}
+	first, _ := utf8.DecodeRuneInString(value)
+	last, _ := utf8.DecodeLastRuneInString(value)
+	return (first > 0x7F && isCrossRuntimeWhitespace(first)) ||
+		(last > 0x7F && isCrossRuntimeWhitespace(last))
+}
+
 func validateSafeText(field, value string, maxRunes int, allowNewlineTab bool) error {
-	if strings.TrimSpace(value) == "" {
+	if isWhitespaceOnly(value) {
 		return fmt.Errorf("%s must not be empty or whitespace-only", field)
 	}
 	if utf8.RuneCountInString(value) > maxRunes {
@@ -335,10 +375,85 @@ func isUnsafeRune(r rune, allowNewlineTab bool) bool {
 	return false
 }
 
+// validateJSONSurrogateEscapes rejects lone UTF-16 surrogate escapes before
+// encoding/json can replace them with U+FFFD. This keeps Go and JavaScript
+// validation/canonical digests consistent while allowing valid surrogate pairs.
+func validateJSONSurrogateEscapes(raw []byte) error {
+	inString := false
+	for i := 0; i < len(raw); {
+		if !inString {
+			if raw[i] == '"' {
+				inString = true
+			}
+			i++
+			continue
+		}
+
+		switch raw[i] {
+		case '"':
+			inString = false
+			i++
+		case '\\':
+			if i+1 >= len(raw) {
+				i++
+				continue
+			}
+			if raw[i+1] != 'u' {
+				i += 2
+				continue
+			}
+			unit, ok := readJSONUnicodeEscape(raw, i)
+			if !ok {
+				i += 2 // The JSON decoder reports malformed escape syntax.
+				continue
+			}
+			switch {
+			case unit >= 0xD800 && unit <= 0xDBFF:
+				next, valid := readJSONUnicodeEscape(raw, i+6)
+				if !valid || next < 0xDC00 || next > 0xDFFF {
+					return errors.New("JSON contains an unpaired UTF-16 surrogate escape")
+				}
+				i += 12
+			case unit >= 0xDC00 && unit <= 0xDFFF:
+				return errors.New("JSON contains an unpaired UTF-16 surrogate escape")
+			default:
+				i += 6
+			}
+		default:
+			i++
+		}
+	}
+	return nil
+}
+
+func readJSONUnicodeEscape(raw []byte, start int) (uint16, bool) {
+	if start < 0 || start+6 > len(raw) || raw[start] != '\\' || raw[start+1] != 'u' {
+		return 0, false
+	}
+	var value uint16
+	for _, b := range raw[start+2 : start+6] {
+		value <<= 4
+		switch {
+		case b >= '0' && b <= '9':
+			value |= uint16(b - '0')
+		case b >= 'a' && b <= 'f':
+			value |= uint16(b-'a') + 10
+		case b >= 'A' && b <= 'F':
+			value |= uint16(b-'A') + 10
+		default:
+			return 0, false
+		}
+	}
+	return value, true
+}
+
 // decodeStrictPackDocument parses a JSON object while rejecting duplicate keys
 // at both top level and inside "messages", unknown top-level fields, trailing tokens,
 // and non-string message values.
 func decodeStrictPackDocument(raw []byte) (*PackDocument, error) {
+	if err := validateJSONSurrogateEscapes(raw); err != nil {
+		return nil, err
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 

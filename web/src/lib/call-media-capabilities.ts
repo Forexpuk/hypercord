@@ -1,3 +1,7 @@
+import { createCoreMessageLookup, LEGACY_RUSSIAN, type CoreMessageLookup } from "@/lib/localization/core-messages";
+
+const LEGACY_CALL_MEDIA_LOOKUP = createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN });
+
 export const MEDIA_E2EE_PROTOCOL_VERSION = 4;
 
 export type MediaE2EENegotiation = {
@@ -80,15 +84,18 @@ export function evaluateIncomingMediaE2EE(
   return { status: "accept", enabled: true };
 }
 
-export function describeMediaE2EERejection(reason?: MediaE2EENegotiation["reason"]): string {
+export function describeMediaE2EERejection(
+  reason?: MediaE2EENegotiation["reason"],
+  t: CoreMessageLookup = LEGACY_CALL_MEDIA_LOOKUP,
+): string {
   switch (reason) {
     case "local_browser_unsupported":
-      return "Входящий звонок требует Media E2EE v4, но этот браузер не поддерживает WebRTC Encoded Transform.";
+      return t("call.e2eeRejection.browserUnsupported");
     case "peer_requires_unsupported_version":
-      return "Входящий звонок требует несовместимую версию Media E2EE.";
+      return t("call.e2eeRejection.unsupportedVersion");
     case "peer_requires_disabled_feature":
     default:
-      return "Входящий звонок требует дополнительное E2EE v4, которое этот клиент не включил или не поддерживает.";
+      return t("call.e2eeRejection.disabledFeature");
   }
 }
 

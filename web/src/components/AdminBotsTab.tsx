@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   Check,
@@ -17,9 +17,12 @@ import {
 } from "lucide-react";
 import { copyToClipboard } from "@/lib/sound";
 import {
-  MCP_PRESET_META,
+  createScopedModuleTranslator,
+  MODULE_ENGLISH_LOCALE,
+  validateModuleCatalogBundle,
+} from "@/module-sdk/localization";
+import {
   MCP_PRESET_SCOPES,
-  MCP_SCOPE_GROUPS,
   buildCompositeMcpKey,
   buildCreateBotPayload,
   buildUpdateBotPayload,
@@ -27,6 +30,8 @@ import {
   formatKeyFingerprint,
   formatUnixTimestamp,
   generateLocalMcpE2EEKeypair,
+  getMcpPresetMeta,
+  getMcpScopeGroups,
   getPresetsForRole,
   isAdminOnlyScope,
   scopesIncludeChat,
@@ -46,19 +51,173 @@ interface RevealedBotSecret {
   actionLabel: string;
 }
 
+export const ADMIN_BOTS_CATALOG = validateModuleCatalogBundle("builtin.bots-admin", {
+  en: {
+    "bots.err.loadHttp": "Failed to load bots ({status})",
+    "bots.err.loadFallback": "Failed to load bot list",
+    "bots.err.createHttp": "Failed to create bot ({status})",
+    "bots.err.createFallback": "Failed to create chat bot",
+    "bots.err.grantRoomKeys": "Bot created, but automatic room E2EE key grant failed: {message}",
+    "bots.created.actionLabel": "Bot @{username} created",
+    "bots.err.updateHttp": "Failed to update bot ({status})",
+    "bots.err.updateFallback": "Failed to update bot settings",
+    "bots.err.toggleHttp": "Failed to change bot status ({status})",
+    "bots.err.toggleFallback": "Failed to toggle bot status",
+    "bots.err.rotateHttp": "Failed to rotate key ({status})",
+    "bots.err.rotateFallback": "Failed to rotate bot key",
+    "bots.rotated.actionLabel": "New key issued for @{username} (previous keys revoked)",
+    "bots.err.deleteHttp": "Failed to delete bot ({status})",
+    "bots.err.deleteFallback": "Failed to delete bot",
+    "bots.grant.ok": "E2EE keys granted: {count}",
+    "bots.grant.errFallback": "Failed to grant E2EE key",
+    "bots.summary.total": "Total bots:",
+    "bots.summary.quotaNote": "• Bot quota does not count against human member limit",
+    "bots.action.refresh": "Refresh",
+    "bots.action.hideForm": "Hide form",
+    "bots.action.createBot": "Create chat bot",
+    "bots.secret.warning": "Save the bot MCP API key now — it cannot be viewed again.",
+    "bots.secret.hide": "Hide key",
+    "bots.secret.e2eeLabel": "Unified Zero-Knowledge E2EE key (URL + this key; epochs granted automatically: {count})",
+    "bots.action.copied": "Copied",
+    "bots.action.copyE2ee": "Copy E2EE",
+    "bots.action.copy": "Copy",
+    "bots.secret.grantPrompt": "To let the bot decrypt E2EE chat, grant it the sealed room key:",
+    "bots.action.grantRoomKey": "Grant room E2EE key",
+    "bots.form.title": "New chat bot",
+    "bots.form.usernameLabel": "Username",
+    "bots.form.displayNameLabel": "Display name",
+    "bots.form.descriptionLabel": "Description",
+    "bots.form.descriptionPlaceholder": "Task automation and chat notifications",
+    "bots.form.colorLabel": "Color",
+    "bots.form.scopesLabel": "Bot permissions",
+    "bots.form.noAdminNote": "No admin scopes",
+    "bots.form.selectScopes": "Select scopes ({count})",
+    "bots.form.channelsLabel": "Allowed channels",
+    "bots.form.allChannels": "All channels",
+    "bots.form.selectedChannels": "Selected: {count}",
+    "bots.form.advancedE2ee": "Advanced E2EE settings (identity_pubkey)",
+    "bots.form.pubkeyPlaceholder": "Base64url X25519 (32 bytes) — leave empty to auto-generate",
+    "bots.action.creating": "Creating...",
+    "bots.list.title": "Chat bots ({count})",
+    "bots.list.loading": "Loading chat bots...",
+    "bots.list.empty": "No chat bots have been created yet.",
+    "bots.status.active": "Active",
+    "bots.status.disabled": "Disabled",
+    "bots.meta.created": "Created: {time}",
+    "bots.action.disable": "Disable",
+    "bots.action.enable": "Enable",
+    "bots.action.close": "Close",
+    "bots.action.edit": "Edit",
+    "bots.action.grantE2ee": "Grant E2EE key",
+    "bots.action.confirmRotate": "Confirm rotation",
+    "bots.action.cancel": "Cancel",
+    "bots.action.rotateKey": "Rotate key",
+    "bots.action.delete": "Delete",
+    "bots.meta.scopes": "Scopes:",
+    "bots.meta.channels": "Channels:",
+    "bots.meta.allChannels": "All available",
+    "bots.edit.pubkeyLabel": "X25519 identity_pubkey (base64url, 32 bytes)",
+    "bots.edit.channelsLabel": "Channels (empty = all available)",
+    "bots.edit.scopesLabel": "Access permissions (scopes)",
+    "bots.action.saving": "Saving...",
+    "bots.action.save": "Save",
+  },
+  locales: {
+    ru: {
+      "bots.err.loadHttp": "Ошибка загрузки ботов ({status})",
+      "bots.err.loadFallback": "Не удалось загрузить список ботов",
+      "bots.err.createHttp": "Ошибка создания бота ({status})",
+      "bots.err.createFallback": "Не удалось создать чат-бота",
+      "bots.err.grantRoomKeys": "Бот создан, но не удалось автоматически выдать E2EE-ключи комнаты: {message}",
+      "bots.created.actionLabel": "Бот @{username} создан",
+      "bots.err.updateHttp": "Ошибка обновления бота ({status})",
+      "bots.err.updateFallback": "Не удалось обновить параметры бота",
+      "bots.err.toggleHttp": "Ошибка изменения статуса ({status})",
+      "bots.err.toggleFallback": "Не удалось переключить состояние бота",
+      "bots.err.rotateHttp": "Ошибка перевыпуска ключа ({status})",
+      "bots.err.rotateFallback": "Не удалось перевыпустить ключ бота",
+      "bots.rotated.actionLabel": "Новый ключ для @{username} выпущен (старые отозваны)",
+      "bots.err.deleteHttp": "Ошибка удаления бота ({status})",
+      "bots.err.deleteFallback": "Не удалось удалить бота",
+      "bots.grant.ok": "E2EE-ключей выдано: {count}",
+      "bots.grant.errFallback": "Не удалось выдать E2EE-ключ",
+      "bots.summary.total": "Всего ботов:",
+      "bots.summary.quotaNote": "• Квота ботов не уменьшает лимит людей",
+      "bots.action.refresh": "Обновить",
+      "bots.action.hideForm": "Скрыть форму",
+      "bots.action.createBot": "Создать чат-бота",
+      "bots.secret.warning": "Сохраните MCP API-ключ бота сейчас — повторный просмотр недоступен.",
+      "bots.secret.hide": "Скрыть ключ",
+      "bots.secret.e2eeLabel": "Единый Zero-Knowledge E2EE ключ (URL + этот ключ; эпох выдано автоматически: {count})",
+      "bots.action.copied": "Скопировано",
+      "bots.action.copyE2ee": "Копировать E2EE",
+      "bots.action.copy": "Копировать",
+      "bots.secret.grantPrompt": "Чтобы бот расшифровывал E2EE-чат, выдайте ему запечатанный ключ комнаты:",
+      "bots.action.grantRoomKey": "Выдать E2EE-ключ комнаты",
+      "bots.form.title": "Новый чат-бот",
+      "bots.form.usernameLabel": "Логин (username)",
+      "bots.form.displayNameLabel": "Отображаемое имя",
+      "bots.form.descriptionLabel": "Описание",
+      "bots.form.descriptionPlaceholder": "Автоматизация задач и уведомлений в чате",
+      "bots.form.colorLabel": "Цвет",
+      "bots.form.scopesLabel": "Права чат-бота",
+      "bots.form.noAdminNote": "Без admin-прав",
+      "bots.form.selectScopes": "Выбрать scopes ({count})",
+      "bots.form.channelsLabel": "Разрешённые каналы",
+      "bots.form.allChannels": "Все каналы",
+      "bots.form.selectedChannels": "Выбрано: {count}",
+      "bots.form.advancedE2ee": "Продвинутые E2EE-настройки (identity_pubkey)",
+      "bots.form.pubkeyPlaceholder": "Base64url X25519 (32 байта) — оставьте пустым для автогенерации",
+      "bots.action.creating": "Создание...",
+      "bots.list.title": "Чат-боты ({count})",
+      "bots.list.loading": "Загрузка чат-ботов...",
+      "bots.list.empty": "Чат-боты пока не созданы.",
+      "bots.status.active": "Активен",
+      "bots.status.disabled": "Отключён",
+      "bots.meta.created": "Создан: {time}",
+      "bots.action.disable": "Отключить",
+      "bots.action.enable": "Включить",
+      "bots.action.close": "Закрыть",
+      "bots.action.edit": "Изменить",
+      "bots.action.grantE2ee": "Выдать E2EE-ключ",
+      "bots.action.confirmRotate": "Подтвердить ротацию",
+      "bots.action.cancel": "Отмена",
+      "bots.action.rotateKey": "Перевыпустить ключ",
+      "bots.action.delete": "Удалить",
+      "bots.meta.scopes": "Права:",
+      "bots.meta.channels": "Каналы:",
+      "bots.meta.allChannels": "Все доступные",
+      "bots.edit.pubkeyLabel": "X25519 identity_pubkey (base64url, 32 байта)",
+      "bots.edit.channelsLabel": "Каналы (пусто = все доступные)",
+      "bots.edit.scopesLabel": "Права доступа (scopes)",
+      "bots.action.saving": "Сохранение...",
+      "bots.action.save": "Сохранить",
+    },
+  },
+});
+
 export function AdminBotsTab({
   token,
   channels,
   isOpen,
   onGrantBotRoomKeys,
   onMembersChanged,
+  locale = MODULE_ENGLISH_LOCALE,
 }: {
   token?: string;
   channels: AdminChannelOption[];
   isOpen: boolean;
   onGrantBotRoomKeys?: (botUserId: string, identityPubkeyB64: string) => Promise<number>;
   onMembersChanged?: () => Promise<void> | void;
+  locale?: string;
 }) {
+  const translator = useMemo(() => createScopedModuleTranslator(ADMIN_BOTS_CATALOG, locale), [locale]);
+  const { t, format } = translator;
+  // Language changes affect presentation, not the lifetime of the data request.
+  const translatorRef = useRef(translator);
+  translatorRef.current = translator;
+  const presetMeta = useMemo(() => getMcpPresetMeta(locale), [locale]);
+  const scopeGroups = useMemo(() => getMcpScopeGroups(locale), [locale]);
   const [bots, setBots] = useState<BotRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -124,13 +283,13 @@ export function AdminBotsTab({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error || data?.message || `Ошибка загрузки ботов (${res.status})`);
+        throw new Error(data?.error || data?.message || translatorRef.current.format("bots.err.loadHttp", { status: res.status }));
       }
       const list: BotRecord[] = Array.isArray(data?.bots) ? data.bots : [];
       setBots(list);
       if (list.length === 0) setShowCreateForm(true);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Не удалось загрузить список ботов");
+      setError(e instanceof Error ? e.message : translatorRef.current.t("bots.err.loadFallback"));
     } finally {
       setLoading(false);
     }
@@ -199,7 +358,7 @@ export function AdminBotsTab({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error || data?.message || `Ошибка создания бота (${res.status})`);
+        throw new Error(data?.error || data?.message || format("bots.err.createHttp", { status: res.status }));
       }
       if (data?.bot && typeof data?.api_key === "string") {
         let compositeE2EEKey: string | undefined;
@@ -212,9 +371,9 @@ export function AdminBotsTab({
             }
           } catch (grantErr: unknown) {
             setError(
-              `Бот создан, но не удалось автоматически выдать E2EE-ключи комнаты: ${
-                grantErr instanceof Error ? grantErr.message : String(grantErr)
-              }`,
+              format("bots.err.grantRoomKeys", {
+                message: grantErr instanceof Error ? grantErr.message : String(grantErr),
+              }),
             );
           }
         }
@@ -223,7 +382,7 @@ export function AdminBotsTab({
           apiKey: data.api_key,
           compositeE2EEKey,
           e2eeEpochsGranted,
-          actionLabel: `Бот @${data.bot.username} создан`,
+          actionLabel: format("bots.created.actionLabel", { username: data.bot.username }),
         });
       }
       setUsername("");
@@ -235,7 +394,7 @@ export function AdminBotsTab({
       await fetchBots();
       await onMembersChanged?.();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Не удалось создать чат-бота");
+      setError(e instanceof Error ? e.message : t("bots.err.createFallback"));
     } finally {
       setCreating(false);
     }
@@ -281,13 +440,13 @@ export function AdminBotsTab({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error || data?.message || `Ошибка обновления бота (${res.status})`);
+        throw new Error(data?.error || data?.message || format("bots.err.updateHttp", { status: res.status }));
       }
       setEditingBotId(null);
       await fetchBots();
       await onMembersChanged?.();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Не удалось обновить параметры бота");
+      setError(e instanceof Error ? e.message : t("bots.err.updateFallback"));
     } finally {
       setSavingBotId(null);
     }
@@ -308,12 +467,12 @@ export function AdminBotsTab({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error || data?.message || `Ошибка изменения статуса (${res.status})`);
+        throw new Error(data?.error || data?.message || format("bots.err.toggleHttp", { status: res.status }));
       }
       await fetchBots();
       await onMembersChanged?.();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Не удалось переключить состояние бота");
+      setError(e instanceof Error ? e.message : t("bots.err.toggleFallback"));
     } finally {
       setBusyBotId(null);
     }
@@ -330,18 +489,18 @@ export function AdminBotsTab({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error || data?.message || `Ошибка перевыпуска ключа (${res.status})`);
+        throw new Error(data?.error || data?.message || format("bots.err.rotateHttp", { status: res.status }));
       }
       if (typeof data?.api_key === "string") {
         setRevealedSecret({
           bot: b,
           apiKey: data.api_key,
-          actionLabel: `Новый ключ для @${b.username} выпущен (старые отозваны)`,
+          actionLabel: format("bots.rotated.actionLabel", { username: b.username }),
         });
       }
       setConfirmRotateId(null);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Не удалось перевыпустить ключ бота");
+      setError(e instanceof Error ? e.message : t("bots.err.rotateFallback"));
     } finally {
       setBusyBotId(null);
     }
@@ -358,7 +517,7 @@ export function AdminBotsTab({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error || data?.message || `Ошибка удаления бота (${res.status})`);
+        throw new Error(data?.error || data?.message || format("bots.err.deleteHttp", { status: res.status }));
       }
       setConfirmDeleteId(null);
       if (revealedSecret?.bot.bot_id === b.bot_id) {
@@ -367,7 +526,7 @@ export function AdminBotsTab({
       await fetchBots();
       await onMembersChanged?.();
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Не удалось удалить бота");
+      setError(e instanceof Error ? e.message : t("bots.err.deleteFallback"));
     } finally {
       setBusyBotId(null);
     }
@@ -380,14 +539,14 @@ export function AdminBotsTab({
       const count = await onGrantBotRoomKeys(bot.user_id, bot.identity_pubkey);
       setGrantStatus((prev) => ({
         ...prev,
-        [bot.bot_id]: { ok: true, text: `E2EE-ключей выдано: ${count}` },
+        [bot.bot_id]: { ok: true, text: format("bots.grant.ok", { count }) },
       }));
     } catch (e: unknown) {
       setGrantStatus((prev) => ({
         ...prev,
         [bot.bot_id]: {
           ok: false,
-          text: e instanceof Error ? e.message : "Не удалось выдать E2EE-ключ",
+          text: e instanceof Error ? e.message : t("bots.grant.errFallback"),
         },
       }));
     } finally {
@@ -400,8 +559,8 @@ export function AdminBotsTab({
       {/* Header toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-700/80 bg-[#1a1a1f] px-4 py-3">
         <div className="text-xs text-zinc-300">
-          Всего ботов: <span className="font-bold text-white">{bots.length}</span>{" "}
-          <span className="text-zinc-500">• Квота ботов не уменьшает лимит людей</span>
+          {t("bots.summary.total")} <span className="font-bold text-white">{bots.length}</span>{" "}
+          <span className="text-zinc-500">{t("bots.summary.quotaNote")}</span>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -411,7 +570,7 @@ export function AdminBotsTab({
             className="flex items-center gap-1.5 rounded-lg bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-200 hover:bg-zinc-700 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            Обновить
+            {t("bots.action.refresh")}
           </button>
           <button
             data-testid="toggle-create-bot-btn"
@@ -420,7 +579,7 @@ export function AdminBotsTab({
             className="flex items-center gap-1.5 rounded-lg bg-[#6986a8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#7b97b8]"
           >
             <Plus className="h-3.5 w-3.5" />
-            {showCreateForm ? "Скрыть форму" : "Создать чат-бота"}
+            {showCreateForm ? t("bots.action.hideForm") : t("bots.action.createBot")}
           </button>
         </div>
       </div>
@@ -447,7 +606,7 @@ export function AdminBotsTab({
                 {revealedSecret.actionLabel}
               </div>
               <p className="mt-1 text-xs text-zinc-300">
-                Сохраните MCP API-ключ бота сейчас — повторный просмотр недоступен.
+                {t("bots.secret.warning")}
               </p>
             </div>
             <button
@@ -455,14 +614,14 @@ export function AdminBotsTab({
               onClick={() => setRevealedSecret(null)}
               className="rounded-lg bg-zinc-800/80 px-2.5 py-1 text-xs text-zinc-300 hover:bg-zinc-700 hover:text-white"
             >
-              Скрыть ключ
+              {t("bots.secret.hide")}
             </button>
           </div>
 
           {revealedSecret.compositeE2EEKey && (
             <div className="space-y-1">
               <div className="text-[11px] font-semibold text-emerald-300">
-                Единый Zero-Knowledge E2EE ключ (URL + этот ключ; эпох выдано автоматически: {revealedSecret.e2eeEpochsGranted ?? 0})
+                {format("bots.secret.e2eeLabel", { count: revealedSecret.e2eeEpochsGranted ?? 0 })}
               </div>
               <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/40 bg-[#1a1a1f] px-3 py-2">
                 <code
@@ -477,7 +636,7 @@ export function AdminBotsTab({
                   className="flex shrink-0 items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
                 >
                   {copiedSecret ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copiedSecret ? "Скопировано" : "Копировать E2EE"}
+                  {copiedSecret ? t("bots.action.copied") : t("bots.action.copyE2ee")}
                 </button>
               </div>
             </div>
@@ -496,20 +655,20 @@ export function AdminBotsTab({
               className="flex shrink-0 items-center gap-1 rounded-md bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
             >
               {copiedSecret ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-              {copiedSecret ? "Скопировано" : "Копировать"}
+              {copiedSecret ? t("bots.action.copied") : t("bots.action.copy")}
             </button>
           </div>
 
           {onGrantBotRoomKeys && revealedSecret.bot.identity_pubkey && !revealedSecret.e2eeEpochsGranted && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-300">
-              <span>Чтобы бот расшифровывал E2EE-чат, выдайте ему запечатанный ключ комнаты:</span>
+              <span>{t("bots.secret.grantPrompt")}</span>
               <button
                 type="button"
                 disabled={busyBotId === revealedSecret.bot.bot_id}
                 onClick={() => handleGrantRoomKeys(revealedSecret.bot)}
                 className="rounded-lg bg-[#6986a8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#7b97b8] disabled:opacity-50"
               >
-                Выдать E2EE-ключ комнаты
+                {t("bots.action.grantRoomKey")}
               </button>
             </div>
           )}
@@ -524,12 +683,12 @@ export function AdminBotsTab({
         >
           <h3 className="flex items-center gap-2 text-sm font-bold text-white">
             <Bot className="h-4 w-4 text-emerald-400" />
-            Новый чат-бот
+            {t("bots.form.title")}
           </h3>
 
           <div className="grid gap-3 md:grid-cols-2">
             <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">Логин (username)</label>
+              <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">{t("bots.form.usernameLabel")}</label>
               <input
                 data-testid="bot-username-input"
                 type="text"
@@ -541,7 +700,7 @@ export function AdminBotsTab({
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">Отображаемое имя</label>
+              <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">{t("bots.form.displayNameLabel")}</label>
               <input
                 data-testid="bot-display-name-input"
                 type="text"
@@ -556,18 +715,18 @@ export function AdminBotsTab({
 
           <div className="grid gap-3 md:grid-cols-[1fr_auto]">
             <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">Описание</label>
+              <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">{t("bots.form.descriptionLabel")}</label>
               <input
                 type="text"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Автоматизация задач и уведомлений в чате"
+                placeholder={t("bots.form.descriptionPlaceholder")}
                 maxLength={200}
                 className="w-full rounded-lg border border-zinc-700 bg-[#242429] px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-[#6986a8] focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">Цвет</label>
+              <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">{t("bots.form.colorLabel")}</label>
               <div className="flex items-center gap-1.5 pt-1.5">
                 {BOT_AVATAR_COLORS.map((col) => (
                   <button
@@ -587,9 +746,9 @@ export function AdminBotsTab({
           {/* Presets & bot-safe scopes */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase text-zinc-400">Права чат-бота</span>
+              <span className="text-[11px] font-semibold uppercase text-zinc-400">{t("bots.form.scopesLabel")}</span>
               <span className="flex items-center gap-1 text-[11px] text-zinc-400">
-                <Lock className="h-3 w-3" /> Без admin-прав
+                <Lock className="h-3 w-3" /> {t("bots.form.noAdminNote")}
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -604,7 +763,7 @@ export function AdminBotsTab({
                       : "border-zinc-700 bg-[#242429] text-zinc-300 hover:border-zinc-500"
                   }`}
                 >
-                  {MCP_PRESET_META[p].label}
+                  {presetMeta[p].label}
                 </button>
               ))}
               <button
@@ -612,14 +771,14 @@ export function AdminBotsTab({
                 onClick={() => setShowCreateScopes((v) => !v)}
                 className="flex items-center gap-1 rounded-lg border border-zinc-700 bg-[#242429] px-2.5 py-1.5 text-xs text-zinc-300 hover:border-zinc-500"
               >
-                Выбрать scopes ({scopes.length})
+                {format("bots.form.selectScopes", { count: scopes.length })}
                 {showCreateScopes ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
               </button>
             </div>
 
             {showCreateScopes && (
               <div className="grid gap-3 rounded-lg border border-zinc-700/70 bg-[#242429]/70 p-3 md:grid-cols-2">
-                {MCP_SCOPE_GROUPS.map((g) => (
+                {scopeGroups.map((g) => (
                   <div key={g.id} className="space-y-1">
                     <div className="text-[11px] font-bold uppercase text-zinc-400">{g.label}</div>
                     {g.scopes.map(({ scope, label }) => {
@@ -655,9 +814,9 @@ export function AdminBotsTab({
           {channels.length > 0 && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold uppercase text-zinc-400">Разрешённые каналы</span>
+                <span className="font-semibold uppercase text-zinc-400">{t("bots.form.channelsLabel")}</span>
                 <span className="text-zinc-400">
-                  {allowedChannels.length === 0 ? "Все каналы" : `Выбрано: ${allowedChannels.length}`}
+                  {allowedChannels.length === 0 ? t("bots.form.allChannels") : format("bots.form.selectedChannels", { count: allowedChannels.length })}
                 </span>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -689,7 +848,7 @@ export function AdminBotsTab({
               onClick={() => setShowAdvancedE2EE((v) => !v)}
               className="flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-200"
             >
-              Продвинутые E2EE-настройки (identity_pubkey)
+              {t("bots.form.advancedE2ee")}
               {showAdvancedE2EE ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </button>
             {showAdvancedE2EE && (
@@ -698,7 +857,7 @@ export function AdminBotsTab({
                   type="text"
                   value={customIdentityPubkey}
                   onChange={(e) => setCustomIdentityPubkey(e.target.value)}
-                  placeholder="Base64url X25519 (32 байта) — оставьте пустым для автогенерации"
+                  placeholder={t("bots.form.pubkeyPlaceholder")}
                   className="w-full rounded-lg border border-zinc-700 bg-[#242429] px-3 py-2 font-mono text-xs text-white placeholder-zinc-500 focus:border-[#6986a8] focus:outline-none"
                 />
               </div>
@@ -713,7 +872,7 @@ export function AdminBotsTab({
               className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
             >
               <Bot className="h-3.5 w-3.5" />
-              {creating ? "Создание..." : "Создать чат-бота"}
+              {creating ? t("bots.action.creating") : t("bots.action.createBot")}
             </button>
           </div>
         </form>
@@ -722,16 +881,16 @@ export function AdminBotsTab({
       {/* Bots list */}
       <div className="space-y-2.5">
         <h3 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-          Чат-боты ({bots.length})
+          {format("bots.list.title", { count: bots.length })}
         </h3>
 
         {loading && bots.length === 0 ? (
           <div className="rounded-xl border border-zinc-700/80 bg-[#1a1a1f] p-6 text-center text-xs text-zinc-400">
-            Загрузка чат-ботов...
+            {t("bots.list.loading")}
           </div>
         ) : bots.length === 0 ? (
           <div className="rounded-xl border border-zinc-700/80 bg-[#1a1a1f] p-6 text-center text-xs text-zinc-400">
-            Чат-боты пока не созданы.
+            {t("bots.list.empty")}
           </div>
         ) : (
           <div className="space-y-3">
@@ -764,13 +923,13 @@ export function AdminBotsTab({
                               b.enabled ? "bg-emerald-500/20 text-emerald-300" : "bg-zinc-700 text-zinc-400"
                             }`}
                           >
-                            {b.enabled ? "Активен" : "Отключён"}
+                            {b.enabled ? t("bots.status.active") : t("bots.status.disabled")}
                           </span>
                         </div>
                         {b.description && <p className="text-xs text-zinc-300">{b.description}</p>}
                         <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-zinc-400">
                           <span>PubKey: <code className="font-mono text-zinc-300">{formatKeyFingerprint(b.identity_pubkey)}</code></span>
-                          <span>Создан: {formatUnixTimestamp(b.created_at)}</span>
+                          <span>{format("bots.meta.created", { time: formatUnixTimestamp(b.created_at) })}</span>
                         </div>
                       </div>
                     </div>
@@ -787,7 +946,7 @@ export function AdminBotsTab({
                             : "bg-emerald-600/20 text-emerald-300 hover:bg-emerald-600/30"
                         }`}
                       >
-                        {b.enabled ? "Отключить" : "Включить"}
+                        {b.enabled ? t("bots.action.disable") : t("bots.action.enable")}
                       </button>
 
                       <button
@@ -796,7 +955,7 @@ export function AdminBotsTab({
                         className="flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-700"
                       >
                         <Edit2 className="h-3 w-3" />
-                        {isEditing ? "Закрыть" : "Изменить"}
+                        {isEditing ? t("bots.action.close") : t("bots.action.edit")}
                       </button>
 
                       {onGrantBotRoomKeys && b.identity_pubkey && (
@@ -806,7 +965,7 @@ export function AdminBotsTab({
                           onClick={() => handleGrantRoomKeys(b)}
                           className="rounded-lg border border-[#6986a8]/40 bg-[#6986a8]/15 px-2.5 py-1 text-xs font-medium text-[#a4c3e8] hover:bg-[#6986a8]/25 disabled:opacity-50"
                         >
-                          Выдать E2EE-ключ
+                          {t("bots.action.grantE2ee")}
                         </button>
                       )}
 
@@ -818,14 +977,14 @@ export function AdminBotsTab({
                             onClick={() => handleRotateKey(b)}
                             className="rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-500"
                           >
-                            Подтвердить ротацию
+                            {t("bots.action.confirmRotate")}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmRotateId(null)}
                             className="rounded-lg bg-zinc-700 px-2 py-1 text-xs text-zinc-200"
                           >
-                            Отмена
+                            {t("bots.action.cancel")}
                           </button>
                         </>
                       ) : (
@@ -835,7 +994,7 @@ export function AdminBotsTab({
                           className="flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-xs text-zinc-200 hover:bg-zinc-700"
                         >
                           <Key className="h-3 w-3" />
-                          Перевыпустить ключ
+                          {t("bots.action.rotateKey")}
                         </button>
                       )}
 
@@ -847,14 +1006,14 @@ export function AdminBotsTab({
                             onClick={() => handleDeleteBot(b)}
                             className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-500"
                           >
-                            Удалить
+                            {t("bots.action.delete")}
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteId(null)}
                             className="rounded-lg bg-zinc-700 px-2 py-1 text-xs text-zinc-200"
                           >
-                            Отмена
+                            {t("bots.action.cancel")}
                           </button>
                         </>
                       ) : (
@@ -884,7 +1043,7 @@ export function AdminBotsTab({
                     <div className="space-y-1.5 text-[11px]">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="inline-flex items-center gap-1 text-zinc-400">
-                          <Shield className="h-3 w-3" /> Права:
+                          <Shield className="h-3 w-3" /> {t("bots.meta.scopes")}
                         </span>
                         {b.scopes.map((s) => (
                           <code
@@ -896,9 +1055,9 @@ export function AdminBotsTab({
                         ))}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 text-zinc-400">
-                        <span>Каналы:</span>
+                        <span>{t("bots.meta.channels")}</span>
                         {b.allowed_channels.length === 0 ? (
-                          <span className="text-zinc-300">Все доступные</span>
+                          <span className="text-zinc-300">{t("bots.meta.allChannels")}</span>
                         ) : (
                           b.allowed_channels.map((chId) => (
                             <span
@@ -918,7 +1077,7 @@ export function AdminBotsTab({
                     <div className="rounded-lg border border-zinc-700 bg-[#242429] p-3.5 space-y-3">
                       <div className="grid gap-3 md:grid-cols-2">
                         <div>
-                          <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">Отображаемое имя</label>
+                          <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">{t("bots.form.displayNameLabel")}</label>
                           <input
                             type="text"
                             value={editDisplayName}
@@ -928,7 +1087,7 @@ export function AdminBotsTab({
                           />
                         </div>
                         <div>
-                          <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">Цвет</label>
+                          <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">{t("bots.form.colorLabel")}</label>
                           <div className="flex items-center gap-1.5 pt-1">
                             {BOT_AVATAR_COLORS.map((col) => (
                               <button
@@ -946,7 +1105,7 @@ export function AdminBotsTab({
                       </div>
 
                       <div>
-                        <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">Описание</label>
+                        <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">{t("bots.form.descriptionLabel")}</label>
                         <input
                           type="text"
                           value={editDescription}
@@ -958,7 +1117,7 @@ export function AdminBotsTab({
 
                       <div>
                         <label className="mb-1 block text-[11px] font-semibold uppercase text-zinc-400">
-                          X25519 identity_pubkey (base64url, 32 байта)
+                          {t("bots.edit.pubkeyLabel")}
                         </label>
                         <input
                           type="text"
@@ -971,7 +1130,7 @@ export function AdminBotsTab({
                       {channels.length > 0 && (
                         <div className="space-y-1">
                           <div className="text-[11px] font-semibold uppercase text-zinc-400">
-                            Каналы (пусто = все доступные)
+                            {t("bots.edit.channelsLabel")}
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {channels.map((ch) => {
@@ -1002,9 +1161,9 @@ export function AdminBotsTab({
                       )}
 
                       <div className="space-y-1.5">
-                        <div className="text-[11px] font-semibold uppercase text-zinc-400">Права доступа (scopes)</div>
+                        <div className="text-[11px] font-semibold uppercase text-zinc-400">{t("bots.edit.scopesLabel")}</div>
                         <div className="grid gap-2 md:grid-cols-2">
-                          {MCP_SCOPE_GROUPS.flatMap((g) => g.scopes).map(({ scope, label }) => {
+                          {scopeGroups.flatMap((g) => g.scopes).map(({ scope, label }) => {
                             const disabled = isAdminOnlyScope(scope);
                             return (
                               <label
@@ -1042,7 +1201,7 @@ export function AdminBotsTab({
                           onClick={() => setEditingBotId(null)}
                           className="rounded-lg bg-zinc-700 px-3 py-1.5 text-xs text-zinc-200 hover:bg-zinc-600"
                         >
-                          Отмена
+                          {t("bots.action.cancel")}
                         </button>
                         <button
                           type="button"
@@ -1050,7 +1209,7 @@ export function AdminBotsTab({
                           onClick={() => handleSaveEdit(b.bot_id)}
                           className="rounded-lg bg-[#6986a8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#7b97b8] disabled:opacity-50"
                         >
-                          {savingBotId === b.bot_id ? "Сохранение..." : "Сохранить"}
+                          {savingBotId === b.bot_id ? t("bots.action.saving") : t("bots.action.save")}
                         </button>
                       </div>
                     </div>

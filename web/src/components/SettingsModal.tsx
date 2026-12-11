@@ -1741,6 +1741,7 @@ export function SettingsModal({
                 channels={channels}
                 isOpen={isOpen}
                 onGrantMcpKeyRoomKeys={onGrantMcpKeyRoomKeys}
+                locale="en"
               />
             )}
 
@@ -1751,6 +1752,7 @@ export function SettingsModal({
                 isOpen={isOpen}
                 onGrantBotRoomKeys={onGrantBotRoomKeys}
                 onMembersChanged={onMembersChanged}
+                locale="en"
               />
             )}
           </div>
