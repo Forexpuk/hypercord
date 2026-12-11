@@ -16,6 +16,7 @@ import (
 
 	"hypercord/server/internal/mcp"
 	"hypercord/server/internal/modules"
+	"hypercord/server/internal/store"
 )
 
 func expectNoWSEvent(t *testing.T, conn *websocket.Conn, forbiddenType string, wait time.Duration) {
@@ -516,7 +517,7 @@ func TestRoleDemotionDisconnectsWSAndEnforcesLiveACL(t *testing.T) {
 func TestRESTMCPKeyExpiryAndE2EEValidation(t *testing.T) {
 	// HC-46 + HC-47 via REST /api/admin/mcp-keys endpoints.
 	srv, handler := newTestServer(t, 10)
-	adminToken := createTestSession(t, srv, "rest-mcp-admin", "admin")
+	adminToken, adminID, adminPrivateKey, _ := createTestSessionWithKeys(t, srv, "rest-mcp-admin", "admin")
 
 	// Negative or zero expires_in_hours rejected with 400.
 	for _, bad := range []int{-1, 0, mcp.MaxMCPKeyExpiryHours + 1} {
@@ -542,8 +543,12 @@ func TestRESTMCPKeyExpiryAndE2EEValidation(t *testing.T) {
 	}
 	_ = json.Unmarshal(rrCreate.Body.Bytes(), &created)
 
+	invalidMCPEnvelope := `{"v":1}`
+	invalidMCPGrant := []store.RoomKeyGrant{{Epoch: 1, RecipientType: "mcp", RecipientID: created.Key.KeyID, EncryptedRoomKey: invalidMCPEnvelope}}
+	grantBatchID, grantSignature := signRoomKeyGrantBatchTest(t, adminID, adminPrivateKey, invalidMCPGrant)
 	rrGrant := doJSON(t, handler, http.MethodPost, "/api/admin/mcp-keys/"+created.Key.KeyID+"/room-keys", adminToken, map[string]any{
-		"keys": []map[string]any{{"epoch": 1, "encrypted_room_key": `{"v":1}`}},
+		"grant_batch": map[string]any{"id": grantBatchID, "signature": grantSignature},
+		"keys":        []map[string]any{{"epoch": 1, "encrypted_room_key": invalidMCPEnvelope}},
 	})
 	if rrGrant.Code != http.StatusBadRequest {
 		t.Fatalf("REST grant room keys without e2ee_pubkey returned %d, want 400: %s", rrGrant.Code, rrGrant.Body.String())

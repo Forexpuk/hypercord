@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -19,8 +20,8 @@ import (
 
 func TestMCPRoomKeyAuthorityOverHTTP(t *testing.T) {
 	srv, router := newTestServer(t, 3)
-	_ = createTestSession(t, srv, "room-key-observer", "admin")
-	admin, err := srv.store.GetUserByUsername("room-key-observer")
+	adminToken, adminID, adminAuthPrivateKey, _ := createTestSessionWithKeys(t, srv, "room-key-observer", "admin")
+	admin, err := srv.store.GetUserByID(adminID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,6 +34,13 @@ func TestMCPRoomKeyAuthorityOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	botRecordMessage, err := e2ee.BotAccountKeyRecordMessage(bot.UserID, admin.UserID, 1, bot.IdentityPubkey, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.store.SetBotKeyRecord(bot.UserID, admin.UserID, 1, ed25519.Sign(adminAuthPrivateKey, botRecordMessage)); err != nil {
+		t.Fatal(err)
+	}
 	ts := httptest.NewServer(router)
 	defer ts.Close()
 	type reply struct {
@@ -42,6 +50,15 @@ func TestMCPRoomKeyAuthorityOverHTTP(t *testing.T) {
 		E2EEReady    bool            `json:"e2ee_ready"`
 		Epochs       []int           `json:"e2ee_epochs"`
 		LatestEpoch  int             `json:"latest_epoch"`
+		GrantBatches []struct {
+			BatchID     string `json:"batch_id"`
+			ActorUserID string `json:"actor_user_id"`
+			Recipients  []struct {
+				Epoch         int    `json:"epoch"`
+				RecipientType string `json:"recipient_type"`
+				RecipientID   string `json:"recipient_id"`
+			} `json:"recipients"`
+		} `json:"grant_batches"`
 	}
 	call := func(tool string, args map[string]any, wantSuccess bool) reply {
 		t.Helper()
@@ -103,7 +120,7 @@ func TestMCPRoomKeyAuthorityOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.SaveRoomKeys(admin.UserID, []store.RoomKey{{Epoch: 1, UserID: bot.UserID, EncryptedRoomKey: sealed, GrantedBy: admin.UserID, CreatedAt: 1}}); err != nil {
+	if err := saveRoomKeyGrantBatchTest(t, srv.store, admin.UserID, adminAuthPrivateKey, []store.RoomKeyGrant{{Epoch: 1, RecipientType: "user", RecipientID: bot.UserID, EncryptedRoomKey: sealed}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := srv.store.DB.Exec(`INSERT INTO room_keys (epoch, user_id, encrypted_room_key, granted_by, created_at) VALUES (9, ?, 'owner-only-fixture', ?, 1)`, admin.UserID, admin.UserID); err != nil {
@@ -124,6 +141,10 @@ func TestMCPRoomKeyAuthorityOverHTTP(t *testing.T) {
 		decoded, err := e2ee.UnsealRoomKeyAny(result.Keys[0].EncryptedRoomKey, p.Bytes(), nil, context)
 		if err != nil || !bytes.Equal(decoded, plain) {
 			t.Errorf("client unseal: %v", err)
+		}
+		if result.Keys[0].GrantBatchID == "" || len(result.GrantBatches) != 1 || result.GrantBatches[0].BatchID != result.Keys[0].GrantBatchID ||
+			result.GrantBatches[0].ActorUserID != admin.UserID || len(result.GrantBatches[0].Recipients) == 0 {
+			t.Errorf("room key missing client-verifiable grant batch proof: %+v", result)
 		}
 		who := call("mcp_whoami", nil, true)
 		if !who.E2EEReady || who.E2EEKeyScope != scope || who.LatestEpoch != epoch || len(who.Epochs) != 1 || who.Epochs[0] != epoch {
@@ -191,8 +212,15 @@ func TestMCPRoomKeyAuthorityOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.SaveMCPKeyRoomKeys(admin.UserID, dedicated.KeyID, []store.RoomKey{{Epoch: 2, UserID: dedicated.KeyID, EncryptedRoomKey: envelope, GrantedBy: admin.UserID, CreatedAt: 1}}); err != nil {
-		t.Fatal(err)
+	dedicatedGrantBody := map[string]any{
+		"keys": []map[string]any{{"epoch": 2, "encrypted_room_key": envelope}},
+	}
+	attachRoomKeyGrantBatchTest(t, admin.UserID, adminAuthPrivateKey, dedicatedGrantBody, []store.RoomKeyGrant{{
+		Epoch: 2, RecipientType: "mcp", RecipientID: dedicated.KeyID, EncryptedRoomKey: envelope,
+	}})
+	dedicatedGrantResponse := doJSON(t, router, http.MethodPost, "/api/admin/mcp-keys/"+dedicated.KeyID+"/room-keys", adminToken, dedicatedGrantBody)
+	if dedicatedGrantResponse.Code != http.StatusOK {
+		t.Fatalf("signed MCP REST grant status=%d: %s", dedicatedGrantResponse.Code, dedicatedGrantResponse.Body.String())
 	}
 	read("mcp_key", dedicated.KeyID, 2, dedicatedPriv)
 	if _, err := srv.store.DB.Exec("ALTER TABLE mcp_key_room_keys RENAME TO unavailable_mcp_room_keys"); err != nil {
@@ -220,7 +248,7 @@ func TestMCPRoomKeyAuthorityOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.SaveMCPKeyRoomKeys(admin.UserID, noReadKey.KeyID, []store.RoomKey{{Epoch: 3, UserID: noReadKey.KeyID, EncryptedRoomKey: noReadEnvelope, GrantedBy: admin.UserID, CreatedAt: 1}}); err != nil {
+	if err := saveRoomKeyGrantBatchTest(t, srv.store, admin.UserID, adminAuthPrivateKey, []store.RoomKeyGrant{{Epoch: 3, RecipientType: "mcp", RecipientID: noReadKey.KeyID, EncryptedRoomKey: noReadEnvelope}}); err != nil {
 		t.Fatal(err)
 	}
 	key = noRead

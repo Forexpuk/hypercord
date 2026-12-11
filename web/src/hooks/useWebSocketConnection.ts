@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { b64uDecode, b64uEncode, decryptMessage, encryptBundle, randomBytes, safeUUID, sealRoomKey, signRoomKeyEpochTransition, type UserKeyBundle } from "@/lib/crypto";
 import { sealRoomKeyV3ForRecipient } from "@/lib/pqc-crypto";
+import { verifyAndPinMemberKeyRecords } from "@/lib/account-key-records";
 import { getAndroidBridge, requestNotifyPermission, showBrowserNotification, soundManager } from "@/lib/sound";
 import { upsertOrderedChatMessage } from "@/lib/chat-message-order";
 import { MAX_CHAT_MESSAGES_PER_CHANNEL } from "@/lib/chat-message-window";
@@ -949,7 +950,11 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                   const getMembers = async (token: string) => {
                     const response = await wsHandlersRef.current.apiFetch("/api/room/members", {}, token);
                     const members = Array.isArray(response.members)
-                      ? (response.members as Array<{ user_id?: string; identity_pubkey?: string; pqc_kem_pubkey?: string; room_key_epochs?: number[]; is_bot?: boolean }>)
+                      ? (response.members as Array<{
+                          user_id?: string; identity_pubkey?: string; pqc_kem_pubkey?: string;
+                          room_key_epochs?: number[]; is_bot?: boolean; auth_pubkey?: string;
+                          key_generation?: number; key_record_signature?: string; key_record_signer_user_id?: string;
+                        }>)
                       : [];
                     const mcpKeys = Array.isArray(response.e2ee_mcp_keys)
                       ? (response.e2ee_mcp_keys as Array<{ key_id?: string; e2ee_pubkey?: string }>)
@@ -977,13 +982,18 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                   };
                   const commitNextEpoch = async (
                     current: SessionData,
-                    members: Array<{ user_id?: string; identity_pubkey?: string; pqc_kem_pubkey?: string; room_key_epochs?: number[]; is_bot?: boolean }>,
+                    members: Array<{
+                      user_id?: string; identity_pubkey?: string; pqc_kem_pubkey?: string;
+                      room_key_epochs?: number[]; is_bot?: boolean; auth_pubkey?: string;
+                      key_generation?: number; key_record_signature?: string; key_record_signer_user_id?: string;
+                    }>,
                     mcpKeys: Array<{ key_id?: string; e2ee_pubkey?: string }>,
                   ) => {
                     const previousEpoch = currentEpochOf(current);
                     if (previousEpoch < 1) throw new Error("Current room-key epoch is unavailable");
                     const activeMembers = members.filter((member) => member.is_bot !== true || Boolean(member.identity_pubkey));
                     if (activeMembers.length === 0) throw new Error("Active room-key recipient snapshot is empty");
+                    await verifyAndPinMemberKeyRecords(activeMembers);
                     const selfMember = activeMembers.find((member) => member.user_id === current.userId);
                     if (selfMember?.pqc_kem_pubkey) {
                       const mlkemSeed = current.bundle.mlkem_seed ? b64uDecode(current.bundle.mlkem_seed) : new Uint8Array();

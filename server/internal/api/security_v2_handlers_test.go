@@ -2,6 +2,9 @@ package api
 
 import (
 	"bytes"
+	"crypto/ecdh"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -50,9 +53,24 @@ func TestSecurityV2RecoveryCodesAuditPrometheusPQCAndSSH(t *testing.T) {
 	h := srv.Routes()
 
 	adminID := "u-sec-admin"
+	authPublicKey, authPrivateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityPrivateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityPublicKey := identityPrivateKey.PublicKey().Bytes()
+	initialKeyRecord, err := e2ee.AccountKeyRecordMessage(adminID, 1, identityPublicKey, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialKeyRecordSignature := ed25519.Sign(authPrivateKey, initialKeyRecord)
 	u := store.User{
 		UserID: adminID, Username: "secadmin", DisplayName: "Sec Admin", Role: "admin",
-		KdfSalt: "0123456789abcdef0123456789abcdef", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32),
+		KdfSalt: "0123456789abcdef0123456789abcdef", AuthPubkey: authPublicKey, IdentityPubkey: identityPublicKey,
+		KeyGeneration: 1, KeyRecordSignature: initialKeyRecordSignature, KeyRecordSignerUserID: adminID,
 		EncKeyBundle: "{}", BundleVersion: 2, CreatedAt: 100, TotpVerified: true, TotpSecret: "JBSWY3DPEHPK3PXP",
 	}
 	d := store.Device{DeviceID: "dev-sec-1", UserID: adminID, DeviceName: "Web", CreatedAt: 100, LastSeenAt: 100}
@@ -129,10 +147,15 @@ func TestSecurityV2RecoveryCodesAuditPrometheusPQCAndSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pqcRecordMessage, err := e2ee.AccountKeyRecordMessage(adminID, 2, identityPublicKey, mlPub)
+	if err != nil {
+		t.Fatal(err)
+	}
 	pqcBody, _ := json.Marshal(map[string]any{
 		"pqc_kem_pubkey": base64.RawURLEncoding.EncodeToString(mlPub),
 		"enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`,
-		"bundle_version": 2,
+		"bundle_version": 2, "key_generation": 2,
+		"key_record_signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(authPrivateKey, pqcRecordMessage)),
 	})
 	req = httptest.NewRequest(http.MethodPut, "/api/users/me/pqc-key", bytes.NewReader(pqcBody))
 	req.Header.Set("Authorization", "Bearer "+rawTok)

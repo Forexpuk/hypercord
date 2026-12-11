@@ -25,6 +25,10 @@ export interface Member {
   is_bot?: boolean;
   identity_pubkey: string;
   pqc_kem_pubkey?: string;
+  auth_pubkey?: string;
+  key_generation?: number;
+  key_record_signature?: string;
+  key_record_signer_user_id?: string;
   status_text: string;
   status_color: string;
   online: boolean;

@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"hypercord/server/pkg/moduleapi/v2/keyvalidation"
 )
 
 const (
@@ -26,21 +28,7 @@ const (
 // NewPublicKey checks the encoding length; an ECDH probe additionally rejects
 // points that produce the all-zero shared secret.
 func ValidateX25519PublicKey(publicKey []byte) error {
-	if len(publicKey) != KeySize {
-		return ErrInvalidSealed
-	}
-	curve := ecdh.X25519()
-	peer, err := curve.NewPublicKey(publicKey)
-	if err != nil {
-		return ErrInvalidSealed
-	}
-	var probeScalar [KeySize]byte
-	probeScalar[0] = 0x42
-	probe, err := curve.NewPrivateKey(probeScalar[:])
-	if err != nil {
-		return ErrInvalidSealed
-	}
-	if _, err := probe.ECDH(peer); err != nil {
+	if !keyvalidation.ValidX25519PublicKey(publicKey) {
 		return ErrInvalidSealed
 	}
 	return nil

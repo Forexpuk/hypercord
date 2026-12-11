@@ -256,8 +256,8 @@ func IsValidEncryptedBundleEnvelope(encoded string) bool {
 // RegisterUserPQCKeyAndBundle atomically stores the immutable ML-KEM public
 // key and the encrypted bundle containing its matching private seed. A failed
 // registration can never leave only one half committed.
-func (s *Store) RegisterUserPQCKeyAndBundle(userID string, pub []byte, encBundle string, bundleVersion int) error {
-	if userID == "" || len(pub) != 1568 || e2ee.ValidateMLKEM1024PublicKey(pub) != nil || !IsValidEncryptedBundleEnvelope(encBundle) || (bundleVersion != 1 && bundleVersion != 2) {
+func (s *Store) RegisterUserPQCKeyAndBundle(userID string, pub []byte, encBundle string, bundleVersion int, keyRecordSignature []byte) error {
+	if userID == "" || len(pub) != 1568 || e2ee.ValidateMLKEM1024PublicKey(pub) != nil || !IsValidEncryptedBundleEnvelope(encBundle) || bundleVersion != 2 || len(keyRecordSignature) != 64 {
 		return ErrConflict
 	}
 	tx, err := s.DB.Begin()
@@ -265,34 +265,70 @@ func (s *Store) RegisterUserPQCKeyAndBundle(userID string, pub []byte, encBundle
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	var existingPub []byte
-	var existingBundle string
+	var existingPub, existingKeyRecordSignature, authPub, identityPub []byte
+	var existingBundle, existingSignerUserID string
 	var currentBundleVersion int
-	if err := tx.QueryRow(`SELECT pqc_kem_pubkey, enc_key_bundle, bundle_version FROM users WHERE user_id = ?`, userID).Scan(&existingPub, &existingBundle, &currentBundleVersion); err != nil {
+	var currentKeyGeneration int64
+	var isBot int
+	if err := tx.QueryRow(`SELECT pqc_kem_pubkey, enc_key_bundle, bundle_version, key_generation, key_record_signature, is_bot, auth_pubkey, identity_pubkey, key_record_signer_user_id FROM users WHERE user_id = ?`, userID).Scan(&existingPub, &existingBundle, &currentBundleVersion, &currentKeyGeneration, &existingKeyRecordSignature, &isBot, &authPub, &identityPub, &existingSignerUserID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
 		}
 		return err
 	}
+	if isBot != 0 {
+		return ErrConflict
+	}
 	if len(existingPub) > 0 {
-		if !bytes.Equal(existingPub, pub) || existingBundle != encBundle || currentBundleVersion != bundleVersion {
+		if existingSignerUserID != userID || !bytes.Equal(existingPub, pub) || existingBundle != encBundle || currentBundleVersion != bundleVersion || currentKeyGeneration != 2 || !bytes.Equal(existingKeyRecordSignature, keyRecordSignature) ||
+			e2ee.VerifyAccountKeyRecord(userID, 2, authPub, identityPub, existingPub, existingKeyRecordSignature) != nil {
 			return ErrConflict
 		}
 		return tx.Commit()
 	}
-	if currentBundleVersion == 2 && bundleVersion != 2 {
+	if existingSignerUserID != userID || currentBundleVersion != 2 || currentKeyGeneration != 1 || len(existingKeyRecordSignature) != 64 ||
+		e2ee.VerifyAccountKeyRecord(userID, 1, authPub, identityPub, nil, existingKeyRecordSignature) != nil ||
+		e2ee.VerifyAccountKeyRecord(userID, 2, authPub, identityPub, pub, keyRecordSignature) != nil {
 		return ErrConflict
 	}
-	if currentBundleVersion != 1 && currentBundleVersion != 2 {
-		return ErrConflict
-	}
-	if _, err := tx.Exec(
-		`UPDATE users SET pqc_kem_pubkey = ?, enc_key_bundle = ?, bundle_version = ?, sync_key = CASE WHEN ? = 2 THEN '' ELSE sync_key END WHERE user_id = ?`,
-		pub, encBundle, bundleVersion, bundleVersion, userID,
-	); err != nil {
+	res, err := tx.Exec(
+		`UPDATE users SET pqc_kem_pubkey = ?, enc_key_bundle = ?, bundle_version = ?, sync_key = '', key_generation = 2, key_record_signature = ? WHERE user_id = ? AND is_bot = 0 AND key_generation = 1 AND key_record_signature = ? AND key_record_signer_user_id = ? AND COALESCE(length(pqc_kem_pubkey), 0) = 0`,
+		pub, encBundle, bundleVersion, keyRecordSignature, userID, existingKeyRecordSignature, existingSignerUserID,
+	)
+	if err != nil {
 		return err
 	}
+	updated, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated != 1 {
+		return ErrConflict
+	}
 	return tx.Commit()
+}
+
+// UserPQCRegistrationState is one consistent snapshot used to reconcile a
+// possibly lost atomic PQC-registration response.
+type UserPQCRegistrationState struct {
+	PublicKey          []byte
+	EncryptedBundle    string
+	BundleVersion      int
+	KeyGeneration      int64
+	KeyRecordSignature []byte
+}
+
+// GetUserPQCRegistrationState reads the public key and encrypted bundle from
+// one SQLite statement so their digest/version cannot describe different commits.
+func (s *Store) GetUserPQCRegistrationState(userID string) (UserPQCRegistrationState, error) {
+	var state UserPQCRegistrationState
+	err := s.DB.QueryRow(
+		`SELECT pqc_kem_pubkey, enc_key_bundle, bundle_version, key_generation, key_record_signature FROM users WHERE user_id = ?`, userID,
+	).Scan(&state.PublicKey, &state.EncryptedBundle, &state.BundleVersion, &state.KeyGeneration, &state.KeyRecordSignature)
+	if errors.Is(err, sql.ErrNoRows) {
+		return UserPQCRegistrationState{}, ErrNotFound
+	}
+	return state, err
 }
 
 // GetUserPQCKEMPubkey returns the stored ML-KEM-1024 public key for a user, if any.

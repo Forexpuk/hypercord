@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -27,7 +28,7 @@ import (
 	"hypercord/server/internal/ws"
 )
 
-func setupV16APIServer(t *testing.T) (*Server, http.Handler, *store.Store, string, string, string, string) {
+func setupV16APIServer(t *testing.T) (*Server, http.Handler, *store.Store, string, string, string, string, ed25519.PrivateKey, []byte) {
 	t.Helper()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
@@ -43,10 +44,25 @@ func setupV16APIServer(t *testing.T) (*Server, http.Handler, *store.Store, strin
 	adminID := "u-v16-admin"
 	memberID := "u-v16-bob"
 	now := time.Now().Unix()
-	createUser := func(id, uname, role string, verified bool) string {
+	createUser := func(id, uname, role string, verified bool) (string, ed25519.PrivateKey, []byte) {
+		authPublicKey, authPrivateKey, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		identityPrivateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		identityPublicKey := identityPrivateKey.PublicKey().Bytes()
+		keyRecordMessage, err := e2ee.AccountKeyRecordMessage(id, 1, identityPublicKey, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyRecordSignature := ed25519.Sign(authPrivateKey, keyRecordMessage)
 		u := store.User{
 			UserID: id, Username: uname, DisplayName: uname, Role: role,
-			KdfSalt: "0123456789abcdef0123456789abcdef", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32),
+			KdfSalt: "0123456789abcdef0123456789abcdef", AuthPubkey: authPublicKey, IdentityPubkey: identityPublicKey,
+			KeyGeneration: 1, KeyRecordSignature: keyRecordSignature, KeyRecordSignerUserID: id,
 			EncKeyBundle: "{}", BundleVersion: 2, CreatedAt: now, TotpVerified: verified, TotpSecret: "JBSWY3DPEHPK3PXP",
 		}
 		d := store.Device{DeviceID: "dev-" + uname, UserID: id, DeviceName: "Web", CreatedAt: now, LastSeenAt: now}
@@ -57,11 +73,11 @@ func setupV16APIServer(t *testing.T) (*Server, http.Handler, *store.Store, strin
 		if err := st.CreateSession(hashTok, id, d.DeviceID, time.Now().Add(time.Hour).Unix()); err != nil {
 			t.Fatal(err)
 		}
-		return rawTok
+		return rawTok, authPrivateKey, identityPublicKey
 	}
-	adminTok := createUser(adminID, "alice", "admin", true)
-	memberTok := createUser(memberID, "bob", "member", true)
-	return srv, h, st, adminID, adminTok, memberID, memberTok
+	adminTok, adminPrivateKey, adminIdentityPublicKey := createUser(adminID, "alice", "admin", true)
+	memberTok, _, _ := createUser(memberID, "bob", "member", true)
+	return srv, h, st, adminID, adminTok, memberID, memberTok, adminPrivateKey, adminIdentityPublicKey
 }
 
 func doJSONReq(h http.Handler, method, path, tok string, body any, headers map[string]string) *httptest.ResponseRecorder {
@@ -83,7 +99,7 @@ func doJSONReq(h http.Handler, method, path, tok string, body any, headers map[s
 }
 
 func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
-	_, h, st, _, adminTok, _, memberTok := setupV16APIServer(t)
+	_, h, st, _, adminTok, _, memberTok, _, _ := setupV16APIServer(t)
 	originHdr := map[string]string{"Origin": "https://hc.nexxrt.com"}
 
 	// 0. Disallowed Origin MUST be rejected with 403.
@@ -259,7 +275,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 }
 
 func TestV16SecurityControlsPQCValidationCSPAndConcurrency(t *testing.T) {
-	_, h, st, adminID, adminTok, _, memberTok := setupV16APIServer(t)
+	_, h, st, adminID, adminTok, _, memberTok, adminPrivateKey, adminIdentityPublicKey := setupV16APIServer(t)
 
 	// 1. Non-admin gets 403 on audit-logs and Prometheus metrics.
 	if rr := doJSONReq(h, http.MethodGet, "/api/admin/audit-logs", memberTok, nil, nil); rr.Code != http.StatusForbidden {
@@ -284,10 +300,15 @@ func TestV16SecurityControlsPQCValidationCSPAndConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pqcRecordMessage, err := e2ee.AccountKeyRecordMessage(adminID, 2, adminIdentityPublicKey, validMLKEM)
+	if err != nil {
+		t.Fatal(err)
+	}
 	rrGoodPQC := doJSONReq(h, http.MethodPut, "/api/users/me/pqc-key", adminTok, map[string]any{
 		"pqc_kem_pubkey": base64.RawURLEncoding.EncodeToString(validMLKEM),
 		"enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`,
-		"bundle_version": 2,
+		"bundle_version": 2, "key_generation": 2,
+		"key_record_signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(adminPrivateKey, pqcRecordMessage)),
 	}, nil)
 	if rrGoodPQC.Code != http.StatusOK {
 		t.Fatalf("expected 200 for valid ML-KEM pubkey, got %d %s", rrGoodPQC.Code, rrGoodPQC.Body.String())
@@ -351,7 +372,7 @@ func TestV16SecurityControlsPQCValidationCSPAndConcurrency(t *testing.T) {
 }
 
 func TestV16KanbanV2AttachmentsPollVotesAndPushInstallationIsolation(t *testing.T) {
-	_, h, st, adminID, adminTok, memberID, memberTok := setupV16APIServer(t)
+	_, h, st, adminID, adminTok, memberID, memberTok, _, _ := setupV16APIServer(t)
 
 	// 1. Kanban v2: invalid attachment blob_id rejected (400), valid E2EE attachment round-trips cleanly.
 	rrBadAtt := doJSONReq(h, http.MethodPost, "/api/kanban", adminTok, map[string]any{

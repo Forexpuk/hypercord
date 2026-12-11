@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -17,6 +18,7 @@ import (
 
 	"hypercord/server/internal/auth"
 	"hypercord/server/internal/config"
+	"hypercord/server/internal/e2ee"
 	"hypercord/server/internal/store"
 	"hypercord/server/internal/ws"
 )
@@ -67,19 +69,28 @@ func newTestEnv(t *testing.T, mutCfg func(*config.Config)) *testEnv {
 	}
 }
 
-func createUser(t *testing.T, st *store.Store, userID, username, role string) {
+func createUser(t *testing.T, st *store.Store, userID, username, role string) ed25519.PrivateKey {
 	t.Helper()
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	idPub := make([]byte, 32)
-	_, _ = rand.Read(idPub)
+	pub, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityPrivateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityPub := identityPrivateKey.PublicKey().Bytes()
+	message, err := e2ee.AccountKeyRecordMessage(userID, 1, identityPub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := ed25519.Sign(privateKey, message)
 	u := store.User{
 		UserID: userID, Username: username, Role: role,
-		KdfSalt:        base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef")),
-		AuthPubkey:     pub,
-		IdentityPubkey: idPub,
-		EncKeyBundle:   "enc-bundle",
-		BundleVersion:  2,
-		CreatedAt:      time.Now().Unix(),
+		KdfSalt:    base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef")),
+		AuthPubkey: pub, IdentityPubkey: identityPub, KeyGeneration: 1,
+		KeyRecordSignature: signature, KeyRecordSignerUserID: userID,
+		EncKeyBundle: "enc-bundle", BundleVersion: 2, CreatedAt: time.Now().Unix(),
 	}
 	d := store.Device{
 		DeviceID: "dev-" + userID, UserID: userID, DeviceName: "pc",
@@ -88,6 +99,7 @@ func createUser(t *testing.T, st *store.Store, userID, username, role string) {
 	if err := st.CreateUserAndDevice(u, d, nil); err != nil {
 		t.Fatalf("CreateUserAndDevice(%s): %v", username, err)
 	}
+	return privateKey
 }
 
 func callHTTP(t *testing.T, h http.Handler, method, target, key string, body []byte, origin string) *httptest.ResponseRecorder {

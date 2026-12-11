@@ -39,17 +39,17 @@ func setupMCPV2TestServer(t *testing.T) (*Server, *store.Store, string, ed25519.
 	if err != nil {
 		t.Fatal(err)
 	}
+	identityPub := priv.PublicKey().Bytes()
+	keyRecordMessage, err := e2ee.AccountKeyRecordMessage(adminID, 1, identityPub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	u := store.User{
-		UserID:         adminID,
-		Username:       "alice",
-		DisplayName:    "Alice",
-		Role:           "admin",
-		KdfSalt:        "0123456789abcdef0123456789abcdef",
-		AuthPubkey:     authPub,
-		IdentityPubkey: priv.PublicKey().Bytes(),
-		EncKeyBundle:   "{}",
-		BundleVersion:  2,
-		CreatedAt:      100,
+		UserID: adminID, Username: "alice", DisplayName: "Alice", Role: "admin",
+		KdfSalt: "0123456789abcdef0123456789abcdef", AuthPubkey: authPub,
+		IdentityPubkey: identityPub, KeyGeneration: 1,
+		KeyRecordSignature: ed25519.Sign(authPriv, keyRecordMessage), KeyRecordSignerUserID: adminID,
+		EncKeyBundle: "{}", BundleVersion: 2, CreatedAt: 100,
 	}
 	d := store.Device{DeviceID: "dev-alice", UserID: adminID, DeviceName: "Web", CreatedAt: 100, LastSeenAt: 100}
 	if err := st.CreateUserByAdmin(10, u, d, nil); err != nil {
@@ -122,7 +122,7 @@ func TestMCPKeyScopedE2EEWhoamiChannelNameAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveMCPKeyRoomKeys(adminID, k.KeyID, []store.RoomKey{{Epoch: 1, UserID: k.KeyID, EncryptedRoomKey: sealed1, GrantedBy: adminID, CreatedAt: 102}}); err != nil {
+	if err := saveMCPTestRoomKeyGrantBatch(t, st, adminID, authPriv, []store.RoomKeyGrant{{Epoch: 1, RecipientType: "mcp", RecipientID: k.KeyID, EncryptedRoomKey: sealed1}}); err != nil {
 		t.Fatalf("SaveMCPKeyRoomKeys epoch 1: %v", err)
 	}
 	adminUser, err := st.GetUserByUsername("alice")

@@ -47,9 +47,13 @@ func TestCVERoomKeyPoisoningHardening(t *testing.T) {
 		"epoch":          wrongEpochEnvelope,
 		"recipient_type": wrongTypeEnvelope,
 	} {
-		response := doJSON(t, h, http.MethodPost, "/api/room/keys", adminTok, map[string]any{
+		body := map[string]any{
 			"keys": []map[string]any{{"epoch": 1, "user_id": memberID, "encrypted_room_key": envelope}},
-		})
+		}
+		attachRoomKeyGrantBatchTest(t, adminID, adminPrivateKey, body, []store.RoomKeyGrant{{
+			Epoch: 1, RecipientType: "user", RecipientID: memberID, EncryptedRoomKey: envelope,
+		}})
+		response := doJSON(t, h, http.MethodPost, "/api/room/keys", adminTok, body)
 		if response.Code != http.StatusConflict {
 			t.Fatalf("v3 %s context mismatch status=%d, want 409: %s", name, response.Code, response.Body.String())
 		}
@@ -111,11 +115,13 @@ func TestCVERoomKeyPoisoningHardening(t *testing.T) {
 	}
 
 	// 3. A conflicting historical grant must be rejected, not silently reported as idempotent.
-	overwriteBatch, _ := json.Marshal(map[string]any{
-		"keys": []map[string]any{
-			{"epoch": 1, "user_id": memberID, "encrypted_room_key": memberPoisonEpochOne},
-		},
-	})
+	overwriteBody := map[string]any{
+		"keys": []map[string]any{{"epoch": 1, "user_id": memberID, "encrypted_room_key": memberPoisonEpochOne}},
+	}
+	attachRoomKeyGrantBatchTest(t, adminID, adminPrivateKey, overwriteBody, []store.RoomKeyGrant{{
+		Epoch: 1, RecipientType: "user", RecipientID: memberID, EncryptedRoomKey: memberPoisonEpochOne,
+	}})
+	overwriteBatch, _ := json.Marshal(overwriteBody)
 	req = httptest.NewRequest(http.MethodPost, "/api/room/keys", bytes.NewReader(overwriteBatch))
 	req.Header.Set("Authorization", "Bearer "+adminTok)
 	req.Header.Set("Content-Type", "application/json")
@@ -169,7 +175,20 @@ func TestCVERoomKeyPoisoningHardening(t *testing.T) {
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
-			b, _ := json.Marshal(tc.payload)
+			body := make(map[string]any, len(tc.payload)+1)
+			for key, value := range tc.payload {
+				body[key] = value
+			}
+			entries := tc.payload["keys"].([]map[string]any)
+			grants := make([]store.RoomKeyGrant, 0, len(entries))
+			for _, entry := range entries {
+				grants = append(grants, store.RoomKeyGrant{
+					Epoch: entry["epoch"].(int), RecipientType: "user",
+					RecipientID: entry["user_id"].(string), EncryptedRoomKey: entry["encrypted_room_key"].(string),
+				})
+			}
+			attachRoomKeyGrantBatchTest(t, adminID, adminPrivateKey, body, grants)
+			b, _ := json.Marshal(body)
 			r := httptest.NewRequest(http.MethodPost, "/api/room/keys", bytes.NewReader(b))
 			r.Header.Set("Authorization", "Bearer "+adminTok)
 			r.Header.Set("Content-Type", "application/json")
@@ -199,14 +218,14 @@ func TestCVERoomKeyPoisoningHardening(t *testing.T) {
 	}
 	mcpEpochOne := seal(memberKey, e2eePub, 1, "mcp", keyRec.KeyID)
 	mcpPoisonEpochOne := seal(bytes.Repeat([]byte{0x33}, 32), e2eePub, 1, "mcp", keyRec.KeyID)
-	if err := srv.store.SaveMCPKeyRoomKeys(adminID, keyRec.KeyID, []store.RoomKey{
-		{Epoch: 1, UserID: keyRec.KeyID, EncryptedRoomKey: mcpEpochOne, GrantedBy: adminID, CreatedAt: time.Now().Unix()},
-	}); err != nil {
+	if err := saveRoomKeyGrantBatchTest(t, srv.store, adminID, adminPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 1, RecipientType: "mcp", RecipientID: keyRec.KeyID, EncryptedRoomKey: mcpEpochOne,
+	}}); err != nil {
 		t.Fatalf("SaveMCPKeyRoomKeys initial: %v", err)
 	}
-	if err := srv.store.SaveMCPKeyRoomKeys(adminID, keyRec.KeyID, []store.RoomKey{
-		{Epoch: 1, UserID: keyRec.KeyID, EncryptedRoomKey: mcpPoisonEpochOne, GrantedBy: adminID, CreatedAt: time.Now().Unix()},
-	}); !errors.Is(err, store.ErrConflict) {
+	if err := saveRoomKeyGrantBatchTest(t, srv.store, adminID, adminPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 1, RecipientType: "mcp", RecipientID: keyRec.KeyID, EncryptedRoomKey: mcpPoisonEpochOne,
+	}}); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("SaveMCPKeyRoomKeys conflicting second grant error=%v, want conflict", err)
 	}
 	mcpKeys, err := srv.store.GetMCPKeyRoomKeys(keyRec.KeyID)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -33,7 +34,7 @@ func TestAdmittedMCPRoomKeysRecheckAuthority(t *testing.T) {
 			}
 			t.Run(fmt.Sprintf("%s/%s", mode, change), func(t *testing.T) {
 				env := newTestEnv(t, nil)
-				createUser(t, env.store, "actor", "actor", "admin")
+				actorAuthPrivateKey := createUser(t, env.store, "actor", "actor", "admin")
 				createUser(t, env.store, "peer", "peer", "admin")
 				var raw string
 				var k store.MCPAPIKey
@@ -55,6 +56,15 @@ func TestAdmittedMCPRoomKeysRecheckAuthority(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if mode == "bot" {
+					message, err := e2ee.BotAccountKeyRecordMessage(bot.UserID, "actor", 1, bot.IdentityPubkey, nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := env.store.SetBotKeyRecord(bot.UserID, "actor", 1, ed25519.Sign(actorAuthPrivateKey, message)); err != nil {
+						t.Fatal(err)
+					}
+				}
 				actor, err := env.srv.AuthenticateKey(raw)
 				if err != nil {
 					t.Fatal(err)
@@ -68,7 +78,7 @@ func TestAdmittedMCPRoomKeysRecheckAuthority(t *testing.T) {
 					userIdentityPub = actorUser.IdentityPubkey
 				}
 				userEnvelope := sealRoomKeyAuthorityFixture(t, bytes.Repeat([]byte{0x11}, 32), userIdentityPub, 1, "user", actor.UserID)
-				if err := env.store.SaveRoomKeys("actor", []store.RoomKey{{Epoch: 1, UserID: actor.UserID, EncryptedRoomKey: userEnvelope, GrantedBy: "actor", CreatedAt: 1}}); err != nil {
+				if err := saveMCPTestRoomKeyGrantBatch(t, env.store, "actor", actorAuthPrivateKey, []store.RoomKeyGrant{{Epoch: 1, RecipientType: "user", RecipientID: actor.UserID, EncryptedRoomKey: userEnvelope}}); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := env.store.DB.Exec(`INSERT INTO room_keys (epoch, user_id, encrypted_room_key, granted_by, created_at) VALUES (9, 'peer', 'peer-envelope', 'peer', 1)`); err != nil {
@@ -77,7 +87,7 @@ func TestAdmittedMCPRoomKeysRecheckAuthority(t *testing.T) {
 				wantScope, wantEnvelope, wantEpoch, wantReady := "user", userEnvelope, 1, mode == "bot"
 				if mode == "dedicated" {
 					mcpEnvelope := sealRoomKeyAuthorityFixture(t, bytes.Repeat([]byte{0x22}, 32), mcpIdentity.PublicKey().Bytes(), 2, "mcp", k.KeyID)
-					if err := env.store.SaveMCPKeyRoomKeys("actor", k.KeyID, []store.RoomKey{{Epoch: 2, UserID: k.KeyID, EncryptedRoomKey: mcpEnvelope, GrantedBy: "actor", CreatedAt: 1}}); err != nil {
+					if err := saveMCPTestRoomKeyGrantBatch(t, env.store, "actor", actorAuthPrivateKey, []store.RoomKeyGrant{{Epoch: 2, RecipientType: "mcp", RecipientID: k.KeyID, EncryptedRoomKey: mcpEnvelope}}); err != nil {
 						t.Fatal(err)
 					}
 					wantScope, wantEnvelope, wantEpoch, wantReady = "mcp_key", mcpEnvelope, 2, true
@@ -91,6 +101,10 @@ func TestAdmittedMCPRoomKeysRecheckAuthority(t *testing.T) {
 				keys := result["keys"].([]store.RoomKey)
 				if len(keys) != 1 || keys[0].EncryptedRoomKey != wantEnvelope || result["key_scope"] != wantScope || result["latest_epoch"] != wantEpoch {
 					t.Fatalf("authorized result: %v", result)
+				}
+				grantBatches, ok := result["grant_batches"].([]map[string]any)
+				if !ok || len(grantBatches) != 1 || grantBatches[0]["batch_id"] != keys[0].GrantBatchID || grantBatches[0]["actor_user_id"] != "actor" {
+					t.Fatalf("room_keys_list omitted client-verifiable grant batch proof: %+v", result)
 				}
 				got, err = call("mcp_whoami")
 				if err != nil {
@@ -157,7 +171,7 @@ func TestAdmittedMCPRoomKeysRecheckAuthority(t *testing.T) {
 // expanded after authentication; a freshly authenticated read key may.
 func TestAdmittedMCPRoomKeysDoNotExpandReadGrant(t *testing.T) {
 	env := newTestEnv(t, nil)
-	createUser(t, env.store, "actor", "actor", "admin")
+	actorAuthPrivateKey := createUser(t, env.store, "actor", "actor", "admin")
 	k, raw, err := env.srv.CreateMCPKeyForUser("actor", "actor", "roomfixture", []string{ScopeUsersRead}, "", nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -167,7 +181,7 @@ func TestAdmittedMCPRoomKeysDoNotExpandReadGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	userEnvelope := sealRoomKeyAuthorityFixture(t, bytes.Repeat([]byte{0x33}, 32), actorUser.IdentityPubkey, 1, "user", "actor")
-	if err := env.store.SaveRoomKeys("actor", []store.RoomKey{{Epoch: 1, UserID: "actor", EncryptedRoomKey: userEnvelope, GrantedBy: "actor", CreatedAt: 1}}); err != nil {
+	if err := saveMCPTestRoomKeyGrantBatch(t, env.store, "actor", actorAuthPrivateKey, []store.RoomKeyGrant{{Epoch: 1, RecipientType: "user", RecipientID: "actor", EncryptedRoomKey: userEnvelope}}); err != nil {
 		t.Fatal(err)
 	}
 	admitted, err := env.srv.AuthenticateKey(raw)

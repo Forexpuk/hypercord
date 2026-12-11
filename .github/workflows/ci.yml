@@ -115,7 +115,7 @@ jobs:
 
       - name: Run race-enabled unit tests and collect coverage
         working-directory: server
-        run: go test -race -coverprofile=coverage.out ./cmd/... ./internal/...
+        run: go test -race -coverprofile=coverage.out ./cmd/... ./internal/... ./pkg/...
 
       - name: Verify server and operator binaries build cleanly
         working-directory: server

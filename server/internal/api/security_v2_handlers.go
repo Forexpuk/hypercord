@@ -187,7 +187,7 @@ func (s *Server) handlePrometheusMetrics(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleGetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
-	pub, err := s.store.GetUserPQCKEMPubkey(userID)
+	state, err := s.store.GetUserPQCRegistrationState(userID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, http.StatusNotFound, "user not found")
@@ -196,25 +196,22 @@ func (s *Server) handleGetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if len(pub) != 0 && (len(pub) != 1568 || e2ee.ValidateMLKEM1024PublicKey(pub) != nil) {
+	if len(state.PublicKey) != 0 && (len(state.PublicKey) != 1568 || e2ee.ValidateMLKEM1024PublicKey(state.PublicKey) != nil) {
 		writeErr(w, http.StatusInternalServerError, "invalid stored PQC public key")
 		return
 	}
-	user, err := s.store.GetUserByID(userID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db error")
-		return
-	}
 	encoded := ""
-	if len(pub) == 1568 {
-		encoded = base64.RawURLEncoding.EncodeToString(pub)
+	if len(state.PublicKey) == 1568 {
+		encoded = base64.RawURLEncoding.EncodeToString(state.PublicKey)
 	}
-	bundleHash := sha256.Sum256([]byte(user.EncKeyBundle))
+	bundleHash := sha256.Sum256([]byte(state.EncryptedBundle))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"registered":            encoded != "",
 		"pqc_kem_pubkey":        encoded,
 		"enc_key_bundle_sha256": hex.EncodeToString(bundleHash[:]),
-		"bundle_version":        user.BundleVersion,
+		"bundle_version":        state.BundleVersion,
+		"key_generation":        state.KeyGeneration,
+		"key_record_signature":  base64.RawURLEncoding.EncodeToString(state.KeyRecordSignature),
 	})
 }
 
@@ -222,9 +219,11 @@ func (s *Server) handleSetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	role, _ := r.Context().Value(ctxRole).(string)
 	var req struct {
-		PQCKEMPubkey  string `json:"pqc_kem_pubkey"`
-		EncKeyBundle  string `json:"enc_key_bundle"`
-		BundleVersion int    `json:"bundle_version"`
+		PQCKEMPubkey       string `json:"pqc_kem_pubkey"`
+		EncKeyBundle       string `json:"enc_key_bundle"`
+		BundleVersion      int    `json:"bundle_version"`
+		KeyGeneration      int64  `json:"key_generation"`
+		KeyRecordSignature string `json:"key_record_signature"`
 	}
 	if err := decodeJSONBody(w, r, &req, 1<<20); err != nil {
 		writeJSONDecodeError(w, err)
@@ -235,11 +234,37 @@ func (s *Server) handleSetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "pqc_kem_pubkey must be a valid 1568-byte FIPS 203 ML-KEM-1024 encapsulation key")
 		return
 	}
-	if !store.IsValidEncryptedBundleEnvelope(req.EncKeyBundle) || (req.BundleVersion != 1 && req.BundleVersion != 2) {
-		writeErr(w, http.StatusBadRequest, "enc_key_bundle and bundle_version 1 or 2 are required for atomic PQC registration")
+	if !store.IsValidEncryptedBundleEnvelope(req.EncKeyBundle) || req.BundleVersion != 2 {
+		writeErr(w, http.StatusBadRequest, "enc_key_bundle and bundle_version 2 are required for server-blind PQC registration")
 		return
 	}
-	if err := s.store.RegisterUserPQCKeyAndBundle(userID, pub, req.EncKeyBundle, req.BundleVersion); err != nil {
+	if req.KeyGeneration != 2 {
+		writeErr(w, http.StatusBadRequest, "PQC enrollment must use account key generation 2")
+		return
+	}
+	keyRecordSignature, sigErr := base64.RawURLEncoding.DecodeString(strings.TrimSpace(req.KeyRecordSignature))
+	if sigErr != nil || len(keyRecordSignature) != 64 {
+		writeErr(w, http.StatusBadRequest, "key_record_signature must be a 64-byte base64url Ed25519 signature")
+		return
+	}
+	user, userErr := s.store.GetUserByID(userID)
+	if errors.Is(userErr, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "user not found")
+		return
+	}
+	if userErr != nil {
+		writeErr(w, http.StatusInternalServerError, "account key state unavailable")
+		return
+	}
+	if user.IsBot {
+		writeErr(w, http.StatusForbidden, "PQC account-key enrollment is unavailable for this account")
+		return
+	}
+	if err := e2ee.VerifyAccountKeyRecord(userID, 2, user.AuthPubkey, user.IdentityPubkey, pub, keyRecordSignature); err != nil {
+		writeErr(w, http.StatusBadRequest, "PQC account key record signature does not match the stored public keys")
+		return
+	}
+	if err := s.store.RegisterUserPQCKeyAndBundle(userID, pub, req.EncKeyBundle, req.BundleVersion, keyRecordSignature); err != nil {
 		switch {
 		case errors.Is(err, store.ErrConflict):
 			writeErr(w, http.StatusConflict, "PQC public key is immutable or bundle version conflicts")
@@ -251,7 +276,10 @@ func (s *Server) handleSetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auditLog(r, userID, role, "e2ee.pqc_key_registered", userID, "ok", "alg=ML-KEM-1024")
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "alg": "ML-KEM-1024", "bytes": len(pub), "bundle_version": req.BundleVersion})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "alg": "ML-KEM-1024", "bytes": len(pub), "bundle_version": req.BundleVersion,
+		"key_generation": 2, "key_record_signature": base64.RawURLEncoding.EncodeToString(keyRecordSignature),
+	})
 }
 
 func requestOriginAndRPID(r *http.Request) (origin, rpID string) {

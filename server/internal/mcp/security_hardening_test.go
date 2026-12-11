@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -19,7 +20,7 @@ import (
 func TestMCPDistributedAuthFailuresDoNotLockoutValidKey(t *testing.T) {
 	// HC-43: 130 distinct attacker IPs sending invalid keys must NOT block a valid key from another IP.
 	env := newTestEnv(t, nil)
-	createUser(t, env.store, "admin-1", "alice", "admin")
+	_ = createUser(t, env.store, "admin-1", "alice", "admin")
 	_, validKey, err := env.srv.CreateMCPKeyForUser("admin-1", "admin-1", "valid", nil, "admin", nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +158,7 @@ func TestMCPKeyExpiryValidation(t *testing.T) {
 func TestMCPE2EERecipientValidationAndReadiness(t *testing.T) {
 	// HC-47: reject granting room keys without real client E2EE pubkey; no fake server X25519 keys; accurate e2ee_ready.
 	env := newTestEnv(t, nil)
-	createUser(t, env.store, "admin-1", "alice", "admin")
+	adminAuthPrivateKey := createUser(t, env.store, "admin-1", "alice", "admin")
 	adminUser, err := env.store.GetUserByUsername("alice")
 	if err != nil {
 		t.Fatal(err)
@@ -168,9 +169,11 @@ func TestMCPE2EERecipientValidationAndReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = env.store.SaveRoomKeys("admin-1", []store.RoomKey{
-		{Epoch: 1, UserID: "admin-1", EncryptedRoomKey: adminEnvelope, GrantedBy: "admin-1", CreatedAt: 1},
-	})
+	if err := saveMCPTestRoomKeyGrantBatch(t, env.store, "admin-1", adminAuthPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 1, RecipientType: "user", RecipientID: "admin-1", EncryptedRoomKey: adminEnvelope,
+	}}); err != nil {
+		t.Fatal(err)
+	}
 	_, adminKey, _ := env.srv.CreateMCPKeyForUser("admin-1", "admin-1", "adm", nil, "admin", nil, 0)
 
 	// 1. MCP key without e2ee_pubkey: grant MUST fail, whoami MUST report e2ee_ready=false.
@@ -178,9 +181,13 @@ func TestMCPE2EERecipientValidationAndReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	noKeyGrantEnvelope := `{"v":1}`
+	noKeyBatchID, noKeySignature := signMCPTestRoomKeyGrantBatch(t, "admin-1", adminAuthPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 1, RecipientType: "mcp", RecipientID: noE2EEKeyRec.KeyID, EncryptedRoomKey: noKeyGrantEnvelope,
+	}})
 	recGrantNoKey := callHTTP(t, env.srv, http.MethodPost, "/mcp", adminKey, toolCallBody(t, 1, "mcp_keys_grant_room_keys", map[string]any{
-		"key_id": noE2EEKeyRec.KeyID,
-		"keys":   []map[string]any{{"epoch": 1, "encrypted_room_key": `{"v":1}`}},
+		"key_id": noE2EEKeyRec.KeyID, "batch_id": noKeyBatchID, "signature": noKeySignature,
+		"keys": []map[string]any{{"epoch": 1, "encrypted_room_key": noKeyGrantEnvelope}},
 	}), "")
 	if _, isErr, _ := decodeToolResult(t, recGrantNoKey); !isErr {
 		t.Fatalf("granting room keys to MCP key without e2ee_pubkey must fail: %s", recGrantNoKey.Body.String())
@@ -199,9 +206,13 @@ func TestMCPE2EERecipientValidationAndReadiness(t *testing.T) {
 	if botNoKey.HasClientE2EEKey || len(botNoKey.IdentityPubkey) != 0 {
 		t.Fatalf("bot without client key must have empty IdentityPubkey and HasClientE2EEKey=false, got len=%d flag=%v", len(botNoKey.IdentityPubkey), botNoKey.HasClientE2EEKey)
 	}
+	noKeyBotEnvelope := `{"v":1}`
+	noKeyBotBatchID, noKeyBotSignature := signMCPTestRoomKeyGrantBatch(t, "admin-1", adminAuthPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 1, RecipientType: "user", RecipientID: botNoKey.UserID, EncryptedRoomKey: noKeyBotEnvelope,
+	}})
 	recBotGrantFail := callHTTP(t, env.srv, http.MethodPost, "/mcp", adminKey, toolCallBody(t, 3, "bots_grant_room_keys", map[string]any{
-		"bot_id": botNoKey.BotID,
-		"keys":   []map[string]any{{"epoch": 1, "encrypted_room_key": `{"v":1}`}},
+		"bot_id": botNoKey.BotID, "batch_id": noKeyBotBatchID, "signature": noKeyBotSignature,
+		"keys": []map[string]any{{"epoch": 1, "encrypted_room_key": noKeyBotEnvelope}},
 	}), "")
 	if _, isErr, _ := decodeToolResult(t, recBotGrantFail); !isErr {
 		t.Fatalf("granting room keys to bot without client key must fail: %s", recBotGrantFail.Body.String())
@@ -221,6 +232,17 @@ func TestMCPE2EERecipientValidationAndReadiness(t *testing.T) {
 	if _, isErr, _ := decodeToolResult(t, recUpd); isErr {
 		t.Fatalf("bots_update identity_pubkey failed: %s", recUpd.Body.String())
 	}
+	updatedBot, err := env.store.GetBot(botNoKey.BotID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	botRecordMessage, err := e2ee.BotAccountKeyRecordMessage(updatedBot.UserID, "admin-1", 1, updatedBot.IdentityPubkey, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.SetBotKeyRecord(updatedBot.UserID, "admin-1", 1, ed25519.Sign(adminAuthPrivateKey, botRecordMessage)); err != nil {
+		t.Fatal(err)
+	}
 	rkPlain := make([]byte, 32)
 	_, _ = rand.Read(rkPlain)
 	sealed, err := e2ee.SealRoomKeyV3(rkPlain, botPriv.PublicKey().Bytes(), nil, e2ee.RoomKeyContext{
@@ -229,9 +251,12 @@ func TestMCPE2EERecipientValidationAndReadiness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	botGrantBatchID, botGrantSignature := signMCPTestRoomKeyGrantBatch(t, "admin-1", adminAuthPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 1, RecipientType: "user", RecipientID: botNoKey.UserID, EncryptedRoomKey: sealed,
+	}})
 	recBotGrantOK := callHTTP(t, env.srv, http.MethodPost, "/mcp", adminKey, toolCallBody(t, 6, "bots_grant_room_keys", map[string]any{
-		"bot_id": botNoKey.BotID,
-		"keys":   []map[string]any{{"epoch": 1, "encrypted_room_key": sealed}},
+		"bot_id": botNoKey.BotID, "batch_id": botGrantBatchID, "signature": botGrantSignature,
+		"keys": []map[string]any{{"epoch": 1, "encrypted_room_key": sealed}},
 	}), "")
 	if _, isErr, _ := decodeToolResult(t, recBotGrantOK); isErr {
 		t.Fatalf("bots_grant_room_keys with client key failed: %s", recBotGrantOK.Body.String())
@@ -244,7 +269,12 @@ func TestMCPE2EERecipientValidationAndReadiness(t *testing.T) {
 	// Verify client can actually unseal the returned room key!
 	recBotKeys := callHTTP(t, env.srv, http.MethodPost, "/mcp", botNoKeyRaw, toolCallBody(t, 8, "room_keys_list", nil), "")
 	rkListOut, _, _ := decodeToolResult(t, recBotKeys)
-	encRK := rkListOut["keys"].([]any)[0].(map[string]any)["encrypted_room_key"].(string)
+	botKeyRow := rkListOut["keys"].([]any)[0].(map[string]any)
+	grantBatches, ok := rkListOut["grant_batches"].([]any)
+	if !ok || len(grantBatches) != 1 || grantBatches[0].(map[string]any)["batch_id"] != botKeyRow["grant_batch_id"] {
+		t.Fatalf("bot room_keys_list omitted client-verifiable grant proof: %+v", rkListOut)
+	}
+	encRK := botKeyRow["encrypted_room_key"].(string)
 	unsealed, err := e2ee.UnsealRoomKeyAny(encRK, botPriv.Bytes(), nil, e2ee.RoomKeyContext{
 		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: botNoKey.UserID,
 	})

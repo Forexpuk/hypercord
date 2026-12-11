@@ -361,7 +361,7 @@ export function TemplateSettingsDialog({
             >
               {t(savedNotice ? "settings.shell.saved" : "settings.shell.autosave")}
             </span>
-            <button type="button" className="x" aria-label={t("settings.shell.close")} onClick={onClose}>
+            <button type="button" data-testid="settings-dialog-close-btn" className="x" aria-label={t("settings.shell.close")} onClick={onClose}>
               <TIcon id="studio-x" />
             </button>
           </div>

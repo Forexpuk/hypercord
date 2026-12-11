@@ -27,26 +27,29 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
 		onlineSet[did] = true
 	}
 	type memberDTO struct {
-		UserID          string                `json:"user_id"`
-		Username        string                `json:"username"`
-		DisplayName     string                `json:"display_name"`
-		Bio             string                `json:"bio"`
-		AvatarColor     string                `json:"avatar_color"`
-		AvatarURL       string                `json:"avatar_url"`
-		Role            string                `json:"role"`
-		IsBot           bool                  `json:"is_bot"`
-		IdentityPubkey  string                `json:"identity_pubkey"`
-		AuthPubkey      string                `json:"auth_pubkey"`
-		PQCKEMPubkey    string                `json:"pqc_kem_pubkey,omitempty"`
-		StatusText      string                `json:"status_text"`
-		StatusColor     string                `json:"status_color"`
-		Devices         []store.Device        `json:"devices"`
-		OnlineDeviceIDs []string              `json:"online_device_ids"`
-		Online          bool                  `json:"online"`
-		RoomKeyEpochs   []int                 `json:"room_key_epochs,omitempty"`
-		Platforms       []string              `json:"platforms"`
-		PresenceStatus  string                `json:"presence_status"`
-		Permissions     store.UserPermissions `json:"permissions"`
+		UserID                string                `json:"user_id"`
+		Username              string                `json:"username"`
+		DisplayName           string                `json:"display_name"`
+		Bio                   string                `json:"bio"`
+		AvatarColor           string                `json:"avatar_color"`
+		AvatarURL             string                `json:"avatar_url"`
+		Role                  string                `json:"role"`
+		IsBot                 bool                  `json:"is_bot"`
+		IdentityPubkey        string                `json:"identity_pubkey"`
+		AuthPubkey            string                `json:"auth_pubkey"`
+		PQCKEMPubkey          string                `json:"pqc_kem_pubkey,omitempty"`
+		KeyGeneration         int64                 `json:"key_generation"`
+		KeyRecordSignature    string                `json:"key_record_signature"`
+		KeyRecordSignerUserID string                `json:"key_record_signer_user_id,omitempty"`
+		StatusText            string                `json:"status_text"`
+		StatusColor           string                `json:"status_color"`
+		Devices               []store.Device        `json:"devices"`
+		OnlineDeviceIDs       []string              `json:"online_device_ids"`
+		Online                bool                  `json:"online"`
+		RoomKeyEpochs         []int                 `json:"room_key_epochs,omitempty"`
+		Platforms             []string              `json:"platforms"`
+		PresenceStatus        string                `json:"presence_status"`
+		Permissions           store.UserPermissions `json:"permissions"`
 	}
 	out := make([]memberDTO, 0, len(users))
 	for _, u := range users {
@@ -82,27 +85,31 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
 				roomKeyEpochs = append(roomKeyEpochs, grant.Epoch)
 			}
 		}
+		keyRecordSignerUserID := u.KeyRecordSignerUserID
 		out = append(out, memberDTO{
-			UserID:          u.UserID,
-			Username:        u.Username,
-			DisplayName:     u.DisplayName,
-			Bio:             u.Bio,
-			AvatarColor:     u.AvatarColor,
-			AvatarURL:       u.AvatarURL,
-			Role:            u.Role,
-			IsBot:           u.IsBot,
-			IdentityPubkey:  base64.RawURLEncoding.EncodeToString(u.IdentityPubkey),
-			AuthPubkey:      base64.RawURLEncoding.EncodeToString(u.AuthPubkey),
-			PQCKEMPubkey:    pqcPubB64,
-			StatusText:      u.StatusText,
-			StatusColor:     u.StatusColor,
-			Devices:         devs,
-			OnlineDeviceIDs: onlineDevs,
-			Online:          len(onlineDevs) > 0,
-			RoomKeyEpochs:   roomKeyEpochs,
-			Platforms:       s.hub.UserPlatforms(u.UserID),
-			PresenceStatus:  s.store.GetUserPresenceStatus(u.UserID),
-			Permissions:     u.Permissions,
+			UserID:                u.UserID,
+			Username:              u.Username,
+			DisplayName:           u.DisplayName,
+			Bio:                   u.Bio,
+			AvatarColor:           u.AvatarColor,
+			AvatarURL:             u.AvatarURL,
+			Role:                  u.Role,
+			IsBot:                 u.IsBot,
+			IdentityPubkey:        base64.RawURLEncoding.EncodeToString(u.IdentityPubkey),
+			AuthPubkey:            base64.RawURLEncoding.EncodeToString(u.AuthPubkey),
+			PQCKEMPubkey:          pqcPubB64,
+			KeyGeneration:         u.KeyGeneration,
+			KeyRecordSignature:    base64.RawURLEncoding.EncodeToString(u.KeyRecordSignature),
+			KeyRecordSignerUserID: keyRecordSignerUserID,
+			StatusText:            u.StatusText,
+			StatusColor:           u.StatusColor,
+			Devices:               devs,
+			OnlineDeviceIDs:       onlineDevs,
+			Online:                len(onlineDevs) > 0,
+			RoomKeyEpochs:         roomKeyEpochs,
+			Platforms:             s.hub.UserPlatforms(u.UserID),
+			PresenceStatus:        s.store.GetUserPresenceStatus(u.UserID),
+			Permissions:           u.Permissions,
 		})
 	}
 	resp := map[string]any{"members": out}
@@ -134,10 +141,34 @@ func (s *Server) handleGetRoomKeys(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db error")
 		return
 	}
+	if keys == nil {
+		keys = []store.RoomKey{}
+	}
 	proofs, err := s.store.ListRoomKeyEpochCommitProofs()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "room key epoch proof unavailable")
 		return
+	}
+	grantBatches, err := s.store.ListRoomKeyGrantBatchProofsForRecipient("user", userID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "room key grant-batch proof unavailable")
+		return
+	}
+	grantBatchDTOs := make([]map[string]any, 0, len(grantBatches))
+	for _, proof := range grantBatches {
+		recipients := make([]map[string]any, 0, len(proof.Recipients))
+		for _, recipient := range proof.Recipients {
+			recipients = append(recipients, map[string]any{
+				"epoch": recipient.Epoch, "recipient_type": recipient.RecipientType,
+				"recipient_id": recipient.RecipientID, "envelope_hash": recipient.EnvelopeHash,
+			})
+		}
+		grantBatchDTOs = append(grantBatchDTOs, map[string]any{
+			"batch_id": proof.BatchID, "actor_user_id": proof.ActorUserID, "grant_hash": proof.GrantHash,
+			"signature":         base64.RawURLEncoding.EncodeToString(proof.Signature),
+			"actor_auth_pubkey": base64.RawURLEncoding.EncodeToString(proof.ActorAuthPubkey),
+			"created_at":        proof.CreatedAt, "recipients": recipients,
+		})
 	}
 	proofDTOs := make([]map[string]any, 0, len(proofs))
 	for _, proof := range proofs {
@@ -157,7 +188,7 @@ func (s *Server) handleGetRoomKeys(w http.ResponseWriter, r *http.Request) {
 			"created_at":        proof.CreatedAt, "recipients": recipients,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"keys": keys, "epoch_commits": proofDTOs})
+	writeJSON(w, http.StatusOK, map[string]any{"keys": keys, "epoch_commits": proofDTOs, "grant_batches": grantBatchDTOs})
 }
 
 func isValidSealedRoomKeyEnvelope(raw string) bool {
@@ -178,6 +209,10 @@ func (s *Server) handleSaveRoomKeys(w http.ResponseWriter, r *http.Request) {
 			UserID           string `json:"user_id"`
 			EncryptedRoomKey string `json:"encrypted_room_key"`
 		} `json:"keys"`
+		GrantBatch *struct {
+			ID        string `json:"id"`
+			Signature string `json:"signature"`
+		} `json:"grant_batch"`
 		Transition *struct {
 			ID            string `json:"id"`
 			PreviousEpoch int    `json:"previous_epoch"`
@@ -219,10 +254,38 @@ func (s *Server) handleSaveRoomKeys(w http.ResponseWriter, r *http.Request) {
 
 	var err error
 	if req.Transition == nil {
-		// This path is only for immutable historical grants (for example, a
-		// newly joined member). New epochs must use the atomic transition path.
-		err = s.store.SaveHistoricalRoomKeys(granterID, toSave)
+		// Standalone historical grants require a separate administrator signature.
+		if req.GrantBatch == nil {
+			writeErr(w, http.StatusBadRequest, "signed historical grant_batch is required")
+			return
+		}
+		batchID := strings.TrimSpace(req.GrantBatch.ID)
+		if _, parseErr := uuid.Parse(batchID); parseErr != nil {
+			writeErr(w, http.StatusBadRequest, "invalid room key grant-batch id")
+			return
+		}
+		batchSignature, signatureErr := base64.RawURLEncoding.DecodeString(req.GrantBatch.Signature)
+		if signatureErr != nil || len(batchSignature) != 64 {
+			writeErr(w, http.StatusBadRequest, "invalid room key grant-batch signature")
+			return
+		}
+		grants := make([]store.RoomKeyGrant, 0, len(toSave))
+		for _, key := range toSave {
+			grants = append(grants, store.RoomKeyGrant{Epoch: key.Epoch, RecipientType: "user", RecipientID: key.UserID, EncryptedRoomKey: key.EncryptedRoomKey})
+		}
+		var created bool
+		created, err = s.store.SaveHistoricalRoomKeyGrantBatch(granterID, batchID, batchSignature, grants, now)
+		if err == nil {
+			s.auditLog(r, granterID, role, "room.key_historical_batch_granted", "room_keys", "ok", fmt.Sprintf("batch=%s recipients=%d idempotent=%t", batchID, len(grants), !created))
+			s.hub.BroadcastEvent("room.key_updated", map[string]any{"granted_by": granterID, "grant_batch_id": batchID}, "")
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "grant_batch_id": batchID, "idempotent": !created})
+			return
+		}
 	} else {
+		if req.GrantBatch != nil {
+			writeErr(w, http.StatusBadRequest, "grant_batch and transition are mutually exclusive")
+			return
+		}
 		transitionID := strings.TrimSpace(req.Transition.ID)
 		if _, parseErr := uuid.Parse(transitionID); parseErr != nil || req.Transition.PreviousEpoch < 1 {
 			writeErr(w, http.StatusBadRequest, "invalid room key transition")

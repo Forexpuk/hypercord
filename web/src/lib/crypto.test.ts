@@ -1,9 +1,13 @@
 import { xchacha20poly1305 } from "@noble/ciphers/chacha.js";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
+  accountKeyRecordMessage,
+  botAccountKeyRecordMessage,
   authPublicKey,
   collectRoomKeyEpochGrantProofs,
+  collectRoomKeyGrantBatchProofs,
   b64uDecode,
   b64uEncode,
   decryptBundle,
@@ -21,8 +25,12 @@ import {
   encryptSignal,
   generateBundle,
   hashRoomKeyEpochTransition,
+  hashRoomKeyGrantBatch,
   getSignedRoomKeyEpochs,
+  parseRoomKeyEpochCommitProofs,
+  parseRoomKeyGrantBatchProofs,
   hasVerifiedRoomKeyEpochGrantProof,
+  hasVerifiedRoomKeyGrantBatch,
   identityPublicKey,
   randomBytes,
   roomKeyEnvelopeHash,
@@ -30,9 +38,19 @@ import {
   sha256Hex,
   safeUUID,
   safetyCode,
+  signAccountKeyRecord,
+  signBotAccountKeyRecord,
+  signVoiceMediaKeyDistribution,
+  verifyVoiceMediaKeyDistribution,
+  voiceMediaKeyDistributionMessage,
+  validateMLKEM1024PublicKey,
+  verifyAccountKeyRecord,
+  verifyBotAccountKeyRecord,
   sealRoomKey,
   signRoomKeyEpochTransition,
+  signRoomKeyGrantBatch,
   verifyRoomKeyEpochCommitProof,
+  verifyRoomKeyGrantBatchProof,
   unsealRoomKey,
 } from "./crypto";
 
@@ -92,6 +110,94 @@ describe("web cryptography", () => {
     )).not.toBe(signature);
   });
 
+  it("matches the Go canonical Ed25519 historical room-key grant-batch fixture", () => {
+    const fixture = JSON.parse(readFileSync(
+      new URL("../../../server/internal/e2ee/testdata/room-key-grant-batch-interop.json", import.meta.url),
+      "utf8",
+    )) as {
+      actor_user_id: string;
+      batch_id: string;
+      auth_seed: string;
+      auth_pubkey: string;
+      grant_hash: string;
+      signature: string;
+      created_at: number;
+      recipients: Array<{
+        epoch: number;
+        recipient_type: "user" | "mcp";
+        recipient_id: string;
+        encrypted_room_key: string;
+        envelope_hash: string;
+      }>;
+    };
+    const bundle = { ...generateBundle(), auth_seed: fixture.auth_seed };
+    const recipients = fixture.recipients.map((recipient) => ({
+      epoch: recipient.epoch,
+      recipientType: recipient.recipient_type,
+      recipientId: recipient.recipient_id,
+      encryptedRoomKey: recipient.encrypted_room_key,
+    }));
+    const signature = signRoomKeyGrantBatch(bundle, fixture.actor_user_id, fixture.batch_id, recipients);
+    expect(b64uEncode(authPublicKey(bundle))).toBe(fixture.auth_pubkey);
+    expect(hashRoomKeyGrantBatch(fixture.actor_user_id, fixture.batch_id, recipients)).toBe(fixture.grant_hash);
+    expect(signature).toBe(fixture.signature);
+    expect(signRoomKeyGrantBatch(bundle, fixture.actor_user_id, fixture.batch_id, [...recipients].reverse())).toBe(signature);
+    expect(signRoomKeyGrantBatch(bundle, fixture.actor_user_id, `${fixture.batch_id}-other`, recipients)).not.toBe(signature);
+
+    const proof = {
+      batch_id: fixture.batch_id,
+      actor_user_id: fixture.actor_user_id,
+      grant_hash: fixture.grant_hash,
+      signature: fixture.signature,
+      actor_auth_pubkey: fixture.auth_pubkey,
+      created_at: fixture.created_at,
+      recipients: fixture.recipients.map(({ epoch, recipient_type, recipient_id, envelope_hash }) => ({
+        epoch, recipient_type, recipient_id, envelope_hash,
+      })),
+    };
+    expect(parseRoomKeyGrantBatchProofs([proof])).toEqual([proof]);
+    expect(verifyRoomKeyGrantBatchProof(proof, authPublicKey(bundle))).toBe(true);
+    expect(verifyRoomKeyGrantBatchProof(proof, bytes(32, 32))).toBe(false);
+
+    const recipient = fixture.recipients[0];
+    const collected = collectRoomKeyGrantBatchProofs(
+      [proof],
+      recipient.recipient_id,
+      "user",
+      recipient.recipient_id,
+      bytes(32, 32),
+      new Map([[fixture.actor_user_id, authPublicKey(bundle)]]),
+      new Set([fixture.actor_user_id]),
+    );
+    expect(hasVerifiedRoomKeyGrantBatch(recipient.epoch, recipient.encrypted_room_key, fixture.batch_id, collected)).toBe(true);
+    expect(hasVerifiedRoomKeyGrantBatch(recipient.epoch, recipient.encrypted_room_key, "other-batch", collected)).toBe(false);
+    expect(hasVerifiedRoomKeyGrantBatch(recipient.epoch, `${recipient.encrypted_room_key}-tampered`, fixture.batch_id, collected)).toBe(false);
+
+    const untrustedActor = collectRoomKeyGrantBatchProofs(
+      [proof], recipient.recipient_id, "user", recipient.recipient_id, bytes(32, 32),
+      new Map([[fixture.actor_user_id, authPublicKey(bundle)]]), new Set(),
+    );
+    expect(hasVerifiedRoomKeyGrantBatch(recipient.epoch, recipient.encrypted_room_key, fixture.batch_id, untrustedActor)).toBe(false);
+    expect(() => parseRoomKeyGrantBatchProofs(undefined)).toThrow(/omitted room-key grant-batch metadata/);
+    expect(() => parseRoomKeyGrantBatchProofs([proof, proof])).toThrow(/duplicate room-key grant-batch IDs/);
+    const crossRecipientProof = { ...proof, recipients: [...proof.recipients.slice(0, 1), { ...proof.recipients[0], epoch: proof.recipients[0].epoch + 1, recipient_id: "other-user" }] };
+    expect(() => parseRoomKeyGrantBatchProofs([crossRecipientProof])).toThrow(/cross-recipient/);
+    expect(() => hashRoomKeyGrantBatch(fixture.actor_user_id, fixture.batch_id, [
+      ...recipients,
+      { ...recipients[0], epoch: 4, recipientId: "other-user" },
+    ])).toThrow(/exactly one recipient/);
+    const tampered = { ...proof, recipients: proof.recipients.map((entry, index) => index === 0 ? { ...entry, envelope_hash: "00".repeat(32) } : entry) };
+    expect(verifyRoomKeyGrantBatchProof(tampered, authPublicKey(bundle))).toBe(false);
+  });
+
+  it("requires explicit epoch-commit metadata and rejects malformed rows instead of legacy fallback", () => {
+    expect(parseRoomKeyEpochCommitProofs([])).toEqual([]);
+    expect(() => parseRoomKeyEpochCommitProofs(undefined)).toThrow(/omitted room-key epoch commit metadata/);
+    expect(() => parseRoomKeyEpochCommitProofs(null)).toThrow(/omitted room-key epoch commit metadata/);
+    expect(() => parseRoomKeyEpochCommitProofs([null])).toThrow(/malformed room-key epoch commit metadata/);
+    expect(() => parseRoomKeyEpochCommitProofs([{ epoch: 2 }])).toThrow(/malformed room-key epoch commit metadata/);
+  });
+
   it("verifies signed epoch commit proofs and binds every recipient envelope hash", () => {
     const seed = bytes(0, 32);
     const bundle = { ...generateBundle(), auth_seed: b64uEncode(seed) };
@@ -134,7 +240,13 @@ describe("web cryptography", () => {
     });
     const committedEpochs = getSignedRoomKeyEpochs([proof]);
     expect(committedEpochs).toEqual(new Set([3]));
-    expect(getSignedRoomKeyEpochs([{ ...proof, signature: "", transition_hash: "" }])).toEqual(new Set());
+    const legacyCommit = { ...proof, signature: "", transition_hash: "", actor_auth_pubkey: "", recipients: [] };
+    expect(getSignedRoomKeyEpochs([legacyCommit])).toEqual(new Set());
+    // Removing only the signature must not downgrade a signed epoch to legacy.
+    expect(getSignedRoomKeyEpochs([{ ...proof, signature: "" }])).toEqual(new Set([3]));
+    // Any remaining signed metadata or transition entries require proof.
+    expect(getSignedRoomKeyEpochs([{ ...proof, signature: "", actor_auth_pubkey: "" }])).toEqual(new Set([3]));
+    expect(getSignedRoomKeyEpochs([{ ...proof, signature: "", transition_hash: "", actor_auth_pubkey: "" }])).toEqual(new Set([3]));
     expect(getSignedRoomKeyEpochs([{ ...proof, transition_hash: "malformed" }])).toEqual(new Set([3]));
     expect(getSignedRoomKeyEpochs([null as unknown as typeof proof])).toEqual(new Set());
     expect(hasVerifiedRoomKeyEpochGrantProof(
@@ -200,6 +312,45 @@ describe("web cryptography", () => {
     expect(roomKeyEnvelopeHashMatches(`${recipients[1].encryptedRoomKey}-tampered`, proof.recipients[1].envelope_hash)).toBe(false);
     const tamperedProof = { ...proof, recipients: proof.recipients.map((entry, index) => index === 1 ? { ...entry, envelope_hash: "00".repeat(32) } : entry) };
     expect(verifyRoomKeyEpochCommitProof(tamperedProof, authPublicKey(bundle))).toBe(false);
+  });
+
+  it("matches the canonical Go account-key-record transcript vector", () => {
+    const identity = new Uint8Array(32).fill(1);
+    const message = accountKeyRecordMessage("123e4567-e89b-12d3-a456-426614174000", 1, identity);
+    const hex = Array.from(message, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    expect(hex).toBe("6879706572636f72643a6163636f756e742d6b65792d7265636f72643a7631000000002431323365343536372d653839622d313264332d613435362d34323636313431373430303000000000000000010000000a68632d7365616c2d763300000020010101010101010101010101010101010101010101010101010101010101010100000000");
+  });
+
+  it("rejects low-order X25519 identity keys in account key records", () => {
+    expect(() => accountKeyRecordMessage("account-123", 1, new Uint8Array(32))).toThrow(/low-order X25519/);
+  });
+
+  it("binds bot identity keys to the human owner in a separate signed transcript", () => {
+    const owner = generateBundle();
+    const bot = generateBundle();
+    const botIdentity = identityPublicKey(bot);
+    const vectorIdentity = Uint8Array.from({ length: 32 }, (_, index) => index + 1);
+    const vectorTranscript = botAccountKeyRecordMessage("bot-123", "owner-456", 1, vectorIdentity);
+    expect(Array.from(vectorTranscript, (byte) => byte.toString(16).padStart(2, "0")).join("")).toBe(
+      "6879706572636f72643a626f742d6163636f756e742d6b65792d7265636f72643a76310000000007626f742d313233000000096f776e65722d34353600000000000000010000000a68632d7365616c2d7633000000200102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2000000000",
+    );
+    const transcript = botAccountKeyRecordMessage("bot-123", "owner-456", 1, botIdentity);
+    expect(transcript).toEqual(botAccountKeyRecordMessage("bot-123", "owner-456", 1, botIdentity));
+    const signature = signBotAccountKeyRecord(owner, "bot-123", "owner-456", 1, botIdentity);
+    expect(verifyBotAccountKeyRecord("bot-123", "owner-456", 1, botIdentity, undefined, signature, authPublicKey(owner))).toBe(true);
+    expect(verifyBotAccountKeyRecord("bot-123", "mallory", 1, botIdentity, undefined, signature, authPublicKey(owner))).toBe(false);
+    expect(verifyBotAccountKeyRecord("bot-456", "owner-456", 1, botIdentity, undefined, signature, authPublicKey(owner))).toBe(false);
+    expect(() => botAccountKeyRecordMessage("bot-123", "owner-456", 2, botIdentity)).toThrow(/generation/);
+  });
+
+  it("signs and verifies account key records and rejects substitutions", () => {
+    const bundle = generateBundle();
+    const identity = identityPublicKey(bundle);
+    const signature = signAccountKeyRecord(bundle, "account-123", 1, identity);
+    expect(verifyAccountKeyRecord("account-123", 1, identity, undefined, signature, authPublicKey(bundle))).toBe(true);
+    expect(verifyAccountKeyRecord("account-456", 1, identity, undefined, signature, authPublicKey(bundle))).toBe(false);
+    expect(verifyAccountKeyRecord("account-123", 2, identity, undefined, signature, authPublicKey(bundle))).toBe(false);
+    expect(verifyAccountKeyRecord("account-123", 1, bytes(1, 32), undefined, signature, authPublicKey(bundle))).toBe(false);
   });
 
   it("encodes and decodes unpadded base64url without changing bytes", () => {
@@ -421,5 +572,39 @@ describe("web cryptography", () => {
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
     );
     expect(randomBytes(48)).toHaveLength(48);
+  });
+});
+
+describe("voice media-key distribution authentication", () => {
+  it("matches the Go canonical transcript and binds the recipient device and envelope", () => {
+    const bundle = generateBundle();
+    const input = {
+      channelId: "voice-chan",
+      senderUserId: "alice",
+      senderDeviceId: "dev-a",
+      recipientUserId: "bob",
+      recipientDeviceId: "dev-b",
+      epoch: 42,
+      sealedKey: '{"v":3,"alg":"X25519-AES256GCM-SHA384","room_scope":"voice:voice-chan","epoch":42,"recipient_type":"user","recipient_id":"bob","epk":"abc","n":"nonce","c":"cipher"}',
+      revokeOldKeys: true,
+    };
+    expect(Array.from(voiceMediaKeyDistributionMessage(input), (byte) => byte.toString(16).padStart(2, "0")).join("")).toBe(
+      "6879706572636f72643a766f6963652d6d656469612d6b65792d646973747269627574696f6e3a7631000000000a766f6963652d6368616e00000005616c696365000000056465762d6100000003626f62000000056465762d62000000000000002a93bbddc88b30665d05cdfdea0309658df0aeac306870c507098f1110b69feae301",
+    );
+    const signature = signVoiceMediaKeyDistribution(bundle, input);
+    expect(verifyVoiceMediaKeyDistribution(authPublicKey(bundle), input, signature)).toBe(true);
+    expect(verifyVoiceMediaKeyDistribution(authPublicKey(bundle), { ...input, recipientDeviceId: "other-device" }, signature)).toBe(false);
+    expect(verifyVoiceMediaKeyDistribution(authPublicKey(bundle), { ...input, sealedKey: `${input.sealedKey}x` }, signature)).toBe(false);
+  });
+});
+
+
+describe("ML-KEM account key record validation", () => {
+  it("rejects malformed 1568-byte public keys before signing or pinning", () => {
+    const bundle = generateBundle();
+    const malformedPublicKey = new Uint8Array(1568);
+    malformedPublicKey.set([0xff, 0xff, 0xff]);
+    expect(validateMLKEM1024PublicKey(malformedPublicKey)).toBe(false);
+    expect(() => accountKeyRecordMessage("alice", 2, identityPublicKey(bundle), malformedPublicKey)).toThrow();
   });
 });

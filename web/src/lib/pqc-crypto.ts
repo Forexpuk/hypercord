@@ -9,6 +9,7 @@ import {
   randomBytes,
   sealRoomKey,
   unsealRoomKey,
+  validateMLKEM1024PublicKey,
   type UserKeyBundle,
 } from "./crypto";
 
@@ -69,8 +70,8 @@ export async function sealRoomKeyHybridV2(
   recipientX25519Pub32: Uint8Array,
   recipientMLKEM1024Pub: Uint8Array,
 ): Promise<string> {
-  if (roomKey32.length !== 32 || recipientX25519Pub32.length !== 32 || recipientMLKEM1024Pub.length !== 1568) {
-    throw new Error("Invalid key sizes for hybrid ML-KEM-1024 sealing.");
+  if (roomKey32.length !== 32 || recipientX25519Pub32.length !== 32 || !validateMLKEM1024PublicKey(recipientMLKEM1024Pub)) {
+    throw new Error("Invalid key sizes or non-canonical ML-KEM-1024 public key for hybrid sealing.");
   }
   const ephPriv = randomBytes(32);
   const ephPub = x25519.getPublicKey(ephPriv);
@@ -152,45 +153,57 @@ export async function sealRoomKeyV3ForRecipient(
   if (roomKey32.length !== 32 || recipientX25519Pub32.length !== 32) {
     throw new Error("Invalid room-key recipient key sizes.");
   }
-  if (recipientMLKEM1024Pub !== undefined && recipientMLKEM1024Pub.length !== 1568) {
-    throw new Error("Invalid ML-KEM-1024 public key size.");
+  if (recipientMLKEM1024Pub !== undefined && !validateMLKEM1024PublicKey(recipientMLKEM1024Pub)) {
+    throw new Error("Invalid or non-canonical ML-KEM-1024 public key.");
   }
   const ephemeralPrivate = randomBytes(32);
   const ephemeralPublic = x25519.getPublicKey(ephemeralPrivate);
   const x25519Secret = x25519.getSharedSecret(ephemeralPrivate, recipientX25519Pub32);
-  let algorithm = ROOM_KEY_SEAL_ALG_V3_X25519;
   let kemCiphertext: Uint8Array | undefined;
+  let kemSharedSecret: Uint8Array | undefined;
   let ikm = new Uint8Array(x25519Secret);
-  if (recipientMLKEM1024Pub) {
-    const kem = ml_kem1024.encapsulate(recipientMLKEM1024Pub);
-    algorithm = ROOM_KEY_SEAL_ALG_V3_HYBRID;
-    kemCiphertext = kem.cipherText;
-    const combined = new Uint8Array(ikm.length + kem.sharedSecret.length);
-    combined.set(ikm, 0);
-    combined.set(kem.sharedSecret, ikm.length);
-    ikm = combined;
+  let wrapKey: Uint8Array | undefined;
+  try {
+    let algorithm = ROOM_KEY_SEAL_ALG_V3_X25519;
+    if (recipientMLKEM1024Pub) {
+      const kem = ml_kem1024.encapsulate(recipientMLKEM1024Pub);
+      algorithm = ROOM_KEY_SEAL_ALG_V3_HYBRID;
+      kemCiphertext = kem.cipherText;
+      kemSharedSecret = kem.sharedSecret;
+      const combined = new Uint8Array(ikm.length + kem.sharedSecret.length);
+      combined.set(ikm, 0);
+      combined.set(kem.sharedSecret, ikm.length);
+      ikm.fill(0);
+      ikm = combined;
+    }
+    const aad = roomKeyContextAAD(context, algorithm);
+    wrapKey = hkdf(sha384, ikm, roomKeyV3Salt(ephemeralPublic, kemCiphertext), aad, 32);
+    const aesKey = await crypto.subtle.importKey("raw", toArrayBuffer(wrapKey), { name: "AES-GCM" }, false, ["encrypt"]);
+    const nonce = randomBytes(AES_GCM_NONCE_SIZE);
+    const ciphertext = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv: toArrayBuffer(nonce), additionalData: toArrayBuffer(aad) },
+      aesKey,
+      toArrayBuffer(roomKey32),
+    );
+    return JSON.stringify({
+      v: 3,
+      alg: algorithm,
+      room_scope: context.roomScope,
+      epoch: context.epoch,
+      recipient_type: context.recipientType,
+      recipient_id: context.recipientId,
+      epk: b64uEncode(ephemeralPublic),
+      ...(kemCiphertext ? { kem_ct: b64uEncode(kemCiphertext) } : {}),
+      n: b64uEncode(nonce),
+      c: b64uEncode(new Uint8Array(ciphertext)),
+    });
+  } finally {
+    ephemeralPrivate.fill(0);
+    x25519Secret.fill(0);
+    ikm.fill(0);
+    kemSharedSecret?.fill(0);
+    wrapKey?.fill(0);
   }
-  const aad = roomKeyContextAAD(context, algorithm);
-  const wrapKey = hkdf(sha384, ikm, roomKeyV3Salt(ephemeralPublic, kemCiphertext), aad, 32);
-  const aesKey = await crypto.subtle.importKey("raw", toArrayBuffer(wrapKey), { name: "AES-GCM" }, false, ["encrypt"]);
-  const nonce = randomBytes(AES_GCM_NONCE_SIZE);
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv: toArrayBuffer(nonce), additionalData: toArrayBuffer(aad) },
-    aesKey,
-    toArrayBuffer(roomKey32),
-  );
-  return JSON.stringify({
-    v: 3,
-    alg: algorithm,
-    room_scope: context.roomScope,
-    epoch: context.epoch,
-    recipient_type: context.recipientType,
-    recipient_id: context.recipientId,
-    epk: b64uEncode(ephemeralPublic),
-    ...(kemCiphertext ? { kem_ct: b64uEncode(kemCiphertext) } : {}),
-    n: b64uEncode(nonce),
-    c: b64uEncode(new Uint8Array(ciphertext)),
-  });
 }
 
 export async function unsealRoomKeyV3(
@@ -218,35 +231,53 @@ export async function unsealRoomKeyV3(
   }
   const x25519Secret = x25519.getSharedSecret(identityPriv32, ephemeralPublic);
   let kemCiphertext: Uint8Array | undefined;
+  let mlkemSecretKey: Uint8Array | undefined;
+  let mlkemSecret: Uint8Array | undefined;
   let ikm = new Uint8Array(x25519Secret);
-  if (parsed.alg === ROOM_KEY_SEAL_ALG_V3_X25519) {
-    if (parsed.kem_ct !== undefined) throw new Error("Unexpected ML-KEM ciphertext in classical v3 envelope.");
-  } else if (parsed.alg === ROOM_KEY_SEAL_ALG_V3_HYBRID) {
-    if (!parsed.kem_ct || !mlkemKeyOrSeed) throw new Error("ML-KEM-1024 private key is required for hybrid v3 envelope.");
-    kemCiphertext = b64uDecode(parsed.kem_ct);
-    if (kemCiphertext.length !== 1568) throw new Error("Invalid ML-KEM-1024 ciphertext size.");
-    const secretKey = mlkemKeyOrSeed.length === 64
-      ? ml_kem1024.keygen(mlkemKeyOrSeed).secretKey
-      : mlkemKeyOrSeed.length === 3168 ? mlkemKeyOrSeed : undefined;
-    if (!secretKey) throw new Error("Invalid ML-KEM-1024 secret key or seed length.");
-    const mlkemSecret = ml_kem1024.decapsulate(kemCiphertext, secretKey);
-    const combined = new Uint8Array(ikm.length + mlkemSecret.length);
-    combined.set(ikm, 0);
-    combined.set(mlkemSecret, ikm.length);
-    ikm = combined;
-  } else {
-    throw new Error("Unsupported room-key v3 algorithm.");
+  let wrapKey: Uint8Array | undefined;
+  try {
+    if (parsed.alg === ROOM_KEY_SEAL_ALG_V3_X25519) {
+      if (parsed.kem_ct !== undefined) throw new Error("Unexpected ML-KEM ciphertext in classical v3 envelope.");
+    } else if (parsed.alg === ROOM_KEY_SEAL_ALG_V3_HYBRID) {
+      if (!parsed.kem_ct || !mlkemKeyOrSeed) throw new Error("ML-KEM-1024 private key is required for hybrid v3 envelope.");
+      kemCiphertext = b64uDecode(parsed.kem_ct);
+      if (kemCiphertext.length !== 1568) throw new Error("Invalid ML-KEM-1024 ciphertext size.");
+      if (mlkemKeyOrSeed.length === 64) {
+        mlkemSecretKey = ml_kem1024.keygen(mlkemKeyOrSeed).secretKey;
+      } else if (mlkemKeyOrSeed.length === 3168) {
+        mlkemSecretKey = mlkemKeyOrSeed;
+      } else {
+        throw new Error("Invalid ML-KEM-1024 secret key or seed length.");
+      }
+      mlkemSecret = ml_kem1024.decapsulate(kemCiphertext, mlkemSecretKey);
+      const combined = new Uint8Array(ikm.length + mlkemSecret.length);
+      combined.set(ikm, 0);
+      combined.set(mlkemSecret, ikm.length);
+      ikm.fill(0);
+      ikm = combined;
+    } else {
+      throw new Error("Unsupported room-key v3 algorithm.");
+    }
+    wrapKey = hkdf(sha384, ikm, roomKeyV3Salt(ephemeralPublic, kemCiphertext), aad, 32);
+    const aesKey = await crypto.subtle.importKey("raw", toArrayBuffer(wrapKey), { name: "AES-GCM" }, false, ["decrypt"]);
+    const plaintext = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: toArrayBuffer(nonce), additionalData: toArrayBuffer(aad) },
+      aesKey,
+      toArrayBuffer(ciphertext),
+    );
+    const roomKey = new Uint8Array(plaintext);
+    if (roomKey.length !== 32) {
+      roomKey.fill(0);
+      throw new Error("Invalid unsealed room key length.");
+    }
+    return roomKey;
+  } finally {
+    x25519Secret.fill(0);
+    ikm.fill(0);
+    mlkemSecret?.fill(0);
+    if (mlkemSecretKey && mlkemSecretKey !== mlkemKeyOrSeed) mlkemSecretKey.fill(0);
+    wrapKey?.fill(0);
   }
-  const wrapKey = hkdf(sha384, ikm, roomKeyV3Salt(ephemeralPublic, kemCiphertext), aad, 32);
-  const aesKey = await crypto.subtle.importKey("raw", toArrayBuffer(wrapKey), { name: "AES-GCM" }, false, ["decrypt"]);
-  const plaintext = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv: toArrayBuffer(nonce), additionalData: toArrayBuffer(aad) },
-    aesKey,
-    toArrayBuffer(ciphertext),
-  );
-  const roomKey = new Uint8Array(plaintext);
-  if (roomKey.length !== 32) throw new Error("Invalid unsealed room key length.");
-  return roomKey;
 }
 
 /**

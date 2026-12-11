@@ -59,6 +59,9 @@ export async function runSecurityV2LocalizationFlow(): Promise<string[]> {
         loads++;
         return response({credentials: [{cred_id:"fixture-id", name, alg:-8, sign_count:3, created_at:1}]});
       }
+      if (url === "/api/users/me/pqc-key" && method === "GET") {
+        return response({registered:false});
+      }
       if (url === "/api/users/me/totp/recovery-codes" && method === "POST") {
         generations++;
         return generations === 1 ? response({error:"opaque fixture failure"}, 503) : response({codes, remaining:2, total:2});

@@ -169,10 +169,13 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/room/keys", s.requireAuth(s.handleGetRoomKeys))
 	mux.HandleFunc("POST /api/room/keys", s.requireAuth(s.handleSaveRoomKeys))
 	mux.HandleFunc("PUT /api/users/me/bundle", s.requireAuth(s.handleUpdateBundle))
+	mux.HandleFunc("GET /api/users/me/key-record", s.requireAuth(s.handleGetMyAccountKeyRecord))
+	mux.HandleFunc("PUT /api/users/me/key-record", s.requireAuth(s.handleSetMyAccountKeyRecord))
 	mux.HandleFunc("PUT /api/users/me/status", s.requireAuth(s.handleUpdateStatus))
 	mux.HandleFunc("PUT /api/users/me/profile", s.requireAuth(s.handleUpdateProfile))
 	mux.HandleFunc("GET /api/users/me/permissions", s.requireAuth(s.handleGetMyPermissions))
 	mux.HandleFunc("PATCH /api/admin/users/{id}/permissions", s.requireAuth(s.handleAdminUpdateUserPermissions))
+	mux.HandleFunc("PUT /api/bots/{id}/key-record", s.requireAuth(s.handleSetBotAccountKeyRecord))
 	mux.HandleFunc("DELETE /api/users/{id}", s.requireAuth(s.handleDeleteUser))
 
 	mux.HandleFunc("GET /api/messages", s.requireAuth(s.handleListMessages))

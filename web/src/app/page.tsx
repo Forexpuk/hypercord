@@ -13,8 +13,11 @@ import {
   safetyCode,
   sealRoomKey,
   signRoomKeyEpochTransition,
+  signRoomKeyGrantBatch,
+  signBotAccountKeyRecord,
 } from "@/lib/crypto";
 import { sealRoomKeyV3ForRecipient } from "@/lib/pqc-crypto";
+import { verifyAndPinMemberKeyRecord, verifyAndPinMemberKeyRecords } from "@/lib/account-key-records";
 import { getAndroidBridge } from "@/lib/sound";
 import { stripProfileSettings } from "@/lib/profile-settings";
 import type { SharedMediaState } from "@/lib/shared-media-types";
@@ -746,24 +749,65 @@ export default function HyperCordPage() {
               roomScope: "global", epoch, recipientType: "mcp", recipientId: keyId,
             }),
           })));
+          const grantBatchId = safeUUID();
+          const grantBatchSignature = signRoomKeyGrantBatch(
+            session.bundle,
+            session.userId,
+            grantBatchId,
+            keysPayload.map((key) => ({
+              epoch: key.epoch,
+              recipientType: "mcp" as const,
+              recipientId: keyId,
+              encryptedRoomKey: key.encrypted_room_key,
+            })),
+          );
           await auth.apiFetch(`/api/admin/mcp-keys/${encodeURIComponent(keyId)}/room-keys`, {
             method: "POST",
-            body: JSON.stringify({ keys: keysPayload }),
+            body: JSON.stringify({
+              keys: keysPayload,
+              grant_batch: { id: grantBatchId, signature: grantBatchSignature },
+            }),
           });
           return keysPayload.length;
         }}
         onGrantBotRoomKeys={async (botUserId, identityPubkeyB64) => {
-          const membersRes = await auth.apiFetch("/api/room/members", {}, session.token);
-          const bot = (Array.isArray(membersRes?.members) ? membersRes.members : []).find(
-            (member: { user_id?: string }) => member.user_id === botUserId,
-          ) as { identity_pubkey?: string; pqc_kem_pubkey?: string } | undefined;
-          if (!bot?.identity_pubkey || bot.identity_pubkey !== identityPubkeyB64) {
-            throw new Error("Не удалось подтвердить актуальный E2EE identity key бота.");
+          const [membersRes, botsRes] = await Promise.all([
+            auth.apiFetch("/api/room/members", {}, session.token),
+            auth.apiFetch("/api/bots", {}, session.token),
+          ]);
+          const members = (Array.isArray(membersRes?.members) ? membersRes.members : []) as Array<{
+            user_id?: string; is_bot?: boolean; auth_pubkey?: string; identity_pubkey?: string;
+            pqc_kem_pubkey?: string; key_generation?: number; key_record_signature?: string;
+            key_record_signer_user_id?: string;
+          }>;
+          const bot = members.find((member) => member.user_id === botUserId && member.is_bot === true);
+          const botRecord = (Array.isArray(botsRes?.bots) ? botsRes.bots : []).find(
+            (item: { user_id?: string }) => item.user_id === botUserId,
+          ) as { bot_id?: string; user_id?: string; owner_user_id?: string; identity_pubkey?: string; has_client_e2ee_key?: boolean } | undefined;
+          if (!bot?.identity_pubkey || bot.identity_pubkey !== identityPubkeyB64 ||
+              !botRecord?.bot_id || botRecord.owner_user_id !== session.userId ||
+              botRecord.identity_pubkey !== identityPubkeyB64 || botRecord.has_client_e2ee_key !== true) {
+            throw new Error("Не удалось подтвердить актуальный E2EE identity key или владельца бота.");
           }
+          const owner = members.find((member) => member.user_id === session.userId && member.is_bot !== true);
+          if (!owner) throw new Error("Не найдена учётная запись владельца бота.");
+          await verifyAndPinMemberKeyRecord(owner);
           const pubBytes = b64uDecode(bot.identity_pubkey);
           if (pubBytes.length !== 32) throw new Error("Некорректный X25519 identity_pubkey бота");
-          const kemPublicKey = bot.pqc_kem_pubkey ? b64uDecode(bot.pqc_kem_pubkey) : undefined;
-          if (kemPublicKey && kemPublicKey.length !== 1568) throw new Error("Некорректный ML-KEM-1024 public key бота");
+          const botSignature = signBotAccountKeyRecord(session.bundle, botUserId, session.userId, 1, pubBytes);
+          await auth.apiFetch(`/api/bots/${encodeURIComponent(botRecord.bot_id)}/key-record`, {
+            method: "PUT",
+            body: JSON.stringify({ key_generation: 1, key_record_signature: botSignature }),
+          }, session.token);
+          const verifiedMembers = await auth.apiFetch("/api/room/members", {}, session.token);
+          const refreshedMembers = (Array.isArray(verifiedMembers?.members) ? verifiedMembers.members : []) as Array<{
+            user_id?: string; is_bot?: boolean; auth_pubkey?: string; identity_pubkey?: string;
+            pqc_kem_pubkey?: string; key_generation?: number; key_record_signature?: string;
+            key_record_signer_user_id?: string;
+          }>;
+          const refreshedBot = refreshedMembers.find((member) => member.user_id === botUserId);
+          if (!refreshedBot) throw new Error("Не удалось получить подтверждённую запись бота после регистрации подписи владельца.");
+          await verifyAndPinMemberKeyRecord(refreshedBot, undefined, new Map(refreshedMembers.filter((member) => member.user_id).map((member) => [member.user_id!, member])));
           const entries = Object.entries(session.bundle.room_keys)
             .map(([epochStr, rkB64]) => ({ epoch: Number(epochStr), rkB64 }))
             .filter((item) => Number.isInteger(item.epoch) && item.epoch > 0 && Boolean(item.rkB64));
@@ -773,11 +817,26 @@ export default function HyperCordPage() {
             user_id: botUserId,
             encrypted_room_key: await sealRoomKeyV3ForRecipient(b64uDecode(rkB64), pubBytes, {
               roomScope: "global", epoch, recipientType: "user", recipientId: botUserId,
-            }, kemPublicKey),
+            }),
           })));
+          const grantBatchId = safeUUID();
+          const grantBatchSignature = signRoomKeyGrantBatch(
+            session.bundle,
+            session.userId,
+            grantBatchId,
+            keysPayload.map((key) => ({
+              epoch: key.epoch,
+              recipientType: "user" as const,
+              recipientId: key.user_id,
+              encryptedRoomKey: key.encrypted_room_key,
+            })),
+          );
           await auth.apiFetch("/api/room/keys", {
             method: "POST",
-            body: JSON.stringify({ keys: keysPayload }),
+            body: JSON.stringify({
+              keys: keysPayload,
+              grant_batch: { id: grantBatchId, signature: grantBatchSignature },
+            }),
           }, session.token);
           return keysPayload.length;
         }}
@@ -797,10 +856,14 @@ export default function HyperCordPage() {
           // membership or active MCP recipients change before the transaction.
           const membersRes = await auth.apiFetch("/api/room/members", {}, syncedSession.token);
           const activeMembers = Array.isArray(membersRes?.members)
-            ? (membersRes.members as Array<{ user_id?: string; identity_pubkey?: string; pqc_kem_pubkey?: string; is_bot?: boolean }>)
-                .filter((member) => member.is_bot !== true || Boolean(member.identity_pubkey))
+            ? (membersRes.members as Array<{
+                user_id?: string; identity_pubkey?: string; pqc_kem_pubkey?: string; is_bot?: boolean;
+                auth_pubkey?: string; key_generation?: number; key_record_signature?: string;
+                key_record_signer_user_id?: string;
+              }>).filter((member) => member.is_bot !== true || Boolean(member.identity_pubkey))
             : [];
           if (activeMembers.length === 0) throw new Error("Список получателей ключей пуст.");
+          await verifyAndPinMemberKeyRecords(activeMembers);
           const selfMember = activeMembers.find((member) => member.user_id === syncedSession.userId);
           if (selfMember?.pqc_kem_pubkey) {
             const mlkemSeed = syncedSession.bundle.mlkem_seed ? b64uDecode(syncedSession.bundle.mlkem_seed) : new Uint8Array();

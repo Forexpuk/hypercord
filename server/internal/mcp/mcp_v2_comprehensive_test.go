@@ -28,7 +28,7 @@ func postMCPHTTP(srv *Server, authHeader, body string) *httptest.ResponseRecorde
 }
 
 func TestMCPV2ComprehensiveHTTPProtocolWhoamiAndResolution(t *testing.T) {
-	srv, st, adminID, _ := setupMCPV2TestServer(t)
+	srv, st, adminID, adminPrivateKey := setupMCPV2TestServer(t)
 
 	// Give admin a personal user room key so we verify dedicated E2EE MCP keys do NOT falsely fall back to it!
 	adminUser, err := st.GetUserByUsername("alice")
@@ -41,9 +41,9 @@ func TestMCPV2ComprehensiveHTTPProtocolWhoamiAndResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SaveRoomKeys(adminID, []store.RoomKey{
-		{Epoch: 1, UserID: adminID, EncryptedRoomKey: adminEnvelope, GrantedBy: adminID, CreatedAt: 100},
-	}); err != nil {
+	if err := saveMCPTestRoomKeyGrantBatch(t, st, adminID, adminPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 1, RecipientType: "user", RecipientID: adminID, EncryptedRoomKey: adminEnvelope,
+	}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -91,13 +91,16 @@ func TestMCPV2ComprehensiveHTTPProtocolWhoamiAndResolution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	grantBatchID, grantSignature := signMCPTestRoomKeyGrantBatch(t, adminID, adminPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 1, RecipientType: "mcp", RecipientID: kRec.KeyID, EncryptedRoomKey: sealed,
+	}})
 	grantBody, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0", "id": 3, "method": "tools/call",
 		"params": map[string]any{
 			"name": "mcp_keys_grant_room_keys",
 			"arguments": map[string]any{
-				"key_id": kRec.KeyID,
-				"keys":   []map[string]any{{"epoch": 1, "encrypted_room_key": sealed}},
+				"key_id": kRec.KeyID, "batch_id": grantBatchID, "signature": grantSignature,
+				"keys": []map[string]any{{"epoch": 1, "encrypted_room_key": sealed}},
 			},
 		},
 	})

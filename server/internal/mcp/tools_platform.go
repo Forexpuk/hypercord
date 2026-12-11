@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -531,14 +532,16 @@ func (s *Server) registerPlatformTools() {
 
 	s.registerTool(ToolDef{
 		Name:          "mcp_keys_grant_room_keys",
-		Description:   "Grant historical room keys to a specific MCP API credential (admin only). New envelopes must be hc-seal-v3 with room_scope=global, recipient_type=mcp, recipient_id equal to key_id, and epoch equal to the key entry epoch. MCP credentials currently use classical X25519 v3; legacy v1/v2 entries are read-only.",
+		Description:   "Grant historical room keys to one MCP API credential (admin only). Supply batch_id and an Ed25519 signature from the acting admin's unlocked account key over all epochs for that credential. Each batch is scoped to exactly one recipient to avoid disclosing other recipient IDs in its proof. New envelopes must be hc-seal-v3 with room_scope=global, recipient_type=mcp, recipient_id equal to key_id, and epoch equal to the key entry epoch. MCP credentials currently use classical X25519 v3; legacy v1/v2 entries are read-only.",
 		RequiredScope: ScopeKeysAdmin,
 		AdminOnly:     true,
 		InputSchema: map[string]any{
 			"type":     "object",
-			"required": []string{"key_id", "keys"},
+			"required": []string{"key_id", "batch_id", "signature", "keys"},
 			"properties": map[string]any{
-				"key_id": map[string]any{"type": "string"},
+				"key_id":    map[string]any{"type": "string"},
+				"batch_id":  map[string]any{"type": "string", "format": "uuid"},
+				"signature": map[string]any{"type": "string"},
 				"keys": map[string]any{
 					"type": "array",
 					"items": map[string]any{
@@ -556,6 +559,21 @@ func (s *Server) registerPlatformTools() {
 			keyID, err := reqString(args, "key_id")
 			if err != nil {
 				return nil, err
+			}
+			batchID, err := reqString(args, "batch_id")
+			if err != nil {
+				return nil, err
+			}
+			if _, err := uuid.Parse(batchID); err != nil {
+				return nil, fmt.Errorf("%w: batch_id must be a UUID", errInvalidParams)
+			}
+			signatureText, err := reqString(args, "signature")
+			if err != nil {
+				return nil, err
+			}
+			grantSignature, err := base64.RawURLEncoding.DecodeString(signatureText)
+			if err != nil || len(grantSignature) != 64 {
+				return nil, fmt.Errorf("%w: signature must be a 64-byte base64url Ed25519 signature", errInvalidParams)
 			}
 			existingKey, err := s.store.GetMCPAPIKeyByID(keyID)
 			if err != nil {
@@ -575,7 +593,7 @@ func (s *Server) registerPlatformTools() {
 				return nil, fmt.Errorf("%w: keys array must contain 1..1000 items", errInvalidParams)
 			}
 			now := time.Now().Unix()
-			toSave := make([]store.RoomKey, 0, len(rawKeys))
+			grants := make([]store.RoomKeyGrant, 0, len(rawKeys))
 			for _, item := range rawKeys {
 				m, ok := item.(map[string]any)
 				if !ok {
@@ -589,19 +607,14 @@ func (s *Server) registerPlatformTools() {
 				if err != nil || len(encKey) > 4096 {
 					return nil, fmt.Errorf("%w: invalid encrypted_room_key", errInvalidParams)
 				}
-				toSave = append(toSave, store.RoomKey{
-					Epoch:            ep,
-					UserID:           keyID,
-					EncryptedRoomKey: encKey,
-					GrantedBy:        actor.UserID,
-					CreatedAt:        now,
-				})
+				grants = append(grants, store.RoomKeyGrant{Epoch: ep, RecipientType: "mcp", RecipientID: keyID, EncryptedRoomKey: encKey})
 			}
-			if err := s.store.SaveHistoricalMCPKeyRoomKeys(actor.UserID, keyID, toSave); err != nil {
+			created, err := s.store.SaveHistoricalRoomKeyGrantBatch(actor.UserID, batchID, grantSignature, grants, now)
+			if err != nil {
 				return nil, err
 			}
-			s.broadcastEvent("room.key_updated", map[string]any{"granted_by": actor.UserID, "key_id": keyID})
-			return map[string]any{"ok": true, "key_id": keyID, "count": len(toSave)}, nil
+			s.broadcastEvent("room.key_updated", map[string]any{"granted_by": actor.UserID, "key_id": keyID, "grant_batch_id": batchID})
+			return map[string]any{"ok": true, "key_id": keyID, "count": len(grants), "grant_batch_id": batchID, "idempotent": !created}, nil
 		},
 	})
 

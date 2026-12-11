@@ -1956,6 +1956,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             <button
               type="button"
               className="account-avatar"
+              data-testid="workspace-profile-btn"
               aria-label={t("dialogs.profile.title")}
               title={t("dialogs.profile.title")}
               onClick={() => setProfileOpen(true)}

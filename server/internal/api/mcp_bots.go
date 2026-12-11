@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"hypercord/server/internal/auth"
 	"hypercord/server/internal/mcp"
 	"hypercord/server/internal/store"
@@ -88,6 +90,10 @@ func (s *Server) handleGrantMCPKeyRoomKeys(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	var req struct {
+		GrantBatch *struct {
+			ID        string `json:"id"`
+			Signature string `json:"signature"`
+		} `json:"grant_batch"`
 		Keys []struct {
 			Epoch            int    `json:"epoch"`
 			EncryptedRoomKey string `json:"encrypted_room_key"`
@@ -97,8 +103,18 @@ func (s *Server) handleGrantMCPKeyRoomKeys(w http.ResponseWriter, r *http.Reques
 		writeJSONDecodeError(w, err)
 		return
 	}
-	if len(req.Keys) == 0 || len(req.Keys) > 1000 {
-		writeErr(w, http.StatusBadRequest, "keys array is required")
+	if len(req.Keys) == 0 || len(req.Keys) > 1000 || req.GrantBatch == nil {
+		writeErr(w, http.StatusBadRequest, "signed grant_batch and keys array are required")
+		return
+	}
+	batchID := strings.TrimSpace(req.GrantBatch.ID)
+	if _, parseErr := uuid.Parse(batchID); parseErr != nil {
+		writeErr(w, http.StatusBadRequest, "invalid room key grant-batch id")
+		return
+	}
+	batchSignature, signatureErr := base64.RawURLEncoding.DecodeString(req.GrantBatch.Signature)
+	if signatureErr != nil || len(batchSignature) != 64 {
+		writeErr(w, http.StatusBadRequest, "invalid room key grant-batch signature")
 		return
 	}
 	existingKey, err := s.store.GetMCPAPIKeyByID(keyID)
@@ -123,21 +139,18 @@ func (s *Server) handleGrantMCPKeyRoomKeys(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	now := time.Now().Unix()
-	toSave := make([]store.RoomKey, 0, len(req.Keys))
+	grants := make([]store.RoomKeyGrant, 0, len(req.Keys))
 	for _, entry := range req.Keys {
 		if entry.Epoch < 1 || strings.TrimSpace(entry.EncryptedRoomKey) == "" || len(entry.EncryptedRoomKey) > 4096 {
 			writeErr(w, http.StatusBadRequest, "invalid room key entry")
 			return
 		}
-		toSave = append(toSave, store.RoomKey{
-			Epoch:            entry.Epoch,
-			UserID:           keyID,
-			EncryptedRoomKey: entry.EncryptedRoomKey,
-			GrantedBy:        adminUserID,
-			CreatedAt:        now,
+		grants = append(grants, store.RoomKeyGrant{
+			Epoch: entry.Epoch, RecipientType: "mcp", RecipientID: keyID, EncryptedRoomKey: entry.EncryptedRoomKey,
 		})
 	}
-	if err := s.store.SaveHistoricalMCPKeyRoomKeys(adminUserID, keyID, toSave); err != nil {
+	created, err := s.store.SaveHistoricalRoomKeyGrantBatch(adminUserID, batchID, batchSignature, grants, now)
+	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
 			writeErr(w, http.StatusNotFound, "key not found")
@@ -148,8 +161,8 @@ func (s *Server) handleGrantMCPKeyRoomKeys(w http.ResponseWriter, r *http.Reques
 		}
 		return
 	}
-	s.hub.BroadcastEvent("room.key_updated", map[string]any{"granted_by": adminUserID, "key_id": keyID}, "")
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key_id": keyID, "count": len(toSave)})
+	s.hub.BroadcastEvent("room.key_updated", map[string]any{"granted_by": adminUserID, "key_id": keyID, "grant_batch_id": batchID}, "")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "key_id": keyID, "count": len(grants), "grant_batch_id": batchID, "idempotent": !created})
 }
 
 func (s *Server) handleCreateMCPWebSocketTicket(w http.ResponseWriter, r *http.Request) {

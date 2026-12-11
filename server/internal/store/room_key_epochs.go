@@ -292,7 +292,7 @@ func (s *Store) SaveRoomKeyTransition(actorUserID, transitionID string, previous
 		return false, ErrConflict
 	}
 	var mcpMissingSequence int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM mcp_api_keys k WHERE k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > ?) AND k.e2ee_pubkey IS NOT NULL AND length(k.e2ee_pubkey) = 32 AND NOT EXISTS (
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM mcp_api_keys k WHERE k.revoked_at IS NULL AND (k.expires_at IS NULL OR k.expires_at > ?) AND k.e2ee_pubkey IS NOT NULL AND length(k.e2ee_pubkey) > 0 AND NOT EXISTS (
 		SELECT 1 FROM room_key_recipient_sequence s WHERE s.recipient_type = 'mcp' AND s.recipient_id = k.key_id
 	)`, now).Scan(&mcpMissingSequence); err != nil {
 		return false, err
@@ -310,7 +310,7 @@ func (s *Store) SaveRoomKeyTransition(actorUserID, transitionID string, previous
 		}
 	}
 
-	if err := saveHistoricalRoomKeysTx(tx, historicalKeys); err != nil {
+	if err := saveHistoricalRoomKeysTx(tx, historicalKeys, ""); err != nil {
 		return false, err
 	}
 	if _, err := tx.Exec(
@@ -500,62 +500,32 @@ func verifyCommittedRoomKeyEpochTx(tx *sql.Tx, epoch int, users, history []RoomK
 	return nil
 }
 
-func (s *Store) saveRoomKeys(actorUserID string, keys []RoomKey) error {
-	if len(keys) == 0 {
-		return nil
-	}
-	tx, err := s.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := requireActiveAdminTx(tx, actorUserID); err != nil {
-		return err
-	}
-	currentEpoch, err := maxRoomKeyEpochTx(tx)
-	if err != nil {
-		return err
-	}
-	if currentEpoch < 1 {
-		currentEpoch = 1
-	}
+func saveHistoricalRoomKeysTx(tx *sql.Tx, keys []RoomKey, grantBatchID string) error {
 	for _, key := range keys {
-		if key.Epoch > currentEpoch {
-			return ErrConflict
-		}
-	}
-	type userEpoch struct {
-		epoch  int
-		userID string
-	}
-	seen := make(map[userEpoch]struct{}, len(keys))
-	for _, key := range keys {
-		if key.Epoch < 1 || key.Epoch > currentEpoch || key.UserID == "" || key.EncryptedRoomKey == "" {
-			return ErrConflict
-		}
-		identity := userEpoch{epoch: key.Epoch, userID: key.UserID}
-		if _, exists := seen[identity]; exists {
-			return ErrConflict
-		}
-		seen[identity] = struct{}{}
-	}
-	if err := saveHistoricalRoomKeysTx(tx, keys); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func saveHistoricalRoomKeysTx(tx *sql.Tx, keys []RoomKey) error {
-	for _, key := range keys {
-		var existing string
-		err := tx.QueryRow(`SELECT encrypted_room_key FROM room_keys WHERE epoch = ? AND user_id = ?`, key.Epoch, key.UserID).Scan(&existing)
+		var existing, existingBatchID string
+		err := tx.QueryRow(`SELECT encrypted_room_key, grant_batch_id FROM room_keys WHERE epoch = ? AND user_id = ?`, key.Epoch, key.UserID).Scan(&existing, &existingBatchID)
 		if err == nil {
-			if existing != key.EncryptedRoomKey {
+			if existing != key.EncryptedRoomKey || (grantBatchID != "" && existingBatchID != "" && existingBatchID != grantBatchID) {
 				return ErrConflict
+			}
+			if grantBatchID != "" && existingBatchID == "" {
+				// Re-attestation must not turn arbitrary legacy database contents into
+				// signed grants. Revalidate the current recipient key record and the
+				// exact envelope context before attaching the administrator proof.
+				if _, err := validateHistoricalRoomKeyRecipientTx(tx, key); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(`UPDATE room_keys SET grant_batch_id = ?, granted_by = ? WHERE epoch = ? AND user_id = ? AND grant_batch_id = ''`, grantBatchID, key.GrantedBy, key.Epoch, key.UserID); err != nil {
+					return err
+				}
 			}
 			continue
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		userCreatedAt, err := validateHistoricalRoomKeyRecipientTx(tx, key)
+		if err != nil {
 			return err
 		}
 		var expected int
@@ -566,26 +536,6 @@ func saveHistoricalRoomKeysTx(tx *sql.Tx, keys []RoomKey) error {
 			return err
 		}
 		if expected != 0 {
-			return ErrConflict
-		}
-		var disabled int
-		var identityPubkey, pqcPub []byte
-		var userCreatedAt int64
-		if err := tx.QueryRow(`SELECT disabled, identity_pubkey, pqc_kem_pubkey, created_at FROM users WHERE user_id = ?`, key.UserID).Scan(&disabled, &identityPubkey, &pqcPub, &userCreatedAt); err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return ErrNotFound
-			}
-			return err
-		}
-		if disabled != 0 || e2ee.ValidateX25519PublicKey(identityPubkey) != nil || (len(pqcPub) != 0 && len(pqcPub) != 1568) {
-			return ErrConflict
-		}
-		requireHybrid := len(pqcPub) == 1568
-		if requireHybrid && e2ee.ValidateMLKEM1024PublicKey(pqcPub) != nil {
-			return ErrConflict
-		}
-		context := e2ee.RoomKeyContext{RoomScope: e2ee.GlobalRoomScope, Epoch: key.Epoch, RecipientType: "user", RecipientID: key.UserID}
-		if e2ee.ValidateRoomKeyEnvelopeV3ForRecipient(key.EncryptedRoomKey, context, requireHybrid) != nil {
 			return ErrConflict
 		}
 		var sequenceSnapshot sql.NullInt64
@@ -610,13 +560,40 @@ func saveHistoricalRoomKeysTx(tx *sql.Tx, keys []RoomKey) error {
 			return ErrConflict
 		}
 		if _, err := tx.Exec(
-			`INSERT INTO room_keys (epoch, user_id, encrypted_room_key, granted_by, created_at) VALUES (?, ?, ?, ?, ?)`,
-			key.Epoch, key.UserID, key.EncryptedRoomKey, key.GrantedBy, key.CreatedAt,
+			`INSERT INTO room_keys (epoch, user_id, encrypted_room_key, granted_by, created_at, grant_batch_id) VALUES (?, ?, ?, ?, ?, ?)`,
+			key.Epoch, key.UserID, key.EncryptedRoomKey, key.GrantedBy, key.CreatedAt, grantBatchID,
 		); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func validateHistoricalRoomKeyRecipientTx(tx *sql.Tx, key RoomKey) (int64, error) {
+	var disabled, isBot, hasClientE2EEKey int
+	var keyGeneration int64
+	var signerUserID, ownerUserID string
+	var authPub, identityPubkey, pqcPub, keyRecordSignature []byte
+	var userCreatedAt int64
+	if err := tx.QueryRow(`SELECT u.disabled, u.auth_pubkey, u.identity_pubkey, u.pqc_kem_pubkey, u.key_generation, u.key_record_signature, u.key_record_signer_user_id, u.created_at, u.is_bot, COALESCE(b.has_client_e2ee_key, 0), COALESCE(b.owner_user_id, '')
+		FROM users u LEFT JOIN bots b ON b.user_id = u.user_id WHERE u.user_id = ?`, key.UserID).Scan(&disabled, &authPub, &identityPubkey, &pqcPub, &keyGeneration, &keyRecordSignature, &signerUserID, &userCreatedAt, &isBot, &hasClientE2EEKey, &ownerUserID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrNotFound
+		}
+		return 0, err
+	}
+	if disabled != 0 || e2ee.ValidateX25519PublicKey(identityPubkey) != nil || (len(pqcPub) != 0 && len(pqcPub) != 1568) {
+		return 0, ErrConflict
+	}
+	if err := verifyRoomKeyRecipientRecordTx(tx, key.UserID, signerUserID, ownerUserID, isBot, hasClientE2EEKey, authPub, identityPubkey, pqcPub, keyRecordSignature, keyGeneration); err != nil {
+		return 0, err
+	}
+	requireHybrid := len(pqcPub) == 1568
+	context := e2ee.RoomKeyContext{RoomScope: e2ee.GlobalRoomScope, Epoch: key.Epoch, RecipientType: "user", RecipientID: key.UserID}
+	if e2ee.ValidateRoomKeyEnvelopeV3ForRecipient(key.EncryptedRoomKey, context, requireHybrid) != nil {
+		return 0, ErrConflict
+	}
+	return userCreatedAt, nil
 }
 
 func maxRoomKeyEpochTx(tx *sql.Tx) (int, error) {
@@ -633,36 +610,88 @@ func maxRoomKeyEpochTx(tx *sql.Tx) (int, error) {
 	return epoch, err
 }
 
+func verifyRoomKeyRecipientRecordTx(tx *sql.Tx, userID, signerUserID, ownerUserID string, isBot, hasClientE2EEKey int, authPub, identityPub, pqcPub, signature []byte, generation int64) error {
+	if isBot == 0 {
+		if signerUserID != userID || e2ee.VerifyAccountKeyRecord(userID, uint64(generation), authPub, identityPub, pqcPub, signature) != nil {
+			return ErrConflict
+		}
+		return nil
+	}
+	if hasClientE2EEKey == 0 || ownerUserID == "" || signerUserID != ownerUserID || len(pqcPub) != 0 || generation != 1 {
+		return ErrConflict
+	}
+	var ownerAuthPub, ownerIdentityPub, ownerPQCPub, ownerSignature []byte
+	var ownerGeneration int64
+	var ownerSigner string
+	var ownerIsBot, ownerDisabled int
+	if err := tx.QueryRow(`SELECT auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, is_bot, disabled
+		FROM users WHERE user_id = ?`, ownerUserID).Scan(&ownerAuthPub, &ownerIdentityPub, &ownerPQCPub, &ownerGeneration, &ownerSignature, &ownerSigner, &ownerIsBot, &ownerDisabled); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrConflict
+		}
+		return err
+	}
+	if ownerIsBot != 0 || ownerDisabled != 0 || ownerSigner != ownerUserID ||
+		e2ee.VerifyAccountKeyRecord(ownerUserID, uint64(ownerGeneration), ownerAuthPub, ownerIdentityPub, ownerPQCPub, ownerSignature) != nil {
+		return ErrConflict
+	}
+	if e2ee.VerifyBotAccountKeyRecord(userID, ownerUserID, uint64(generation), ownerAuthPub, identityPub, pqcPub, signature) != nil {
+		return ErrConflict
+	}
+	return nil
+}
+
 func activeRoomKeyUsersTx(tx *sql.Tx) (map[string][]byte, error) {
-	rows, err := tx.Query(`SELECT u.user_id, u.identity_pubkey, u.pqc_kem_pubkey, u.is_bot, COALESCE(b.has_client_e2ee_key, 0)
+	type recipient struct {
+		userID, signerUserID, ownerUserID       string
+		authPub, identityPub, pqcPub, signature []byte
+		generation                              int64
+		isBot, hasClientE2EEKey                 int
+	}
+	rows, err := tx.Query(`SELECT u.user_id, u.auth_pubkey, u.identity_pubkey, u.pqc_kem_pubkey,
+		u.key_generation, u.key_record_signature, u.key_record_signer_user_id, u.is_bot,
+		COALESCE(b.has_client_e2ee_key, 0), COALESCE(b.owner_user_id, '')
 		FROM users u LEFT JOIN bots b ON b.user_id = u.user_id WHERE u.disabled = 0`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	users := make(map[string][]byte)
+	var snapshot []recipient
 	for rows.Next() {
-		var userID string
-		var pubkey, pqcPub []byte
-		var isBot, hasClientE2EEKey int
-		if err := rows.Scan(&userID, &pubkey, &pqcPub, &isBot, &hasClientE2EEKey); err != nil {
+		var item recipient
+		if err := rows.Scan(&item.userID, &item.authPub, &item.identityPub, &item.pqcPub,
+			&item.generation, &item.signature, &item.signerUserID, &item.isBot, &item.hasClientE2EEKey, &item.ownerUserID); err != nil {
+			_ = rows.Close()
 			return nil, err
 		}
-		// Non-chat bots may intentionally have no client-generated E2EE key.
-		// Their metadata is authoritative; they are not room-key recipients and
-		// must not block rotations for humans or E2EE-capable bots.
-		if isBot != 0 && hasClientE2EEKey == 0 {
+		snapshot = append(snapshot, item)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	users := make(map[string][]byte)
+	for _, item := range snapshot {
+		// Non-chat bots are not room-key recipients. E2EE bots require an
+		// owner-signed record, verified against the owner's own signed account key.
+		if item.isBot != 0 && item.hasClientE2EEKey == 0 {
 			continue
 		}
-		if userID == "" || e2ee.ValidateX25519PublicKey(pubkey) != nil || (len(pqcPub) != 0 && len(pqcPub) != 1568) {
+		if item.userID == "" || e2ee.ValidateX25519PublicKey(item.identityPub) != nil || (len(item.pqcPub) != 0 && len(item.pqcPub) != 1568) {
 			return nil, ErrConflict
 		}
-		if len(pqcPub) == 1568 && e2ee.ValidateMLKEM1024PublicKey(pqcPub) != nil {
+		if len(item.pqcPub) == 1568 && e2ee.ValidateMLKEM1024PublicKey(item.pqcPub) != nil {
 			return nil, ErrConflict
 		}
-		users[userID] = pqcPub
+		if err := verifyRoomKeyRecipientRecordTx(tx, item.userID, item.signerUserID, item.ownerUserID, item.isBot, item.hasClientE2EEKey,
+			item.authPub, item.identityPub, item.pqcPub, item.signature, item.generation); err != nil {
+			return nil, err
+		}
+		users[item.userID] = item.pqcPub
 	}
-	return users, rows.Err()
+	return users, nil
 }
 
 func activeRoomKeyMCPRecipientsTx(tx *sql.Tx, now int64) (map[string]struct{}, error) {
@@ -670,7 +699,7 @@ func activeRoomKeyMCPRecipientsTx(tx *sql.Tx, now int64) (map[string]struct{}, e
 		`SELECT key_id, e2ee_pubkey FROM mcp_api_keys
 		 WHERE revoked_at IS NULL
 		   AND (expires_at IS NULL OR expires_at > ?)
-		   AND e2ee_pubkey IS NOT NULL AND length(e2ee_pubkey) = 32`, now,
+		   AND e2ee_pubkey IS NOT NULL AND length(e2ee_pubkey) > 0`, now,
 	)
 	if err != nil {
 		return nil, err
@@ -689,103 +718,4 @@ func activeRoomKeyMCPRecipientsTx(tx *sql.Tx, now int64) (map[string]struct{}, e
 		keys[keyID] = struct{}{}
 	}
 	return keys, rows.Err()
-}
-
-// saveMCPKeyRoomKeys stores immutable MCP grants. Enforcing callers must use
-// SaveHistoricalMCPKeyRoomKeys so they cannot bypass the atomic epoch transition.
-func (s *Store) saveMCPKeyRoomKeys(actorUserID, keyID string, keys []RoomKey) error {
-	if len(keys) == 0 {
-		return nil
-	}
-	tx, err := s.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := requireActiveAdminTx(tx, actorUserID); err != nil {
-		return err
-	}
-	var revoked, expires sql.NullInt64
-	var e2eePub []byte
-	var keyCreatedAt int64
-	if err := tx.QueryRow(`SELECT revoked_at, expires_at, e2ee_pubkey, created_at FROM mcp_api_keys WHERE key_id = ?`, keyID).Scan(&revoked, &expires, &e2eePub, &keyCreatedAt); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return err
-	}
-	now := time.Now().Unix()
-	if revoked.Valid || (expires.Valid && expires.Int64 <= now) || e2ee.ValidateX25519PublicKey(e2eePub) != nil {
-		return ErrConflict
-	}
-	currentEpoch, err := maxRoomKeyEpochTx(tx)
-	if err != nil {
-		return err
-	}
-	if currentEpoch < 1 {
-		currentEpoch = 1
-	}
-	seen := make(map[int]struct{}, len(keys))
-	for _, key := range keys {
-		if key.Epoch < 1 || key.Epoch > currentEpoch || key.EncryptedRoomKey == "" {
-			return ErrConflict
-		}
-		context := e2ee.RoomKeyContext{RoomScope: e2ee.GlobalRoomScope, Epoch: key.Epoch, RecipientType: "mcp", RecipientID: keyID}
-		if e2ee.ValidateRoomKeyEnvelopeV3ForRecipient(key.EncryptedRoomKey, context, false) != nil {
-			return ErrConflict
-		}
-		if _, exists := seen[key.Epoch]; exists {
-			return ErrConflict
-		}
-		seen[key.Epoch] = struct{}{}
-		var existing string
-		err = tx.QueryRow(`SELECT encrypted_room_key FROM mcp_key_room_keys WHERE key_id = ? AND epoch = ?`, keyID, key.Epoch).Scan(&existing)
-		if err == nil {
-			if existing != key.EncryptedRoomKey {
-				return ErrConflict
-			}
-			continue
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		var expected int
-		if err := tx.QueryRow(
-			`SELECT COUNT(*) FROM room_key_epoch_recipients WHERE epoch = ? AND recipient_type = 'mcp' AND recipient_id = ?`,
-			key.Epoch, keyID,
-		).Scan(&expected); err != nil {
-			return err
-		}
-		if expected != 0 {
-			return ErrConflict
-		}
-		var sequenceSnapshot sql.NullInt64
-		if err := tx.QueryRow(`SELECT recipient_sequence_snapshot FROM room_key_epoch_commits WHERE epoch = ?`, key.Epoch).Scan(&sequenceSnapshot); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if sequenceSnapshot.Valid {
-			if sequenceSnapshot.Int64 < 0 {
-				return ErrConflict
-			}
-			var recipientSequence int64
-			if err := tx.QueryRow(`SELECT seq FROM room_key_recipient_sequence WHERE recipient_type = 'mcp' AND recipient_id = ?`, keyID).Scan(&recipientSequence); err != nil {
-				if errors.Is(err, sql.ErrNoRows) {
-					return ErrConflict
-				}
-				return err
-			}
-			if recipientSequence <= sequenceSnapshot.Int64 {
-				return ErrConflict
-			}
-		} else if keyCreatedAt == 0 {
-			return ErrConflict
-		}
-		if _, err := tx.Exec(
-			`INSERT INTO mcp_key_room_keys (key_id, epoch, encrypted_room_key, granted_by, created_at) VALUES (?, ?, ?, ?, ?)`,
-			keyID, key.Epoch, key.EncryptedRoomKey, key.GrantedBy, key.CreatedAt,
-		); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
 }

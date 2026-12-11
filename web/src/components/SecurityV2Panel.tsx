@@ -391,6 +391,7 @@ export function SecurityV2Panel({
           </div>
           <button
             type="button"
+            data-testid="register-pqc-key-btn"
             disabled={busy}
             onClick={() => void handleEnrollPQC()}
             className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"

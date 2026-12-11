@@ -12,8 +12,8 @@ import (
 	"github.com/google/uuid"
 
 	"hypercord/server/internal/auth"
-	"hypercord/server/internal/e2ee"
 	"hypercord/server/internal/store"
+	"hypercord/server/pkg/moduleapi/v2/keyvalidation"
 )
 
 func botView(b store.Bot) map[string]any {
@@ -90,7 +90,7 @@ func (s *Server) CreateBot(ownerUserID string, p CreateBotParams) (store.Bot, st
 	hasClientE2EEKey := false
 	if strings.TrimSpace(p.IdentityPubkey) != "" {
 		idPub, err = decodeB64Any(strings.TrimSpace(p.IdentityPubkey))
-		if err != nil || len(idPub) != 32 || e2ee.ValidateX25519PublicKey(idPub) != nil {
+		if err != nil || len(idPub) != 32 || !keyvalidation.ValidX25519PublicKey(idPub) {
 			return store.Bot{}, "", fmt.Errorf("%w: identity_pubkey must be a valid X25519 public key", errInvalidParams)
 		}
 		hasClientE2EEKey = true
@@ -539,14 +539,16 @@ func (s *Server) registerBotTools() {
 
 	s.registerTool(ToolDef{
 		Name:          "bots_grant_room_keys",
-		Description:   "Grant historical room keys to a chatbot (admin only). New envelopes must be hc-seal-v3 with room_scope=global, recipient_type=user, recipient_id equal to the bot user_id from bots_list, and epoch equal to the key entry epoch. Use hybrid X25519+ML-KEM-1024 when the bot has a registered PQC key; otherwise use classical X25519 v3. Legacy v1/v2 entries are read-only.",
+		Description:   "Grant historical room keys to one chatbot (admin only). Supply batch_id and an Ed25519 signature from the acting admin's unlocked account key over all epochs for that bot. Each batch is scoped to exactly one recipient to avoid disclosing other recipient IDs in its proof. New envelopes must be hc-seal-v3 with room_scope=global, recipient_type=user, recipient_id equal to the bot user_id from bots_list, and epoch equal to the key entry epoch. Use hybrid X25519+ML-KEM-1024 when the bot has a registered PQC key; otherwise use classical X25519 v3. Legacy v1/v2 entries are read-only.",
 		RequiredScope: ScopeBotsWrite,
 		AdminOnly:     true,
 		InputSchema: map[string]any{
 			"type":     "object",
-			"required": []string{"bot_id", "keys"},
+			"required": []string{"bot_id", "batch_id", "signature", "keys"},
 			"properties": map[string]any{
-				"bot_id": map[string]any{"type": "string"},
+				"bot_id":    map[string]any{"type": "string"},
+				"batch_id":  map[string]any{"type": "string", "format": "uuid"},
+				"signature": map[string]any{"type": "string"},
 				"keys": map[string]any{
 					"type": "array",
 					"items": map[string]any{
@@ -565,6 +567,21 @@ func (s *Server) registerBotTools() {
 			if err != nil {
 				return nil, err
 			}
+			batchID, err := reqString(args, "batch_id")
+			if err != nil {
+				return nil, err
+			}
+			if _, err := uuid.Parse(batchID); err != nil {
+				return nil, fmt.Errorf("%w: batch_id must be a UUID", errInvalidParams)
+			}
+			signatureText, err := reqString(args, "signature")
+			if err != nil {
+				return nil, err
+			}
+			grantSignature, err := base64.RawURLEncoding.DecodeString(signatureText)
+			if err != nil || len(grantSignature) != ed25519.SignatureSize {
+				return nil, fmt.Errorf("%w: signature must be a 64-byte base64url Ed25519 signature", errInvalidParams)
+			}
 			bot, err := s.store.GetBot(botID)
 			if err != nil {
 				return nil, err
@@ -577,7 +594,7 @@ func (s *Server) registerBotTools() {
 				return nil, fmt.Errorf("%w: keys array is required", errInvalidParams)
 			}
 			now := time.Now().Unix()
-			toSave := make([]store.RoomKey, 0, len(rawKeys))
+			grants := make([]store.RoomKeyGrant, 0, len(rawKeys))
 			for _, item := range rawKeys {
 				m, ok := item.(map[string]any)
 				if !ok {
@@ -591,19 +608,14 @@ func (s *Server) registerBotTools() {
 				if err != nil {
 					return nil, err
 				}
-				toSave = append(toSave, store.RoomKey{
-					Epoch:            ep,
-					UserID:           bot.UserID,
-					EncryptedRoomKey: encKey,
-					GrantedBy:        actor.UserID,
-					CreatedAt:        now,
-				})
+				grants = append(grants, store.RoomKeyGrant{Epoch: ep, RecipientType: "user", RecipientID: bot.UserID, EncryptedRoomKey: encKey})
 			}
-			if err := s.store.SaveHistoricalRoomKeys(actor.UserID, toSave); err != nil {
+			created, err := s.store.SaveHistoricalRoomKeyGrantBatch(actor.UserID, batchID, grantSignature, grants, now)
+			if err != nil {
 				return nil, err
 			}
-			s.broadcastEvent("room.key_updated", map[string]any{"granted_by": actor.UserID})
-			return map[string]any{"ok": true, "bot_id": botID, "count": len(toSave)}, nil
+			s.broadcastEvent("room.key_updated", map[string]any{"granted_by": actor.UserID, "grant_batch_id": batchID})
+			return map[string]any{"ok": true, "bot_id": botID, "count": len(grants), "grant_batch_id": batchID, "idempotent": !created}, nil
 		},
 	})
 }

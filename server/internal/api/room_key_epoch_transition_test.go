@@ -43,10 +43,17 @@ func createTransitionTestAdmin(t *testing.T, srv *Server, username string) (stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.store.DB.Exec(`UPDATE users SET auth_pubkey = ? WHERE user_id = ?`, publicKey, user.UserID); err != nil {
+	keyRecordMessage, err := e2ee.AccountKeyRecordMessage(user.UserID, 1, user.IdentityPubkey, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyRecordSignature := ed25519.Sign(privateKey, keyRecordMessage)
+	if _, err := srv.store.DB.Exec(`UPDATE users SET auth_pubkey = ?, key_record_signature = ?, key_record_signer_user_id = user_id WHERE user_id = ?`, publicKey, keyRecordSignature, user.UserID); err != nil {
 		t.Fatal(err)
 	}
 	user.AuthPubkey = publicKey
+	user.KeyRecordSignature = keyRecordSignature
+	user.KeyRecordSignerUserID = user.UserID
 	return token, user, privateKey
 }
 
@@ -104,8 +111,8 @@ func createTransitionTestMCPKey(t *testing.T, srv *Server, ownerID, keyID string
 func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 	srv, h := newTestServer(t, 10)
 	adminToken, admin, adminPrivateKey := createTransitionTestAdmin(t, srv, "epoch-admin")
-	_ = createTestSession(t, srv, "epoch-member", "member")
-	member, err := srv.store.GetUserByUsername("epoch-member")
+	_, memberID, memberAuthPrivateKey, _ := createTestSessionWithKeys(t, srv, "epoch-member", "member")
+	member, err := srv.store.GetUserByID(memberID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,9 +128,17 @@ func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.store.DB.Exec(`UPDATE users SET pqc_kem_pubkey = ? WHERE user_id = ?`, memberMLKEMPub, member.UserID); err != nil {
+	memberPQCMessage, err := e2ee.AccountKeyRecordMessage(member.UserID, 2, member.IdentityPubkey, memberMLKEMPub)
+	if err != nil {
 		t.Fatal(err)
 	}
+	memberPQCSignature := ed25519.Sign(memberAuthPrivateKey, memberPQCMessage)
+	if _, err := srv.store.DB.Exec(`UPDATE users SET pqc_kem_pubkey = ?, key_generation = 2, key_record_signature = ? WHERE user_id = ?`, memberMLKEMPub, memberPQCSignature, member.UserID); err != nil {
+		t.Fatal(err)
+	}
+	member.PQCKEMPubkey = memberMLKEMPub
+	member.KeyGeneration = 2
+	member.KeyRecordSignature = memberPQCSignature
 	memberRoomKey := bytes.Repeat([]byte{0x71}, 32)
 	memberHybridEnvelope := sealTransitionTestEnvelope(t, memberRoomKey, member.IdentityPubkey, memberMLKEMPub, 2, "user", member.UserID)
 	const mcpKeyID = "epoch-transition-mcp-key"
@@ -362,20 +377,25 @@ func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 	}
 	lateMemberEpochOne := sealTransitionTestEnvelope(t, bytes.Repeat([]byte{0x81}, 32), lateMember.IdentityPubkey, nil, 1, "user", lateMember.UserID)
 	lateMemberEpochTwo := sealTransitionTestEnvelope(t, bytes.Repeat([]byte{0x82}, 32), lateMember.IdentityPubkey, nil, 2, "user", lateMember.UserID)
-	historyGrant := doJSON(t, h, http.MethodPost, "/api/room/keys", adminToken, map[string]any{
+	historyBody := map[string]any{
 		"keys": []map[string]any{
 			{"epoch": 1, "user_id": lateMember.UserID, "encrypted_room_key": lateMemberEpochOne},
 			{"epoch": 2, "user_id": lateMember.UserID, "encrypted_room_key": lateMemberEpochTwo},
 		},
+	}
+	attachRoomKeyGrantBatchTest(t, admin.UserID, adminPrivateKey, historyBody, []store.RoomKeyGrant{
+		{Epoch: 1, RecipientType: "user", RecipientID: lateMember.UserID, EncryptedRoomKey: lateMemberEpochOne},
+		{Epoch: 2, RecipientType: "user", RecipientID: lateMember.UserID, EncryptedRoomKey: lateMemberEpochTwo},
 	})
+	historyGrant := doJSON(t, h, http.MethodPost, "/api/room/keys", adminToken, historyBody)
 	if historyGrant.Code != http.StatusOK {
 		t.Fatalf("new member historical grant status=%d, want 200: %s", historyGrant.Code, historyGrant.Body.String())
 	}
 
 	// A late joiner that has registered ML-KEM receives hybrid envelopes for
 	// every historical epoch; the server rejects a classic downgrade.
-	_ = createTestSession(t, srv, "epoch-late-pqc-member", "member")
-	latePQC, err := srv.store.GetUserByUsername("epoch-late-pqc-member")
+	_, latePQCID, latePQCAuthPrivateKey, _ := createTestSessionWithKeys(t, srv, "epoch-late-pqc-member", "member")
+	latePQC, err := srv.store.GetUserByID(latePQCID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -383,27 +403,44 @@ func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.store.DB.Exec(`UPDATE users SET pqc_kem_pubkey = ? WHERE user_id = ?`, lateMLKEMPub, latePQC.UserID); err != nil {
+	latePQCMessage, err := e2ee.AccountKeyRecordMessage(latePQC.UserID, 2, latePQC.IdentityPubkey, lateMLKEMPub)
+	if err != nil {
 		t.Fatal(err)
 	}
+	latePQCSignature := ed25519.Sign(latePQCAuthPrivateKey, latePQCMessage)
+	if _, err := srv.store.DB.Exec(`UPDATE users SET pqc_kem_pubkey = ?, key_generation = 2, key_record_signature = ? WHERE user_id = ?`, lateMLKEMPub, latePQCSignature, latePQC.UserID); err != nil {
+		t.Fatal(err)
+	}
+	latePQC.PQCKEMPubkey = lateMLKEMPub
+	latePQC.KeyGeneration = 2
+	latePQC.KeyRecordSignature = latePQCSignature
 	if _, err := srv.store.DB.Exec(`UPDATE users SET created_at = (SELECT created_at - 1 FROM room_key_epoch_commits WHERE epoch = 2) WHERE user_id = ?`, latePQC.UserID); err != nil {
 		t.Fatal(err)
 	}
 	lateEpochOne := sealTransitionTestEnvelope(t, bytes.Repeat([]byte{0x11}, 32), latePQC.IdentityPubkey, lateMLKEMPub, 1, "user", latePQC.UserID)
 	lateEpochTwo := sealTransitionTestEnvelope(t, bytes.Repeat([]byte{0x22}, 32), latePQC.IdentityPubkey, lateMLKEMPub, 2, "user", latePQC.UserID)
-	latePQCGrant := doJSON(t, h, http.MethodPost, "/api/room/keys", adminToken, map[string]any{
+	latePQCBody := map[string]any{
 		"keys": []map[string]any{
 			{"epoch": 1, "user_id": latePQC.UserID, "encrypted_room_key": lateEpochOne},
 			{"epoch": 2, "user_id": latePQC.UserID, "encrypted_room_key": lateEpochTwo},
 		},
+	}
+	attachRoomKeyGrantBatchTest(t, admin.UserID, adminPrivateKey, latePQCBody, []store.RoomKeyGrant{
+		{Epoch: 1, RecipientType: "user", RecipientID: latePQC.UserID, EncryptedRoomKey: lateEpochOne},
+		{Epoch: 2, RecipientType: "user", RecipientID: latePQC.UserID, EncryptedRoomKey: lateEpochTwo},
 	})
+	latePQCGrant := doJSON(t, h, http.MethodPost, "/api/room/keys", adminToken, latePQCBody)
 	if latePQCGrant.Code != http.StatusOK {
 		t.Fatalf("new PQC member historical grant status=%d, want 200: %s", latePQCGrant.Code, latePQCGrant.Body.String())
 	}
 	latePQCClassic := sealTransitionTestEnvelope(t, bytes.Repeat([]byte{0x22}, 32), latePQC.IdentityPubkey, nil, 2, "user", latePQC.UserID)
-	latePQCDowngrade := doJSON(t, h, http.MethodPost, "/api/room/keys", adminToken, map[string]any{
+	latePQCDowngradeBody := map[string]any{
 		"keys": []map[string]any{{"epoch": 2, "user_id": latePQC.UserID, "encrypted_room_key": latePQCClassic}},
-	})
+	}
+	attachRoomKeyGrantBatchTest(t, admin.UserID, adminPrivateKey, latePQCDowngradeBody, []store.RoomKeyGrant{{
+		Epoch: 2, RecipientType: "user", RecipientID: latePQC.UserID, EncryptedRoomKey: latePQCClassic,
+	}})
+	latePQCDowngrade := doJSON(t, h, http.MethodPost, "/api/room/keys", adminToken, latePQCDowngradeBody)
 	if latePQCDowngrade.Code != http.StatusConflict {
 		t.Fatalf("historical PQC downgrade status=%d, want 409: %s", latePQCDowngrade.Code, latePQCDowngrade.Body.String())
 	}
@@ -414,8 +451,8 @@ func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 	disabledMemberEnvelope := sealTransitionTestEnvelope(t, bytes.Repeat([]byte{0x91}, 32), disabledMember.IdentityPubkey, nil, 2, "user", disabledMember.UserID)
-	oldUserGrant := srv.store.SaveHistoricalRoomKeys(admin.UserID, []store.RoomKey{{
-		Epoch: 2, UserID: disabledMember.UserID, EncryptedRoomKey: disabledMemberEnvelope, GrantedBy: admin.UserID, CreatedAt: time.Now().Unix(),
+	oldUserGrant := saveRoomKeyGrantBatchTest(t, srv.store, admin.UserID, adminPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 2, RecipientType: "user", RecipientID: disabledMember.UserID, EncryptedRoomKey: disabledMemberEnvelope,
 	}})
 	if !errors.Is(oldUserGrant, store.ErrConflict) {
 		t.Fatalf("pre-existing user historical grant error=%v, want conflict", oldUserGrant)
@@ -427,8 +464,8 @@ func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 	oldMCPEnvelope := sealTransitionTestEnvelope(t, bytes.Repeat([]byte{0x92}, 32), bytes.Repeat([]byte{0x43}, 32), nil, 2, "mcp", oldRevokedMCPKeyID)
-	oldMCPGrant := srv.store.SaveHistoricalMCPKeyRoomKeys(admin.UserID, oldRevokedMCPKeyID, []store.RoomKey{{
-		Epoch: 2, EncryptedRoomKey: oldMCPEnvelope, GrantedBy: admin.UserID, CreatedAt: time.Now().Unix(),
+	oldMCPGrant := saveRoomKeyGrantBatchTest(t, srv.store, admin.UserID, adminPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 2, RecipientType: "mcp", RecipientID: oldRevokedMCPKeyID, EncryptedRoomKey: oldMCPEnvelope,
 	}})
 	if !errors.Is(oldMCPGrant, store.ErrConflict) {
 		t.Fatalf("pre-existing MCP credential historical grant error=%v, want conflict", oldMCPGrant)
@@ -439,8 +476,8 @@ func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 	lateMCPEnvelope := sealTransitionTestEnvelope(t, bytes.Repeat([]byte{0x93}, 32), mcpPublicKey, nil, 2, "mcp", lateMCPKeyID)
-	lateMCPGrant := srv.store.SaveHistoricalMCPKeyRoomKeys(admin.UserID, lateMCPKeyID, []store.RoomKey{{
-		Epoch: 2, EncryptedRoomKey: lateMCPEnvelope, GrantedBy: admin.UserID, CreatedAt: time.Now().Unix(),
+	lateMCPGrant := saveRoomKeyGrantBatchTest(t, srv.store, admin.UserID, adminPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 2, RecipientType: "mcp", RecipientID: lateMCPKeyID, EncryptedRoomKey: lateMCPEnvelope,
 	}})
 	if lateMCPGrant != nil {
 		t.Fatalf("new MCP credential historical grant error=%v, want success", lateMCPGrant)
@@ -464,8 +501,8 @@ func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 	sameSecondEnvelope := sealTransitionTestEnvelope(t, bytes.Repeat([]byte{0x94}, 32), sameSecondMember.IdentityPubkey, nil, 2, "user", sameSecondMember.UserID)
-	sameSecondGrant := srv.store.SaveHistoricalRoomKeys(admin.UserID, []store.RoomKey{{
-		Epoch: 2, UserID: sameSecondMember.UserID, EncryptedRoomKey: sameSecondEnvelope, GrantedBy: admin.UserID, CreatedAt: time.Now().Unix(),
+	sameSecondGrant := saveRoomKeyGrantBatchTest(t, srv.store, admin.UserID, adminPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 2, RecipientType: "user", RecipientID: sameSecondMember.UserID, EncryptedRoomKey: sameSecondEnvelope,
 	}})
 	if sameSecondGrant != nil {
 		t.Fatalf("same-second late user historical grant failed: %v", sameSecondGrant)
@@ -480,8 +517,8 @@ func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 	sameSecondMCPEnvelope := sealTransitionTestEnvelope(t, bytes.Repeat([]byte{0x95}, 32), mcpPublicKey, nil, 2, "mcp", sameSecondMCPKeyID)
-	if err := srv.store.SaveHistoricalMCPKeyRoomKeys(admin.UserID, sameSecondMCPKeyID, []store.RoomKey{{
-		Epoch: 2, UserID: sameSecondMCPKeyID, EncryptedRoomKey: sameSecondMCPEnvelope, GrantedBy: admin.UserID, CreatedAt: time.Now().Unix(),
+	if err := saveRoomKeyGrantBatchTest(t, srv.store, admin.UserID, adminPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 2, RecipientType: "mcp", RecipientID: sameSecondMCPKeyID, EncryptedRoomKey: sameSecondMCPEnvelope,
 	}}); err != nil {
 		t.Fatalf("same-second late MCP key historical grant failed: %v", err)
 	}
@@ -491,9 +528,13 @@ func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 	if _, err := srv.store.DB.Exec(`DELETE FROM room_keys WHERE epoch = 2 AND user_id = ?`, member.UserID); err != nil {
 		t.Fatal(err)
 	}
-	missingExpected := doJSON(t, h, http.MethodPost, "/api/room/keys", adminToken, map[string]any{
+	missingExpectedBody := map[string]any{
 		"keys": []map[string]any{{"epoch": 2, "user_id": member.UserID, "encrypted_room_key": memberHybridEnvelope}},
-	})
+	}
+	attachRoomKeyGrantBatchTest(t, admin.UserID, adminPrivateKey, missingExpectedBody, []store.RoomKeyGrant{{
+		Epoch: 2, RecipientType: "user", RecipientID: member.UserID, EncryptedRoomKey: memberHybridEnvelope,
+	}})
+	missingExpected := doJSON(t, h, http.MethodPost, "/api/room/keys", adminToken, missingExpectedBody)
 	if missingExpected.Code != http.StatusConflict {
 		t.Fatalf("missing expected committed recipient status=%d, want 409: %s", missingExpected.Code, missingExpected.Body.String())
 	}
@@ -506,8 +547,8 @@ func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 	if _, err := srv.store.DB.Exec(`UPDATE users SET role = 'member' WHERE user_id = ?`, admin.UserID); err != nil {
 		t.Fatal(err)
 	}
-	staleAdminGrant := srv.store.SaveHistoricalRoomKeys(admin.UserID, []store.RoomKey{{
-		Epoch: 1, UserID: lateMember.UserID, EncryptedRoomKey: lateMemberEpochOne, GrantedBy: admin.UserID, CreatedAt: time.Now().Unix(),
+	staleAdminGrant := saveRoomKeyGrantBatchTest(t, srv.store, admin.UserID, adminPrivateKey, []store.RoomKeyGrant{{
+		Epoch: 1, RecipientType: "user", RecipientID: lateMember.UserID, EncryptedRoomKey: lateMemberEpochOne,
 	}})
 	if !errors.Is(staleAdminGrant, store.ErrConflict) {
 		t.Fatalf("demoted admin historical grant error=%v, want conflict", staleAdminGrant)
@@ -639,7 +680,10 @@ func TestRoomKeyEpochTransitionSerializesCompetingAdmins(t *testing.T) {
 
 func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	srv, h := newTestServer(t, 10)
-	token := createTestSession(t, srv, "pqc-registration-admin", "admin")
+	token, userID, authPrivateKey, identityPublicKey := createTestSessionWithKeys(t, srv, "pqc-registration-admin", "admin")
+	if _, err := srv.store.DB.Exec(`UPDATE users SET bundle_version = 2 WHERE user_id = ?`, userID); err != nil {
+		t.Fatal(err)
+	}
 
 	before := doJSON(t, h, http.MethodGet, "/api/users/me/pqc-key", token, nil)
 	if before.Code != http.StatusOK {
@@ -654,7 +698,7 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	if err := json.Unmarshal(before.Body.Bytes(), &initial); err != nil {
 		t.Fatal(err)
 	}
-	if initial.Registered || initial.PublicKey != "" || len(initial.BundleHash) != 64 || initial.BundleVersion != 1 {
+	if initial.Registered || initial.PublicKey != "" || len(initial.BundleHash) != 64 || initial.BundleVersion != 2 {
 		t.Fatalf("unexpected initial PQC registration state: %+v", initial)
 	}
 
@@ -663,14 +707,27 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstEncoded := base64.RawURLEncoding.EncodeToString(firstPublic)
+	firstRecordMessage, err := e2ee.AccountKeyRecordMessage(userID, 2, identityPublicKey, firstPublic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstRecordSignature := base64.RawURLEncoding.EncodeToString(ed25519.Sign(authPrivateKey, firstRecordMessage))
+	firstPayload := map[string]any{
+		"pqc_kem_pubkey": firstEncoded,
+		"enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`,
+		"bundle_version": 2, "key_generation": 2, "key_record_signature": firstRecordSignature,
+	}
 	if _, err := srv.store.DB.Exec(`CREATE TRIGGER fail_pqc_bundle_update BEFORE UPDATE OF pqc_kem_pubkey ON users BEGIN SELECT RAISE(ABORT, 'injected atomic PQC registration failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	failedAtomic := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, map[string]any{
-		"pqc_kem_pubkey": firstEncoded, "enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`, "bundle_version": 2,
-	})
+	failedAtomic := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, firstPayload)
 	if failedAtomic.Code != http.StatusInternalServerError {
 		t.Fatalf("injected atomic PQC registration status=%d, want 500: %s", failedAtomic.Code, failedAtomic.Body.String())
+	}
+	failedRecord := doJSON(t, h, http.MethodGet, "/api/users/me/key-record", token, nil)
+	var failedRecordState map[string]any
+	if failedRecord.Code != http.StatusOK || json.Unmarshal(failedRecord.Body.Bytes(), &failedRecordState) != nil || failedRecordState["key_generation"] != float64(1) {
+		t.Fatalf("failed PQC transaction partially advanced the account key record: %d %s", failedRecord.Code, failedRecord.Body.String())
 	}
 	beforeUser, err := srv.store.GetUserByUsername("pqc-registration-admin")
 	if err != nil {
@@ -686,15 +743,29 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	if _, err := srv.store.DB.Exec(`DROP TRIGGER fail_pqc_bundle_update`); err != nil {
 		t.Fatal(err)
 	}
-	first := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, map[string]any{"pqc_kem_pubkey": firstEncoded, "enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`, "bundle_version": 2})
+	first := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, firstPayload)
 	if first.Code != http.StatusOK {
 		t.Fatalf("initial PQC registration status=%d, want 200: %s", first.Code, first.Body.String())
 	}
-	idempotent := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, map[string]any{"pqc_kem_pubkey": firstEncoded, "enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`, "bundle_version": 2})
+	registeredRecord := doJSON(t, h, http.MethodGet, "/api/users/me/key-record", token, nil)
+	var registeredRecordState struct {
+		KeyGeneration int64  `json:"key_generation"`
+		Signature     string `json:"key_record_signature"`
+		PQC           string `json:"pqc_kem_pubkey"`
+	}
+	if registeredRecord.Code != http.StatusOK || json.Unmarshal(registeredRecord.Body.Bytes(), &registeredRecordState) != nil ||
+		registeredRecordState.KeyGeneration != 2 || registeredRecordState.Signature != firstRecordSignature || registeredRecordState.PQC != firstEncoded {
+		t.Fatalf("PQC registration did not atomically publish generation-2 key record: %d %s", registeredRecord.Code, registeredRecord.Body.String())
+	}
+	idempotent := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, firstPayload)
 	if idempotent.Code != http.StatusOK {
 		t.Fatalf("same-key PQC retry status=%d, want 200: %s", idempotent.Code, idempotent.Body.String())
 	}
-	bundleReplacement := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, map[string]any{"pqc_kem_pubkey": firstEncoded, "enc_key_bundle": `{"n":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB","c":"AAAAAAAAAAAAAAAAAAAAAA"}`, "bundle_version": 2})
+	bundleReplacement := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, map[string]any{
+		"pqc_kem_pubkey": firstEncoded,
+		"enc_key_bundle": `{"n":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB","c":"AAAAAAAAAAAAAAAAAAAAAA"}`,
+		"bundle_version": 2, "key_generation": 2, "key_record_signature": firstRecordSignature,
+	})
 	if bundleReplacement.Code != http.StatusConflict {
 		t.Fatalf("same-public-key bundle replacement status=%d, want 409: %s", bundleReplacement.Code, bundleReplacement.Body.String())
 	}
@@ -703,10 +774,15 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	secondRecordMessage, err := e2ee.AccountKeyRecordMessage(userID, 2, identityPublicKey, secondPublic)
+	if err != nil {
+		t.Fatal(err)
+	}
 	conflict := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, map[string]any{
 		"pqc_kem_pubkey": base64.RawURLEncoding.EncodeToString(secondPublic),
 		"enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`,
-		"bundle_version": 2,
+		"bundle_version": 2, "key_generation": 2,
+		"key_record_signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(authPrivateKey, secondRecordMessage)),
 	})
 	if conflict.Code != http.StatusConflict {
 		t.Fatalf("PQC key replacement status=%d, want 409: %s", conflict.Code, conflict.Body.String())
@@ -732,5 +808,141 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	bundleDigest := sha256.Sum256([]byte(storedUser.EncKeyBundle))
 	if initial.BundleHash != hex.EncodeToString(bundleDigest[:]) || initial.BundleVersion != storedUser.BundleVersion {
 		t.Fatalf("PQC status does not identify the committed encrypted bundle: status=%+v storedVersion=%d", initial, storedUser.BundleVersion)
+	}
+}
+
+func TestHistoricalRoomKeyGrantBatchRequiresSignatureAndReturnsClientProof(t *testing.T) {
+	srv, handler := newTestServer(t, 10)
+	adminToken, admin, adminPrivateKey := createTransitionTestAdmin(t, srv, "grant-batch-admin")
+	memberToken, memberID, _, memberIdentityPub := createTestSessionWithKeys(t, srv, "grant-batch-member", "member")
+	roomKey := bytes.Repeat([]byte{0x79}, 32)
+	envelope, err := e2ee.SealRoomKeyV3(roomKey, memberIdentityPub, nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: memberID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := store.RoomKeyGrant{Epoch: 1, RecipientType: "user", RecipientID: memberID, EncryptedRoomKey: envelope}
+	keys := []map[string]any{{"epoch": 1, "user_id": memberID, "encrypted_room_key": envelope}}
+
+	unsigned := doJSON(t, handler, http.MethodPost, "/api/room/keys", adminToken, map[string]any{"keys": keys})
+	if unsigned.Code != http.StatusBadRequest {
+		t.Fatalf("unsigned historical grant status=%d, want 400: %s", unsigned.Code, unsigned.Body.String())
+	}
+	if stored, err := srv.store.GetRoomKeysForUser(memberID); err != nil || len(stored) != 0 {
+		t.Fatalf("unsigned historical grant wrote a key: keys=%+v err=%v", stored, err)
+	}
+
+	body := map[string]any{"keys": keys}
+	attachRoomKeyGrantBatchTest(t, admin.UserID, adminPrivateKey, body, []store.RoomKeyGrant{grant})
+	accepted := doJSON(t, handler, http.MethodPost, "/api/room/keys", adminToken, body)
+	if accepted.Code != http.StatusOK {
+		t.Fatalf("signed historical grant status=%d, want 200: %s", accepted.Code, accepted.Body.String())
+	}
+
+	read := doJSON(t, handler, http.MethodGet, "/api/room/keys", memberToken, nil)
+	if read.Code != http.StatusOK {
+		t.Fatalf("room-key proof read status=%d, want 200: %s", read.Code, read.Body.String())
+	}
+	var response struct {
+		Keys []struct {
+			Epoch            int    `json:"epoch"`
+			GrantBatchID     string `json:"grant_batch_id"`
+			EncryptedRoomKey string `json:"encrypted_room_key"`
+		} `json:"keys"`
+		GrantBatches []struct {
+			BatchID     string `json:"batch_id"`
+			ActorUserID string `json:"actor_user_id"`
+			GrantHash   string `json:"grant_hash"`
+			Signature   string `json:"signature"`
+			Recipients  []struct {
+				Epoch         int    `json:"epoch"`
+				RecipientType string `json:"recipient_type"`
+				RecipientID   string `json:"recipient_id"`
+				EnvelopeHash  string `json:"envelope_hash"`
+			} `json:"recipients"`
+		} `json:"grant_batches"`
+	}
+	if err := json.Unmarshal(read.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Keys) != 1 || response.Keys[0].Epoch != 1 || response.Keys[0].GrantBatchID == "" || response.Keys[0].EncryptedRoomKey != envelope {
+		t.Fatalf("room-key response missing batch reference: %+v", response.Keys)
+	}
+	if len(response.GrantBatches) != 1 {
+		t.Fatalf("room-key response must include one matching grant proof: %+v", response.GrantBatches)
+	}
+	proof := response.GrantBatches[0]
+	if proof.BatchID != response.Keys[0].GrantBatchID || proof.ActorUserID != admin.UserID || len(proof.Signature) == 0 || len(proof.Recipients) != 1 ||
+		proof.Recipients[0].RecipientType != "user" || proof.Recipients[0].RecipientID != memberID || proof.Recipients[0].Epoch != 1 {
+		t.Fatalf("invalid grant proof response: %+v", proof)
+	}
+
+	retry := doJSON(t, handler, http.MethodPost, "/api/room/keys", adminToken, body)
+	if retry.Code != http.StatusOK || !strings.Contains(retry.Body.String(), `"idempotent":true`) {
+		t.Fatalf("exact signed grant retry should be idempotent: status=%d body=%s", retry.Code, retry.Body.String())
+	}
+
+	tamperedBody := map[string]any{"keys": keys}
+	batchID := uuid.NewString()
+	tamperedBody["grant_batch"] = map[string]any{"id": batchID, "signature": base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x11}, 64))}
+	tampered := doJSON(t, handler, http.MethodPost, "/api/room/keys", adminToken, tamperedBody)
+	if tampered.Code != http.StatusConflict {
+		t.Fatalf("tampered grant signature status=%d, want 409: %s", tampered.Code, tampered.Body.String())
+	}
+}
+
+func TestRoomKeyReadExplicitlyIdentifiesUnbatchedLegacyRows(t *testing.T) {
+	srv, handler := newTestServer(t, 10)
+	_, admin, _ := createTransitionTestAdmin(t, srv, "legacy-grant-admin")
+	memberToken, memberID, _, memberIdentityPub := createTestSessionWithKeys(t, srv, "legacy-grant-member", "member")
+	envelope, err := e2ee.SealRoomKeyV3(bytes.Repeat([]byte{0x2a}, 32), memberIdentityPub, nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: memberID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.store.DB.Exec(`INSERT INTO room_keys (epoch, user_id, encrypted_room_key, granted_by, created_at) VALUES (1, ?, ?, ?, 100)`, memberID, envelope, admin.UserID); err != nil {
+		t.Fatal(err)
+	}
+	read := doJSON(t, handler, http.MethodGet, "/api/room/keys", memberToken, nil)
+	if read.Code != http.StatusOK {
+		t.Fatalf("legacy room-key read status=%d: %s", read.Code, read.Body.String())
+	}
+	var response struct {
+		Keys []map[string]any `json:"keys"`
+	}
+	if err := json.Unmarshal(read.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Keys) != 1 {
+		t.Fatalf("expected one legacy key row, got %+v", response.Keys)
+	}
+	batchID, exists := response.Keys[0]["grant_batch_id"]
+	if !exists || batchID != "" {
+		t.Fatalf("legacy row must be explicitly identified by an empty grant_batch_id: %+v", response.Keys[0])
+	}
+	if _, ok := response.Keys[0]["granted_by"].(string); !ok {
+		t.Fatalf("legacy row lost its granter metadata: %+v", response.Keys[0])
+	}
+}
+
+func TestRoomKeyReadReturnsEmptyArraysForNewAccount(t *testing.T) {
+	srv, handler := newTestServer(t, 10)
+	token, _, _, _ := createTestSessionWithKeys(t, srv, "room-key-empty-member", "member")
+	read := doJSON(t, handler, http.MethodGet, "/api/room/keys", token, nil)
+	if read.Code != http.StatusOK {
+		t.Fatalf("empty room-key read status=%d: %s", read.Code, read.Body.String())
+	}
+	var response struct {
+		Keys         []json.RawMessage `json:"keys"`
+		EpochCommits []json.RawMessage `json:"epoch_commits"`
+		GrantBatches []json.RawMessage `json:"grant_batches"`
+	}
+	if err := json.Unmarshal(read.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Keys == nil || len(response.Keys) != 0 || response.EpochCommits == nil || len(response.EpochCommits) != 0 || response.GrantBatches == nil || len(response.GrantBatches) != 0 {
+		t.Fatalf("empty room-key response must contain explicit arrays: %+v", response)
 	}
 }
