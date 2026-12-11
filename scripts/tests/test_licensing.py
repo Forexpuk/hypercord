@@ -109,6 +109,31 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("third-party commercial hosted application services", readme)
         self.assertIn("third-party commercial hosted application services require a separate written", notice)
 
+    def test_third_party_material_remains_outside_the_hcl_grant(self) -> None:
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        scope = license_text.split('"Licensor" means', 1)[0]
+        third_party = license_text.split("7. THIRD-PARTY MATERIALS, SDK, AND PLUGINS", 1)[1]
+
+        self.assertIn("includes only material that the relevant Licensor owns or is authorised to license", scope)
+        self.assertIn("Third-party material remains governed by its own terms even when stored inside a path listed above.", scope)
+        self.assertIn("Third-party libraries, assets, fonts, media, and other components remain subject to their own licences and notices.", third_party)
+        self.assertIn("This License does not relicense them.", third_party)
+
+    def test_web_bundle_notice_pipeline_is_in_ci_and_container_build(self) -> None:
+        package = (ROOT / "web" / "package.json").read_text(encoding="utf-8")
+        next_config = (ROOT / "web" / "next.config.ts").read_text(encoding="utf-8")
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        docker = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+
+        self.assertIn('"license:collect": "node scripts/license/collect.mjs', package)
+        self.assertIn('"test:license": "node --test scripts/license/license-inventory.node.mjs"', package)
+        self.assertIn("ClientModuleInventoryPlugin", next_config)
+        self.assertIn("npm run test:license", ci)
+        self.assertIn("npm run license:collect", ci)
+        self.assertIn("web/out/licenses/CLIENT_LICENSE_INVENTORY.json", ci)
+        self.assertIn("npm run license:collect", docker)
+        self.assertIn("out/licenses/THIRD_PARTY_NOTICES.txt", docker)
+
     def test_geist_fonts_retain_upstream_licence(self) -> None:
         fonts = ROOT / "web" / "public" / "fonts"
         # Git blob ID of the exact upstream v1.9.0 OFL.txt.
