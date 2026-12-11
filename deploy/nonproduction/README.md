@@ -223,33 +223,35 @@ as public workflow artifacts or logs. Successful receipts are stored in
 owner-only files under the target's private receipts directory, keyed by
 deployment and approval IDs; conflicting receipt content is refused. The amd64 runtime lab is not an arm64 runtime acceptance.
 
-Before activation, the owner must establish the two GitHub Environments
-`development` and `staging` with independent required reviewers,
-prevent self-review, allow only the main branch (not tags), and disable
-administrator bypass per approved policy. The workflow verifies the
-branch and reviewer rules via the GitHub API; administrator bypass and
-the effective secret scope also require an operator check. Each Environment
+The GitHub Environments `development` and `staging` are provisioned.
+Both require approval from the independent author set (`Forexpuk` or
+`nexxrt`), prevent self-review and administrator bypass, and accept only
+protected branches (currently `main`, not tags). The same controls are
+provisioned for `production-promotion`, `release-publication`,
+`android-signing`, `windows-signing`, and the tag-only `production`
+smoke environment (`v*`). `release-management` and `release-candidate`
+are restricted to protected branches without a manual approval gate.
+The settings were read back from the GitHub API on 2026-12-12.
+
+No deployment or release secrets, repository variables, or environment
+secrets have been provisioned. Each of `development` and `staging` still
 needs its own distinct `NONPROD_SSH_HOST`, `NONPROD_SSH_PRIVATE_KEY`,
-`NONPROD_SSH_KNOWN_HOSTS` secrets and `NONPROD_APPROVAL_ID`,
-`NONPROD_EXPECTED_PREVIOUS` variables matching its root-owned approval.
-Do not place deployment keys at repository or organization scope.
-Host keys must be independently pinned; the workflow never discovers
-and trusts an unverified SSH host key.
+and `NONPROD_SSH_KNOWN_HOSTS` secrets plus `NONPROD_APPROVAL_ID` and
+`NONPROD_EXPECTED_PREVIOUS` variables matching that contour's root-owned
+approval. Do not place deployment keys at repository or organization
+scope. Host keys must be independently pinned; the workflow never
+learns and trusts an unverified SSH host key.
 
 After an authorized nonproduction installation and policy verification,
-the explicit repository variable `NONPRODUCTION_DEPLOY_ENABLED=true`
-would allow main dispatch. The workflow refuses activation while the
-legacy direct production auto-deploy variable `AUTO_DEPLOY_ENABLED=true`
-is present. This remains a pre-cutover guard in addition to the signed
-production transaction described below. The draft Release workflow no longer contains a direct
-production job and refuses the legacy enabled flag before candidate build.
-The currently installed host commands and deployed main remain unchanged.
-Neither variable, the GitHub settings nor the VPS are changed by
-this code. Do not activate or merge as a finished three-contour system
-until the independently reviewed STAGE acceptance and fail-closed
-PROD path are verified in the actual deployment. The current workflow checks
-deployed app health and identity; it does not execute the full deployed
-browser, media, plugin or migration acceptance matrix.
+the repository variable `NONPRODUCTION_DEPLOY_ENABLED=true` would allow
+main dispatch. It is currently absent. The workflow refuses activation
+while the legacy direct production auto-deploy variable
+`AUTO_DEPLOY_ENABLED=true` is present; that legacy variable is also
+absent. The draft Release workflow has no direct production job and
+refuses the legacy enabled flag before candidate build. The deployed
+main and installed host commands remain unchanged. Do not activate the
+workflow until the VPS installation, independent STAGE acceptance and
+fail-closed PROD path are verified against the actual deployment.
 
 ## STAGE acceptance lease and signed review (prepared, not installed)
 
@@ -436,19 +438,18 @@ It accepts a completed Release run and attempt, not a user-selected image
 tag or digest. It verifies the current candidate record and all three
 Environment policies, repeats verification after protected approval, and
 sends the exact candidate through the dedicated pinned-key SSH command.
-Create the separate `production-promotion` Environment with required
-independent reviewers, prevent self-review, main-only branch policy (not
-tags) and no administrator bypass. Verify effective secret scope and
-administrator-bypass settings separately. Store the dedicated
-`PROD_PROMOTION_HOST`, `PROD_PROMOTION_SSH_KEY`,
+The `production-promotion` Environment is provisioned with the two
+independent authors as eligible reviewers, self-review and administrator
+bypass disabled, and protected-branch-only deployment policy. Store the
+dedicated `PROD_PROMOTION_HOST`, `PROD_PROMOTION_SSH_KEY`,
 `PROD_PROMOTION_KNOWN_HOSTS`, `PROD_LEASE_ID`,
 `PROD_EXPECTED_PREVIOUS`, and `PROD_APPROVAL_SHA256` only there. The latter
-three identify the exact private approval. Keep the legacy repository
-`AUTO_DEPLOY_ENABLED` absent. Only after owner-authorized cutover and
-operational acceptance may the repository variable
-`PRODUCTION_PROMOTION_ENABLED=true` enable dispatch. No environment,
-credential, activation flag, or live VPS configuration is changed by
-this implementation.
+three identify the exact private approval. None is currently configured.
+Keep the repository variable `AUTO_DEPLOY_ENABLED` absent (it is absent
+at present). Only after owner-authorized cutover and operational
+acceptance may the repository variable `PRODUCTION_PROMOTION_ENABLED=true`
+enable dispatch; it is currently absent. No live VPS configuration is
+changed by the environment provisioning.
 
 Before mutation the transaction checks actual healthy PROD predecessor,
 candidate platform/config/source, STAGE acceptance, the separate signed
@@ -680,22 +681,22 @@ require operator reconciliation, not automatic deletion. GHCR alias safety
 relies on exclusive trusted publication writers and registry policy; the
 registry API does not provide an atomic compare-and-swap for these tags.
 
-Before cutover, configure the separate protected main-only
-`release-publication` Environment with independent reviewers, self-review
-and administrator bypass disabled, and only its scoped
-`RELEASE_PUBLICATION_TOKEN` write credential. Keep deployment keys out.
-Configure `release-management` with `RELEASE_MANAGEMENT_TOKEN` for Release
-Please, and a separate main-only `release-candidate` Environment with a
-`RELEASE_DRAFT_READ_TOKEN` restricted to Contents:read on this repository
-under an authorized draft reader (draft listings require push access for
-the identity). Verify actual draft visibility with the scoped credential;
-do not substitute the write token. Move optional VirusTotal configuration
-to release-candidate. Revoke the old RELEASE_PLEASE_TOKEN, check historic
-workflow reruns, tag/package write permissions and effective secret scope
-before activation; repository changes alone cannot revoke an existing
-credential or external writer. Keep AUTO_DEPLOY_ENABLED absent.
-`RELEASE_PUBLICATION_ENABLED=true` is a separate owner-authorized switch,
-absent by default. No settings or credentials are provisioned by this code.
+The protected main-only `release-publication` Environment is provisioned
+with independent author approval, self-review disabled and no administrator
+bypass. Add only its scoped `RELEASE_PUBLICATION_TOKEN` write credential;
+keep deployment keys out. `release-management` and `release-candidate` are
+also provisioned as main-only environments. Add `RELEASE_MANAGEMENT_TOKEN`
+for Release Please and a separate `RELEASE_DRAFT_READ_TOKEN` restricted to
+Contents:read on this repository under an authorized draft reader (draft
+listings require push access for the identity). Verify actual draft visibility
+with the scoped credential; do not substitute the write token. Move optional
+VirusTotal configuration to release-candidate. Revoke the old
+`RELEASE_PLEASE_TOKEN`, check historic workflow reruns, tag/package write
+permissions and effective secret scope before activation; repository changes
+alone cannot revoke an existing credential or external writer. Keep
+`AUTO_DEPLOY_ENABLED` absent. `RELEASE_PUBLICATION_ENABLED=true` is a
+separate owner-authorized switch, absent by default. None of these secrets
+or activation variables is currently configured.
 
 The local registry E2E verifies absence of stable aliases during candidate
 build/retry, exact multiarch digest publication and conflict refusal; real
