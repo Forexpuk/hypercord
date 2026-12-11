@@ -127,6 +127,9 @@ func (s *Server) registerChatTools() {
 				if err := s.store.UpdateChannel(channelID, name, allowedUsers); err != nil {
 					return nil, err
 				}
+				if s.hub != nil {
+					s.hub.EvictUnauthorizedVoiceUsers(channelID)
+				}
 			}
 			s.broadcastEvent("channel.updated", map[string]any{})
 			updated, err := s.store.GetChannel(channelID)
@@ -156,6 +159,9 @@ func (s *Server) registerChatTools() {
 			}
 			if err := s.store.DeleteChannel(channelID); err != nil {
 				return nil, err
+			}
+			if s.hub != nil {
+				s.hub.EvictVoiceChannel(channelID)
 			}
 			s.broadcastEvent("channel.updated", map[string]any{})
 			return map[string]any{"ok": true, "channel_id": channelID}, nil
