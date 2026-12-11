@@ -92,6 +92,24 @@ def verify_install():
                 "Untrusted installation file")
 
 
+def persist_receipt(directory, receipt):
+    from rollout import owned, save
+    require(re.fullmatch(r"[0-9a-f]{32}", receipt["deployment_id"])
+            and re.fullmatch(r"[0-9a-f]{32}", receipt["approval_id"]),
+            "Invalid receipt identity")
+    receipts = directory / "receipts"
+    receipts.mkdir(mode=0o700, exist_ok=True)
+    owned(receipts, directory=True)
+    path = receipts / (receipt["deployment_id"] + "-" + receipt["approval_id"] + ".json")
+    if path.exists() or path.is_symlink():
+        owned(path)
+        with path.open("rb") as stream:
+            require(strict_json(stream.read(LIMIT + 1)) == receipt,
+                    "Existing receipt identity conflict")
+    else:
+        save(path, receipt)
+
+
 def main():
     require(os.geteuid() == 0, "Root entry point required")
     require(len(sys.argv) == 2 and sys.argv[1] in ("dev", "stage"), "Invalid fixed contour")
@@ -122,6 +140,10 @@ def main():
                                             "image_id", "source_sha", "deployment_id",
                                             "container_id", "started_at", "network_id")}
     receipt["approval_id"] = request["approval_id"]
+    try:
+        persist_receipt(target.directory, receipt)
+    except Refusal as exc:
+        raise Denied(str(exc)) from exc
     print(json.dumps(receipt, sort_keys=True))
 
 

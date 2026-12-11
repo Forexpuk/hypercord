@@ -186,6 +186,62 @@ rollout's unavailable Docker boundary. The separate Docker rollout E2E
 verifies application execution and recovery. No live VPS SSH account or
 policy is installed by these tests.
 
+## Trusted nonproduction workflow (prepared, disabled)
+
+Release records the raw OCI index and platform manifest/config identities
+after verifying their content digests. The disposable candidate runtime
+job verifies the pulled amd64 image config ID against that record, runs
+its existing acceptance lab, then uploads a public build-only JSON record
+named `release-candidate-<run-id>-<attempt>`. The new independent
+`nonproduction-rollout.yml` workflow accepts the release run ID, attempt,
+and DEV-only or DEV-then-STAGE selection, not an arbitrary digest.
+It verifies the latest completed canonical main Release attempt, the exact
+candidate job and required successful steps, the artifact metadata and
+downloaded ZIP checksum, and the record's source and platform identities.
+It refuses a superseded attempt, missing artifact, skipped check or
+inconsistent evidence. The artifact is retained for 30 days; absence or
+expiry requires a fresh eligible release record. GitHub API authenticated
+metadata and artifact integrity do not constitute signed OCI provenance.
+
+The independent workflow has no production credentials or deployment
+operation, does not rebuild, and does not hold the release-management
+concurrency lock while waiting for reviewers. Its STAGE job depends on
+successful DEV deployment of the same record. Both jobs repeat the
+candidate and environment checks after approval, then send only the
+approved request through the fixed contour SSH identity. The runner
+checks that the ready receipt matches the requested source and digest
+and that the observed image ID belongs to one of the recorded platform
+configs. Host-specific receipt fields and credentials are not published
+as public workflow artifacts or logs. Successful receipts are stored in
+owner-only files under the target's private receipts directory, keyed by
+deployment and approval IDs; conflicting receipt content is refused. The amd64 runtime lab is not an arm64 runtime acceptance.
+
+Before activation, the owner must establish the two GitHub Environments
+`development` and `staging` with independent required reviewers,
+prevent self-review, allow only the main branch (not tags), and disable
+administrator bypass per approved policy. The workflow verifies the
+branch and reviewer rules via the GitHub API; administrator bypass and
+the effective secret scope also require an operator check. Each Environment
+needs its own distinct `NONPROD_SSH_HOST`, `NONPROD_SSH_PRIVATE_KEY`,
+`NONPROD_SSH_KNOWN_HOSTS` secrets and `NONPROD_APPROVAL_ID`,
+`NONPROD_EXPECTED_PREVIOUS` variables matching its root-owned approval.
+Do not place deployment keys at repository or organization scope.
+Host keys must be independently pinned; the workflow never discovers
+and trusts an unverified SSH host key.
+
+After an authorized nonproduction installation and policy verification,
+the explicit repository variable `NONPRODUCTION_DEPLOY_ENABLED=true`
+would allow main dispatch. The workflow refuses activation while the
+legacy direct production auto-deploy variable `AUTO_DEPLOY_ENABLED=true`
+is present. This is a pre-cutover guard, not a replacement for the
+production gate. Existing PROD automation is otherwise unchanged.
+Neither variable, the GitHub settings nor the VPS are changed by
+this code. Do not activate or merge as a finished three-contour system
+until the independently reviewed STAGE acceptance/lease and fail-closed
+PROD path are implemented and verified. The current workflow checks
+deployed app health and identity; it does not execute the full deployed
+browser, media, plugin or migration acceptance matrix.
+
 ## Shared ingress (prepared, not activated)
 
 Use one Caddy on the production Compose project and the existing 80/443

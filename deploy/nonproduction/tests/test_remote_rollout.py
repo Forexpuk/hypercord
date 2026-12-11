@@ -4,9 +4,11 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 spec = importlib.util.spec_from_file_location("remote_rollout", ROOT / "remote-rollout.py")
 gateway = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gateway)
@@ -84,6 +86,18 @@ class RestrictedApprovalTests(unittest.TestCase):
                         dict(self.request, approval_id="xyz")):
             with self.subTest(payload=payload), self.assertRaises(gateway.Denied):
                 gateway.check_request(payload, "dev")
+
+    def test_private_receipt_is_durable_and_identity_bound(self):
+        receipt = {"deployment_id": "1"*32, "approval_id": "2"*32, "digest": "sha256:" + "a"*64}
+        root = self.path.parent
+        gateway.persist_receipt(root, receipt)
+        gateway.persist_receipt(root, receipt)
+        paths = list((root / "receipts").glob("*.json"))
+        self.assertEqual(len(paths), 1)
+        self.assertEqual(paths[0].stat().st_mode & 0o777, 0o600)
+        self.assertEqual(json.loads(paths[0].read_text()), receipt)
+        with self.assertRaises(gateway.Denied):
+            gateway.persist_receipt(root, dict(receipt, digest="sha256:" + "b"*64))
 
     def test_revocation_by_replacement(self):
         self.verify()

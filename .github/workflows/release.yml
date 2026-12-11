@@ -592,6 +592,10 @@ jobs:
       packages: write
     outputs:
       digest: ${{ steps.build.outputs.digest }}
+      amd64_manifest: ${{ steps.platforms.outputs.amd64_manifest }}
+      amd64_image: ${{ steps.platforms.outputs.amd64_image }}
+      arm64_manifest: ${{ steps.platforms.outputs.arm64_manifest }}
+      arm64_image: ${{ steps.platforms.outputs.arm64_image }}
     steps:
       - name: Checkout release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -677,6 +681,7 @@ jobs:
           echo "Release candidate digest: $IMAGE@$digest"
 
       - name: Verify candidate index and platform source identity
+        id: platforms
         env:
           IMAGE: ghcr.io/nexxrt/hypercord
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
@@ -697,6 +702,12 @@ jobs:
               .config.Labels["org.opencontainers.image.revision"] == $sha and
               .config.Labels["org.opencontainers.image.version"] == $version
             ' > /dev/null || { echo "::error::Candidate source/version identity mismatch for linux/$arch."; exit 1; }
+            platform_file="$RUNNER_TEMP/hypercord-platform-$arch.json"
+            docker buildx imagetools inspect --raw "$IMAGE@$platform_digest" > "$platform_file"
+            [[ "$(sha256sum "$platform_file" | awk '{print "sha256:" $1}')" == "$platform_digest" ]]
+            config_digest="$(jq -er '.config.digest' "$platform_file")"
+            [[ "$config_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            printf '%s_manifest=%s\n%s_image=%s\n' "$arch" "$platform_digest" "$arch" "$config_digest" >> "$GITHUB_OUTPUT"
             echo "Verified linux/$arch $platform_digest for $RELEASE_SHA ($RELEASE_TAG)."
           done
 
@@ -796,6 +807,7 @@ jobs:
           IMAGE_DIGEST: ${{ needs.container-publish.outputs.digest }}
           RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
           RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          AMD64_IMAGE: ${{ needs.container-publish.outputs.amd64_image }}
         shell: bash
         run: |
           set -euo pipefail
@@ -809,7 +821,7 @@ jobs:
           [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" == "$RELEASE_SHA" ]]
           [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")" == "${RELEASE_TAG#v}" ]]
           image_id="$(docker image inspect --format '{{.Id}}' "$image")"
-          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ && "$image_id" == "$AMD64_IMAGE" ]]
           printf 'image_id=%s\n' "$image_id" >> "$GITHUB_OUTPUT"
 
       - name: Pull pinned acceptance lab dependencies
@@ -833,6 +845,26 @@ jobs:
           python3 deploy/nonproduction/tests/rollout-e2e.py "$IMAGE_ID"
           bash deploy/nonproduction/ingress-smoke.sh "$IMAGE_ID"
           bash deploy/nonproduction/media-lab-smoke.sh "$IMAGE_ID"
+
+      - name: Record verified candidate evidence
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          INDEX_DIGEST: ${{ needs.container-publish.outputs.digest }}
+          AMD64_MANIFEST: ${{ needs.container-publish.outputs.amd64_manifest }}
+          AMD64_IMAGE: ${{ needs.container-publish.outputs.amd64_image }}
+          ARM64_MANIFEST: ${{ needs.container-publish.outputs.arm64_manifest }}
+          ARM64_IMAGE: ${{ needs.container-publish.outputs.arm64_image }}
+          TESTED_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        run: python3 deploy/nonproduction/candidate_evidence.py record "$RUNNER_TEMP/candidate.json"
+
+      - name: Upload immutable candidate evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate.json
+          if-no-files-found: error
+          retention-days: 30
 
   production-ssh-smoke:
     name: Production / Restricted SSH smoke test

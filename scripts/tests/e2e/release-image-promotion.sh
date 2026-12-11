@@ -111,6 +111,27 @@ export IMAGE_DIGEST="$DIGEST"
 export RELEASE_TAG="$GITHUB_REF_NAME"
 export RELEASE_SHA="$GITHUB_SHA"
 bash "$WORK/verify-candidate.sh"
+# Use the actual index/platform manifest outputs to emit the candidate record.
+# The fixture is a scratch image, so this covers identity binding, not app runtime.
+for arch in amd64 arm64; do
+  manifest="$(sed -n "s/^${arch}_manifest=//p" "$GITHUB_OUTPUT" | tail -n 1)"
+  config="$(sed -n "s/^${arch}_image=//p" "$GITHUB_OUTPUT" | tail -n 1)"
+  [[ "$manifest" =~ ^sha256:[a-f0-9]{64}$ && "$config" =~ ^sha256:[a-f0-9]{64}$ ]]
+  [[ "$(docker buildx imagetools inspect --raw "$IMAGE@$manifest" | sha256sum | awk '{print "sha256:" $1}')" == "$manifest" ]]
+  [[ "$(docker buildx imagetools inspect --raw "$IMAGE@$manifest" | jq -er '.config.digest')" == "$config" ]]
+  printf -v "${arch^^}_MANIFEST" '%s' "$manifest"
+  printf -v "${arch^^}_IMAGE" '%s' "$config"
+done
+export AMD64_MANIFEST AMD64_IMAGE ARM64_MANIFEST ARM64_IMAGE
+GITHUB_REPOSITORY=Forexpuk/hypercord GITHUB_REF=refs/heads/main INDEX_DIGEST="$DIGEST" TESTED_IMAGE="$AMD64_IMAGE" \
+  python3 "$ROOT/deploy/nonproduction/candidate_evidence.py" record "$WORK/candidate.json"
+jq -e --arg digest "$DIGEST" --arg sha "$RELEASE_SHA" --arg image "$AMD64_IMAGE" \
+  '.index_digest == $digest and .source_sha == $sha and .platforms.amd64.image == $image' "$WORK/candidate.json" > /dev/null
+if GITHUB_REPOSITORY=Forexpuk/hypercord GITHUB_REF=refs/heads/main INDEX_DIGEST="$DIGEST" TESTED_IMAGE="$ARM64_IMAGE" \
+  python3 "$ROOT/deploy/nonproduction/candidate_evidence.py" record "$WORK/mismatched-candidate.json"; then
+  echo 'Candidate evidence accepted an untested image config.' >&2; exit 1
+fi
+test ! -e "$WORK/mismatched-candidate.json"
 if RELEASE_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb bash "$WORK/verify-candidate.sh"; then
   echo 'Candidate verification accepted another source commit.' >&2
   exit 1

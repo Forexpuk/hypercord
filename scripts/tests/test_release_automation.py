@@ -185,6 +185,30 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             self.assertIn(f'bash deploy/nonproduction/{script} "$IMAGE_ID"', job)
         self.assertNotIn('continue-on-error', job)
 
+    def test_nonproduction_workflow_consumes_verified_candidate_not_user_digest(self):
+        workflow = (ROOT / '.github/workflows/nonproduction-rollout.yml').read_text(encoding='utf-8')
+        release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        self.assertIn('candidate_run_id:', workflow)
+        self.assertIn('candidate_run_attempt:', workflow)
+        self.assertNotIn('image_digest:', workflow)
+        self.assertIn('NONPRODUCTION_DEPLOY_ENABLED', workflow)
+        self.assertEqual(workflow.count('LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}'), 3)
+        self.assertIn('refs/heads/main', workflow)
+        self.assertIn('needs: [verify-candidate, deploy-development]', workflow)
+        self.assertEqual(workflow.count('CANDIDATE_RECORD: ${{ needs.verify-candidate.outputs.candidate }}'), 2)
+        self.assertEqual(workflow.count('Recheck environment policy and candidate attempt after approval'), 2)
+        self.assertIn('name: development', workflow)
+        self.assertIn('name: staging', workflow)
+        self.assertNotIn('secrets.PRODUCTION_', workflow)
+        self.assertNotIn('always()', workflow)
+        self.assertNotIn('continue-on-error', workflow)
+        self.assertNotIn('self-hosted', workflow)
+        self.assertIn('group: nonproduction-rollout-', workflow)
+        runtime = release.split('  candidate-runtime:\n', 1)[1].split('  production-ssh-smoke:\n', 1)[0]
+        self.assertLess(runtime.index('Run disposable same-host'), runtime.index('Record verified candidate evidence'))
+        self.assertLess(runtime.index('Record verified candidate evidence'), runtime.index('Upload immutable candidate evidence'))
+        self.assertIn('release-candidate-${{ github.run_id }}-${{ github.run_attempt }}', runtime)
+
     def test_release_workflow_requires_versioned_tag_and_scans_before_promotion(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         self.assertIn('workflow_dispatch:', workflow)
