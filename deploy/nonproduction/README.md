@@ -526,8 +526,20 @@ Before applying anything on the VPS:
    production Caddyfile, duplicate hostnames, overlapping edge CIDRs,
    unrestricted allowlists and allowlists overlapping the edge networks.
    The exact previous stock template is also accepted for migration to the
-   current response-header hardening policy. A customized installed Caddyfile
-   requires a separately reviewed adapter.
+   current response-header hardening policy. The exact live VPS Caddyfile
+   baseline (SHA-256 `4a53188681caf1c33199f9d1bb76c30116f7e4499445c44f50d50bb97186323b`)
+   with its existing `gazenwagen.nexxrt.com` and `orch.nexxrt.com` site blocks
+   is now supported by a dedicated fail-closed adapter; the renderer extracts
+   and preserves those two non-HyperCord site blocks, injects the header
+   stripping import into each, and appends them to the generated configuration
+   alongside the hardened production, DEV, and STAGE routes. Any change to
+   that live baseline causes fail-closed refusal and requires a new review.
+   The renderer hashes the exact input bytes before normalizing CRLF to LF for
+   block extraction, so the installed CRLF file is accepted without weakening
+   the byte-identity check. **This adapter has not been applied to the live VPS.**
+   A customized
+   installed Caddyfile outside the two accepted baselines requires a separately
+   reviewed adapter.
 4. Verify the generated configuration with the pinned Caddy image, the
    resolved Compose overlay, actual subnet identities and team access.
    The policy matches direct TCP peer addresses, not forwarded headers.

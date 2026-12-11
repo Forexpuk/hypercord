@@ -51,6 +51,7 @@ GHCR package-version enumeration was unavailable because the authenticated token
 - Public network registration and the matching resource profile indicate Hosting-VDS, but the exact customer service ID and supported provider API are still unconfirmed. The current `infra/terraform/inventory` module validates logical contour identity and resource budgets only; it does not provision or resize a VPS. Do not configure a Selectel Terraform provider based only on BGP origin ASN.
 - Privileged container and host-state inspection, backup verification and reconciliation of the existing production deployment remain incomplete. The existing STAGE deployment has not yet been verified against the required independent application/database model. Do not deploy or promote until these acceptance gates pass.
 - No production configuration, containers, volumes, secrets, firewall rules or data were modified during this inspection.
+- The installed production Caddyfile at `/opt/hypercord/deploy/Caddyfile` (SHA-256 `4a53188681caf1c33199f9d1bb76c30116f7e4499445c44f50d50bb97186323b`) contains three site blocks: the production `{$DOMAIN}` site proxying to `server:8080`, an existing `gazenwagen.nexxrt.com` site with static root `/srv/gazenwagen-staging/web`, API route to `server:8080`, and `X-Robots-Tag: noindex, nofollow`, backend matcher paths `/api/*`, `/ws`, `/mcp`, `/healthz` and `/captcha`, plus the SPA `try_files`/`file_server` fallback; and an existing `orch.nexxrt.com` site with backend matcher paths `/api/*`, `/health/*` and `/metrics`, API proxy to `hyper-orch-api:8080`, and web proxy to `hyper-orch-web:80`. Existing HSTS headers and proxy flush settings are also preserved. The ingress renderer now accepts this exact baseline via a dedicated fail-closed adapter that preserves the `gazenwagen` and `orch` site blocks, injects the header stripping import into each, and appends them to the generated configuration. **This adapter has not been applied to the live VPS**; the live Caddyfile remains unchanged. The proposed `dev.hc.nexxrt.com` and `stage.hc.nexxrt.com` hostnames did not resolve via the VPS resolver at inspection time, so DNS provisioning remains a cutover prerequisite. No host configuration was modified.
 
 ## Automated deletion status
 
@@ -60,9 +61,12 @@ This statement does **not** apply to GitHub Actions artifact TTLs: their configu
 
 ## Local verification
 
-- Nonproduction Python suite: 95/95 PASS, including lease archival and stale-temp crash recovery.
+- Nonproduction Python suite: **99/99 PASS**, including lease archival, stale-temp crash recovery, exact live-Caddy baseline handling, CRLF byte identity and GitHub Environment administrator-bypass rejection.
+- Terraform 1.13.5 provider-free inventory checks: `fmt -check`, `init -backend=false`, `validate`, and `terraform test` all **PASS** (10/10 Terraform assertions). The Terraform import-plan Python suite: **8/8 PASS**; the real local import-plan E2E: **PASS**, including state lock contention, stale saved-plan rejection, import-only apply, exact state readback, no-op verification and denial of create/update/replace/destroy/move/targeted-plan/output changes. No provider credentials or live state were used.
 - Deployment backup-retention and rollback shell test: PASS.
-- Caddy hardening, Coturn transport, encrypted backup/restore, TURN migration/rotation and real Compose rotation E2E: PASS.
+- Caddy hardening test: **PASS** (TLS 1.2/1.3, HTTP/2, security headers, read-only root filesystem, capabilities, CA persistence, reload, WebSocket upgrade and error handling).
+- The ingress renderer was run against a read-only copy of the exact installed CRLF Caddyfile: the raw SHA-256 matched the reviewed baseline, Caddy validation with the pinned image passed, and both existing non-HyperCord site blocks were compared against the source after LF normalization; the only change in each was the intended `strip_server_fingerprint` import. No live file was written. The same generated-config syntax check is now part of `caddy-hardening.test.sh` and therefore hosted CI.
+- Coturn transport, encrypted backup/restore, TURN migration/rotation and real Compose rotation E2E: PASS.
 - Actual SSH forced-command/sudo boundary E2E in a disposable container: PASS.
 - Focused real Docker STAGE lease/review E2E: PASS; exact revoked lease bytes, history modes, old evidence association, restart invalidation and replacement verified.
 - ShellCheck 0.10.0, shell syntax and `git diff --check`: PASS.
@@ -74,6 +78,7 @@ This statement does **not** apply to GitHub Actions artifact TTLs: their configu
 2. Decide and perform (through the Hosting-VDS panel) a capacity resize; the current planning target is at least 4 vCPU, 8 GB RAM and 90 GB disk. Verify the actual new guest capacity and free space afterward.
 3. Confirm the provider service ID and supported API. Keep Terraform provider-free until that is proven; add Ansible for repeatable guest configuration and retain the current production configuration as the import baseline.
 4. Reconcile the root-owned, locally modified production deployment tree without overwriting its changes; confirm existing Docker projects, volumes, ingress and current immutable production digest.
-5. Provision separate DEV/STAGE root-owned configuration, restricted deploy identities, pinned known_hosts, independent approval records and environment-scoped secrets.
-6. Obtain exact-head hosted CI/Security success and perform DEV, then STAGE acceptance, recovery, load, media and browser checks.
-7. Only then enable separately approved production promotion and release publication.
+5. Provision and verify authoritative DNS for `dev.hc.nexxrt.com` and `stage.hc.nexxrt.com`; verify resolution from both the VPS and external clients before requesting certificates.
+6. Provision separate DEV/STAGE root-owned configuration, restricted deploy identities, pinned known_hosts, independent approval records and environment-scoped secrets. Keep activation variables absent until the preceding host and DNS gates pass.
+7. Obtain exact-head hosted CI/Security success and perform DEV, then STAGE acceptance, recovery, load, media and browser checks.
+8. Only then enable separately approved production promotion and release publication.

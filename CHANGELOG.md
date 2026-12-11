@@ -2,6 +2,31 @@
 
 Architecture maintenance: [Stage 0 boundary specification and import guard](changelogs/2026-12-07-architecture-boundaries-stage0.md) (no product release).
 
+## 2026-12-12 — Live VPS Caddy Adapter and Admin-Bypass Enforcement
+
+### Deployment
+
+* **deploy/nonproduction:** Add fail-closed adapter for the exact live VPS Caddyfile baseline (SHA-256 `4a53188681caf1c33199f9d1bb76c30116f7e4499445c44f50d50bb97186323b`). The renderer now accepts this exact three-site configuration, extracts and preserves the existing `gazenwagen.nexxrt.com` (static root `/srv/gazenwagen-staging/web`, SPA fallback, `/api/*`, `/ws`, `/mcp`, `/healthz`, `/captcha` backend matcher, HSTS and `X-Robots-Tag`) and `orch.nexxrt.com` (`/api/*`, `/health/*`, `/metrics` backend matcher, API to `hyper-orch-api:8080`, web to `hyper-orch-web:80`, HSTS) site blocks, injects `import strip_server_fingerprint` into each, and appends them alongside the hardened production, DEV, and STAGE routes. Any drift from the reviewed baseline fails closed. **This adapter has not been applied to the live VPS.**
+
+### Security
+
+* **deploy/nonproduction/candidate_evidence.py:** Enforce `can_admins_bypass=false` for the four deployment GitHub Environments validated by `candidate_evidence.py` (`development`, `staging`, `production-promotion`, `release-publication`). The `validate_environment()` check now fails closed when the field is missing or `true`. Existing fixtures updated with explicit `false`; regression tests added for `true` and missing field.
+
+### Tests
+
+* **deploy/nonproduction/tests/test_ingress.py:** Added `test_live_vps_adapter_preserves_existing_sites` and `test_live_vps_adapter_rejects_modified_baseline` using a synthetic fixture (no live secrets). Asserts preserved sites occur exactly once, static root, API routes, `X-Robots-Tag`, both orchestrator upstreams, header imports, and DEV/STAGE routes are present. One-byte modification of the fixture is rejected. Added a CRLF-input regression proving exact-byte hashing occurs before newline normalization. The synthetic fixture now mirrors the observed backend matchers, SPA fallback, response headers and proxy flush settings.
+* **deploy/nonproduction/tests/test_candidate_evidence.py:** Updated `test_environment_branch_and_reviewer_policy` fixture with `can_admins_bypass: false`. Added `test_environment_admin_bypass_enforcement` for explicit false (pass), true (fail), and missing (fail).
+* **deploy/tests/caddy-hardening.test.sh:** Added a pinned-Caddy syntax-validation step for a generated DEV/STAGE ingress configuration built from the synthetic live-baseline fixture.
+
+### Documentation
+
+* **deploy/nonproduction/README.md:** Documented the live VPS baseline adapter, preserved existing routes, and that the adapter has not been deployed.
+* **docs/DEPLOYMENT-READINESS-2026-12-12.md** and **docs/PLAN-environment-foundation.md:** Recorded read-only findings, the preserved Caddy routes, verification results, blockers and ordered cutover gates.
+
+### Limitations
+
+* No live VPS changes were made. The adapter is covered by a synthetic fixture, pinned-Caddy validation in CI, and a read-only local render/compare against the exact installed VPS file. Hosted CI/Security on the final PR head is required. DNS for DEV/STAGE hostnames is not provisioned. Real ACME issuance/renewal, browser WebRTC over public TURN/TLS, production-schema migration and off-site SFTP/S3 backup/restore remain external acceptance checks; current tests use local or synthetic dependencies.
+
 ## [2.3.0](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/compare/v2.2.1...v2.3.0) (2026-12-07)
 
 
