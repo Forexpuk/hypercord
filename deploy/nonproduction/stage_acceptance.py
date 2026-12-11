@@ -168,6 +168,13 @@ def verify_check_evidence(directory, check, entry, lease, lease_digest):
 
 
 def verify_review(target, lease_id, predecessor, *, now=None):
+    target.validate()
+    with target_lock(target):
+        return verify_review_locked(target, lease_id, predecessor, now=now)
+
+
+def verify_review_locked(target, lease_id, predecessor, *, now=None):
+    """Caller must hold the target deployment lock for the entire transaction."""
     require(target.environment == "stage", "STAGE target required")
     require(re.fullmatch(r"[0-9a-f]{32}", lease_id), "Invalid lease ID")
     require(DIGEST.fullmatch(predecessor), "Invalid PROD predecessor")
@@ -175,47 +182,46 @@ def verify_review(target, lease_id, predecessor, *, now=None):
         return now if now is not None else datetime.now(timezone.utc)
     checked_at = clock()
     target.validate()
-    with target_lock(target):
-        lease = current_lease(target, lease_id, checked_at)
-        require(lease["expected_prod_predecessor"] == predecessor, "PROD predecessor changed")
-        evidence_root = target.directory / "acceptance-evidence"
-        owned(evidence_root, directory=True)
-        directory = evidence_root / lease_id
-        owned(directory, directory=True)
-        review_path = directory / "review.json"
-        signature_path = directory / "review.json.sig"
-        review = private_record(review_path)
-        require(set(review) == {"schema", "lease_sha256", "reviewer", "reviewed_at", "checks"}
-                and type(review["schema"]) is int and review["schema"] == 1
-                and review["lease_sha256"] == sha256_file(target.directory / "acceptance-lease.json", 65536)
-                and PRINCIPAL.fullmatch(review["reviewer"])
-                and review["reviewer"] != lease["policy"]["issuer"],
-                "Invalid review subject or independent reviewer")
-        reviewed = datetime.fromisoformat(review["reviewed_at"])
-        require(reviewed.tzinfo is not None
-                and datetime.fromisoformat(lease["issued_at"]) <= reviewed <= checked_at,
-                "Invalid review timestamp")
-        require(isinstance(review["checks"], dict) and set(review["checks"]) == CHECKS,
-                "Missing or unexpected mandatory acceptance evidence")
-        sha256_file(signature_path, 65536)
-        signers = target.directory / "reviewer-allowed-signers"
-        # OpenSSH's reviewed signature implementation; no custom crypto.
-        with review_path.open("rb") as message:
-            result = subprocess.run(
-                ["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(signers),
-                 "-I", review["reviewer"], "-n", NAMESPACE, "-s", str(signature_path)],
-                stdin=message, capture_output=True, timeout=10, check=False,
-                env={"PATH": "/usr/bin:/bin", "HOME": "/root", "LC_ALL": "C"})
-        require(result.returncode == 0, "Reviewer signature not trusted")
-        for check in sorted(CHECKS):
-            verify_check_evidence(directory, check, review["checks"][check], lease, review["lease_sha256"])
-        # Re-observe after evidence verification. A separate production transaction
-        # must retain the lock across promotion preflight; this CLI is not that gate.
-        current_lease(target, lease_id, clock())
-        return {"lease_id": lease_id, "digest": lease["candidate"]["index_digest"],
-                "deployment_id": lease["deployment"]["deployment_id"],
-                "review_sha256": sha256_file(review_path, 65536),
-                "reviewer": review["reviewer"], "expires_at": lease["expires_at"]}
+    lease = current_lease(target, lease_id, checked_at)
+    require(lease["expected_prod_predecessor"] == predecessor, "PROD predecessor changed")
+    evidence_root = target.directory / "acceptance-evidence"
+    owned(evidence_root, directory=True)
+    directory = evidence_root / lease_id
+    owned(directory, directory=True)
+    review_path = directory / "review.json"
+    signature_path = directory / "review.json.sig"
+    review = private_record(review_path)
+    require(set(review) == {"schema", "lease_sha256", "reviewer", "reviewed_at", "checks"}
+            and type(review["schema"]) is int and review["schema"] == 1
+            and review["lease_sha256"] == sha256_file(target.directory / "acceptance-lease.json", 65536)
+            and PRINCIPAL.fullmatch(review["reviewer"])
+            and review["reviewer"] != lease["policy"]["issuer"],
+            "Invalid review subject or independent reviewer")
+    reviewed = datetime.fromisoformat(review["reviewed_at"])
+    require(reviewed.tzinfo is not None
+            and datetime.fromisoformat(lease["issued_at"]) <= reviewed <= checked_at,
+            "Invalid review timestamp")
+    require(isinstance(review["checks"], dict) and set(review["checks"]) == CHECKS,
+            "Missing or unexpected mandatory acceptance evidence")
+    sha256_file(signature_path, 65536)
+    signers = target.directory / "reviewer-allowed-signers"
+    # OpenSSH's reviewed signature implementation; no custom crypto.
+    with review_path.open("rb") as message:
+        result = subprocess.run(
+            ["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(signers),
+             "-I", review["reviewer"], "-n", NAMESPACE, "-s", str(signature_path)],
+            stdin=message, capture_output=True, timeout=10, check=False,
+            env={"PATH": "/usr/bin:/bin", "HOME": "/root", "LC_ALL": "C"})
+    require(result.returncode == 0, "Reviewer signature not trusted")
+    for check in sorted(CHECKS):
+        verify_check_evidence(directory, check, review["checks"][check], lease, review["lease_sha256"])
+    # Re-observe after evidence verification. A separate production transaction
+    # must retain the lock across promotion preflight; this CLI is not that gate.
+    current_lease(target, lease_id, clock())
+    return {"lease_id": lease_id, "digest": lease["candidate"]["index_digest"],
+            "deployment_id": lease["deployment"]["deployment_id"],
+            "review_sha256": sha256_file(review_path, 65536),
+            "reviewer": review["reviewer"], "expires_at": lease["expires_at"]}
 
 
 def revoke(target, lease_id):

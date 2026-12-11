@@ -91,7 +91,12 @@ Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_
 
 `bash deploy/tests/caddy-hardening.test.sh` verifies the resolved Compose profile, local-CA HTTPS, TLS 1.2/1.3, HTTP/2 reverse proxying, security headers, HTTP redirect, certificate persistence across container recreation, and configuration reload in an isolated Docker network. Public ACME issuance/renewal, external routing and application WebSocket/voice flows require separate rollout checks.
 
-## One-time server setup
+## Legacy installation reference (pre-cutover only)
+
+This section records the pre-cutover installation contract. Do not install
+or authorize the old mutating forced command for the three-contour system.
+Use the reviewed STAGE-gated cutover contract in
+[Nonproduction deployment](nonproduction/README.md) instead.
 
 1. Install Docker Engine, the Docker Compose v2 plugin and `flock` (provided by `util-linux`). Confirm `docker compose version` and `flock --version` work.
 2. Create the deployment directory and copy the production Compose/Caddy/coturn files plus `render-coturn-config.sh`, `migrate-turn-secret.sh`, and `rotate-turn-secret.sh` from the approved release. Preserve the current `.env`, `firebase-sa.json`, Docker Compose project name and named volumes. Before starting the updated server, enforce the runtime-file ownership contract (the container runs as UID/GID 10001):
@@ -106,8 +111,8 @@ Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_
    sudo chmod 0440 /opt/hypercord/deploy/coturn/turnserver.conf
    ```
 3. Do not create image.env manually for the first deployment. The root-owned deployment script writes a pending image environment file for validation and pull, leaving the active rollback reference untouched until the offline data backup has been created and verified. Existing image.env values must be either an immutable ghcr.io/nexxrt/hypercord@sha256:<64 lowercase hex> digest or the exact local bootstrap rollback tag.
-4. The first automated deployment can migrate the existing locally built server without a manual container recreation. Before stopping it, the script reads the running container immutable image config ID, creates hypercord-local:rollback-<full 64-hex image ID>, and verifies that the tag resolves to the same ID. It then stops only server, backs up and validates the existing /data volume archive, switches to the scanned GHCR digest, and health-checks the new container. If rollout fails, it restores the local image tag and restarts the previous server. Caddy, coturn, the Compose project, and the existing named volume are not recreated. Verify /healthz, login, messaging, uploads and calls after the first rollout.
-5. Install the deployment command and the exact sudoers rule as root.
+4. The first automated deployment can migrate the existing locally built server without a manual container recreation. Before stopping it, the script reads the running container immutable image config ID, creates hypercord-local:rollback-<full 64-hex image ID>, and verifies that the tag resolves to the same ID. It then stops only server, backs up and validates the existing /data volume archive, switches to the scanned GHCR digest, and health-checks the new container. If failure occurs before candidate execution, it may recover the previous server. Once the candidate may have executed, the updated legacy script stops it, preserves the candidate reference and pre-deploy backup, and requires operator recovery instead of automatically restarting an old binary on potentially migrated data. Caddy, coturn, the Compose project, and the existing named volume are not recreated. Verify /healthz, login, messaging, uploads and calls after the first rollout.
+5. Historical pre-cutover deployment command installation (reference only; do not apply for STAGE-gated production).
 
    Install the script and validate the sudoers file:
 
@@ -142,8 +147,9 @@ The legacy `production` Environment contract for the manual no-token diagnostic 
 Keep the repository-level Actions variable `AUTO_DEPLOY_ENABLED` absent.
 In the three-contour transition, Release refuses the legacy enabled flag
 before resolving a candidate and contains no automatic production SSH
-deployment. A separately authorized STAGE-gated production promotion is
-required before activation. Do not install or activate the legacy direct
+deployment. The separate STAGE-gated production promotion implementation is
+prepared but disabled; owner-authorized operational cutover and full
+acceptance are required before activation. Do not install or activate the legacy direct
 deployment command for automated release. Existing installed commands
 remain subject to an explicit, reviewed cutover; a repository edit does
 not remove old remote sudo permissions.
@@ -161,7 +167,7 @@ authorization to roll out an image.
 2. CI and Security must pass for the exact release commit. The server image build does not depend on Android signing or Windows packaging jobs.
 3. The image is pushed to GHCR with BuildKit SBOM/provenance metadata and scanned for both supported platforms. The candidate runtime job tests the exact immutable digest and records the verified build identities.
 4. The independent nonproduction rollout workflow, once explicitly authorized and configured, may deploy the same digest through DEV and STAGE. The signed STAGE acceptance lease is described in [Nonproduction deployment](nonproduction/README.md).
-5. Release does not deploy to PROD; a legacy enabled flag is rejected. The separate production transaction, including fresh acceptance verification, predecessor, independent approval and migration-safe recovery, must be implemented and verified before cutover. Android/Windows artifact publication remains a separate release result.
+5. Release does not deploy to PROD; a legacy enabled flag is rejected. The separate main-only production promotion workflow requires live signed STAGE acceptance, separate PROD approval, exact predecessor and fail-closed recovery. The implementation is tested in disposable Docker and SSH labs, not on the deployed VPS; do not activate before operational cutover and full acceptance. Android/Windows artifact publication remains a separate release result; final publication gating is still outstanding.
 
 
 

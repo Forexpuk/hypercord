@@ -233,8 +233,8 @@ After an authorized nonproduction installation and policy verification,
 the explicit repository variable `NONPRODUCTION_DEPLOY_ENABLED=true`
 would allow main dispatch. The workflow refuses activation while the
 legacy direct production auto-deploy variable `AUTO_DEPLOY_ENABLED=true`
-is present. This is a pre-cutover guard, not a replacement for the
-production gate. The draft Release workflow no longer contains a direct
+is present. This remains a pre-cutover guard in addition to the signed
+production transaction described below. The draft Release workflow no longer contains a direct
 production job and refuses the legacy enabled flag before candidate build.
 The currently installed host commands and deployed main remain unchanged.
 Neither variable, the GitHub settings nor the VPS are changed by
@@ -325,14 +325,167 @@ expiry and current observed STAGE instance both before and after the
 evidence checks. No report or host-specific receipt is published.
 
 This is an acceptance verification primitive, not a production
-authorization or a signed OCI provenance mechanism. The separate
-production transaction must retain the STAGE lock across its own
-fresh preflight, require independent PROD approval and validate actual
-predecessor and rollback compatibility. It must not trust a previously
-printed verification result. The disposable rollout E2E now uses real
+authorization or a signed OCI provenance mechanism. The separate production transaction described below retains the STAGE
+lock across fresh preflight and execution, requires independent PROD
+approval, and validates the actual predecessor. It never trusts a
+previously printed verification result. The disposable rollout E2E now uses real
 OpenSSH signatures and actual Docker restart/update operations to exercise
-the mechanism with synthetic review reports. A full live acceptance
-matrix and the production integration remain outstanding.
+the mechanism with synthetic review reports. A full live acceptance matrix and actual operational cutover remain
+outstanding.
+
+## STAGE-gated production transaction (prepared, disabled)
+
+The new root-only `production_rollout.py` uses the existing production
+Compose project, network and named app_data volume; it changes only the
+server container, not the Caddy or coturn services. It shares the existing
+production `deploy/.deploy.lock` with production maintenance, and holds
+the STAGE deployment lock for the entire transaction (lock order: STAGE,
+then PROD). It refuses bootstrap, mutable image tags, a missing/stopped
+predecessor, a different platform than the accepted STAGE instance,
+unexpected mounts, a shared production volume or unresolved promotion.
+A pre-existing local-image bootstrap must be reconciled in a separate
+owner-approved maintenance procedure.
+
+The deployment host is not provisioned by this repository. Before an
+authorized cutover, inspect the actual production Compose project,
+image.env, running image, mounts, default network, secret ownership,
+available capacity, ingress/media and backup/recovery. Preserve them.
+Do not infer these values from the lab. Prepare a private root-owned
+`/etc/hypercord/production` directory (0700), containing:
+
+- `target.json`: exactly `app_dir` (canonical absolute path of the existing
+  installation), `project`, `network_id` (complete existing default bridge
+  ID), and `configuration_digest` (the same reviewed sanitized configuration
+  and allowed-difference manifest digest bound by STAGE).
+- `registry/config.json`: independently provisioned read-only registry
+  credentials, or an empty object for a public registry, under a private
+  registry directory. Do not copy deployment credentials between contours.
+- `reviewer-allowed-signers`: a separate approved OpenSSH reviewer trust
+  policy, namespace `hypercord-production-promotion`. The PROD approval
+  principal and actual signing key must be independent of the STAGE review;
+  the verifier uses OpenSSH find-principals to reject overlap of the actual
+  signing keys with the other review policy, including differently named
+  principals or namespaces. Separate human custody still needs verification.
+
+All control files are owner-only (0600). Existing production runtime files
+must remain root-owned and non-writable by deployment accounts. The Firebase
+and TURN bind files must not be world-readable; any group access must use
+the approved runtime group IDs. The transaction binds private file
+generations and observed runtime shape (mounts, network, isolation and
+port configuration), without persisting secret values or hashes of
+secret-bearing files. The reviewed policy digest itself is supplied from
+operator custody; the code does not independently measure the full external
+ingress, media, dependency, or signed-client acceptance matrix.
+
+During an explicitly authorized cutover, install the reviewed root-owned
+code into the trusted implementation directory with non-writable ancestors:
+`production_rollout.py`, `stage_acceptance.py`, `candidate_evidence.py`,
+`rollout.py`, `compose.vps.yml`, `remote-production.py`, and
+`legacy-probe-only.sh`. Replace the old installed
+`/usr/local/sbin/hypercord-deploy` with the exact reviewed
+`legacy-probe-only.sh` (root-owned, executable), and remove or revoke any
+other legacy mutating sudo rule or deployment credentials after checking
+effective authorization. The probe-only replacement never contacts Docker,
+even if historical workflows send a token. The production transaction
+requires the installed legacy command bytes to match that replacement.
+Set the private root-owned `deploy/promotion-only` marker in the existing
+application directory to the exact text `stage-gated-v1` followed by a
+newline only after this authorization check. The updated pre-cutover
+legacy script also refuses any deployment when that marker exists. These
+are cutover conditions, not actions performed by CI or the lab.
+
+With an active accepted STAGE lease, the root operator prepares the exact
+private subject using:
+
+```sh
+python3 production_rollout.py prepare <lease-id> <expected-prod-predecessor>
+```
+
+This writes `approval-subject.json` in the private control directory.
+The independent PROD reviewer verifies that exact subject and evidence and
+signs a private `approval.json` with schema 1, `subject` (the complete
+object), `reviewer`, `issued_at`, and `expires_at` (UTC timestamps).
+The expiry must not exceed the STAGE lease expiry or 24 hours after issue.
+The detached signature is `approval.json.sig`; use the PROD namespace
+above and retain the signing key in independent reviewer custody. Store
+approval and evidence in private operator custody; do not upload them to
+a public workflow or log. Removing the signed approval revokes a pending
+promotion. Changes to trusted policy or the observed instance require a
+new subject and approval.
+
+The root operator CLI may invoke `promote` with the same lease and
+predecessor. The new restricted `hypercord-prod-deploy` account may invoke
+only the exact `remote-production.py` sudo command in isolated Python mode
+using the corresponding public key line and sudoers example. It cannot
+prepare, sign, revoke or recover state, choose a shell, or access DEV/STAGE
+sudo commands. Its bounded JSON request includes the exact authenticated
+candidate record, lease ID, expected predecessor and approved file SHA-256.
+The host checks these against its signed custody and actual state, not just
+a previously printed verification result.
+
+The independent `production-promotion.yml` workflow is main-only,
+explicitly disabled by default, and separate from the release build.
+It accepts a completed Release run and attempt, not a user-selected image
+tag or digest. It verifies the current candidate record and all three
+Environment policies, repeats verification after protected approval, and
+sends the exact candidate through the dedicated pinned-key SSH command.
+Create the separate `production-promotion` Environment with required
+independent reviewers, prevent self-review, main-only branch policy (not
+tags) and no administrator bypass. Verify effective secret scope and
+administrator-bypass settings separately. Store the dedicated
+`PROD_PROMOTION_HOST`, `PROD_PROMOTION_SSH_KEY`,
+`PROD_PROMOTION_KNOWN_HOSTS`, `PROD_LEASE_ID`,
+`PROD_EXPECTED_PREVIOUS`, and `PROD_APPROVAL_SHA256` only there. The latter
+three identify the exact private approval. Keep the legacy repository
+`AUTO_DEPLOY_ENABLED` absent. Only after owner-authorized cutover and
+operational acceptance may the repository variable
+`PRODUCTION_PROMOTION_ENABLED=true` enable dispatch. No environment,
+credential, activation flag, or live VPS configuration is changed by
+this implementation.
+
+Before mutation the transaction checks actual healthy PROD predecessor,
+candidate platform/config/source, STAGE acceptance, the separate signed
+PROD approval and exact approved configuration. After stopping the exact
+predecessor it creates and validates a private offline archive of the
+production volume using the pinned backup utility, with no network and a
+read-only volume mount. It rechecks both signed approvals and current
+STAGE/PROD identity after backup, before candidate execution. It records
+pending state durably before mutation. The candidate runs by immutable
+digest without rebuild or Compose pull. It checks observed image, same
+volume and runtime shape, actual health endpoint, and fresh signed
+acceptance/approval before recording success.
+
+If a failure occurs before candidate execution, restart only the exact
+previous container if its policy and identity remain compatible. This
+changes its start timestamp; a retry requires a fresh approval subject.
+Once the candidate may have executed, stop it and retain the candidate
+image reference, archive and `recovery-required` record. Never restart
+the old binary on potentially migrated state, automatically restore data,
+or revive revoked authority. An abrupt termination can leave `pending`
+state and uncertain actual runtime; operator reconciliation is required.
+The state is private at `/etc/hypercord/production/promotion.json`.
+Changes to a previously recorded ready/aborted runtime also require
+operator reconciliation before the next promotion. Do not bypass these
+guards by deleting state files. A failed stop requires immediate operator
+recovery. Backup retention/pruning and off-host encrypted recovery remain
+explicit operational policy; no new automatic pruning is introduced.
+
+The disposable `production-rollout-e2e.py` uses actual Docker and the
+production server Compose definition with only synthetic bind mounts,
+no published SFU ports, an internal network and no Caddy/coturn service.
+It exercises separate real signatures (including same-key aliases),
+stale/invalid approvals, both locks, pre-start backup failure and
+mid-backup approval revocation, actual immutable replacement, isolated
+restore and SQLite verification, then a candidate that succeeds on STAGE
+but mutates synthetic PROD data and fails. It verifies stopped candidate,
+retained archive and recovery state, no old binary restart, and unchanged
+DEV/STAGE. The test uses local image IDs instead of live GHCR pulls and
+synthetic acceptance reports; it is required in CI and candidate runtime
+jobs. The SSH-only lab separately verifies actual OpenSSH/sudo boundaries
+without a Docker socket. No end-to-end live Release-to-VPS promotion,
+external TLS/media/browser acceptance, production-schema migration or
+production authority-continuity result is claimed. Stable release alias
+and final client publication gating still require a separate implementation.
 
 ## Shared ingress (prepared, not activated)
 

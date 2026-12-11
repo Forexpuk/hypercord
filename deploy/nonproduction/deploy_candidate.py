@@ -46,7 +46,7 @@ def verify_receipt(receipt, request, candidate):
 def ssh_command(host, contour, key, known_hosts):
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", host),
             "Expected approved SSH DNS name or IPv4 address without a port")
-    require(contour in ("dev", "stage"), "Invalid deployment contour")
+    require(contour in ("dev", "stage", "prod"), "Invalid deployment contour")
     return ["ssh", "-F", "/dev/null", "-T", "-i", str(key),
             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
             "-o", "IdentityAgent=none", "-o", "ForwardAgent=no", "-o", "UpdateHostKeys=no",
@@ -55,12 +55,12 @@ def ssh_command(host, contour, key, known_hosts):
             "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
             "-o", "ServerAliveCountMax=3", "-o", "PasswordAuthentication=no",
             "-o", "KbdInteractiveAuthentication=no", "-o", "LogLevel=ERROR",
-            f"hypercord-{contour}-deploy@{host}", "deploy"]
+            f"hypercord-{contour}-deploy@{host}", "promote" if contour == "prod" else "deploy"]
 
 
-def deploy(contour, candidate, request, host, private_key, known_hosts):
+def ssh_exchange(contour, request, host, private_key, known_hosts, *, timeout=900):
     require(bool(private_key.strip()) and bool(known_hosts.strip()), "Missing SSH identity or pinned host keys")
-    with tempfile.TemporaryDirectory(prefix="hc-nonprod-ssh-") as directory:
+    with tempfile.TemporaryDirectory(prefix="hc-deployment-ssh-") as directory:
         key = Path(directory) / "id_ed25519"
         hosts = Path(directory) / "known_hosts"
         for path, content in ((key, private_key), (hosts, known_hosts)):
@@ -71,10 +71,14 @@ def deploy(contour, candidate, request, host, private_key, known_hosts):
         # are logged. The public repository must not publish host receipts.
         result = subprocess.run(ssh_command(host, contour, key, hosts),
                                 input=json.dumps(request).encode(), capture_output=True,
-                                timeout=900, check=False)
+                                timeout=timeout, check=False)
         require(result.returncode == 0, "Restricted deployment failed; inspect private operator evidence")
         require(len(result.stdout) <= 4096, "Oversized runtime receipt")
-        verify_receipt(object_json(result.stdout), request, candidate)
+        return object_json(result.stdout)
+
+
+def deploy(contour, candidate, request, host, private_key, known_hosts):
+    verify_receipt(ssh_exchange(contour, request, host, private_key, known_hosts), request, candidate)
 
 
 def main():

@@ -153,6 +153,29 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:', image_env)
         self.assertIn('org.opencontainers.image.source=\"https://github.com/nexxrt/safkjkgfasgfkdjalkaffa\"', dockerfile)
 
+    def test_production_promotion_requires_verified_candidate_and_protected_job(self):
+        workflow = (ROOT / '.github/workflows/production-promotion.yml').read_text(encoding='utf-8')
+        release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        ci = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        self.assertIn('candidate_run_id:', workflow)
+        self.assertIn('candidate_run_attempt:', workflow)
+        self.assertNotIn('image_digest:', workflow)
+        self.assertIn('PRODUCTION_PROMOTION_ENABLED', workflow)
+        self.assertEqual(workflow.count('LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}'), 2)
+        self.assertIn('needs: [verify-candidate]', workflow)
+        self.assertIn('name: production-promotion', workflow)
+        self.assertIn('Reverify candidate and policy after Environment approval', workflow)
+        self.assertEqual(workflow.count('candidate_evidence.py verify'), 2)
+        self.assertIn('CANDIDATE_RECORD: ${{ needs.verify-candidate.outputs.candidate }}', workflow)
+        self.assertIn('PROD_APPROVAL_SHA256: ${{ secrets.PROD_APPROVAL_SHA256 }}', workflow)
+        self.assertNotIn('self-hosted', workflow)
+        self.assertNotIn('continue-on-error', workflow)
+        self.assertNotIn('always()', workflow)
+        self.assertNotIn('docker build', workflow)
+        self.assertNotIn('secrets.PRODUCTION_', workflow)
+        for text in (ci, release):
+            self.assertIn('python3 deploy/nonproduction/tests/production-rollout-e2e.py', text)
+
     def test_release_refuses_legacy_direct_production_before_candidate_build(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         self.assertNotIn('  deploy-production:', workflow)

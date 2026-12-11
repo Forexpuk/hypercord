@@ -1,0 +1,100 @@
+name: STAGE-gated production promotion
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: Completed Release workflow run ID
+        required: true
+        type: string
+      candidate_run_attempt:
+        description: Latest Release workflow attempt
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Independent of the release build and long STAGE acceptance.
+concurrency:
+  group: hypercord-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify-candidate:
+    name: Verify release candidate and protected promotion policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      candidate: ${{ steps.candidate.outputs.candidate }}
+    steps:
+      - name: Require authorized main dispatch and explicit activation
+        env:
+          ENABLED: ${{ vars.PRODUCTION_PROMOTION_ENABLED }}
+          LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$ENABLED" == true && "$LEGACY_PROD" != true ]] || {
+            echo '::error::STAGE-gated production promotion is not enabled.'
+            exit 1
+          }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve authenticated candidate evidence
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ATTEMPT: ${{ inputs.candidate_run_attempt }}
+        run: |
+          set -euo pipefail
+          python3 deploy/nonproduction/candidate_evidence.py verify "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" prod "$RUNNER_TEMP/candidate.json"
+          printf 'candidate=%s\n' "$(jq -c . "$RUNNER_TEMP/candidate.json")" >> "$GITHUB_OUTPUT"
+
+  promote-production:
+    name: Production / Promote independently accepted candidate
+    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: [verify-candidate]
+    environment:
+      name: production-promotion
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Reverify candidate and policy after Environment approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ATTEMPT: ${{ inputs.candidate_run_attempt }}
+          VERIFIED_CANDIDATE: ${{ needs.verify-candidate.outputs.candidate }}
+          ENABLED: ${{ vars.PRODUCTION_PROMOTION_ENABLED }}
+          LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}
+        run: |
+          set -euo pipefail
+          [[ "$ENABLED" == true && "$LEGACY_PROD" != true ]]
+          python3 deploy/nonproduction/candidate_evidence.py verify "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" prod "$RUNNER_TEMP/candidate.json"
+          [[ "$(jq -c . "$RUNNER_TEMP/candidate.json")" == "$VERIFIED_CANDIDATE" ]]
+
+      - name: Promote exact candidate through host-side signed acceptance gate
+        env:
+          CANDIDATE_RECORD: ${{ needs.verify-candidate.outputs.candidate }}
+          PROD_LEASE_ID: ${{ secrets.PROD_LEASE_ID }}
+          PROD_EXPECTED_PREVIOUS: ${{ secrets.PROD_EXPECTED_PREVIOUS }}
+          PROD_APPROVAL_SHA256: ${{ secrets.PROD_APPROVAL_SHA256 }}
+          PROD_PROMOTION_HOST: ${{ secrets.PROD_PROMOTION_HOST }}
+          PROD_PROMOTION_SSH_KEY: ${{ secrets.PROD_PROMOTION_SSH_KEY }}
+          PROD_PROMOTION_KNOWN_HOSTS: ${{ secrets.PROD_PROMOTION_KNOWN_HOSTS }}
+        run: python3 deploy/nonproduction/promote_candidate.py

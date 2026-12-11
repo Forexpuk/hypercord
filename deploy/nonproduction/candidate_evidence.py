@@ -172,7 +172,7 @@ def validate_environment(environment, info, policies):
 
 
 def check_environment(environment, api=gh_json):
-    require(environment in ("development", "staging"), "Invalid environment")
+    require(environment in ("development", "staging", "production-promotion"), "Invalid environment")
     path = f"environments/{environment}"
     validate_environment(environment, api(path), api(f"{path}/deployment-branch-policies"))
 
@@ -202,10 +202,10 @@ def main():
     verify = sub.add_parser("verify")
     verify.add_argument("run_id")
     verify.add_argument("attempt")
-    verify.add_argument("target", choices=("dev", "stage"))
+    verify.add_argument("target", choices=("dev", "stage", "prod"))
     verify.add_argument("output", type=Path)
     policy = sub.add_parser("environment")
-    policy.add_argument("name", choices=("development", "staging"))
+    policy.add_argument("name", choices=("development", "staging", "production-promotion"))
     args = parser.parse_args()
     if args.action == "environment":
         require(os.environ["GITHUB_REPOSITORY"] == REPO
@@ -222,8 +222,10 @@ def main():
                 "Nonproduction rollout must dispatch from canonical main")
         result = resolve(number(args.run_id), number(args.attempt))
         check_environment("development")
-        if args.target == "stage":
+        if args.target in ("stage", "prod"):
             check_environment("staging")
+        if args.target == "prod":
+            check_environment("production-promotion")
     # The record includes public build identities only, never host evidence.
     args.output.write_text(json.dumps(result, sort_keys=True) + "\n")
 

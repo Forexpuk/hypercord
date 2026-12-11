@@ -519,6 +519,11 @@ jobs:
           image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"
           python3 deploy/nonproduction/tests/rollout-e2e.py "$image_id"
 
+      - name: Test STAGE-gated production transaction and recovery
+        run: |
+          image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"
+          python3 deploy/nonproduction/tests/production-rollout-e2e.py "$image_id"
+
       - name: Test three-contour HTTPS routing and access boundaries
         run: |
           image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"

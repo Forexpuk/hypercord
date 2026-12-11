@@ -15,9 +15,10 @@ cleanup() {
 }
 trap cleanup EXIT
 install -d -m 755 /opt/hypercord /opt/hypercord/nonproduction /etc/hypercord
-install -m 644 "$src"/{remote-rollout.py,rollout.py,compose.vps.yml} /opt/hypercord/nonproduction/
+install -m 644 "$src"/{remote-rollout.py,rollout.py,compose.vps.yml,remote-production.py,production_rollout.py,stage_acceptance.py,candidate_evidence.py,legacy-probe-only.sh} /opt/hypercord/nonproduction/
 install -d -m 700 /etc/hypercord/nonproduction /run/sshd
 install -m 440 "$src/hypercord-nonproduction.sudoers" /etc/sudoers.d/hypercord-nonproduction
+install -m 440 "$src/hypercord-production-promotion.sudoers" /etc/sudoers.d/hypercord-production-promotion
 visudo -c >/dev/null
 ssh-keygen -q -t ed25519 -N '' -f "$work/host"
 printf '[127.0.0.1]:22222 %s\n' "$(cat "$work/host.pub")" > "$work/known_hosts"
@@ -54,6 +55,29 @@ Path(target, "approved.json").write_text(json.dumps(dict(request, expires_at=(
 Path(target, "target.json").write_text(json.dumps(dict(network_id="d"*64, cpu="0.5", memory="256m")))
 PY
 done
+user=hypercord-prod-deploy
+useradd --no-create-home --home-dir "/var/lib/$user" --shell /bin/sh "$user"
+passwd -l "$user" >/dev/null
+install -d -m 755 "/var/lib/$user" "/var/lib/$user/.ssh"
+ssh-keygen -q -t ed25519 -N '' -f "$work/prod"
+awk -v key="$(awk '{print $2}' "$work/prod.pub")" \
+  'index($0, "REPLACE_WITH_PROD_PUBLIC_KEY") {sub("REPLACE_WITH_PROD_PUBLIC_KEY", key); print}' \
+  "$src/authorized_keys.example" > "/var/lib/$user/.ssh/authorized_keys"
+chmod 644 "/var/lib/$user/.ssh/authorized_keys"
+python3 - "$work/prod.json" <<'PYTHON'
+import json
+import sys
+def digest(c):
+    return "sha256:" + c * 64
+candidate = dict(schema=1, repository="Forexpuk/hypercord", run_id=1, run_attempt=1,
+                 source_sha="a"*40, release_tag="v1.0.0", index_digest=digest("b"),
+                 runtime_tested_platform="amd64",
+                 platforms={"amd64": {"manifest": digest("c"), "image": digest("d")},
+                            "arm64": {"manifest": digest("e"), "image": digest("f")}})
+with open(sys.argv[1], "w") as out:
+    json.dump(dict(candidate=candidate, lease_id="a"*32, expected_previous=digest("1"),
+                   approval_sha256=digest("2")), out)
+PYTHON
 cat > "$work/sshd_config" <<EOF
 Port 22222
 ListenAddress 127.0.0.1
@@ -66,7 +90,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
 PermitUserEnvironment no
-AllowUsers hypercord-dev-deploy hypercord-stage-deploy
+AllowUsers hypercord-dev-deploy hypercord-stage-deploy hypercord-prod-deploy
 UsePAM yes
 StrictModes yes
 DisableForwarding yes
@@ -139,4 +163,28 @@ for contour in dev stage; do
     sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-rollout.py "$other" </dev/null
   denied "$contour arbitrary root shell" 'not allowed|a password is required' runuser -u "$user" -- sudo -n /bin/sh -c id
 done
-printf 'PASS: actual SSH forced commands, separate keys, scoped sudo and approval denials; approved request reaches isolated Docker boundary\n'
+# The production account has no control directory in this SSH-only lab.
+# Valid request must reach root-only production configuration, not start Docker.
+denied 'PROD valid shape reaches missing trusted configuration' 'Promotion refused: FileNotFoundError' \
+  ssh_run prod prod promote < "$work/prod.json"
+denied 'PROD cannot invoke deploy' 'Only promote is permitted' ssh_run prod prod deploy < "$work/prod.json"
+denied 'PROD cannot invoke shell' 'Only promote is permitted' ssh_run prod prod id </dev/null
+denied 'PROD rejects DEV request' 'Invalid promotion request' ssh_run prod prod promote < "$work/dev.json"
+for contour in dev stage; do
+  denied "$contour key cannot authenticate as PROD" 'Permission denied' \
+    ssh_run "$contour" prod promote < "$work/prod.json"
+  denied "PROD key cannot authenticate as $contour" 'Permission denied' \
+    ssh_run prod "$contour" deploy < "$work/$contour.json"
+  user="hypercord-$contour-deploy"
+  if runuser -u "$user" -- sudo -n -l /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-production.py >/dev/null 2>&1; then
+    echo 'Nonproduction account has production sudo authorization' >&2; exit 1
+  fi
+  denied "$contour cannot sudo production" 'not allowed|a password is required' runuser -u "$user" -- \
+    sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-production.py </dev/null
+  denied "PROD cannot sudo $contour" 'not allowed|a password is required' runuser -u hypercord-prod-deploy -- \
+    sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-rollout.py "$contour" </dev/null
+done
+runuser -u hypercord-prod-deploy -- sudo -n -l /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-production.py >/dev/null
+denied 'PROD cannot sudo arbitrary root shell' 'not allowed|a password is required' \
+  runuser -u hypercord-prod-deploy -- sudo -n /bin/sh -c id
+printf 'PASS: actual DEV/STAGE/PROD SSH forced commands, separate keys, scoped sudo and approval denials; approved-shaped requests reach isolated configuration/Docker boundaries\n'
