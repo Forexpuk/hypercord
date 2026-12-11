@@ -237,10 +237,16 @@ else
   if [[ -n "$volume_list" ]]; then
     mapfile -t app_data_volumes <<< "$volume_list"
   fi
-  if (( ${#app_data_volumes[@]} > 1 )); then
-    die 'Multiple app_data volumes exist; set the correct Compose project and resolve the data volume manually.'
-  elif (( ${#app_data_volumes[@]} == 1 )); then
-    [[ "${app_data_volumes[0]}" == "$volume_name" ]] || die "Existing app_data volume ${app_data_volumes[0]} does not match expected $volume_name; refusing to create a new empty volume."
+  # DEV/STAGE may have their own app_data volumes on this host. Recover
+  # only the exact configured project volume; never guess another project.
+  if (( ${#app_data_volumes[@]} > 0 )); then
+    expected_volume_found=false
+    for existing_volume in "${app_data_volumes[@]}"; do
+      if [[ "$existing_volume" == "$volume_name" ]]; then
+        expected_volume_found=true
+      fi
+    done
+    [[ "$expected_volume_found" == true ]] || die "Existing app_data volumes do not include expected $volume_name; refusing to create a new empty volume."
   fi
 fi
 

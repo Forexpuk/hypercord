@@ -336,6 +336,28 @@ if grep -q 'up -d --no-deps' "$state/commands.log"; then
   fail 'deployment started with an unverified data volume'
 fi
 
+# Same-VPS deployments have several app_data volumes. When the expected
+# production volume is present, only that volume may be backed up.
+app="$(make_fixture same-vps-volumes)"
+state="$TMP/same-vps-volumes-state"
+if ! run_deploy "$app" "$state" healthy false true $'hypercord-dev_app_data\nhypercord-stage_app_data\ndeploy_app_data' false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 false; then
+  fail 'existing production volume could not be recovered with DEV/STAGE volumes present'
+fi
+grep -Fq 'type=volume,src=deploy_app_data,dst=/data,readonly' "$state/commands.log" || fail 'production backup did not select the expected volume'
+if grep -Eq 'type=volume,src=hypercord-(dev|stage)_app_data' "$state/commands.log"; then
+  fail 'production deployment attempted to back up nonproduction data'
+fi
+
+# Other contours alone never authorize creating an empty production volume.
+app="$(make_fixture nonproduction-only-volumes)"
+state="$TMP/nonproduction-only-volumes-state"
+if run_deploy "$app" "$state" healthy false false $'hypercord-dev_app_data\nhypercord-stage_app_data' false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 false; then
+  fail 'nonproduction volumes were accepted as a substitute for production data'
+fi
+if grep -Eq 'up -d --no-deps|type=volume,src=' "$state/commands.log"; then
+  fail 'deployment changed state without the expected production volume'
+fi
+
 # A volume from another Compose project must not be replaced by a new empty volume.
 app="$(make_fixture volume-name-mismatch)"
 state="$TMP/volume-name-mismatch-state"

@@ -165,7 +165,11 @@ STAGE production-like.
 The Release workflow requires the draft tag to resolve to the dispatch SHA
 that its reusable CI and Security workflows test. The container job checks the
 immutable OCI index digest and both platform configuration revision/version
-labels before scanning or publishing immutable tags. A separate read-only
+labels before scanning or publishing immutable tags. A stable candidate tag
+keyed by source SHA allows interrupted runs to reuse the previously pushed
+index before version promotion. Existing candidate, version and commit aliases
+must agree; deployments always consume the digest, not a mutable alias.
+A separate read-only
 runtime job pulls that exact published digest (no rebuild) and executes the
 existing same-host isolation, HTTPS and private media lab tests on its amd64
 image. This gate is mandatory for normal automated server deployment and
