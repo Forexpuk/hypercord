@@ -1,5 +1,8 @@
 import json
 import re
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,6 +15,31 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
     def setUp(self):
         self.config = json.loads((ROOT / 'release-please-config.json').read_text(encoding='utf-8'))
         self.manifest = json.loads((ROOT / '.release-please-manifest.json').read_text(encoding='utf-8'))
+
+    def test_release_dispatch_rejects_tag_at_a_different_commit(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        step = workflow.split('      - name: Resolve and validate selected release tag\n', 1)[1]
+        body = step.split('        run: |\n', 1)[1].split('\n\n      - name:', 1)[0]
+        script = '\n'.join(line[10:] for line in body.splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=repo, text=True, stderr=subprocess.DEVNULL).strip()
+            git('init', '-q')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'release')
+            release_sha = git('rev-parse', 'HEAD')
+            git('tag', 'v1.2.3')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'later main')
+            later_sha = git('rev-parse', 'HEAD')
+            output = repo / 'output'
+            env = dict(os.environ, GITHUB_REF='refs/heads/main', REQUESTED_TAG='v1.2.3', GITHUB_OUTPUT=str(output))
+            good = subprocess.run(['bash', '-c', script], cwd=repo, env=dict(env, GITHUB_SHA=release_sha), capture_output=True, text=True)
+            self.assertEqual(good.returncode, 0, good.stderr + good.stdout)
+            self.assertIn(f'release_sha={release_sha}', output.read_text())
+            output.unlink()
+            bad = subprocess.run(['bash', '-c', script], cwd=repo, env=dict(env, GITHUB_SHA=later_sha), capture_output=True, text=True)
+            self.assertNotEqual(bad.returncode, 0, bad.stdout)
+            self.assertFalse(output.exists(), 'A mismatched tag must not produce authorized release outputs')
 
     def test_release_please_manifest_tracks_the_canonical_product_version(self):
         self.assertEqual(self.manifest, {'.': read_version(ROOT)})
@@ -132,7 +160,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         container_needs = next(line.strip() for line in container_job.splitlines() if line.strip().startswith('needs:'))
         deploy_needs = next(line.strip() for line in deploy_job.splitlines() if line.strip().startswith('needs:'))
         self.assertEqual(container_needs, 'needs: [validate-tag, ci, security]')
-        self.assertEqual(deploy_needs, 'needs: [validate-tag, ci, security, container-publish, production-ssh-smoke]')
+        self.assertEqual(deploy_needs, 'needs: [validate-tag, ci, security, container-publish, candidate-runtime, production-ssh-smoke]')
 
     def test_deployment_ssh_uses_exact_root_owned_sudo_command(self):
         authorized_keys = (ROOT / 'deploy/authorized_keys.example').read_text(encoding='utf-8')
@@ -141,6 +169,21 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('Defaults:hypercord-deploy env_keep += "SSH_ORIGINAL_COMMAND"', sudoers)
         self.assertIn('hypercord-deploy ALL=(root) NOPASSWD: /usr/local/sbin/hypercord-deploy ""', sudoers)
         self.assertNotIn('docker', sudoers.lower())
+
+    def test_candidate_runtime_uses_published_digest_and_is_required_for_deploy(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        job = workflow.split('  candidate-runtime:\n', 1)[1].split('  production-ssh-smoke:\n', 1)[0]
+        self.assertIn('needs: [validate-tag, ci, security, container-publish]', job)
+        self.assertIn('packages: read', job)
+        self.assertNotIn('secrets.', job)
+        self.assertNotIn('docker build', job)
+        self.assertIn('IMAGE_DIGEST: ${{ needs.container-publish.outputs.digest }}', job)
+        self.assertIn('ref: ${{ needs.validate-tag.outputs.release_sha }}', job)
+        self.assertIn('docker pull --platform linux/amd64 "$image"', job)
+        self.assertIn('ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST', job)
+        for script in ('vps-smoke.sh', 'ingress-smoke.sh', 'media-lab-smoke.sh'):
+            self.assertIn(f'bash deploy/nonproduction/{script} "$IMAGE_ID"', job)
+        self.assertNotIn('continue-on-error', job)
 
     def test_release_workflow_requires_versioned_tag_and_scans_before_promotion(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')

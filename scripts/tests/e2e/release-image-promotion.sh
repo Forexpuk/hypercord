@@ -40,8 +40,12 @@ PYTHON
 
 extract_step \
   'Build and publish immutable release image' \
-  'Scan both published image platforms by immutable digest' \
+  'Verify candidate index and platform source identity' \
   build-candidate.sh
+extract_step \
+  'Verify candidate index and platform source identity' \
+  'Scan both published image platforms by immutable digest' \
+  verify-candidate.sh
 extract_step \
   'Promote scanned digest to version and commit tags' \
   'Remove temporary GitHub Container Registry credentials' \
@@ -68,7 +72,7 @@ mkdir -p "$WORK/runner"
 
 # BuildKit runs in a container. Host networking makes the disposable local
 # registry reachable at localhost:5000 from both the runner and BuildKit.
-docker run -d --name "$REGISTRY" -p 5000:5000 registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
+docker run -d --name "$REGISTRY" -p 127.0.0.1:5000:5000 registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 >/dev/null
 registry_ready=false
 for _ in $(seq 1 30); do
   if curl --silent --fail http://127.0.0.1:5000/v2/ >/dev/null; then
@@ -83,9 +87,9 @@ docker buildx create \
   --name "$BUILDER" \
   --driver docker-container \
   --driver-opt network=host \
-  --buildkitd-config "$WORK/buildkitd.toml" \
-  --use >/dev/null
-docker buildx inspect --bootstrap >/dev/null
+  --buildkitd-config "$WORK/buildkitd.toml" >/dev/null
+export BUILDX_BUILDER="$BUILDER"
+docker buildx inspect "$BUILDER" --bootstrap >/dev/null
 
 export IMAGE
 export GITHUB_REF_NAME=v1.1.1
@@ -102,6 +106,20 @@ DIGEST="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
 [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
 RAW_DIGEST="$(docker buildx imagetools inspect --raw "$IMAGE:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" | sha256sum | awk '{print "sha256:" $1}')"
 test "$RAW_DIGEST" = "$DIGEST"
+
+export IMAGE_DIGEST="$DIGEST"
+export RELEASE_TAG="$GITHUB_REF_NAME"
+export RELEASE_SHA="$GITHUB_SHA"
+bash "$WORK/verify-candidate.sh"
+if RELEASE_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb bash "$WORK/verify-candidate.sh"; then
+  echo 'Candidate verification accepted another source commit.' >&2
+  exit 1
+fi
+if RELEASE_TAG=v1.1.2 bash "$WORK/verify-candidate.sh"; then
+  echo 'Candidate verification accepted another release version.' >&2
+  exit 1
+fi
+unset RELEASE_SHA RELEASE_TAG
 
 printf '%s\n' 'Promote the scanned digest using the exact release workflow shell step.'
 export IMAGE_DIGEST="$DIGEST"

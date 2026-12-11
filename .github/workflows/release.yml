@@ -42,6 +42,9 @@ jobs:
           release_tag="${REQUESTED_TAG:-}"
           [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Expected a canonical vMAJOR.MINOR.PATCH tag.'; exit 1; }
           release_sha="$(git rev-parse "refs/tags/$release_tag^{commit}")"
+          # Reusable CI and Security run on the immutable dispatch SHA. A tag
+          # at another commit would build a different, untested source tree.
+          [[ "$release_sha" == "$GITHUB_SHA" ]] || { echo '::error::Release tag must match the dispatch commit tested by CI and Security.'; exit 1; }
           printf 'release_tag=%s\nrelease_sha=%s\n' "$release_tag" "$release_sha" >> "$GITHUB_OUTPUT"
 
       - name: Validate canonical version and release tag
@@ -323,7 +326,7 @@ jobs:
 
   publish:
     name: Publish versioned release and rolling aliases
-    needs: [validate-tag, android-release, windows-release, linux-release, mcp-cli-release, container-publish]
+    needs: [validate-tag, android-release, windows-release, linux-release, mcp-cli-release, container-publish, candidate-runtime]
     runs-on: ubuntu-latest
     environment: release-management
     timeout-minutes: 20
@@ -662,6 +665,30 @@ jobs:
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           echo "Release candidate digest: $IMAGE@$digest"
 
+      - name: Verify candidate index and platform source identity
+        env:
+          IMAGE: ghcr.io/nexxrt/hypercord
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ && "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          index_file="$RUNNER_TEMP/hypercord-candidate-index.json"
+          docker buildx imagetools inspect --raw "$IMAGE@$IMAGE_DIGEST" > "$index_file"
+          [[ "$(sha256sum "$index_file" | awk '{print "sha256:" $1}')" == "$IMAGE_DIGEST" ]] || { echo '::error::Candidate index digest mismatch.'; exit 1; }
+          for arch in amd64 arm64; do
+            platform_digest="$(jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] | if length == 1 then .[0].digest else error("Expected exactly one platform manifest") end' "$index_file")"
+            [[ "$platform_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            docker buildx imagetools inspect --format '{{json .Image}}' "$IMAGE@$platform_digest" | jq -e --arg arch "$arch" --arg sha "$RELEASE_SHA" --arg version "${RELEASE_TAG#v}" '
+              .os == "linux" and .architecture == $arch and
+              .config.Labels["org.opencontainers.image.revision"] == $sha and
+              .config.Labels["org.opencontainers.image.version"] == $version
+            ' > /dev/null || { echo "::error::Candidate source/version identity mismatch for linux/$arch."; exit 1; }
+            echo "Verified linux/$arch $platform_digest for $RELEASE_SHA ($RELEASE_TAG)."
+          done
+
       - name: Scan both published image platforms by immutable digest
         env:
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
@@ -736,6 +763,65 @@ jobs:
           docker logout ghcr.io || true
           rm -rf "$DOCKER_CONFIG"
 
+  candidate-runtime:
+    name: Container / Test the exact published release candidate
+    needs: [validate-tag, ci, security, container-publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout tested release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.release_sha }}
+          persist-credentials: false
+
+      - name: Pull and verify exact candidate without build or tag resolution
+        id: candidate
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+          IMAGE_DIGEST: ${{ needs.container-publish.outputs.digest }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$RELEASE_SHA" == "$(git rev-parse HEAD)" ]]
+          image="ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d)"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker pull --platform linux/amd64 "$image"
+          [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" == "$RELEASE_SHA" ]]
+          [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")" == "${RELEASE_TAG#v}" ]]
+          image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'image_id=%s\n' "$image_id" >> "$GITHUB_OUTPUT"
+
+      - name: Pull pinned acceptance lab dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          caddy_image="$(sed -n 's/^    image: \(caddy:.*\)$/\1/p' deploy/docker-compose.yml)"
+          turn_image="$(sed -n 's/^    image: \(coturn\/coturn:.*\)$/\1/p' deploy/docker-compose.yml)"
+          [[ "$caddy_image" =~ ^caddy:[^@]+@sha256:[a-f0-9]{64}$ ]]
+          [[ "$turn_image" =~ ^coturn/coturn:[^@]+@sha256:[a-f0-9]{64}$ ]]
+          docker pull "$caddy_image"
+          docker pull "$turn_image"
+
+      - name: Run disposable same-host, HTTPS and media acceptance on candidate
+        env:
+          IMAGE_ID: ${{ steps.candidate.outputs.image_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash deploy/nonproduction/vps-smoke.sh "$IMAGE_ID"
+          bash deploy/nonproduction/ingress-smoke.sh "$IMAGE_ID"
+          bash deploy/nonproduction/media-lab-smoke.sh "$IMAGE_ID"
+
   production-ssh-smoke:
     name: Production / Restricted SSH smoke test
     if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}
@@ -767,7 +853,7 @@ jobs:
     # Do not couple server rollout to Android/Windows artifact publication.
     # A signed-client release can be repaired independently without blocking
     # a validated server image from reaching production.
-    needs: [validate-tag, ci, security, container-publish, production-ssh-smoke]
+    needs: [validate-tag, ci, security, container-publish, candidate-runtime, production-ssh-smoke]
     runs-on: ubuntu-latest
     environment:
       name: production

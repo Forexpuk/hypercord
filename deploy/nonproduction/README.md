@@ -160,6 +160,24 @@ TURN realms, secrets and certificate custody; do not reuse host-network
 TURN defaults. Validate real relay, SFU, TLS and client calls before calling
 STAGE production-like.
 
+## Release artifact validation (pre-cutover)
+
+The Release workflow requires the draft tag to resolve to the dispatch SHA
+that its reusable CI and Security workflows test. The container job checks the
+immutable OCI index digest and both platform configuration revision/version
+labels before scanning or publishing immutable tags. A separate read-only
+runtime job pulls that exact published digest (no rebuild) and executes the
+existing same-host isolation, HTTPS and private media lab tests on its amd64
+image. This gate is mandatory for normal automated server deployment and
+versioned client release publication. The labels check metadata consistency;
+it does not by itself establish authenticated build provenance.
+
+The disposable runner lab is **not the deployed STAGE acceptance gate**. It
+has no deployment credentials, no persistent staging database and no live VPS
+network or browser acceptance evidence. Do not cut over or merge this draft as
+a completed promotion mechanism until trusted deployed DEV/STAGE promotion,
+acceptance evidence, migration/recovery and production enforcement are ready.
+
 ## Local verification
 
 ```sh
