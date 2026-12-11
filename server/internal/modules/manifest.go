@@ -795,3 +795,127 @@ func toFloat64(v any) (float64, bool) {
 		return 0, false
 	}
 }
+
+func addedStringEntries(oldList, newList []string) []string {
+	oldSet := make(map[string]bool, len(oldList))
+	for _, s := range oldList {
+		oldSet[s] = true
+	}
+	var added []string
+	seen := make(map[string]bool)
+	for _, s := range newList {
+		if !oldSet[s] && !seen[s] {
+			seen[s] = true
+			added = append(added, s)
+		}
+	}
+	return added
+}
+
+// ManifestAuthorityExpansionReasons describes any effective privilege, runtime surface,
+// webhook/action/KV/event, or dependency expansion between an existing manifest and a candidate update.
+func ManifestAuthorityExpansionReasons(oldM, newM Manifest) []string {
+	var reasons []string
+
+	oldHasClient := oldM.Kind == KindClient || oldM.Kind == KindHybrid
+	newHasClient := newM.Kind == KindClient || newM.Kind == KindHybrid
+	if !oldHasClient && newHasClient {
+		reasons = append(reasons, "kind adds client surface")
+	}
+	oldHasServer := oldM.Kind == KindServer || oldM.Kind == KindHybrid
+	newHasServer := newM.Kind == KindServer || newM.Kind == KindHybrid
+	if !oldHasServer && newHasServer {
+		reasons = append(reasons, "kind adds server surface")
+	}
+
+	oldPerms := make(map[Permission]bool, len(oldM.Permissions))
+	for _, p := range oldM.Permissions {
+		oldPerms[p] = true
+	}
+	seenPerms := make(map[Permission]bool, len(newM.Permissions))
+	for _, p := range newM.Permissions {
+		if !oldPerms[p] && !seenPerms[p] {
+			seenPerms[p] = true
+			reasons = append(reasons, "adds permission "+string(p))
+		}
+	}
+
+	if newM.Entrypoints.Server != nil {
+		if oldM.Entrypoints.Server == nil {
+			reasons = append(reasons, "adds server entrypoint")
+		} else {
+			oldSrv := oldM.Entrypoints.Server
+			newSrv := newM.Entrypoints.Server
+			for _, route := range addedStringEntries(oldSrv.Routes, newSrv.Routes) {
+				reasons = append(reasons, "adds server route "+route)
+			}
+			for _, ev := range addedStringEntries(oldSrv.WSEvents, newSrv.WSEvents) {
+				reasons = append(reasons, "adds ws event "+ev)
+			}
+			for _, act := range addedStringEntries(oldSrv.Actions, newSrv.Actions) {
+				reasons = append(reasons, "adds server action "+act)
+			}
+			for _, ns := range addedStringEntries(oldSrv.KVNamespaces, newSrv.KVNamespaces) {
+				reasons = append(reasons, "adds kv namespace "+ns)
+			}
+			newWebhook := strings.TrimSpace(newSrv.WebhookURL)
+			oldWebhook := strings.TrimSpace(oldSrv.WebhookURL)
+			if newWebhook != "" && newWebhook != oldWebhook {
+				reasons = append(reasons, "adds or changes webhook_url")
+			}
+			if newSrv.AllowMemberEmit && !oldSrv.AllowMemberEmit {
+				reasons = append(reasons, "enables allow_member_emit")
+			}
+		}
+	}
+
+	if newM.Entrypoints.Client != nil {
+		if oldM.Entrypoints.Client == nil {
+			reasons = append(reasons, "adds client entrypoint")
+		} else {
+			oldServerActions := make(map[string]bool, len(oldM.Entrypoints.Client.Actions))
+			oldEventTopics := make(map[string]bool, len(oldM.Entrypoints.Client.Actions))
+			for _, act := range oldM.Entrypoints.Client.Actions {
+				if act.ServerAction != "" {
+					oldServerActions[act.ServerAction] = true
+				}
+				if act.EventTopic != "" {
+					oldEventTopics[act.EventTopic] = true
+				}
+			}
+			for _, act := range newM.Entrypoints.Client.Actions {
+				if act.ServerAction != "" && !oldServerActions[act.ServerAction] {
+					reasons = append(reasons, "adds client server_action "+act.ServerAction)
+				}
+				if act.EventTopic != "" && !oldEventTopics[act.EventTopic] {
+					reasons = append(reasons, "adds client event_topic "+act.EventTopic)
+				}
+			}
+		}
+	}
+
+	oldDeps := make(map[string]Dependency, len(oldM.Dependencies))
+	for _, dep := range oldM.Dependencies {
+		oldDeps[dep.ID] = dep
+	}
+	for _, dep := range newM.Dependencies {
+		prev, ok := oldDeps[dep.ID]
+		if !ok {
+			reasons = append(reasons, "adds dependency "+dep.ID)
+			continue
+		}
+		if dep.VersionRange != prev.VersionRange {
+			reasons = append(reasons, "changes dependency version_range for "+dep.ID)
+		}
+		if !dep.Optional && prev.Optional {
+			reasons = append(reasons, "requires previously optional dependency "+dep.ID)
+		}
+	}
+
+	return reasons
+}
+
+// ManifestExpandsAuthority reports whether updating from oldM to newM expands effective authority.
+func ManifestExpandsAuthority(oldM, newM Manifest) bool {
+	return len(ManifestAuthorityExpansionReasons(oldM, newM)) > 0
+}
