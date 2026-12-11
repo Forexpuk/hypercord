@@ -142,7 +142,7 @@ See [`deploy/README.md`](deploy/README.md) for the immutable GHCR rollout archit
 
 ```bash
 # Go backend (formatting, vet, race tests, E2E)
-cd server && gofmt -l . && go vet ./... && go test -race ./...
+cd server && gofmt -l . && go vet ./... && go test -race -timeout=15m ./...
 
 # Web client (typecheck, Vitest + Media E2EE Node security tests, production build)
 cd web && npm ci && npm audit --audit-level=high && npm run typecheck && npm test && npm run build

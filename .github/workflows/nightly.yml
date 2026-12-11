@@ -16,7 +16,8 @@ jobs:
   go-fuzz:
     name: Go / Extended fuzzing
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    # 15m regression package deadline + two 5m fuzz runs + setup/build margin.
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,7 +33,7 @@ jobs:
 
       - name: Run full Go regression suite with race detector
         working-directory: server
-        run: go test -race ./...
+        run: go test -race -timeout=15m ./...
 
       - name: Fuzz TOTP secret parsing for five minutes
         working-directory: server

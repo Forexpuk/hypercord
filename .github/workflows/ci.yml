@@ -115,7 +115,10 @@ jobs:
 
       - name: Run race-enabled unit tests and collect coverage
         working-directory: server
-        run: go test -race -coverprofile=coverage.out ./cmd/... ./internal/... ./pkg/...
+        # Race + coverage API suite measured 589s on hosted CI and hit the
+        # implicit 600s package limit on the next run. Keep a bounded 15m
+        # package deadline and the existing 20m job deadline.
+        run: go test -race -timeout=15m -coverprofile=coverage.out ./cmd/... ./internal/... ./pkg/...
 
       - name: Verify server and operator binaries build cleanly
         working-directory: server
