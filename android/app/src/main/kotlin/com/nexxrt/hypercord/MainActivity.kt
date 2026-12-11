@@ -47,17 +47,42 @@ class MainActivity : AppCompatActivity() {
     private var nativeDownloadToken: String? = null
     @Volatile
     private var inCallActive = false
+    private class PendingWebPermission(
+        val request: PermissionRequest,
+        val approvedResources: Array<String>,
+        val origin: String?,
+        val documentGeneration: Long,
+    )
+
+    private class PendingFileUpload(
+        val callback: ValueCallback<Array<Uri>>,
+        val documentGeneration: Long,
+    )
+
     @Volatile
     private var pendingSharedText: String? = null
-    private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
-    private var pendingWebPermission: PermissionRequest? = null
+    @Volatile
+    private var documentGeneration: Long = 0L
+    private var pendingFileUpload: PendingFileUpload? = null
+    private var pendingWebPermission: PendingWebPermission? = null
+
+    private fun invalidatePendingWebCallbacks() {
+        pendingWebPermission?.request?.deny()
+        pendingWebPermission = null
+        pendingFileUpload?.callback?.onReceiveValue(null)
+        pendingFileUpload = null
+    }
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val cb = fileUploadCallback
-        fileUploadCallback = null
-        if (cb == null) return@registerForActivityResult
+        val pending = pendingFileUpload
+        pendingFileUpload = null
+        if (pending == null) return@registerForActivityResult
+        if (pending.documentGeneration != documentGeneration || !isTrustedAppPage) {
+            pending.callback.onReceiveValue(null)
+            return@registerForActivityResult
+        }
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val data = result.data!!
             val uris = mutableListOf<Uri>()
@@ -66,22 +91,45 @@ class MainActivity : AppCompatActivity() {
                     uris.add(clip.getItemAt(i).uri)
                 }
             } ?: data.data?.let { uris.add(it) }
-            cb.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+            pending.callback.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
         } else {
-            cb.onReceiveValue(null)
+            pending.callback.onReceiveValue(null)
         }
     }
 
     private val runtimePermsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { grantResults ->
-        pendingWebPermission?.let { req ->
-            pendingWebPermission = null
-            if (grantResults.isNotEmpty() && grantResults.values.all { it }) {
-                req.grant(req.resources)
-            } else {
-                req.deny()
-            }
+    ) {
+        val pending = pendingWebPermission ?: return@registerForActivityResult
+        pendingWebPermission = null
+        if (!AndroidPermissionPolicy.isCallbackContextValid(
+                expectedGeneration = pending.documentGeneration,
+                currentGeneration = documentGeneration,
+                isTrustedAppPage = isTrustedAppPage,
+                origin = pending.origin,
+                configuredServerUrl = configuredServerUrl,
+            )
+        ) {
+            pending.request.deny()
+            return@registerForActivityResult
+        }
+        val hasAudio = ContextCompat.checkSelfPermission(
+            this@MainActivity,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCamera = ContextCompat.checkSelfPermission(
+            this@MainActivity,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        val grantable = AndroidPermissionPolicy.filterGrantedResources(
+            approvedResources = pending.approvedResources,
+            hasAudioPermission = hasAudio,
+            hasCameraPermission = hasCamera,
+        )
+        if (grantable.isNotEmpty()) {
+            pending.request.grant(grantable)
+        } else {
+            pending.request.deny()
         }
     }
 
@@ -117,6 +165,8 @@ class MainActivity : AppCompatActivity() {
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                documentGeneration++
+                invalidatePendingWebCallbacks()
                 // JavascriptInterface calls run on a background thread. Keep this state
                 // updated on the WebView thread instead of reading WebView.url in the bridge.
                 isTrustedAppPage = AndroidUrlPolicy.isTrustedAppPage(url, configuredServerUrl)
@@ -159,26 +209,54 @@ class MainActivity : AppCompatActivity() {
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread {
-                    if (!AndroidUrlPolicy.isTrustedAppPage(request.origin?.toString(), configuredServerUrl)) {
+                    val originStr = request.origin?.toString()
+                    if (!isTrustedAppPage ||
+                        !AndroidUrlPolicy.isTrustedAppPage(originStr, configuredServerUrl)
+                    ) {
+                        request.deny()
+                        return@runOnUiThread
+                    }
+                    val approved = AndroidPermissionPolicy.filterAllowedResources(request.resources)
+                    if (approved.isEmpty()) {
                         request.deny()
                         return@runOnUiThread
                     }
                     val needed = mutableListOf<String>()
-                    if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
-                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                    if (approved.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) != PackageManager.PERMISSION_GRANTED
                     ) {
                         needed.add(Manifest.permission.RECORD_AUDIO)
                     }
-                    if (request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
-                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+                    if (approved.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.CAMERA,
+                        ) != PackageManager.PERMISSION_GRANTED
                     ) {
                         needed.add(Manifest.permission.CAMERA)
                     }
                     if (needed.isEmpty()) {
-                        request.grant(request.resources)
+                        request.grant(approved)
                     } else {
-                        pendingWebPermission = request
+                        pendingWebPermission?.request?.deny()
+                        pendingWebPermission = PendingWebPermission(
+                            request = request,
+                            approvedResources = approved,
+                            origin = originStr,
+                            documentGeneration = documentGeneration,
+                        )
                         runtimePermsLauncher.launch(needed.toTypedArray())
+                    }
+                }
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                runOnUiThread {
+                    if (request == null || pendingWebPermission?.request === request) {
+                        pendingWebPermission = null
                     }
                 }
             }
@@ -188,14 +266,21 @@ class MainActivity : AppCompatActivity() {
                 filePathCallback: ValueCallback<Array<Uri>>,
                 fileChooserParams: FileChooserParams
             ): Boolean {
-                fileUploadCallback?.onReceiveValue(null)
-                fileUploadCallback = filePathCallback
+                if (!isTrustedAppPage) {
+                    filePathCallback.onReceiveValue(null)
+                    return false
+                }
+                pendingFileUpload?.callback?.onReceiveValue(null)
+                pendingFileUpload = PendingFileUpload(
+                    callback = filePathCallback,
+                    documentGeneration = documentGeneration,
+                )
                 val intent = fileChooserParams.createIntent()
                 return try {
                     fileChooserLauncher.launch(intent)
                     true
                 } catch (_: Exception) {
-                    fileUploadCallback = null
+                    pendingFileUpload = null
                     false
                 }
             }
@@ -358,6 +443,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        documentGeneration++
+        invalidatePendingWebCallbacks()
         isScreenVisible = false
         isTrustedAppPage = false
         nativeDownloadToken = null
