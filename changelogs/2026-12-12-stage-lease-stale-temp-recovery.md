@@ -44,7 +44,7 @@ Added to `StageLeaseHistoryTests`:
 - `git diff --check`: passed.
 - Source compile checks for `stage_acceptance.py`, `tests/test_stage_lease.py`, and `tests/stage_acceptance_lab.py` passed.
 - ShellCheck v0.10.0 passed in the pinned local image `koalaman/shellcheck:v0.10.0` (image ID `sha256:825ac2db990b5c2d0f1409920611b7ca0daa17b54044f66f1610453b01aa46ff`), run with `--network none` and the worktree mounted read-only. The host ShellCheck binary is unavailable.
-- `tests/stage_acceptance_lab.py` was not executed in this session; no real Docker STAGE E2E claim is made here.
+- `tests/stage_acceptance_lab.py` real Docker STAGE E2E: PASS; exact revoked-lease archival, private history modes, old evidence association, restart invalidation and authorized replacement verified. The disposable test project was cleaned up after execution.
 
 ## Limitations
 - Automatic backup pruning remains intentionally disabled (see `deploy/README.md`). Backups accumulate; operator must monitor disk capacity and perform manual cleanup only under a separately reviewed recovery/retention procedure.
@@ -61,7 +61,7 @@ Added to `StageLeaseHistoryTests`:
 ## Additional isolated verification — 2026-12-12
 
 - ShellCheck was unavailable as a host binary, but the changed deployment shell scripts were checked with the pinned `koalaman/shellcheck:v0.10.0` container using `--network none`: PASS.
-- Full `production-rollout-e2e.py` local run: PASS in the disposable Docker lab using a local immutable image ID and synthetic data. Verified signed STAGE/PROD reviews, invalid approval refusal, backup failure/recovery, isolated archive restore, immutable running image, three-contour isolation and failed-candidate fencing. No VPS was contacted and no GHCR publish occurred.
+- Full `production-rollout-e2e.py` local run: PASS in the disposable Docker lab using a local immutable image ID and synthetic data. Verified signed STAGE/PROD reviews, invalid approval refusal, backup failure/recovery, isolated archive restore, immutable running image, three-contour isolation and failed-candidate fencing. No production VPS was modified and no GHCR publish occurred. All disposable test containers, volumes, networks and temporary data were cleaned up.
 - Additional Caddy hardening, Coturn transport, encrypted backup/restore, TURN migration/rotation and Compose rotation E2E, and SSH forced-command/sudo boundary E2E: PASS.
 
 ## Hosted CI/Security (implementation head)

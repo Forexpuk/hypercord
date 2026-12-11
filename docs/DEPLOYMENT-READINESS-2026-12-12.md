@@ -2,7 +2,7 @@
 
 ## Scope
 
-Read-only GitHub configuration and artifact inventory, plus local disposable infrastructure tests. No VPS was contacted, no secret values were accessed, no GitHub artifact/package was deleted, and no deployment was dispatched. The local SSH configuration has no HyperCord host alias and no local `/etc/hypercord` deployment state was found.
+Read-only GitHub configuration and artifact inventory, local disposable infrastructure tests, and a read-only SSH inspection of the existing production VPS. No secret values were accessed, no GitHub artifact/package was deleted, no deployment was dispatched, and no production configuration or data was changed. The VPS endpoint and pinned host identity were verified from the operator's existing SSH configuration; public IP and key fingerprints are intentionally omitted from this repository.
 
 ## GitHub Environments
 
@@ -29,9 +29,9 @@ At inventory time the repository had no Actions repository secrets, no repositor
 - `development` and `staging` each need their own `NONPROD_SSH_HOST`, `NONPROD_SSH_PRIVATE_KEY`, `NONPROD_SSH_KNOWN_HOSTS`, `NONPROD_APPROVAL_ID`, and `NONPROD_EXPECTED_PREVIOUS`.
 - `production-promotion` needs `PROD_PROMOTION_HOST`, `PROD_PROMOTION_SSH_KEY`, `PROD_PROMOTION_KNOWN_HOSTS`, `PROD_LEASE_ID`, `PROD_EXPECTED_PREVIOUS`, and `PROD_APPROVAL_SHA256`.
 - `production` smoke needs `PRODUCTION_HOST`, `PRODUCTION_USER`, `PRODUCTION_SSH_PRIVATE_KEY`, and `PRODUCTION_SSH_KNOWN_HOSTS`.
-- `release-management` needs `RELEASE_MANAGEMENT_TOKEN`; `release-candidate` needs the separately scoped `RELEASE_DRAFT_READ_TOKEN`; `release-publication` needs `RELEASE_PUBLICATION_TOKEN`.
+- `release-management` needs `RELEASE_MANAGEMENT_TOKEN` and the explicit repository variable `RELEASE_MANAGEMENT_ENABLED=true`; both are absent. The workflow now skips safely until the owner deliberately enables it; this prevents a push to main from failing merely because the scoped token has not yet been provisioned. `release-candidate` needs the separately scoped `RELEASE_DRAFT_READ_TOKEN`; `release-publication` needs `RELEASE_PUBLICATION_TOKEN`.
 
-The current `main` workflow still expects `RELEASE_PLEASE_TOKEN`; PR #161 replaces that with `RELEASE_MANAGEMENT_TOKEN`. Do not provision both. After the new workflow is merged, provision only the new scoped credential, revoke the legacy one and audit historic workflow reruns. Repository activation variables `NONPRODUCTION_DEPLOY_ENABLED`, `PRODUCTION_PROMOTION_ENABLED`, `RELEASE_PUBLICATION_ENABLED`, and legacy `AUTO_DEPLOY_ENABLED` are all absent. Keep deployment and publication disabled until the host installation and acceptance gates pass. Do not store deployment keys at repository or organization scope.
+The current `main` workflow still expects `RELEASE_PLEASE_TOKEN`; PR #161 replaces that with `RELEASE_MANAGEMENT_TOKEN` and adds the explicit `RELEASE_MANAGEMENT_ENABLED` activation gate. Do not provision both. After the new workflow is merged, provision only the new scoped credential, revoke the legacy one and audit historic workflow reruns. Repository activation variables `NONPRODUCTION_DEPLOY_ENABLED`, `PRODUCTION_PROMOTION_ENABLED`, `RELEASE_PUBLICATION_ENABLED`, `RELEASE_MANAGEMENT_ENABLED`, and legacy `AUTO_DEPLOY_ENABLED` are all absent. Keep deployment and publication disabled until the host installation and acceptance gates pass. Do not store deployment keys at repository or organization scope.
 
 ## GitHub Actions artifact inventory
 
@@ -43,7 +43,14 @@ Read-only API snapshot at `2026-12-11T22:09:15Z`:
 - Existing workflow retention windows are 2, 7, 14 and 30 days. GitHub platform expiry is still active; this change does not disable it.
 - No artifact deletion or retention-setting mutation was performed.
 
-GHCR package-version enumeration was unavailable because the authenticated token lacks `read:packages`. No GHCR mutation was attempted. No live DEV/STAGE/PROD host or remote backup/lease/evidence inventory was available; no live host was contacted.
+GHCR package-version enumeration was unavailable because the authenticated token lacks `read:packages`. No GHCR mutation was attempted. The existing production VPS endpoint and pinned SSH host identity are known; a read-only SSH inspection confirmed the guest resource profile already recorded in `security/infrastructure-as-code.md`. Privileged container, backup, volume, network and evidence inventories remain incomplete. No deployment was dispatched and no production configuration or data was changed. Host identifiers, access-control details and operational diagnostics are intentionally omitted from this public repository.
+
+## Existing VPS readiness and blockers
+
+- The observed host capacity matches the provider's published entry-level 1-vCPU / 2-GB / 25-GB VDS class. It is not yet accepted as capacity for three isolated contours plus shared ingress/media, backups, logs and reserved headroom. A provider-side resize decision is required before deployment; the published 4-vCPU / 8-GB / 90-GB class is the current planning target, not an order or an applied change.
+- Public network registration and the matching resource profile indicate Hosting-VDS, but the exact customer service ID and supported provider API are still unconfirmed. The current `infra/terraform/inventory` module validates logical contour identity and resource budgets only; it does not provision or resize a VPS. Do not configure a Selectel Terraform provider based only on BGP origin ASN.
+- Privileged container and host-state inspection, backup verification and reconciliation of the existing production deployment remain incomplete. The existing STAGE deployment has not yet been verified against the required independent application/database model. Do not deploy or promote until these acceptance gates pass.
+- No production configuration, containers, volumes, secrets, firewall rules or data were modified during this inspection.
 
 ## Automated deletion status
 
@@ -63,9 +70,10 @@ This statement does **not** apply to GitHub Actions artifact TTLs: their configu
 
 ## Remaining gates
 
-1. Provide the actual VPS provider/endpoint and independently pinned host keys; measure CPU, RAM, disk, filesystem, Docker and network capacity.
-2. Install separate DEV/STAGE root-owned host configuration and provision their environment-scoped credentials/approval records.
-3. Provision PROD promotion and release credentials with minimum required scopes.
-4. Obtain exact-head hosted CI and Security success and independent review.
-5. Deploy DEV, then STAGE; complete signed acceptance, recovery, load, media and browser checks.
-6. Only then enable separately approved production promotion and release publication.
+1. Obtain owner-authorized privileged read-only access to inspect Docker, actual resource usage, filesystem mountpoints, root-only backup inventory and the failed backup-verification journal; diagnose and pass an isolated restore before deployment.
+2. Decide and perform (through the Hosting-VDS panel) a capacity resize; the current planning target is at least 4 vCPU, 8 GB RAM and 90 GB disk. Verify the actual new guest capacity and free space afterward.
+3. Confirm the provider service ID and supported API. Keep Terraform provider-free until that is proven; add Ansible for repeatable guest configuration and retain the current production configuration as the import baseline.
+4. Reconcile the root-owned, locally modified production deployment tree without overwriting its changes; confirm existing Docker projects, volumes, ingress and current immutable production digest.
+5. Provision separate DEV/STAGE root-owned configuration, restricted deploy identities, pinned known_hosts, independent approval records and environment-scoped secrets.
+6. Obtain exact-head hosted CI/Security success and perform DEV, then STAGE acceptance, recovery, load, media and browser checks.
+7. Only then enable separately approved production promotion and release publication.

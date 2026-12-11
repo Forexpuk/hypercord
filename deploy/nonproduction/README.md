@@ -48,9 +48,15 @@ small VPS until capacity has been assessed.
   state keys and hostnames must be distinct. Explicit measured CPU/RAM/free-disk
   capacity and budgets for DEV, STAGE, PROD, shared services and headroom
   are required. The VPS itself is one provider resource, not three imports.
+  Read-only SSH inspection on 2026-12-12 confirmed the existing 1-vCPU /
+  approximately 1.9-GiB / 25-GB guest; this capacity is not accepted for
+  three contours. Provider account/service ID and a supported Hosting-VDS
+  API remain unconfirmed.
 - `../../infra/terraform/check_import_plan.py`: read-only initial import
   and post-import no-op plan admission. See the [IaC contract](../../security/infrastructure-as-code.md#prepared-single-vps-inventory-and-import-admission);
-  real provider/backend selection and live capacity remain unconfirmed.
+  real provider/backend selection remains unconfirmed. Live guest capacity
+  was measured read-only, but has not passed the three-contour resource-budget
+  gate; see `security/infrastructure-as-code.md`.
 
 For actual deployment, keep separate root-owned config directories and
 deployment identities. Provision independent setup/TURN/session/provider

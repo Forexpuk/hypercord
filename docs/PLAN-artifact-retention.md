@@ -64,7 +64,7 @@ An independent review initially flagged that expired leases retain `phase="activ
 - `test_stale_history_temp_wrong_mode_fails_closed` — Stale .history-*.tmp with wrong mode (0644) fails closed, no lease created
 - `test_stale_history_temp_not_owned_fails_closed` — Stale .history-*.tmp not owned by effective user fails closed; test simulates ownership mismatch by patching `os.geteuid`, so it works for both root and non-root
 
-**Test isolation:** `acquire()` calls `target.validate()` before locking; tests keep this validation real and stub only the expected Docker network-inspect response. They patch `stage_acceptance.observe` to return the synthetic deployment record, bypassing only container-runtime/health/application-policy observation, because these tests cover lease archival/orphan handling rather than full deployment acceptance. The separate `stage_acceptance_lab.py` now asserts exact revoked-lease archival, but it was not run in this session.
+**Test isolation:** `acquire()` calls `target.validate()` before locking; tests keep this validation real and stub only the expected Docker network-inspect response. They patch `stage_acceptance.observe` to return the synthetic deployment record, bypassing only container-runtime/health/application-policy observation, because these tests cover lease archival/orphan handling rather than full deployment acceptance. The separate `stage_acceptance_lab.py` was executed against real disposable Docker containers and asserts exact revoked-lease archival, permissions, evidence association, restart invalidation and replacement.
 
 **Pre-existing tests (StageLeaseTests):**
 - `test_expiry_boundary_and_revocation` — Lease expiry boundary and revocation phase
@@ -76,7 +76,7 @@ An independent review initially flagged that expired leases retain `phase="activ
 ## Out of Scope
 - No changes to public API, database schema, or cryptographic protocol
 - No deletion/cleanup of backups, images, GHCR versions, volumes, GitHub Actions artifacts, restic snapshots, or acceptance evidence
-- No live VPS connection, secret-value access, GHCR package mutation, deployment or production mutation
+- No live VPS deployment, secret-value access, GHCR package mutation or production mutation; a read-only SSH inspection of the existing production VPS was performed on 2026-12-12
 - No changes to the protected `main` branch ruleset or immutable version-tag ruleset
 
 ## Local Verification Performed — 2026-12-12
@@ -98,7 +98,7 @@ An independent review initially flagged that expired leases retain `phase="activ
 - **Automatic backup pruning is intentionally disabled**; backups accumulate and operator must monitor disk capacity and perform manual cleanup only under a separately reviewed recovery/retention procedure. No automated deletion or retention-days config reintroduced.
 
 ## Next Step
-The GitHub Actions artifact inventory and environment settings are recorded in [DEPLOYMENT-READINESS-2026-12-12.md](DEPLOYMENT-READINESS-2026-12-12.md). Remote DEV/STAGE/PROD artifact inventory remains pending an actual VPS endpoint and independently pinned SSH credentials. GHCR package-version inventory remains pending `read:packages` access. GitHub Actions artifact TTLs (2/7/14/30 days) remain platform-enforced; only deployment-backup pruning was disabled. Agree a separate archival policy before changing those TTLs.
+The GitHub Actions artifact inventory and environment settings are recorded in [DEPLOYMENT-READINESS-2026-12-12.md](DEPLOYMENT-READINESS-2026-12-12.md). The existing VPS endpoint and host identity are now confirmed through read-only SSH; privileged Docker/journal inspection and remote DEV/STAGE/PROD artifact inventory remain blocked by missing privileged access. GHCR package-version inventory remains pending `read:packages` access. GitHub Actions artifact TTLs (2/7/14/30 days) remain platform-enforced; only deployment-backup pruning was disabled. Agree a separate archival policy before changing those TTLs.
 
 ## Verification Checklist (Definition of Done)
 - [x] Acceptance criteria implemented
@@ -111,8 +111,9 @@ The GitHub Actions artifact inventory and environment settings are recorded in [
 - [x] Test suite executed in isolated worktree (95 passed; 136 subtests)
 - [x] Deployment backup pruning disabled and regression verified
 - [x] Hosted CI and Security passed for PR #161 head cf1fef1 (run IDs above)
-- [ ] Independent review and approval pending
-- [ ] VPS/SSH credentials provisioned and live DEV/STAGE inventory completed
+- [x] Branch ruleset verified: zero required PR approvals; no reviewer requested per owner policy
+- [x] Existing VPS endpoint and pinned SSH host identity confirmed read-only
+- [ ] Privileged Docker/journal access and live DEV/STAGE inventory completed
 - [ ] GitHub Actions artifact archival/expiry policy approved
 
 ## Verification continuation — 2026-12-12
@@ -126,7 +127,7 @@ The local owner-verification gate has been executed in the isolated worktree:
 - ShellCheck 0.10.0, shell syntax and `git diff --check`: PASS.
 - Full production promotion local E2E: **PASS** in the disposable Docker lab using a local immutable image ID and synthetic data. Exact-head hosted CI/Security still must rerun after the final commit; no live VPS or registry publish was performed.
 
-The read-only GitHub inventory and environment configuration are recorded in [DEPLOYMENT-READINESS-2026-12-12.md](DEPLOYMENT-READINESS-2026-12-12.md). All nine workflow Environments are provisioned with the documented branch/tag and reviewer rules. Repository variables/secrets and all environment secrets remain absent; deployment and publication remain disabled. No live VPS was contacted.
+The read-only GitHub inventory and environment configuration are recorded in [DEPLOYMENT-READINESS-2026-12-12.md](DEPLOYMENT-READINESS-2026-12-12.md). All nine workflow Environments are provisioned with the documented branch/tag and reviewer rules. Repository variables/secrets and all environment secrets remain absent; deployment and publication remain disabled. The existing production VPS was contacted read-only only; no live deployment or production mutation occurred.
 
 **Hosted CI/Security (PR #161, implementation head cf1fef1):**
 - CI run `48888960813`: success — Container/Build multi-arch, ShellCheck, Terraform inventory/import safety, isolated SSH/sudo, Caddy/Coturn, backup/restore, DEV/STAGE Docker isolation and recovery, production promotion/recovery, media, release image immutability, all client/server jobs.
@@ -134,6 +135,8 @@ The read-only GitHub inventory and environment configuration are recorded in [DE
 - PR reviews: `[]`; PR review comments: `[]`; no independent review submitted; PR remains draft.
 - These checks apply to `cf1fef1`, the implementation/documentation commit before current local docs-only corrections.
 
-**Important retention distinction:** automatic local backup pruning is disabled by this change. GitHub Actions artifact `retention-days` values (2/7/14/30) remain active and GitHub will expire those artifacts automatically. Do not claim that all automated deletion is disabled. GHCR package inventory and remote DEV/STAGE backup/evidence inventory remain pending because the current token lacks `read:packages` and no VPS endpoint/SSH credentials are configured.
+**Important retention distinction:** automatic local backup pruning is disabled by this change. GitHub Actions artifact `retention-days` values (2/7/14/30) remain active and GitHub will expire those artifacts automatically. Do not claim that all automated deletion is disabled. GHCR package inventory remains pending because the current token lacks `read:packages`; remote DEV/STAGE backup/evidence inventory remains incomplete pending privileged host access.
 
-The next required action is hosted CI/Security on the exact final PR head, followed by owner-provisioned VPS and scoped secrets, then DEV → STAGE acceptance. PROD promotion and release publication remain separately disabled until those gates pass.
+A follow-up hardening change gates the push-triggered Release Management job behind `RELEASE_MANAGEMENT_ENABLED=true`; the variable is absent by default, so the merge cannot trigger a tokenless Release Please failure. The release-automation unit test asserts this gate.
+
+The next required action is exact-head hosted CI/Security, then privileged read-only inspection and backup-verification diagnosis on the existing VPS, followed by a capacity decision and scoped DEV/STAGE credentials before any deployment. PROD promotion and release publication remain separately disabled until those gates pass.

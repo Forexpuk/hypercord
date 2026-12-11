@@ -341,8 +341,8 @@ See [crash recovery details](changelogs/2026-12-12-stage-lease-stale-temp-recove
 - Shell syntax, `git diff --check`: passed.
 - ShellCheck v0.10.0 passed in the pinned local image, network disabled and worktree mounted read-only; host binary unavailable.
 - Source compile checks for `stage_acceptance.py`, `tests/test_stage_lease.py`, and `tests/stage_acceptance_lab.py` passed.
-- No real Docker STAGE E2E was run in this session; `tests/stage_acceptance_lab.py` was not executed.
-- Hosted CI/Security on PR #161 at `cf1fef18fcf0b18ec1bcfdf21cc380b7af23145e`: CI run `48888960813` and Security run `48888960989` both success; key gates include Container/Build multi-arch, ShellCheck, Terraform, SSH/sudo, Caddy/Coturn, backup/restore, DEV/STAGE isolation/recovery, production promotion/recovery, media, release immutability, Gitleaks, CodeQL (Go/JS/TS/Java/C#), dependency SBOM, YARA-X, Actions audit, High/Critical gate. Independent review absent; PR remains draft. These checks cover the implementation head, not the current uncommitted doc-only edits.
+- Real Docker STAGE lease/review E2E passed in a disposable project; exact archived bytes, 0700/0600 modes, evidence association, restart invalidation and authorized replacement were verified. All disposable containers, volumes, networks and synthetic temp directories were removed after the run.
+- Hosted CI/Security on PR #161 at `cf1fef18fcf0b18ec1bcfdf21cc380b7af23145e`: CI run `48888960813` and Security run `48888960989` both success; key gates include Container/Build multi-arch, ShellCheck, Terraform, SSH/sudo, Caddy/Coturn, backup/restore, DEV/STAGE isolation/recovery, production promotion/recovery, media, release immutability, Gitleaks, CodeQL (Go/JS/TS/Java/C#), dependency SBOM, YARA-X, Actions audit, High/Critical gate. PR remained draft at this historical check; the repository ruleset requires zero PR approvals and no reviewer was requested per owner policy. These checks cover the implementation head, not the current uncommitted doc-only edits.
 
 
 ## 2026-12-12 — Deployment Backup Retention
@@ -352,3 +352,10 @@ See [crash recovery details](changelogs/2026-12-12-stage-lease-stale-temp-recove
 - **deploy:** Remove automatic age-based pruning of local backup archives and the implicit 14-day configuration. Preserve previous archives across successful and failed rollouts; require a separately approved retention/recovery policy before manual deletion. GitHub Actions artifact TTLs remain active.
 
 See [deployment backup retention details](changelogs/2026-12-12-deployment-backup-retention.md).
+
+
+## 2026-12-12 — Release Management Activation Gate
+
+### CI/CD
+
+- Gate push-triggered Release Please automation behind the explicit `RELEASE_MANAGEMENT_ENABLED=true` repository variable. With the variable absent, the job is skipped; provisioning the environment-scoped token alone does not activate release automation.
