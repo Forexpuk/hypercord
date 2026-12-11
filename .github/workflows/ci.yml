@@ -424,6 +424,12 @@ jobs:
       - name: Validate nonproduction ingress configuration and production Compose preservation
         run: python3 -m unittest discover -s deploy/nonproduction/tests -v
 
+      - name: Set up Go for the dependency-free Caddy test fixture
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache: false
+
       - name: Test Caddy runtime hardening
         run: bash deploy/tests/caddy-hardening.test.sh
 

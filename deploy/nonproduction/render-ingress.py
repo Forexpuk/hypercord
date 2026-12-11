@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Render a reviewed, direct-ingress Caddy configuration without changing a host."""
 import argparse
+import hashlib
 import ipaddress
 from pathlib import Path
 import re
@@ -8,6 +9,9 @@ import sys
 
 TEMPLATE = Path(__file__).resolve().parents[1] / "Caddyfile"
 SITE = "{$DOMAIN} {"
+# Exact previously reviewed stock production template, before header hardening.
+# Reject every other customized installed configuration.
+LEGACY_TEMPLATE_SHA256 = "052b91ddf2910293c6e156bd4b72e4f6746a5832ae29710cdebe2cbd48f45a82"
 PROXY = """    reverse_proxy server:8080 {
         flush_interval -1
     }
@@ -55,9 +59,10 @@ def render(template, production, production_host, dev_host, stage_host,
            dev_allow, stage_allow, dev_edge, stage_edge):
     # A custom installed production config requires a separate reviewed adapter.
     # Do not silently drop site blocks, global options or local hardening.
-    if production != template:
+    if (production != template and
+            hashlib.sha256(production.encode("utf-8")).hexdigest() != LEGACY_TEMPLATE_SHA256):
         raise ValueError("Installed production Caddyfile differs from the reviewed template")
-    if template.count(SITE) != 1 or template.count(PROXY) != 1:
+    if template.count("\n" + SITE) != 1 or template.count(PROXY) != 1:
         raise ValueError("Reviewed production template structure changed")
     hosts = [hostname(value) for value in (production_host, dev_host, stage_host)]
     if len(set(hosts)) != 3:
@@ -94,11 +99,13 @@ def render(template, production, production_host, dev_host, stage_host,
         return "\n".join(lines) + "\n"
 
     # Keep the actual production hostname, upstream and TLS/header policy.
-    result = [production.replace(SITE, f"{hosts[0]} {{").replace(PROXY, route("server"))]
+    preamble, sites = template.split("\n" + SITE, 1)
+    sites = SITE + sites
+    result = [preamble.rstrip(), sites.replace("{$DOMAIN}", hosts[0]).replace(PROXY, route("server"))]
     for host, upstream, allowed in zip(
         hosts[1:], ("hypercord-dev-upstream", "hypercord-stage-upstream"), allows
     ):
-        result.append(template.replace(SITE, f"{host} {{").replace(PROXY, route(upstream, allowed)))
+        result.append(sites.replace("{$DOMAIN}", host).replace(PROXY, route(upstream, allowed)))
     return "\n".join(part.rstrip() for part in result) + "\n"
 
 

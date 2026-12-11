@@ -79,7 +79,9 @@ Before applying anything on the VPS:
    team source CIDRs for DEV and STAGE. The renderer refuses a modified
    production Caddyfile, duplicate hostnames, overlapping edge CIDRs,
    unrestricted allowlists and allowlists overlapping the edge networks.
-   A customized installed Caddyfile requires a separately reviewed adapter.
+   The exact previous stock template is also accepted for migration to the
+   current response-header hardening policy. A customized installed Caddyfile
+   requires a separately reviewed adapter.
 4. Verify the generated configuration with the pinned Caddy image, the
    resolved Compose overlay, actual subnet identities and team access.
    The policy matches direct TCP peer addresses, not forwarded headers.
@@ -91,6 +93,14 @@ Before applying anything on the VPS:
    remain part of every subsequent Caddy reconciliation; the normal
    application release must not recreate Caddy. Re-render and revalidate
    before any edge-network replacement or address-policy change.
+
+All three configured hostnames inherit the same response-header
+hardening: strip explicit server/framework/proxy identifiers, including
+`Server`, `X-Server`, `X-Powered-By` and `X-Nextjs-*`, without
+removing functional or security headers. Explicit HTTP redirects and
+Caddy-generated errors also use the filter. Upstream status codes and
+API bodies are unchanged; this is disclosure reduction, not anonymous
+software or a substitute for patching.
 
 The shared proxy denies requests originating from either nonproduction edge
 network, including requests to the production hostname. The DEV and STAGE

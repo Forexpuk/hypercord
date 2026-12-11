@@ -33,6 +33,17 @@ class IngressTests(unittest.TestCase):
         self.assertEqual(config.count("handle @nonprod_edge"), 3)
         self.assertEqual(config.count("handle @team"), 2)
         self.assertNotIn("{$DOMAIN}", config)
+        self.assertEqual(config.count("(strip_server_fingerprint)"), 1)
+        self.assertEqual(config.count("import strip_server_fingerprint"), 9)
+        for host in ("prod", "dev", "stage"):
+            self.assertIn(f"http://{host}.example.test {{", config)
+            self.assertIn(f"redir https://{host}.example.test{{uri}} 308", config)
+
+    def test_exact_legacy_template_migrates(self):
+        old = (Path(__file__).parent / "fixtures/legacy.Caddyfile").read_text()
+        self.assertEqual(self.render(production=old), self.render())
+        with self.assertRaises(ValueError):
+            self.render(production=old + "# modified legacy template\n")
 
     def test_preserve_custom_production(self):
         with self.assertRaises(ValueError):

@@ -50,7 +50,7 @@ cleanup() {
       docker network rm "$net" >/dev/null || status=1
     fi
   done
-  rm -f -- "$work/dev.env" "$work/stage.env" "$work/Caddyfile" "$work/ca.crt"
+  rm -f -- "$work/dev.env" "$work/stage.env" "$work/Caddyfile" "$work/ca.crt" "$work/headers"
   rmdir -- "$work" || status=1
   exit "$status"
 }
@@ -110,19 +110,41 @@ for ((i=0;i<30;i++)); do
   sleep 1
 done
 [[ $ready == 1 ]] || { docker logs "$proxy" >&2; exit 1; }
+assert_no_fingerprint() {
+  if grep -Ei '^(server|x-server|x-powered-by|x-aspnet-version|x-aspnetmvc-version|x-generator|x-runtime|via|x-backend-server|x-served-by|x-nextjs-[^:]+|x-upstream-server|proxy-status):' "$work/headers"; then
+    echo 'Unexpected server fingerprint in response' >&2
+    return 1
+  fi
+}
 route() {
   local net=$1 host=$2 expected=$3
-  request "$net" "$host" --fail | python3 -c \
+  request "$net" "$host" --fail -D /dev/stderr 2>"$work/headers" | python3 -c \
     'import json,sys; d=json.load(sys.stdin); assert d["ok"] is True and d["max_users"] == int(sys.argv[1]), d' "$expected"
+  assert_no_fingerprint
+  grep -qi '^strict-transport-security:' "$work/headers"
+  grep -qi '^content-security-policy:' "$work/headers"
 }
 deny() {
   local net=$1 host=$2
   shift 2
-  [[ $(request "$net" "$host" -o /dev/null -w '%{http_code}' "$@") == 403 ]]
+  [[ $(request "$net" "$host" -o /dev/null -w '%{http_code}' -D /dev/stderr "$@" 2>"$work/headers") == 403 ]]
+  assert_no_fingerprint
+}
+redirect() {
+  local net=$1 host=$2
+  docker run --rm --network "$net" --entrypoint curl "$caddy_image" \
+    --noproxy '*' -sS --max-time 4 --resolve "$host:80:$(proxy_ip "$net")" \
+    -D - -o /dev/null "http://$host/test?sample=1" >"$work/headers"
+  grep -Eq '^HTTP/1.1 308 ' "$work/headers"
+  grep -Fqi "location: https://$host/test?sample=1" "$work/headers"
+  assert_no_fingerprint
 }
 route "$team_dev" dev.localhost 7
 route "$team_stage" stage.localhost 8
 route "$public" prod.localhost 9
+for host in dev.localhost stage.localhost prod.localhost; do
+  redirect "$public" "$host"
+done
 route "$team_dev" prod.localhost 9
 route "$team_stage" prod.localhost 9
 deny "$team_dev" stage.localhost
