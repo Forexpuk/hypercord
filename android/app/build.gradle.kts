@@ -100,8 +100,8 @@ android {
     }
 
     // CI/release collects these generated assets before the corresponding assemble task.
-    sourceSets.getByName("debug").assets.srcDir(project.layout.buildDirectory.dir("generated/licenseAssets/debug"))
-    sourceSets.getByName("release").assets.srcDir(project.layout.buildDirectory.dir("generated/licenseAssets/release"))
+    sourceSets.getByName("debug").assets.srcDir(layout.buildDirectory.dir("generated/licenseAssets/debug").get().asFile)
+    sourceSets.getByName("release").assets.srcDir(layout.buildDirectory.dir("generated/licenseAssets/release").get().asFile)
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
