@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 import zipfile
-from scripts.collect_windows_notices import INVENTORY, PACKS, SDK, collect, write_bundle
+from scripts.collect_windows_notices import INVENTORY, REQUIRED_PACKS, SDK, collect, write_bundle
 
 
 class WindowsNoticesTests(unittest.TestCase):
@@ -31,7 +31,8 @@ class WindowsNoticesTests(unittest.TestCase):
                        "packageFolders": {str(self.root): {}}}
         self.lock = {"dependencies": {"net10.0-windows/win-x64": {SDK: {"resolved": self.version, "contentHash": checksum}}}}
         self.runtime = []
-        for name in sorted(PACKS):
+        runtime_names = sorted(REQUIRED_PACKS | {"microsoft.aspnetcore.app.runtime.win-x64"})
+        for name in runtime_names:
             path = self.root / name / "10.0.1"
             path.mkdir(parents=True)
             (path / "LICENSE.TXT").write_bytes(b"original runtime\r\n")
@@ -41,7 +42,8 @@ class WindowsNoticesTests(unittest.TestCase):
         (self.sdk / "sdk.nuspec").write_text('<package><metadata><license type="file">terms.rtf</license></metadata></package>')
         (self.sdk / "terms.rtf").write_bytes(b"original SDK")
         report, contents = collect(self.assets, self.lock, self.runtime)
-        self.assertEqual(len(report["packages"]), 4)
+        self.assertEqual(len(report["packages"]), 5)
+        self.assertIn("microsoft.aspnetcore.app.runtime.win-x64", {p["package"] for p in report["packages"]})
         self.assertEqual(collect(self.assets, self.lock, list(reversed(self.runtime))), (report, contents))
         self.assertIn(b"original SDK", contents.values())
         self.assertIn(b"original runtime\r\n", contents.values())
@@ -71,6 +73,12 @@ class WindowsNoticesTests(unittest.TestCase):
     def test_missing_runtime_pack_rejected(self):
         with self.assertRaises(ValueError):
             collect(self.assets, self.lock, self.runtime[:-1])
+
+    def test_unknown_runtime_pack_name_rejected(self):
+        path = self.root / "not-a-microsoft-runtime" / "10.0.1"
+        path.mkdir(parents=True)
+        with self.assertRaises(ValueError):
+            collect(self.assets, self.lock, self.runtime + [str(path)])
 
     def test_path_escape_rejected(self):
         (self.sdk / "sdk.nuspec").write_text('<package><metadata><license type="file">../outside.txt</license></metadata></package>')

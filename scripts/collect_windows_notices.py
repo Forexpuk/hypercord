@@ -9,11 +9,12 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 NOTICE = re.compile(r"^(licen[cs]e|copying|unlicense|notice|copyright|authors|patents|third[-_]?party(?:[-_]?notices)?|eula|redist)(?:$|[._-])", re.I)
-PACKS = {
+REQUIRED_PACKS = {
     "microsoft.netcore.app.runtime.win-x64",
     "microsoft.windowsdesktop.app.runtime.win-x64",
     "microsoft.netcore.app.host.win-x64",
 }
+PACK_NAME = re.compile(r"^microsoft\\.[a-z0-9.]+\\.(?:runtime|host)\\.win-x64$")
 SDK = "Microsoft.Web.WebView2"
 INVENTORY = "WINDOWS_LICENSE_INVENTORY.json"
 
@@ -98,13 +99,13 @@ def collect(assets, lock, runtime_dirs):
         if not path.is_dir():
             raise ValueError(f"runtime pack is not a directory: {path}")
         name, version = path.parent.name.lower(), path.name
-        if name not in PACKS or not re.fullmatch(r"\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?", version):
+        if not PACK_NAME.fullmatch(name) or not re.fullmatch(r"\d+\.\d+\.\d+(?:[-.][A-Za-z0-9.-]+)?", version):
             raise ValueError(f"unexpected Windows runtime pack: {name}/{version}")
         if name in found and found[name] != path:
             raise ValueError(f"conflicting runtime pack: {name}")
         found[name] = path
-    if set(found) != PACKS:
-        raise ValueError(f"missing runtime packs: {sorted(PACKS - set(found))}")
+    if not REQUIRED_PACKS.issubset(found):
+        raise ValueError(f"missing required runtime packs: {sorted(REQUIRED_PACKS - set(found))}")
     inputs.extend((name, path.name, path, None) for name, path in found.items())
     records, contents = [], {}
     for name, version, directory, checksum in sorted(inputs):
