@@ -153,14 +153,30 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:', image_env)
         self.assertIn('org.opencontainers.image.source=\"https://github.com/nexxrt/safkjkgfasgfkdjalkaffa\"', dockerfile)
 
-    def test_server_image_publish_and_deploy_do_not_depend_on_client_signing(self):
+    def test_release_refuses_legacy_direct_production_before_candidate_build(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        self.assertNotIn('  deploy-production:', workflow)
+        self.assertNotIn('  production-ssh-smoke:', workflow)
+        self.assertNotIn('secrets.PRODUCTION_', workflow)
+        self.assertNotIn('"deploy $GITHUB_ACTOR $IMAGE_DIGEST"', workflow)
+        marker = '      - name: Refuse legacy direct production deployment\n'
+        self.assertLess(workflow.index(marker), workflow.index('      - name: Checkout full history'))
+        block = workflow.split(marker, 1)[1].split('\n\n      - name:', 1)[0]
+        self.assertIn('LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}', block)
+        body = block.split('        run: |\n', 1)[1]
+        script = '\n'.join(line[10:] for line in body.splitlines())
+        for flag, expected in (('', 0), ('false', 0), ('true', 1)):
+            with self.subTest(flag=flag):
+                result = subprocess.run(['bash', '-euo', 'pipefail', '-c', script],
+                                        env=dict(os.environ, LEGACY_PROD=flag),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_server_candidate_build_does_not_depend_on_client_signing(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         container_job = workflow.split('  container-publish:', 1)[1].split('  publish:', 1)[0]
-        deploy_job = workflow.split('  deploy-production:', 1)[1]
         container_needs = next(line.strip() for line in container_job.splitlines() if line.strip().startswith('needs:'))
-        deploy_needs = next(line.strip() for line in deploy_job.splitlines() if line.strip().startswith('needs:'))
         self.assertEqual(container_needs, 'needs: [validate-tag, ci, security]')
-        self.assertEqual(deploy_needs, 'needs: [validate-tag, ci, security, container-publish, candidate-runtime, production-ssh-smoke]')
 
     def test_deployment_ssh_uses_exact_root_owned_sudo_command(self):
         authorized_keys = (ROOT / 'deploy/authorized_keys.example').read_text(encoding='utf-8')
@@ -170,9 +186,9 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('hypercord-deploy ALL=(root) NOPASSWD: /usr/local/sbin/hypercord-deploy ""', sudoers)
         self.assertNotIn('docker', sudoers.lower())
 
-    def test_candidate_runtime_uses_published_digest_and_is_required_for_deploy(self):
+    def test_candidate_runtime_uses_published_digest_before_evidence(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
-        job = workflow.split('  candidate-runtime:\n', 1)[1].split('  production-ssh-smoke:\n', 1)[0]
+        job = workflow.split('  candidate-runtime:\n', 1)[1]
         self.assertIn('needs: [validate-tag, ci, security, container-publish]', job)
         self.assertIn('packages: read', job)
         self.assertNotIn('secrets.', job)
@@ -204,7 +220,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertNotIn('continue-on-error', workflow)
         self.assertNotIn('self-hosted', workflow)
         self.assertIn('group: nonproduction-rollout-', workflow)
-        runtime = release.split('  candidate-runtime:\n', 1)[1].split('  production-ssh-smoke:\n', 1)[0]
+        runtime = release.split('  candidate-runtime:\n', 1)[1]
         self.assertLess(runtime.index('Run disposable same-host'), runtime.index('Record verified candidate evidence'))
         self.assertLess(runtime.index('Record verified candidate evidence'), runtime.index('Upload immutable candidate evidence'))
         self.assertIn('release-candidate-${{ github.run_id }}-${{ github.run_attempt }}', runtime)
@@ -251,17 +267,14 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
 
     def test_production_ssh_smoke_is_tag_scoped_and_uses_only_a_no_token_probe(self):
         release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
-        smoke_job = release.split('  production-ssh-smoke:\n', 1)[1].split('\n  deploy-production:', 1)[0]
         ci_workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         manual = (ROOT / '.github/workflows/production-smoke.yml').read_text(encoding='utf-8')
         action = (ROOT / '.github/actions/production-ssh-smoke/action.yml').read_text(encoding='utf-8')
         smoke_script = (ROOT / 'deploy/production-ssh-smoke.sh').read_text(encoding='utf-8')
 
         self.assertNotIn('production-ssh-smoke:', ci_workflow)
-        self.assertIn("if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}", smoke_job)
-        self.assertIn('needs: [validate-tag, ci, security]', smoke_job)
-        self.assertIn('name: production', smoke_job)
-        self.assertIn('uses: ./.github/actions/production-ssh-smoke', smoke_job)
+        self.assertNotIn('production-ssh-smoke:', release)
+        self.assertNotIn('secrets.PRODUCTION_', release)
 
         self.assertIn('workflow_dispatch:', manual)
         self.assertIn('[[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF" == refs/tags/v* ]]', manual)

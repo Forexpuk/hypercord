@@ -234,7 +234,9 @@ the explicit repository variable `NONPRODUCTION_DEPLOY_ENABLED=true`
 would allow main dispatch. The workflow refuses activation while the
 legacy direct production auto-deploy variable `AUTO_DEPLOY_ENABLED=true`
 is present. This is a pre-cutover guard, not a replacement for the
-production gate. Existing PROD automation is otherwise unchanged.
+production gate. The draft Release workflow no longer contains a direct
+production job and refuses the legacy enabled flag before candidate build.
+The currently installed host commands and deployed main remain unchanged.
 Neither variable, the GitHub settings nor the VPS are changed by
 this code. Do not activate or merge as a finished three-contour system
 until the independently reviewed STAGE acceptance/lease and fail-closed

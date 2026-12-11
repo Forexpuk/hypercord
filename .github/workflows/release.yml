@@ -25,6 +25,17 @@ jobs:
       release_tag: ${{ steps.resolve.outputs.release_tag }}
       release_sha: ${{ steps.resolve.outputs.release_sha }}
     steps:
+      - name: Refuse legacy direct production deployment
+        env:
+          LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$LEGACY_PROD" != true ]] || {
+            echo '::error::Legacy direct production deployment is disabled. A separately authorized STAGE-gated promotion is required.'
+            exit 1
+          }
+
       - name: Checkout full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -865,105 +876,3 @@ jobs:
           path: ${{ runner.temp }}/candidate.json
           if-no-files-found: error
           retention-days: 30
-
-  production-ssh-smoke:
-    name: Production / Restricted SSH smoke test
-    if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}
-    needs: [validate-tag, ci, security]
-    runs-on: ubuntu-latest
-    environment:
-      name: production
-    timeout-minutes: 3
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout release commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.validate-tag.outputs.release_sha }}
-          persist-credentials: false
-
-      - name: Run no-deployment SSH probe
-        uses: ./.github/actions/production-ssh-smoke
-        with:
-          production-host: ${{ secrets.PRODUCTION_HOST }}
-          production-user: ${{ secrets.PRODUCTION_USER }}
-          ssh-private-key: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
-          ssh-known-hosts: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
-
-  deploy-production:
-    name: Production / Deploy immutable image
-    if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}
-    # Do not couple server rollout to Android/Windows artifact publication.
-    # A signed-client release can be repaired independently without blocking
-    # a validated server image from reaching production.
-    needs: [validate-tag, ci, security, container-publish, candidate-runtime, production-ssh-smoke]
-    runs-on: ubuntu-latest
-    environment:
-      name: production
-    timeout-minutes: 15
-    concurrency:
-      group: hypercord-production-deploy
-      cancel-in-progress: false
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - name: Validate production deployment secrets
-        env:
-          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
-          PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
-          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
-          PRODUCTION_SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
-        shell: bash
-        run: |
-          for name in PRODUCTION_HOST PRODUCTION_USER PRODUCTION_SSH_PRIVATE_KEY PRODUCTION_SSH_KNOWN_HOSTS; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::Missing production Environment secret: $name"
-              exit 1
-            fi
-          done
-          [[ "$PRODUCTION_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo '::error::PRODUCTION_HOST must be a DNS name or IPv4 address without a port.'; exit 1; }
-          [[ "$PRODUCTION_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { echo '::error::Invalid PRODUCTION_USER.'; exit 1; }
-
-      - name: Install dedicated SSH identity and pinned host keys
-        env:
-          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
-          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
-          PRODUCTION_SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
-        shell: bash
-        run: |
-          install -d -m 700 "$RUNNER_TEMP/hypercord-ssh"
-          printf '%s\n' "$PRODUCTION_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/hypercord-ssh/id_ed25519"
-          printf '%s\n' "$PRODUCTION_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/hypercord-ssh/known_hosts"
-          chmod 600 "$RUNNER_TEMP/hypercord-ssh/id_ed25519" "$RUNNER_TEMP/hypercord-ssh/known_hosts"
-          ssh-keygen -y -f "$RUNNER_TEMP/hypercord-ssh/id_ed25519" > /dev/null
-          ssh-keygen -F "$PRODUCTION_HOST" -f "$RUNNER_TEMP/hypercord-ssh/known_hosts" > /dev/null
-
-      - name: Deploy release digest through the restricted SSH command
-        env:
-          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
-          PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
-          GHCR_TOKEN: ${{ github.token }}
-          IMAGE_DIGEST: ${{ needs.container-publish.outputs.digest }}
-        shell: bash
-        run: |
-          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::Invalid image digest output.'; exit 1; }
-          printf '%s\n' "$GHCR_TOKEN" | ssh \
-            -i "$RUNNER_TEMP/hypercord-ssh/id_ed25519" \
-            -o IdentitiesOnly=yes \
-            -o BatchMode=yes \
-            -o PasswordAuthentication=no \
-            -o KbdInteractiveAuthentication=no \
-            -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$RUNNER_TEMP/hypercord-ssh/known_hosts" \
-            -o GlobalKnownHostsFile=/dev/null \
-            -o ConnectTimeout=15 \
-            -o ServerAliveInterval=15 \
-            -o ServerAliveCountMax=3 \
-            "$PRODUCTION_USER@$PRODUCTION_HOST" \
-            "deploy $GITHUB_ACTOR $IMAGE_DIGEST"
-
-      - name: Remove temporary SSH identity
-        if: ${{ always() }}
-        run: rm -rf "$RUNNER_TEMP/hypercord-ssh"
