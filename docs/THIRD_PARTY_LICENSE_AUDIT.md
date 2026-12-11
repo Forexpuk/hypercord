@@ -115,6 +115,42 @@ The static site is built with Next.js 16.4.6 using the webpack client compilatio
 
 Eight local Node fixture tests pass, covering nested package resolution, original notice-byte preservation, fail-closed handling of unmapped modules, lock/manifest version mismatch and licence conflicts, missing metadata/notices, symlink rejection, deterministic webpack module inventory output, and end-to-end CLI output generation. CI runs the same tests, performs collection after the production build, verifies the files exist in the static export, and uploads web/out for server E2E. The Docker web-builder stage runs the same collector and asserts the two notice files exist before copying the static site into the final image. The existing Geist OFL file remains separately shipped at /fonts/OFL.txt and continues to be checked byte-for-byte. This covers browser webpack modules only; inspect manually copied third-party assets and actual final container contents as part of release review. Actual Next build, module inventory and final image have not yet been re-run after this change.
 
+## Actual CI package inventories (2026-12-11)
+
+The full CI workflow was dispatched against commit f20d16aa9657b04bda855a098e614138778d7a44; see [run 48770247632](https://github.com/Forexpuk/hypercord/actions/runs/48770247632). The multi-architecture container build/scan, Linux client, web client, server/web integration, version metadata and conventional-title jobs passed. Android and Windows failed during the first platform integration attempt; both failures were traced to packaging integration (Android SourceSet rejecting a Gradle Provider, and the Windows collector's too-narrow runtime-pack allowlist). The Android SourceSet now receives concrete build directories, and the Windows collector now records additional SDK-selected Microsoft runtime/host packs. These fixes are in later commits and require a fresh CI run.
+
+The downloaded [web static artifact](https://github.com/Forexpuk/hypercord/actions/runs/48770247632) contains 58 files, including fonts/OFL.txt and both generated notice files. Its actual client compilation inventory contains 12 packages and reports zero missing licence metadata and zero missing notice files:
+
+| Package | Version | Declared licence |
+| --- | --- | --- |
+| @noble/ciphers | 2.4.0 | MIT |
+| @noble/curves | 2.4.0 | MIT |
+| @noble/hashes | 2.4.0 | MIT |
+| @noble/post-quantum | 0.7.1 | MIT |
+| @swc/helpers | 0.5.23 | Apache-2.0 |
+| dijkstrajs | 1.0.3 | MIT |
+| lucide-react | 1.77.0 | ISC |
+| next | 16.4.6 | MIT |
+| qrcode | 1.5.4 | MIT |
+| react | 19.3.1 | MIT |
+| react-dom | 19.3.1 | MIT |
+| scheduler | 0.28.0 | MIT |
+
+The Next package contributes 134 collected notice files because its distribution contains separately attributed bundled components. The report is based on actual production webpack client module identifiers, not all 88 production-candidate lock entries.
+
+The downloaded [container inventory artifact](https://github.com/Forexpuk/hypercord/actions/runs/48770247632) contains an actual amd64 APK database and source map: 18 installed package records from 11 source origins. The source map status is inventory_only_not_corresponding_source. Key source origins and packaging commits are:
+
+| Alpine source origin | Version | Binary packages | Declared licence | Exact aports packaging commit |
+| --- | --- | --- | --- | --- |
+| alpine-baselayout | 3.7.2-r1 | alpine-baselayout, alpine-baselayout-data | GPL-2.0-only | [60a7585](https://gitlab.alpinelinux.org/alpine/aports/-/commit/60a7585bbab2fa0f762504eb617dbca90216e31f) |
+| apk-tools | 3.0.12-r0 | apk-tools, libapk | GPL-2.0-only | [73569f2](https://gitlab.alpinelinux.org/alpine/aports/-/commit/73569f2a42a87e75f6b6c78ac0531680e1272188) |
+| busybox | 1.37.0-r32 | busybox, busybox-binsh, ssl_client | GPL-2.0-only | [b52cea3](https://gitlab.alpinelinux.org/alpine/aports/-/commit/b52cea3aa8201f39769a614bd1a3d422eafc8a1c) |
+| pax-utils | 1.3.9-r1 | scanelf | GPL-2.0-only | [c61801e](https://gitlab.alpinelinux.org/alpine/aports/-/commit/c61801eeacb3ffcd9c2025b09e402153bb93fb39) |
+| musl | 1.2.6-r3 | musl, musl-utils | MIT; musl-utils metadata is MIT AND BSD-2-Clause AND GPL-2.0-or-later | [8f79d39](https://gitlab.alpinelinux.org/alpine/aports/-/commit/8f79d39391b46d6dbf1800fb68b8212a21d5ee2e) |
+| ca-certificates | 20261020-r0 | ca-certificates, ca-certificates-bundle | MPL-2.0 AND MIT | [e78f598](https://gitlab.alpinelinux.org/alpine/aports/-/commit/e78f5987166c6ffbe23f6472e2e8f040298fe2da) |
+
+The other origins in the same inventory are alpine-keys, alpine-base, openssl, tzdata and zlib. The packaging commit identifies the exact Alpine recipe/patch revision; it is not itself the complete corresponding source. For the GPL packages, retrieve the upstream source archives named by each APKBUILD, all applied patches, configuration and build/install scripts, and preserve the applicable notices. The ca-certificates MPL-2.0 AND MIT files and the mixed musl-utils expression require file-level review. The CI artifact is amd64 only; the release source inventory must be reconciled separately for arm64. Do not treat these inventory links as a source offer or as proof that source-distribution obligations have been fulfilled.
+
 ## Release blockers
 
 - Retrieve exact upstream licence/notice files from locked packages; confirm the two Android runtime candidates, WebView2 terms and actual included components.
