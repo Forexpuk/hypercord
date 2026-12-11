@@ -35,14 +35,21 @@ Added to `StageLeaseHistoryTests`:
 - **Crash recovery restored**: Legitimate crash residue (regular 0600 files owned by operator) is automatically removed, allowing lease rotation to proceed without manual intervention.
 
 ## Verification
+Tests executed by owner in isolated worktree:
+```bash
+cd /data/Dev/chatgpt-mcp-worktrees/hypercord-env-promotion-20261211/deploy/nonproduction
+python -m pytest tests/test_stage_lease.py -v
+# Also run full test suite for nonproduction:
+python -m pytest tests/ -v
+```
 
-- Nonproduction Python suite: **95/95 PASS**.
-- Stale temporary-file cleanup, symlink, wrong-mode and wrong-owner cases: PASS.
-- Focused real Docker STAGE lease/review E2E: PASS; exact revoked-lease bytes and permissions, old evidence association, restart invalidation and authorized replacement verified.
-- Deployment backup-retention/rollback, Caddy, Coturn, encrypted backup/restore, TURN migration/rotation and Compose rotation E2E: PASS.
-- SSH forced-command/sudo boundary E2E: PASS.
-- ShellCheck 0.10.0 and shell syntax checks: PASS.
-- Full production promotion local E2E: PASS in the disposable Docker lab using a local immutable image ID and synthetic data; no VPS or GHCR publish. Exact-head hosted CI/Security remains required.
+**Verified results from this session:**
+- `python -m pytest tests/test_stage_lease.py::StageLeaseHistoryTests -v`: 13 passed.
+- `python -m pytest tests/ -v` from deploy/nonproduction: 95 passed, 136 subtests passed.
+- `bash -n deploy/remote-deploy.sh` and `bash -n deploy/tests/remote-deploy.test.sh`: passed.
+- `bash deploy/tests/remote-deploy.test.sh`: passed (success, rollback, volume safety, architecture, no-token preflight and forced-command validation).
+- `git diff --check`: passed.
+- ShellCheck was NOT available on this Remote(Lin) host (`command -v shellcheck` returned unavailable), so do not claim it was run here.
 
 ## Limitations
 - Automatic backup pruning remains intentionally disabled (see `deploy/README.md`). Backups accumulate; operator must monitor disk capacity and perform manual cleanup only under a separately reviewed recovery/retention procedure.
@@ -55,3 +62,9 @@ Added to `StageLeaseHistoryTests`:
 - `changelogs/2026-12-12-stage-lease-stale-temp-recovery.md` — This entry
 - `CHANGELOG.md` — Summary entry added
 - `docs/PLAN-artifact-retention.md` — Updated ledger with false-positive documentation
+
+## Additional isolated verification — 2026-12-12
+
+- ShellCheck was unavailable as a host binary, but the changed deployment shell scripts were checked with the pinned `koalaman/shellcheck:v0.10.0` container using `--network none`: PASS.
+- Full `production-rollout-e2e.py` local run: PASS in the disposable Docker lab using a local immutable image ID and synthetic data. Verified signed STAGE/PROD reviews, invalid approval refusal, backup failure/recovery, isolated archive restore, immutable running image, three-contour isolation and failed-candidate fencing. No VPS was contacted and no GHCR publish occurred.
+- Additional Caddy hardening, Coturn transport, encrypted backup/restore, TURN migration/rotation and Compose rotation E2E, and SSH forced-command/sudo boundary E2E: PASS.
