@@ -7,8 +7,8 @@ The project has two equal co-authors who are distinct individuals, not aliases o
 
 Neither co-author is subordinate to the other. This list records project authorship and the approval rule for project-wide licensing decisions. It does not transfer copyright or claim ownership of third-party material or every individual contribution. Ownership of each contribution remains subject to applicable law and any separate agreement.
 
-Each author retains the rights they own. Contributors retain copyright in their own contributions unless a separate written agreement states otherwise.
+Each author retains the rights they own. Under the proposed [Founders Agreement](FOUNDERS_AGREEMENT.md), both would receive equal, separate reciprocal rights in expressly admitted Covered Common Material, effective without requiring a separation or further consent. Independent product rights and revenue are distinct from official project governance. No such grant is effective while the agreement remains unsigned. See [GOVERNANCE.md](GOVERNANCE.md). Contributors retain copyright in their own contributions unless a separate written agreement states otherwise.
 
-A project-wide commercial licence, a replacement or amendment of the project-wide licence, or a transfer or exclusive licensing of project-wide intellectual property requires written approval from both co-authors and any additional rights holders whose permission is required.
+Except for exercise of separate founder grants under Section 16, a project-wide commercial licence, a replacement or amendment of the project-wide licence, or a transfer or exclusive licensing of project-wide intellectual property requires written approval from both co-authors and any additional rights holders whose permission is required.
 
 This file does not establish trademark registration or determine the legal owner of any particular mark. See LICENSE and TRADEMARKS.md.

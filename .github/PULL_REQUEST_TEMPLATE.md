@@ -9,6 +9,8 @@
 - [ ] I have identified third-party code, assets, generated content, and their applicable licences.
 - Paths changed and applicable licence(s): [list exact paths and HCL/MIT/other licence]
 - [ ] I agree to license my contribution under HCL for HCL-covered paths, or under MIT only for plugins/README.md, plugins/sdk/, and plugins/templates/, as applicable.
-- [ ] I understand that this declaration does not assign my copyright or permit relicensing my contribution under different terms without separate written permission.
+- [ ] For HCL-covered contributions only: I expressly grant both nexxrt and Forexpuk the separate founder copyright and limited patent permissions in HCL Section 16 and FOUNDERS_AGREEMENT.md Sections 3–5 and 7 for the identified contribution, including independent commercial/proprietary products and limited product sublicensing. I have authority to grant these rights. (Mark N/A for MIT-only or separately licensed contributions.)
+- Exact approved Founders Agreement revision and contribution scope / rights holder: [record revision, paths and rights holder, or N/A]
+- [ ] I understand that these declarations do not assign my copyright; the separate founder grant is limited to its express scope and other relicensing requires separate permission.
 
 If this pull request changes project-wide licensing, commercial exceptions, authorship, or project identity, both equal project co-authors must approve it in writing.

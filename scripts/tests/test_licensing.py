@@ -193,6 +193,92 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("not reasonably capable of cure", license_text)
         self.assertIn("affects only the permissions granted by the notifying Licensor", license_text)
 
+    def test_founder_exception_is_separate_and_narrow(self) -> None:
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        founder = license_text.split("16. SEPARATE FOUNDER INDEPENDENCE GRANTS", 1)[1]
+        public = license_text.split("3. NO SOFTWARE RESALE OR COMMERCIAL HOSTED SERVICES", 1)[1].split("4. COMMERCIAL ACTIVITIES", 1)[0]
+        self.assertIn("without a separate written Project-wide Commercial Licence", public)
+        self.assertIn("All other Recipients remain subject to this Section", public)
+        self.assertIn("does not itself grant rights in material without the necessary rights-holder consent", founder)
+        self.assertIn("including proprietary or differently licensed editions", founder)
+        self.assertIn("without further consent or royalties", founder)
+        self.assertIn("no separation, withdrawal, inactivity or dispute is required", founder)
+        self.assertIn("not the personal founder grant", founder)
+        self.assertIn("unrestricted commercial sublicensing", founder)
+        self.assertIn("The public HCL grant remains unchanged for everyone else", founder)
+        self.assertIn("does not impose HCL on separately authorised product distributions", founder)
+        self.assertIn("Retain the original HCL text", founder)
+        self.assertIn("No founder permission extends to third-party material", founder)
+
+    def test_founder_grants_survive_without_financial_dependence(self) -> None:
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        for phrase in (
+            "worldwide, non-exclusive, fully paid-up, royalty-free licence",
+            "irrevocable to the maximum extent permitted by mandatory law",
+            "each retains all revenue, profits, equity and proceeds",
+            "waives claims against the other for royalties, profit sharing",
+            "Neither is required to fund the official project",
+            "No obligation to disclose, contribute, synchronise or provide updates",
+            "survive withdrawal, inactivity, removal from a team or repository",
+            "No Founder may unilaterally revoke the other Founder's grant",
+            "A dispute or breach does not automatically terminate",
+            "Pre-existing debts, liabilities, common assets",
+            "Existing valid customer sublicences survive",
+            "no unilateral policy change can diminish an existing grant",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, agreement)
+        self.assertIn("Termination under this Section does not terminate a separate Section 16 grant", license_text)
+        self.assertIn("not to independent patent permissions expressly granted under Section 16", license_text)
+        self.assertIn("mandatory statutory termination", agreement)
+
+    def test_common_material_requires_explicit_rights_and_separate_admission(self) -> None:
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        template = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
+        self.assertIn("Neither the common ancestor nor the union of the snapshots is automatically licensed", agreement)
+        self.assertIn("A merge alone, an ordinary HCL declaration", agreement)
+        self.assertIn("Work developed independently remains outside Covered Common Material", agreement)
+        self.assertIn("no retroactive default", agreement)
+        self.assertIn("direct to both Founders", agreement)
+        self.assertIn("MIT-only contributions require no extra founder grant", contributing)
+        self.assertIn("separate affirmative founder grant", contributing)
+        self.assertIn("I expressly grant both nexxrt and Forexpuk", template)
+        self.assertIn("For HCL-covered contributions only", template)
+        self.assertIn("Mark N/A for MIT-only", template)
+
+    def test_governance_preserves_repositories_and_distinguishes_reserved_decisions(self) -> None:
+        governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
+        marks = (ROOT / "TRADEMARKS.md").read_text(encoding="utf-8")
+        self.assertIn("Forexpuk retains administrative control", governance)
+        self.assertIn("nexxrt retains control", governance)
+        self.assertIn("No transfer, detachment, deletion, archive, forced sync or migration is required", governance)
+        self.assertIn("No special second-Founder approval is required for each ordinary change or release beyond those existing rules", governance)
+        self.assertIn("Both Founders must approve in writing", governance)
+        self.assertIn("keep the last approved terms", governance)
+        self.assertIn("must have distinct identities", marks)
+        self.assertIn("A routine official release within existing authority does not require fresh approval", marks)
+
+    def test_founder_draft_activation_is_not_implied_by_repository_status(self) -> None:
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
+        status = license_text.split("14. DRAFT STATUS AND EFFECTIVENESS", 1)[1].split("15. GENERAL", 1)[0]
+        self.assertIn("both Project Authors have executed FOUNDERS_AGREEMENT.md", status)
+        self.assertIn("completed rights schedule, governing law, and identified parties", status)
+        self.assertIn("approved GOVERNANCE.md in writing", status)
+        self.assertIn("without publishing private identity details", status)
+        self.assertIn("Effectiveness is independent of subsequent public HCL/MIT publication", agreement)
+        self.assertIn("this draft neither activates nor suspends such a separate agreement", license_text)
+        self.assertIn("DRAFT — unsigned, not effective", agreement)
+        self.assertIn("No signatures are recorded in this draft", agreement)
+        self.assertIn("Pending review and signature", agreement)
+        self.assertIn("TO BE AGREED BEFORE SIGNING", agreement)
+        self.assertIn("DRAFT — not adopted", governance)
+        for copy in ("linux/LICENSE", "plugins/packages/LICENSE"):
+            self.assertEqual((ROOT / copy).read_bytes(), (ROOT / "LICENSE").read_bytes())
+
     def test_ci_generates_multiecosystem_and_container_license_reports(self) -> None:
         security = (ROOT / ".github" / "workflows" / "security.yml").read_text(encoding="utf-8")
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")

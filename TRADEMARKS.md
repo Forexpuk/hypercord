@@ -6,7 +6,7 @@ This policy accompanies the proposed HyperCord Community License. It is guidance
 
 The name **HyperCord**, the HyperCord logo, and project branding identify the official project. Copyright permission to use, modify, or redistribute HyperCord code does not automatically grant trademark permission.
 
-nexxrt and Forexpuk are equal project co-authors. Project-wide decisions about official releases, project identity, and commercial licensing require written approval from both co-authors, together with any additional rights holder whose permission is required. Neither co-author may imply the other's endorsement or grant rights in another person's marks.
+nexxrt and Forexpuk are equal project co-authors. Reserved decisions about official project identity and project-wide commercial licensing require written approval from both co-authors, together with any additional rights holder whose permission is required. Neither co-author may imply the other's endorsement or grant rights in another person's marks. Routine official releases under previously approved policies do not need a new joint brand approval; see GOVERNANCE.md. Founder Products under HCL Section 16 must have distinct identities and do not gain official branding rights.
 
 ## Forks and independent distributions
 
@@ -24,7 +24,7 @@ Fork distributions must also comply with the attribution requirements in Section
 
 ## Official status and endorsement
 
-Only a party authorised in writing by both Project Authors and by the actual owner(s) of the relevant rights may represent a distribution as an official HyperCord release or partner offering.
+Only a distribution authorised under the approved official-project policy and by the actual owner(s) of the relevant marks may be represented as official. New partner endorsements or reserved branding decisions require both Project Authors' written approval. A routine official release within existing authority does not require fresh approval.
 
 ## Reporting confusion
 

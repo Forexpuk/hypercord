@@ -13,7 +13,7 @@ The proposed licensing model is path-specific:
 - Third-party material remains under its own licence and must retain its required notices.
 - Documentation outside the paths expressly listed in LICENSE, branding, images, fonts, media, and other assets are not covered by HCL unless a separate notice says otherwise. The MIT-licensed plugin paths remain excluded from HCL.
 
-The HCL and MIT notices in this pull request are drafts. They are not effective until both equal project co-authors, nexxrt and Forexpuk, have approved the exact versions and all additional rights holders have authorised the inclusion of their material. See AUTHORS.md.
+The HCL and MIT notices in this pull request are drafts. They are not effective until both equal project co-authors, nexxrt and Forexpuk, have approved the exact versions and all additional rights holders have authorised the inclusion of their material. HCL also requires execution of the Founders Agreement, a completed rights schedule and approved governance under Section 14. See AUTHORS.md.
 
 ## Contributor declaration
 
@@ -23,10 +23,10 @@ For a contribution to be accepted:
 2. You must identify third-party code, assets, generated content, and other material included in the contribution, and provide their licence information.
 3. You must check the contribution-licensing declaration in the pull request template. The declaration must identify the applicable path-specific licence.
 4. You retain copyright ownership of your contribution. This project does not require copyright assignment or a broad CLA.
-5. For HCL-covered paths, you grant the rights needed to distribute your contribution under HCL. For plugins/README.md, plugins/sdk/, and plugins/templates/, you grant the rights needed to distribute your contribution under MIT.
-6. Your contribution may not be relicensed into a differently licensed commercial product without separate written permission from you or another documented right to do so.
+5. For HCL-covered paths, you must expressly accept the public HCL grant and separately grant both named Founders the independent product permissions in HCL Section 16 and FOUNDERS_AGREEMENT.md Sections 3–5 and 7, scoped to your identified contribution. This includes commercial and proprietary product use and limited product sublicensing; it does not assign copyright or make you a party to the Founders' financial or governance obligations. For plugins/README.md, plugins/sdk/, and plugins/templates/, you grant the rights needed to distribute your contribution under MIT.
+6. HCL acceptance alone does not permit commercial relicensing. Your separately recorded founder grant is the written permission for that specific use within its scope; other relicensing requires additional permission or another documented right.
 
-A pull request without the required declaration or third-party licence information must not be merged until the missing information is resolved. Reviewers must verify the declaration; merely opening a public pull request does not override third-party rights or grant rights in material the submitter does not control.
+For official HCL contributions, reviewers must record the separate affirmative founder grant against the exact approved agreement revision and accepted contribution. No merge or bot declaration substitutes for rights-holder consent. MIT-only contributions require no extra founder grant. A pull request without the required declaration or third-party licence information must not be merged until the missing information is resolved. Reviewers must verify the declaration; merely opening a public pull request does not override third-party rights or grant rights in material the submitter does not control.
 
 This policy applies prospectively. It does not retroactively change the terms governing earlier commits or contributions. The project must obtain the required permission for existing material before distributing it under HCL or MIT.
 
@@ -40,7 +40,7 @@ Independent plugins may use their own licences and may be commercial or closed-s
 
 ## Project-wide licensing decisions
 
-nexxrt and Forexpuk are equal project co-authors. A project-wide commercial licence, a replacement or amendment of the project-wide licence, or a transfer or exclusive licensing of project-wide intellectual property requires written approval from both co-authors and any additional rights holders whose rights are affected. Neither co-author may grant rights in another person's material.
+nexxrt and Forexpuk are equal project co-authors. A project-wide commercial licence, a replacement or amendment of the project-wide licence, or a transfer or exclusive licensing of project-wide intellectual property requires written approval from both co-authors and any additional rights holders whose rights are affected. Neither co-author may grant rights in another person's material. Exercise of already authorised separate founder rights does not require further approval. See GOVERNANCE.md for routine decisions and reserved matters.
 
 ## Attribution in forks
 

@@ -6,7 +6,7 @@ Project repository: https://github.com/Forexpuk/hypercord
 
 ## Project authors
 
-nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant rights in the other's material or authorise project-wide commercial resale or commercial hosted services. See AUTHORS.md and Section 13 of LICENSE.
+nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant rights in the other's material or authorise project-wide commercial resale or commercial hosted services. See AUTHORS.md and Section 13 of LICENSE. The proposed separate founder permissions under Section 16 and FOUNDERS_AGREEMENT.md are not yet effective; they would permit each Founder to independently commercialise expressly admitted common material without further approval.
 
 ## Licence boundaries
 
@@ -18,7 +18,7 @@ nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant
 
 ## Commercial hosting and resale
 
-If HCL becomes effective, standalone software resale, resale of paid access, and third-party commercial hosted application services require a separate written Project-wide Commercial Licence. Free non-commercial hosting, internal corporate use, ordinary infrastructure rental, and paid support for customer-controlled deployments remain permitted under Sections 3 and 4. Attribution is not a substitute for commercial authorisation.
+If HCL becomes effective, standalone software resale, resale of paid access, and third-party commercial hosted application services require a separate written Project-wide Commercial Licence. Free non-commercial hosting, internal corporate use, ordinary infrastructure rental, and paid support for customer-controlled deployments remain permitted under Sections 3 and 4. Attribution is not a substitute for commercial authorisation. For separately authorised Founder Products, retain historical HCL and copyright notices, identify the operative product terms, material modifications, and independent status, and provide visible HyperCord attribution. The founder exception does not extend to unrelated third parties or uncleared contributions.
 
 ## Attribution for redistributions
 
