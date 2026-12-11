@@ -2,6 +2,7 @@
 # Render Coturn's runtime credentials into its root-owned, read-only config.
 # Usage: render-coturn-config.sh /path/to/.env /path/to/turnserver.conf
 set -euo pipefail
+set +x
 
 usage() {
   echo "Usage: $0 ENV_FILE CONFIG_FILE" >&2

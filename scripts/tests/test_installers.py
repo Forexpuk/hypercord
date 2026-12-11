@@ -305,6 +305,9 @@ case "$url" in
   */deploy/migrate-turn-secret.sh)
     cp "$HYPERCORD_TEST_MIGRATION_SCRIPT" "$out"
     ;;
+  */deploy/rotate-turn-secret.sh)
+    cp "$HYPERCORD_TEST_ROTATION_SCRIPT" "$out"
+    ;;
   *)
     printf '# fetched %s\\n' "$url" > "$out"
     ;;
@@ -341,6 +344,7 @@ esac
                     "HYPERCORD_DOMAIN": "hc.example.com",
                     "HYPERCORD_TEST_RENDER_SCRIPT": _to_bash_path(ROOT / "deploy" / "render-coturn-config.sh"),
                     "HYPERCORD_TEST_MIGRATION_SCRIPT": _to_bash_path(ROOT / "deploy" / "migrate-turn-secret.sh"),
+                    "HYPERCORD_TEST_ROTATION_SCRIPT": _to_bash_path(ROOT / "deploy" / "rotate-turn-secret.sh"),
                     "HYPERCORD_TEST_CHOWN_LOG": _to_bash_path(chown_log),
                 },
                 mock_bin,
@@ -360,6 +364,7 @@ esac
             self.assertIn("root:65533", chown_calls)
             coturn_config = install_dir / "deploy" / "coturn" / "turnserver.conf"
             self.assertTrue((install_dir / "deploy" / "migrate-turn-secret.sh").is_file())
+            self.assertTrue((install_dir / "deploy" / "rotate-turn-secret.sh").is_file())
             self.assertIn("realm=hc.example.com", coturn_config.read_text(encoding="utf-8"))
             self.assertIn("static-auth-secret=0000000000000000000000000000000000000000000000000000000000000000", coturn_config.read_text(encoding="utf-8"))
             if os.name != "nt":
@@ -385,6 +390,7 @@ esac
                     "HYPERCORD_VERSION": "v1.6.0",
                     "HYPERCORD_TEST_RENDER_SCRIPT": _to_bash_path(ROOT / "deploy" / "render-coturn-config.sh"),
                     "HYPERCORD_TEST_MIGRATION_SCRIPT": _to_bash_path(ROOT / "deploy" / "migrate-turn-secret.sh"),
+                    "HYPERCORD_TEST_ROTATION_SCRIPT": _to_bash_path(ROOT / "deploy" / "rotate-turn-secret.sh"),
                     "HYPERCORD_TEST_CHOWN_LOG": _to_bash_path(chown_log),
                 },
                 mock_bin,
