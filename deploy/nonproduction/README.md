@@ -14,13 +14,15 @@ workflow must remain intact until a separately reviewed cutover.
 | Runtime config | independent | independent | existing |
 | Artifact | reviewed development digest | reviewed candidate digest | accepted candidate digest |
 
-The two nonproduction projects have independent bridge networks, persistent
-data and runtime environment files. No host HTTP ports or host directories
+The two nonproduction projects have independent, pre-provisioned internal
+bridge networks, persistent data and runtime environment files. The networks
+are external to the application Compose lifecycle; their reviewed CIDRs must
+remain stable across deployments. No host HTTP ports or host directories
 are published by the application-only Compose file. The existing public
-reverse proxy is the intended sole HTTP/TLS ingress; it must eventually join
-both nonproduction edge networks, with distinct hostnames and upstream
-aliases. DEV and STAGE access must be team-restricted before enabling ingress.
-This change does not install routes, expose DNS, or open host ports.
+reverse proxy is the intended sole HTTP/TLS ingress. A separate ingress
+overlay and configuration renderer are provided. DEV and STAGE access must
+be team-restricted before enabling ingress. This change does not install
+routes, expose DNS, or open host ports.
 
 One VPS means a shared kernel, Docker daemon, disk, ingress and failure
 domain. Docker networks are not a security boundary against host root or
@@ -36,8 +38,11 @@ small VPS until capacity has been assessed.
   test using synthetic tokens and local immutable image IDs.
 - `compose.vps.yml` and `vps-smoke.sh`: application-only same-VPS deployment foundation and real Docker regression.
   Requires independently approved image digest, runtime file, unique upstream
-  alias and CPU/memory limits. No production config is copied or loaded by
+  alias, pre-provisioned internal edge network and CPU/memory limits. No production config is copied or loaded by
   default. Do not use this as a complete public deployment.
+- `compose.ingress.yml`, `render-ingress.py` and `ingress-smoke.sh`: reviewed
+  shared Caddy topology, fail-closed configuration generator and real
+  three-instance HTTPS regression.
 - `../../infra/terraform/inventory`: provider-free inventory validation,
   not resource provisioning. One host identity is required; logical network,
   state keys and hostnames must be distinct.
@@ -50,10 +55,50 @@ production forced-command deployment must not be reused unchanged for DEV
 or STAGE: image authorization, locks, paths, backup and rollback scopes
 require explicit separation.
 
-Before activating public ingress, review the existing Caddy installation
-and TLS/cookie origins. Attach the proxy only to each intended edge network,
-without connecting applications directly to the other project's network.
-Verify TLS, WebSocket, denied cross-environment access and persistence.
+## Shared ingress (prepared, not activated)
+
+Use one Caddy on the production Compose project and the existing 80/443
+bindings and TLS/config volumes. The overlay attaches only Caddy to the
+external `hypercord-dev_edge` and `hypercord-stage_edge` networks. It
+preserves the production application and coturn service definitions. The
+nonproduction service is named `nonprod-app`, not `server`, to avoid
+ambiguous production DNS resolution; distinct upstream aliases select DEV
+and STAGE.
+
+Before applying anything on the VPS:
+
+1. Inventory the actual production Compose project, installed Caddyfile,
+   network subnets, published ports and available capacity.
+2. Provision and record two independent **internal** bridge networks with
+   explicit, non-overlapping IPv4/IPv6 CIDRs, after verifying the proposed
+   ranges do not conflict with existing host or container routes. Set
+   `NONPROD_EDGE_NETWORK` to the intended network. Never attach a
+   nonproduction application to the production or other contour network.
+3. Render a new file using `render-ingress.py --help` and the installed
+   Caddyfile, three approved hostnames, every actual edge CIDR, and explicit
+   team source CIDRs for DEV and STAGE. The renderer refuses a modified
+   production Caddyfile, duplicate hostnames, overlapping edge CIDRs,
+   unrestricted allowlists and allowlists overlapping the edge networks.
+   A customized installed Caddyfile requires a separately reviewed adapter.
+4. Verify the generated configuration with the pinned Caddy image, the
+   resolved Compose overlay, actual subnet identities and team access.
+   The policy matches direct TCP peer addresses, not forwarded headers.
+   An external CDN, load balancer or other proxy in front of Caddy is
+   unsupported until its trust and source-IP contract is explicitly reviewed.
+5. Apply only as an approved infrastructure cutover, with the original
+   production project name and the exact installed base Compose file.
+   Preserve the old configuration and plan rollback. The overlay must
+   remain part of every subsequent Caddy reconciliation; the normal
+   application release must not recreate Caddy. Re-render and revalidate
+   before any edge-network replacement or address-policy change.
+
+The shared proxy denies requests originating from either nonproduction edge
+network, including requests to the production hostname. The DEV and STAGE
+hostnames additionally require their respective team source IP ranges.
+This is application-level isolation on a shared host, not isolation from
+host administrators or a compromised shared proxy. Public DNS, actual
+peer-address behavior, certificate issuance, WebSocket and full browser
+flows still require live acceptance before enabling traffic.
 
 TURN/SFU are **not configured for external media** in this foundation.
 Plan distinct listener and relay port allocations on the shared IP and
@@ -67,6 +112,8 @@ STAGE production-like.
 ```sh
 bash deploy/nonproduction/smoke.sh "$(docker image inspect hypercord:ci --format '{{.Id}}')"
 bash deploy/nonproduction/vps-smoke.sh "$(docker image inspect hypercord:ci --format '{{.Id}}')"
+python3 -m unittest discover -s deploy/nonproduction/tests -v
+bash deploy/nonproduction/ingress-smoke.sh "$(docker image inspect hypercord:ci --format '{{.Id}}')"
 cd infra/terraform/inventory
 terraform fmt -check -recursive
 terraform init -backend=false -input=false
@@ -78,7 +125,9 @@ Both local two-project smoke tests succeeded on a previously built image,
 not the current commit. The VPS test also verified CPU/memory/PID limits,
 non-root execution, no published HTTP ports, denied cross-network HTTP in
 both directions, and data persistence after recreation. ShellCheck and Bash
-syntax checks passed. CI reruns the VPS test against its own built image.
-Terraform execution remains unverified locally: no binary was available and
-the release download timed out. The CI job must pass before merge. Neither
-public ingress nor browser/media acceptance has been verified.
+syntax checks passed. CI run 48782161754 passed the original VPS and Terraform checks. The new
+external-network VPS regression and three-instance HTTPS smoke passed
+locally using the same previously built image; seven ingress/Compose
+unit and configuration tests passed. The new CI revision must pass before
+merge. No public ingress, browser/media acceptance or live provisioning
+has been verified.

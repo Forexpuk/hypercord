@@ -1,7 +1,7 @@
 # Application-only DEV/STAGE topology on the same host as production.
 # Do not attach these networks to the production application.
 services:
-  server:
+  nonprod-app:
     image: ${NONPROD_IMAGE:?Set the reviewed immutable image}
     pull_policy: never
     restart: unless-stopped
@@ -44,6 +44,7 @@ services:
       start_period: 20s
 networks:
   edge:
-    internal: true
+    external: true
+    name: ${NONPROD_EDGE_NETWORK:?Set the pre-provisioned internal edge network}
 volumes:
   app_data:

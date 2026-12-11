@@ -398,7 +398,8 @@ jobs:
             /mnt/deploy/tests/turn-secret-rotation.e2e.sh /mnt/deploy/tests/caddy-hardening.test.sh \
             /mnt/deploy/offsite-backup.sh /mnt/deploy/tests/offsite-backup.test.sh \
             /mnt/scripts/install-server.sh /mnt/scripts/install-client.sh \
-            /mnt/deploy/nonproduction/smoke.sh /mnt/deploy/nonproduction/vps-smoke.sh
+            /mnt/deploy/nonproduction/smoke.sh /mnt/deploy/nonproduction/vps-smoke.sh \
+            /mnt/deploy/nonproduction/ingress-smoke.sh
 
       - name: Validate Bash syntax
         run: bash -n deploy/remote-deploy.sh deploy/production-ssh-smoke.sh deploy/tests/remote-deploy.test.sh scripts/install-server.sh scripts/install-client.sh deploy/render-coturn-config.sh deploy/migrate-turn-secret.sh deploy/tests/turn-secret-migration.test.sh deploy/rotate-turn-secret.sh deploy/tests/turn-secret-rotation.test.sh deploy/tests/turn-secret-rotation.e2e.sh scripts/scan-yara.sh
@@ -419,6 +420,9 @@ jobs:
           terraform init -backend=false -input=false
           terraform validate
           terraform test
+
+      - name: Validate nonproduction ingress configuration and production Compose preservation
+        run: python3 -m unittest discover -s deploy/nonproduction/tests -v
 
       - name: Test Caddy runtime hardening
         run: bash deploy/tests/caddy-hardening.test.sh
@@ -490,6 +494,11 @@ jobs:
         run: |
           image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"
           bash deploy/nonproduction/vps-smoke.sh "$image_id"
+
+      - name: Test three-contour HTTPS routing and access boundaries
+        run: |
+          image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"
+          bash deploy/nonproduction/ingress-smoke.sh "$image_id"
 
       - name: Test TURN secret rotation with real Docker containers
         run: sudo bash deploy/tests/turn-secret-rotation.e2e.sh

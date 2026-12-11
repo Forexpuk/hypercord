@@ -17,25 +17,33 @@ done
 compose() {
   local env=$1 project=$2
   shift 2
-  NONPROD_IMAGE="$image" NONPROD_ENV_FILE="$work/$env.env" NONPROD_UPSTREAM="hypercord-$env-upstream" NONPROD_CPU_LIMIT=0.5 NONPROD_MEMORY_LIMIT=256m \
+  NONPROD_EDGE_NETWORK="${project}_edge" NONPROD_IMAGE="$image" NONPROD_ENV_FILE="$work/$env.env" NONPROD_UPSTREAM="hypercord-$env-upstream" NONPROD_CPU_LIMIT=0.5 NONPROD_MEMORY_LIMIT=256m \
     docker compose --env-file /dev/null -f compose.vps.yml -p "$project" "$@"
 }
 cleanup() {
-  local status=$?
+  local status=$? project
   trap - EXIT
   compose dev "$dev" down --volumes >/dev/null || status=1
   compose stage "$stage" down --volumes >/dev/null || status=1
+  for project in "$dev" "$stage"; do
+    if docker network inspect "${project}_edge" >/dev/null 2>&1; then
+      docker network rm "${project}_edge" >/dev/null || status=1
+    fi
+  done
   rm -f -- "$work/dev.env" "$work/stage.env"
   rmdir -- "$work" || status=1
   exit "$status"
 }
 trap cleanup EXIT
+for project in "$dev" "$stage"; do
+  docker network create --internal "${project}_edge" >/dev/null
+done
 compose dev "$dev" config --quiet
 compose stage "$stage" config --quiet
 compose dev "$dev" up -d --wait --wait-timeout 90
 compose stage "$stage" up -d --wait --wait-timeout 90
-dev_id=$(compose dev "$dev" ps -q server)
-stage_id=$(compose stage "$stage" ps -q server)
+dev_id=$(compose dev "$dev" ps -q nonprod-app)
+stage_id=$(compose stage "$stage" ps -q nonprod-app)
 [[ -n $dev_id && -n $stage_id && $dev_id != "$stage_id" ]]
 for id in "$dev_id" "$stage_id"; do
   [[ $(docker inspect --format '{{.Image}}' "$id") == "$image" ]]
@@ -73,7 +81,7 @@ fi
 docker exec "$dev_id" sh -ec 'printf dev > /data/lab-marker'
 docker exec "$stage_id" sh -ec 'test ! -e /data/lab-marker; printf stage > /data/lab-marker'
 compose dev "$dev" up -d --force-recreate --wait --wait-timeout 90
-dev_id=$(compose dev "$dev" ps -q server)
+dev_id=$(compose dev "$dev" ps -q nonprod-app)
 [[ $(docker exec "$dev_id" cat /data/lab-marker) == dev ]]
 [[ $(docker exec "$stage_id" cat /data/lab-marker) == stage ]]
 echo "PASS: same-host DEV/STAGE limits, health, independent storage and blocked cross-network HTTP"
