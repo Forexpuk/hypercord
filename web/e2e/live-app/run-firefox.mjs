@@ -162,9 +162,21 @@ async function liveSignedWidgetFlow(){
     await type(activation+' input:not([type="checkbox"])',pin);
     await clickText("Проверить ключ и права");
     await find(activationReview);
+    const activationButton=activation+' button.primary';
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),true,
+      "activation must remain disabled until required display consent is explicit");
+    // ModuleState.enabled is not signed-widget activation; the managed Shell projection is the security boundary.
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"widget must remain hidden before activation consent");
     await click(activationReview+' input[type="checkbox"]:nth-of-type(1)');
-    // The second checkbox is inside its own label; use the two distinct labels.
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
+      "required display consent enables activation");
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"consent acknowledgement alone must not activate the widget");
+    // Opening the optional action remains an independent, optional permission.
     await click(activationReview+' label.choice:nth-of-type(2) input');
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
+      "optional action permission does not change the required-consent gate");
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,
+      "optional action permission alone must not activate the widget");
     await clickText("Запустить на 5 минут");
     await wait("approved widget in actual Shell",()=>evaluate("return Boolean(document.querySelector(arguments[0]+' svg'))",[widgetButton]));
   };
