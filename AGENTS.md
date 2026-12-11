@@ -28,7 +28,7 @@ HyperCord — приватный E2EE-мессенджер для небольш
 
 ### Техническая карта проекта
 
-- `server/` — Go 1.26.11 backend (`coder/websocket`, `modernc.org/sqlite`, без CGO):
+- `server/` — Go 1.26.12 backend (`coder/websocket`, `modernc.org/sqlite`, без CGO):
   - `cmd/server/main.go` — загрузка конфигурации, запуск HTTP API и корректное завершение по SIGTERM/SIGINT.
   - `internal/api/handlers.go` — HTTP API, TOTP endpoints и выдача Web SPA.
   - `internal/ws/hub.go` — WebSocket hub: chat, signals, presence и device sessions.
