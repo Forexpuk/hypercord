@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import tomllib
 import unittest
 from pathlib import Path
@@ -107,6 +108,18 @@ class LicensingMetadataTests(unittest.TestCase):
         notice = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
         self.assertIn("third-party commercial hosted application services", readme)
         self.assertIn("third-party commercial hosted application services require a separate written", notice)
+
+    def test_geist_fonts_retain_upstream_licence(self) -> None:
+        fonts = ROOT / "web" / "public" / "fonts"
+        # Git blob ID of the exact upstream v1.9.0 OFL.txt.
+        data = (fonts / "OFL.txt").read_bytes()
+        blob = b"blob " + str(len(data)).encode("ascii") + b"\0" + data
+        self.assertEqual(hashlib.sha1(blob).hexdigest(), "04e95fc550855eb44416b9db1f6722f5cb7342db")
+        notice = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
+        self.assertIn("web/public/fonts/OFL.txt", notice)
+        self.assertIn("outside the HCL grant", notice)
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("cmp web/public/fonts/OFL.txt web/out/fonts/OFL.txt", ci)
 
     def test_equal_authors_and_draft_approval_are_recorded(self) -> None:
         authors = (ROOT / "AUTHORS.md").read_text(encoding="utf-8")

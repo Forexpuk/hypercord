@@ -199,6 +199,12 @@ jobs:
         working-directory: web
         run: npm run build
 
+      - name: Verify packaged Geist font licence
+        run: |
+          cmp web/public/fonts/OFL.txt web/out/fonts/OFL.txt
+          cmp web/public/fonts/geist-local.woff2 web/out/fonts/geist-local.woff2
+          cmp web/public/fonts/geist-mono-local.woff2 web/out/fonts/geist-mono-local.woff2
+
       - name: Upload generated static site for server E2E
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

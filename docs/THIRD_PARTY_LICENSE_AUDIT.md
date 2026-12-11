@@ -1,0 +1,61 @@
+# Third-party licence audit (draft evidence record)
+
+**Not a legal clearance or a complete redistribution notice set.** This is a snapshot of the licensing PR #157 at head `a0930ee6a8bd8048169c46e0a8fda1bb95fce216`, reviewed on 2026-12-11. Reconcile this record against the final release candidate, every target platform and architecture, and upstream notices before adoption. The HCL draft remains ineffective; this document does not grant rights in third-party material.
+
+## Evidence
+
+- [Source licence inventory](https://github.com/Forexpuk/hypercord/actions/runs/48761804169/artifacts/16511655407): Trivy and cargo-license JSON. 917 third-party lockfile records, 47 without reported licence metadata; 870/917 have metadata. Excludes the two first-party root records. Counts are records, not unique shipped binaries.
+- [Web artifact](https://github.com/Forexpuk/hypercord/actions/runs/48761846286/artifacts/16511815202), [Android debug APK](https://github.com/Forexpuk/hypercord/actions/runs/48761846286/artifacts/16510908214), [Windows executable](https://github.com/Forexpuk/hypercord/actions/runs/48761846286/artifacts/16510727952), [Linux archive](https://github.com/Forexpuk/hypercord/actions/runs/48761846286/artifacts/16509354125).
+- [Earlier container inventory](https://github.com/Forexpuk/hypercord/actions/runs/48560055118/artifacts/16411473280) is evidence for the preceding head only, not the current build.
+
+## Missing metadata triage
+
+The 47 records are accounted for below. Classifications refer to observed lockfile configurations and build layout; a runtime-classpath entry is not proof of inclusion, and build-only classification is not a waiver of obligations if that tool is itself redistributed.
+
+| Classification | Count | Evidence |
+| --- | ---: | --- |
+| Android release runtime candidates | 2 | releaseRuntimeClasspath |
+| Android lint / test only | 21 | androidLintTool, unified-test-platform or debugUnitTest configurations |
+| npm native platform build tooling / development candidates | 22 | Next SWC, Rolldown, optional/test tooling; static export copies web/out, not node_modules |
+| Windows test-only | 1 | HyperCord.Tests/packages.lock.json |
+| Windows runtime candidate | 1 | HyperCord.csproj and windows/packages.lock.json |
+
+### Runtime candidates
+
+| Component | Version | Evidence / status |
+| --- | --- | --- |
+| com.google.errorprone:error_prone_annotations | 2.26.0 | [Versioned Maven POM](https://central.sonatype.com/artifact/com.google.errorprone/error_prone_annotations/2.26.0) declares Apache-2.0. Collect actual JAR notices; verify inclusion in APK. |
+| com.google.guava:listenablefuture | 1.0 | [Versioned Maven metadata](https://central.sonatype.com/artifact/com.google.guava/listenablefuture/1.0) declares Apache-2.0. Collect actual JAR notices; verify inclusion in APK. |
+| Microsoft.Web.WebView2 | 1.0.4370.26 | Direct Windows SDK reference. [Microsoft distribution guidance](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution) distinguishes SDK components and Runtime. The exact NuGet package licence and redistributable notices still require retrieval and review; no SPDX classification is asserted. |
+
+### Build and test candidates (not cleared for redistribution)
+
+Android lint/test only: error_prone_annotations 2.50.0; failureaccess 1.0.3; guava 33.7.2-jre; listenablefuture 9999.0-empty-to-avoid-conflict-with-guava; jimfs 1.1; protobuf-java 3.25.5; istack-commons-runtime 3.0.8; FastInfoset 1.2.16; commons-codec 1.17.1; commons-io 2.16.1; commons-logging 1.2; jakarta.activation-api 1.2.1; jakarta.xml.bind-api 2.3.2; commons-compress 1.27.1; commons-lang3 3.16.0; httpclient 4.5.6; httpcore 4.4.16; httpmime 4.5.6; jaxb-runtime 2.3.2; txw2 2.3.2; hamcrest-core 1.3.
+
+npm: six @next/swc packages (16.4.6: darwin-arm64, darwin-x64, linux-arm64-gnu, linux-arm64-musl, win32-arm64-msvc, win32-x64-msvc); fourteen @rolldown/binding packages (1.3.4: android-arm-eabi, android-arm64, darwin-arm64, darwin-x64, freebsd-x64, linux-arm-gnueabihf, linux-arm64-gnu, linux-arm64-musl, linux-ppc64-gnu, linux-s390x-gnu, openharmony-arm64, wasm32-wasi, win32-arm64-msvc, win32-x64-msvc); fsevents 2.3.3; napi-windows-process-start-time 0.1.0. The latter sixteen are marked Dev in the scanner package records. Confirm actual bundled modules and native build-tool exclusion; a lockfile dependency alone is not distribution evidence.
+
+NuGet test-only: xunit.abstractions 2.0.3 (test project, IsPackable=false). Verify release output excludes test assemblies.
+
+## Actual CI packaging findings
+
+The inspected web ZIP (55 entries), APK (499 entries), Linux tarball (one executable) and Windows ZIP (one executable) contain no separately named licence/notice/copyright files. This is a packaging gap, not proof that no embedded notices exist, and CI artifacts are not proof of final release contents. Inspect .NET single-file bundled assemblies, Android DEX and resources, Rust linked crates and web bundles; collect corresponding notices and obligations.
+
+The web ZIP contains the two Geist WOFF2 fonts with embedded version 1.900 and OFL-1.1 declarations. Their SHA-256 values match the following inspected artifact files; the Git blob IDs match the repository source at the reviewed head.
+
+| File | SHA-256 |
+| --- | --- |
+| fonts/geist-local.woff2 | 3626eba547294501c8a4d662c7d9ea3b49734409a4c5a1ccf12fa86429b1687e |
+| fonts/geist-mono-local.woff2 | 5d93ee62680bbec1abc5405c2658311f9396f6f9a821ef8551ec463887e600d4 |
+
+The upstream [v1.9.0 OFL.txt](https://github.com/vercel/geist-font/blob/v1.9.0/OFL.txt), blob `04e95fc550855eb44416b9db1f6722f5cb7342db`, matches the embedded copyright year and licence declaration. The accompanying text is now retained in web/public/fonts/OFL.txt, with a CI check that the web export copies it unchanged. Exact upstream binary provenance or modification history has not been established. Do not remove the font metadata or apply HCL restrictions to these third-party fonts.
+
+The previous container inventory identifies 18 Alpine packages, including GPL-2.0-only BusyBox, apk-tools, libapk, scanelf and related packages. It also enumerates modules for four Go binaries, but those binary package records lack licence fields. Review the matching Alpine package source and licence obligations (including applicable corresponding-source requirements), reconcile Go binary modules against the source inventory, and verify all target architectures. Merely redistributing separate GPL-covered OS packages in the container does not establish that HyperCord application code must be GPL-licensed.
+
+## Release blockers
+
+- Retrieve exact upstream licence/notice files from locked packages; confirm the two Android runtime candidates, WebView2 terms and actual included components.
+- Resolve MPL/EPL/LGPL and other nontrivial licence expressions; distinguish OR alternatives from AND obligations. Inspect static linking, source availability, any modifications and the actual distribution method.
+- Prepare an accurate per-platform notice set and satisfy applicable source distribution/source offer obligations. Include relevant .NET runtime, Go toolchain/runtime, JavaScript bundle, and OS package notices even where not enumerated by application lockfiles.
+- Confirm provenance for project branding and other bundled assets; distinguish third-party assets from first-party material.
+- Package notices alongside Linux/Windows deliverables, inside Android distributions or in accompanying accessible distribution materials, and in the web and container outputs as applicable; validate the real final release artifacts. The Geist fix is not a substitute for these steps.
+- Obtain both project authors' explicit approval of the exact substantive licence, rights clearance for existing contributions, and qualified legal review. Do not treat this record or green tests as approval.

@@ -40,6 +40,10 @@ This notice is not a complete third-party licence inventory. Before publishing a
 
 The following repository assets are explicitly outside the HCL grant in this draft and must not be redistributed under HCL alone: `hypercord_banner.png`, `linux/icons/icon.ico`, `linux/icons/icon.png`, `web/public/favicon.svg`, `web/public/fonts/geist-local.woff2`, and `web/public/fonts/geist-mono-local.woff2`. Their copyright and licence provenance must be confirmed, and any required separate notices or permissions must accompany a release that includes them.
 
+The two Geist fonts identify version 1.900, copyright 2024 The Geist Project Authors, and SIL Open Font License 1.1 in their embedded font metadata. The upstream v1.9.0 licence text is preserved verbatim in [web/public/fonts/OFL.txt](web/public/fonts/OFL.txt), outside the HCL grant, and is included in the static web distribution. See [the upstream licence](https://github.com/vercel/geist-font/blob/v1.9.0/OFL.txt). This addresses the missing accompanying licence text; exact upstream font-file provenance and any modifications still require confirmation.
+
+See [the dependency and packaging audit](docs/THIRD_PARTY_LICENSE_AUDIT.md) for the recorded evidence and unresolved release obligations. This record is not a complete third-party notice set.
+
 ## Plugins
 
 Independent plugins are not automatically covered by HCL merely because they integrate with HyperCord. Plugin authors should publish their own licence and third-party notices. A plugin that copies or adapts HCL-covered HyperCord code must comply with HCL for that code. SDK and starter-template material is proposed to be licensed separately under MIT as described above.
