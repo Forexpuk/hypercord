@@ -498,6 +498,41 @@ CREATE TABLE IF NOT EXISTS module_secrets (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (module_id, key)
 );
+
+CREATE TABLE IF NOT EXISTS language_packs (
+  locale              TEXT PRIMARY KEY,
+  package_id          TEXT NOT NULL UNIQUE,
+  version             TEXT NOT NULL,
+  display_name        TEXT NOT NULL,
+  direction           TEXT NOT NULL,
+  core_schema_version INTEGER NOT NULL,
+  publisher           TEXT NOT NULL DEFAULT '',
+  local_origin        INTEGER NOT NULL DEFAULT 0,
+  content_digest      TEXT NOT NULL,
+  canonical_json      TEXT NOT NULL,
+  translated_keys     INTEGER NOT NULL DEFAULT 0,
+  reference_keys      INTEGER NOT NULL DEFAULT 0,
+  installed_by        TEXT NOT NULL DEFAULT '',
+  installed_at        INTEGER NOT NULL,
+  updated_at          INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS localization_state (
+  id             INTEGER PRIMARY KEY CHECK (id = 1),
+  default_locale TEXT NOT NULL DEFAULT 'en',
+  revision       INTEGER NOT NULL DEFAULT 0,
+  updated_by     TEXT NOT NULL DEFAULT '',
+  updated_at     INTEGER NOT NULL DEFAULT 0
+);
+
+INSERT OR IGNORE INTO localization_state (id, default_locale, revision, updated_by, updated_at)
+VALUES (1, 'en', 0, '', 0);
+
+CREATE TABLE IF NOT EXISTS user_locale_preferences (
+  user_id    TEXT PRIMARY KEY,
+  locale     TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `
 	if _, err := s.DB.Exec(schema); err != nil {
 		return err

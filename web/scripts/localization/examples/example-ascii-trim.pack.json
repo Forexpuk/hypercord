@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "package_id": "org.example.hypercord.ascii-trim",
+  "version": "1.0.0",
+  "locale": "ja",
+  "display_name": " 日本語 ",
+  "direction": "ltr",
+  "core_schema_version": 1,
+  "publisher": " Example Publisher ",
+  "messages": {
+    "settings.shell.title": "設定",
+    "settings.appearance.title": "外観",
+    "settings.messages.title": "メッセージ",
+    "settings.notifications.title": "通知",
+    "settings.shell.tab.media": "通話とメディア E2EE",
+    "settings.shell.tab.security": "セキュリティとデバイス",
+    "settings.language.title": "表示言語",
+    "call.scope.sfu": "Go-SFU · {count} 人"
+  }
+}

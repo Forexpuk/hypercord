@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -163,6 +166,7 @@ func TestParseAndValidatePackSuccessAndDigestDeterminism(t *testing.T) {
 	ref := map[string]string{
 		"settings.title":   "Settings",
 		"dialogs.greeting": "Hello, {name} ({count})",
+		"emoji.title":      "Emoji",
 	}
 	rawA := []byte(`{
 		"schema_version": 1,
@@ -175,13 +179,15 @@ func TestParseAndValidatePackSuccessAndDigestDeterminism(t *testing.T) {
 		"local_origin": true,
 		"messages": {
 			"dialogs.greeting": "{count}件: こんにちは、{name}",
-			"settings.title": "設定"
+			"settings.title": "設定",
+			"emoji.title": "\uD83D\uDE00"
 		}
 	}`)
 	rawB := []byte(`{
 		"messages": {
 			"settings.title": "設定",
-			"dialogs.greeting": "{count}件: こんにちは、{name}"
+			"dialogs.greeting": "{count}件: こんにちは、{name}",
+			"emoji.title": "\uD83D\uDE00"
 		},
 		"local_origin": true,
 		"core_schema_version": 1,
@@ -207,7 +213,7 @@ func TestParseAndValidatePackSuccessAndDigestDeterminism(t *testing.T) {
 	if packA.ContentDigest() != packB.ContentDigest() {
 		t.Fatalf("expected deterministic canonical digest, got %s vs %s", packA.ContentDigest(), packB.ContentDigest())
 	}
-	if packA.TranslatedKeys() != 2 || packA.ReferenceKeys() != 2 {
+	if packA.TranslatedKeys() != 3 || packA.ReferenceKeys() != 3 {
 		t.Fatalf("unexpected coverage: %d/%d", packA.TranslatedKeys(), packA.ReferenceKeys())
 	}
 	// Mutating accessor results must never change the validated representation
@@ -259,6 +265,14 @@ func TestParseAndValidatePackRejections(t *testing.T) {
 		{
 			name: "invalid UTF-8 rejected",
 			raw:  []byte{0x7B, 0xFF, 0x7D},
+		},
+		{
+			name: "unpaired high UTF-16 surrogate rejected",
+			raw:  []byte(`{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,"messages":{"settings.title":"\uD800"}}`),
+		},
+		{
+			name: "unpaired low UTF-16 surrogate rejected",
+			raw:  []byte(`{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,"messages":{"settings.title":"\uDC00"}}`),
 		},
 		{
 			name: "duplicate top-level key",
@@ -354,6 +368,77 @@ func TestParseAndValidatePackRejections(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := ParseAndValidatePack(tc.raw, ref, 1); err == nil {
 				t.Fatalf("expected ParseAndValidatePack to reject %s, but it succeeded", tc.name)
+			}
+		})
+	}
+}
+
+func TestSharedCrossRuntimeCanonicalPackVectors(t *testing.T) {
+	const localizationRoot = "../../../web/scripts/localization"
+	manifestPath := filepath.Join(localizationRoot, "testdata", "cross-runtime-vectors.json")
+	manifestBytes, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("read shared vector manifest: %v", err)
+	}
+	var manifest struct {
+		Vectors []struct {
+			Name   string `json:"name"`
+			File   string `json:"file"`
+			Locale string `json:"locale"`
+			Digest string `json:"digest"`
+		} `json:"vectors"`
+	}
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatalf("decode shared vector manifest: %v", err)
+	}
+	if len(manifest.Vectors) < 2 {
+		t.Fatalf("expected at least two shared cross-runtime vectors, got %d", len(manifest.Vectors))
+	}
+	for _, vector := range manifest.Vectors {
+		t.Run(vector.Name, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join(localizationRoot, vector.File))
+			if err != nil {
+				t.Fatalf("read pack vector %q: %v", vector.File, err)
+			}
+			pack, err := ParseAndValidatePack(raw, nil, PackSchemaVersion)
+			if err != nil {
+				t.Fatalf("ParseAndValidatePack: %v", err)
+			}
+			if pack.Metadata().Locale != vector.Locale {
+				t.Fatalf("canonical locale = %q, want %q", pack.Metadata().Locale, vector.Locale)
+			}
+			if pack.ContentDigest() != vector.Digest {
+				t.Fatalf("canonical digest = %q, want %q", pack.ContentDigest(), vector.Digest)
+			}
+		})
+	}
+}
+func TestRejectsNonASCIIMetadataEdgeWhitespace(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{
+			name: "display name with leading BOM",
+			raw:  `{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"\uFEFF日本語","direction":"ltr","core_schema_version":1,"local_origin":true,"messages":{"settings.title":"設定"}}`,
+		},
+		{
+			name: "publisher with leading BOM",
+			raw:  `{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"publisher":"\uFEFFExample","messages":{"settings.title":"設定"}}`,
+		},
+		{
+			name: "publisher with leading NEL",
+			raw:  `{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"publisher":"\u0085Example","messages":{"settings.title":"設定"}}`,
+		},
+		{
+			name: "message containing only BOM whitespace",
+			raw:  `{"schema_version":1,"package_id":"community.ja","version":"1.0.0","locale":"ja","display_name":"日本語","direction":"ltr","core_schema_version":1,"local_origin":true,"messages":{"settings.title":"\uFEFF"}}`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseAndValidatePack([]byte(tc.raw), nil, PackSchemaVersion); err == nil {
+				t.Fatalf("expected non-ASCII edge whitespace to be rejected")
 			}
 		})
 	}

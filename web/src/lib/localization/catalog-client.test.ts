@@ -1,0 +1,209 @@
+import { createHash } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import {
+  LocalizationCatalogClient,
+  type FetchLike,
+  type ServerLanguagePackMeta,
+  type StorageLike,
+} from "./catalog-client";
+
+class MemoryStorage implements StorageLike {
+  private readonly map = new Map<string, string>();
+  get length() {
+    return this.map.size;
+  }
+  key(index: number) {
+    return Array.from(this.map.keys())[index] ?? null;
+  }
+  getItem(key: string) {
+    return this.map.get(key) ?? null;
+  }
+  setItem(key: string, value: string) {
+    this.map.set(key, value);
+  }
+  removeItem(key: string) {
+    this.map.delete(key);
+  }
+  keys() {
+    return Array.from(this.map.keys());
+  }
+}
+
+const sha256Hex = async (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+function makePack(locale: string, messages: Record<string, string>, direction: "ltr" | "rtl" = "ltr") {
+  const raw = JSON.stringify({
+    schema_version: 1,
+    package_id: `community.${locale}`,
+    version: "1.0.0",
+    locale,
+    display_name: locale.toUpperCase(),
+    direction,
+    core_schema_version: 1,
+    local_origin: true,
+    messages,
+  });
+  const digest = createHash("sha256").update(raw, "utf8").digest("hex");
+  const meta: ServerLanguagePackMeta = {
+    locale,
+    package_id: `community.${locale}`,
+    version: "1.0.0",
+    display_name: locale.toUpperCase(),
+    direction,
+    core_schema_version: 1,
+    local_origin: true,
+    content_digest: digest,
+    translated_keys: Object.keys(messages).length,
+    reference_keys: Object.keys(messages).length,
+  };
+  return { raw, digest, meta };
+}
+
+describe("LOC-04 LocalizationCatalogClient", () => {
+  it("isolates two accounts and two instances and clears cache on logout", async () => {
+    const storage = new MemoryStorage();
+    const ja = makePack("ja", { "settings.title": "設定" });
+    const fr = makePack("fr", { "settings.title": "Paramètres" });
+
+    const fetchImpl: FetchLike = async (url, init) => {
+      const auth = (init?.headers as Record<string, string>)?.Authorization;
+      if (url === "https://srv-a.example/api/localization/inventory" && auth === "Bearer tok-a1") {
+        return new Response(JSON.stringify({ revision: 1, server_default: "en", packs: [ja.meta], user_preference: "ja" }), { status: 200 });
+      }
+      if (url === "https://srv-a.example/api/localization/inventory" && auth === "Bearer tok-a2") {
+        return new Response(JSON.stringify({ revision: 1, server_default: "en", packs: [ja.meta], user_preference: "en" }), { status: 200 });
+      }
+      if (url === "https://srv-b.example/api/localization/inventory" && auth === "Bearer tok-b1") {
+        return new Response(JSON.stringify({ revision: 1, server_default: "fr", packs: [fr.meta], user_preference: "" }), { status: 200 });
+      }
+      if (url.endsWith("/api/localization/packs/ja")) {
+        return new Response(ja.raw, { status: 200 });
+      }
+      if (url.endsWith("/api/localization/packs/fr")) {
+        return new Response(fr.raw, { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const client = new LocalizationCatalogClient({ fetchImpl, storage, sha256Hex });
+
+    // Account 1 on Instance A -> Japanese
+    client.setSession("https://srv-a.example", "acc-1", "tok-a1");
+    const s1 = await client.sync();
+    expect(s1.resolution.effectiveLocale).toBe("ja");
+    expect(s1.activeCatalog?.["settings.title"]).toBe("設定");
+
+    // Account 2 on Instance A -> English (must not leak Account 1's Japanese catalog)
+    client.setSession("https://srv-a.example", "acc-2", "tok-a2");
+    const s2 = await client.sync();
+    expect(s2.resolution.effectiveLocale).toBe("en");
+    expect(s2.activeCatalog).toBeNull();
+
+    // Same account ID on Instance B -> French (isolated from Instance A)
+    client.setSession("https://srv-b.example", "acc-1", "tok-b1");
+    const s3 = await client.sync();
+    expect(s3.resolution.effectiveLocale).toBe("fr");
+    expect(s3.activeCatalog?.["settings.title"]).toBe("Paramètres");
+
+    // Logout clears Instance B / acc-1 cache and resets active state to English
+    client.clearForLogout();
+    expect(client.getState().resolution.effectiveLocale).toBe("en");
+    expect(client.getState().activeCatalog).toBeNull();
+    expect(storage.keys().some((k) => k.includes("srv-b.example"))).toBe(false);
+    expect(storage.keys().some((k) => k.includes("srv-a.example"))).toBe(true);
+  });
+
+  it("fences stale responses from a previous account or older revision", async () => {
+    const storage = new MemoryStorage();
+    const ja = makePack("ja", { "settings.title": "設定" });
+    let resolveSlow!: (resp: Response) => void;
+    const slowPromise = new Promise<Response>((r) => { resolveSlow = r; });
+
+    let call = 0;
+    const fetchImpl: FetchLike = async (url) => {
+      call++;
+      if (call === 1) return slowPromise;
+      if (url.endsWith("/inventory")) {
+        return new Response(JSON.stringify({ revision: 2, server_default: "en", packs: [], user_preference: "" }), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const client = new LocalizationCatalogClient({ fetchImpl, storage, sha256Hex });
+    client.setSession("https://srv.example", "acc-old", "tok-old");
+    const oldSync = client.sync();
+
+    // Switch account before the slow request completes
+    client.setSession("https://srv.example", "acc-new", "tok-new");
+    const newState = await client.sync();
+    expect(newState.accountId).toBe("acc-new");
+    expect(newState.revision).toBe(2);
+
+    // Resolve slow response for acc-old; it must be ignored
+    resolveSlow(new Response(JSON.stringify({ revision: 1, server_default: "ja", packs: [ja.meta], user_preference: "ja" }), { status: 200 }));
+    await oldSync;
+    expect(client.getState().accountId).toBe("acc-new");
+    expect(client.getState().resolution.effectiveLocale).toBe("en");
+  });
+
+  it("rejects tampered catalog digest and falls back cleanly to English", async () => {
+    const storage = new MemoryStorage();
+    const ja = makePack("ja", { "settings.title": "設定" });
+
+    const fetchImpl: FetchLike = async (url) => {
+      if (url.endsWith("/inventory")) {
+        return new Response(JSON.stringify({ revision: 1, server_default: "ja", packs: [ja.meta], user_preference: "" }), { status: 200 });
+      }
+      // Return tampered bytes whose SHA-256 does not match meta.content_digest
+      return new Response(JSON.stringify({ messages: { "settings.title": "TAMPERED" } }), { status: 200 });
+    };
+
+    const client = new LocalizationCatalogClient({ fetchImpl, storage, sha256Hex });
+    client.setSession("https://srv.example", "acc-1", "tok-1");
+    const state = await client.sync();
+    expect(state.activeCatalog).toBeNull();
+    expect(state.activeDigest).toBeNull();
+  });
+
+  it("uses verified offline snapshot on network error and evicts revoked packs on reconnect", async () => {
+    const storage = new MemoryStorage();
+    const ja = makePack("ja", { "settings.title": "設定" });
+    let mode: "online" | "offline" | "revoked" = "online";
+
+    const fetchImpl: FetchLike = async (url) => {
+      if (mode === "offline") throw new Error("network down");
+      if (url.endsWith("/inventory")) {
+        if (mode === "revoked") {
+          return new Response(JSON.stringify({ revision: 2, server_default: "en", packs: [], user_preference: "ja" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ revision: 1, server_default: "ja", packs: [ja.meta], user_preference: "ja" }), { status: 200 });
+      }
+      if (url.endsWith("/packs/ja")) {
+        return new Response(ja.raw, { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const client = new LocalizationCatalogClient({ fetchImpl, storage, sha256Hex });
+    client.setSession("https://srv.example", "acc-1", "tok-1");
+    const onlineState = await client.sync();
+    expect(onlineState.activeCatalog?.["settings.title"]).toBe("設定");
+
+    // Offline client reloads last verified snapshot for the same account/instance
+    mode = "offline";
+    const offlineClient = new LocalizationCatalogClient({ fetchImpl, storage, sha256Hex });
+    offlineClient.setSession("https://srv.example", "acc-1", "tok-1");
+    const offlineState = await offlineClient.sync();
+    expect(offlineState.offlineFallback).toBe(true);
+    expect(offlineState.activeCatalog?.["settings.title"]).toBe("設定");
+
+    // Reconnect after pack revocation evicts cached catalog and falls back to en
+    mode = "revoked";
+    const reconciled = await offlineClient.sync();
+    expect(reconciled.offlineFallback).toBe(false);
+    expect(reconciled.resolution.effectiveLocale).toBe("en");
+    expect(reconciled.resolution.preferenceUnavailable).toBe(true);
+    expect(reconciled.activeCatalog).toBeNull();
+    expect(storage.keys().some((k) => k.includes(":cat:"))).toBe(false);
+  });
+});

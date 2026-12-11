@@ -1,10 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
 import { SLASH_COMMANDS } from "../app-types";
 import { describe, expect, it } from "vitest";
 import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderNames, matchingCorePlaceholders, formatCoreDateTime, formatCoreBytes, describeCoreSlashCommand, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1144);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1189);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("registry.")).sort()).toEqual([
       "registry.alreadyInstalled",
       "registry.cannotDeleteBuiltin",
@@ -1416,4 +1418,14 @@ it("formats call-surface scope, stream and ms templates with strict placeholders
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.popover.speakerNumber": "{number} 番スピーカー"}}), "call.popover.speakerNumber", {number: 2})).toBe("2 番スピーカー");
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.transfer.sending": "{percent}% 送信中: {name}"}}), "call.transfer.sending", {name: "doc-{percent}.pdf", percent: 45})).toBe("45% 送信中: doc-{percent}.pdf");
   expect(formatCoreMessage(createCoreMessageLookup("ja", {ja: {"call.transfer.receiving": "{invalid}"}}), "call.transfer.receiving", {name: "a.bin", percent: 80})).toBe("Receiving a.bin: 80%");
+});
+
+it("keeps server/internal/localization/core_reference_en.json in exact parity with CORE_ENGLISH", () => {
+  const refPath = path.resolve(__dirname, "../../../../server/internal/localization/core_reference_en.json");
+  const parsed = JSON.parse(fs.readFileSync(refPath, "utf8")) as {
+    core_schema_version: number;
+    messages: Record<string, string>;
+  };
+  expect(parsed.core_schema_version).toBe(1);
+  expect(parsed.messages).toEqual(CORE_ENGLISH);
 });
