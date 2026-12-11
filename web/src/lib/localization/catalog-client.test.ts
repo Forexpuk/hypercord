@@ -214,6 +214,80 @@ describe("LOC-04 LocalizationCatalogClient", () => {
     expect(state.activeDigest).toBeNull();
   });
 
+  it("persists preference changes in invocation order even when the first request is slow", async () => {
+    const ja = makePack("ja", { "settings.title": "設定" });
+    let persisted = "en";
+    const writes: string[] = [];
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    const client = new LocalizationCatalogClient({ storage: null, sha256Hex, fetchImpl: async (url, init) => {
+      if (url.endsWith("/preference")) {
+        const locale = JSON.parse(String(init?.body)).locale as string;
+        writes.push(locale);
+        if (locale === "ja") await delayed;
+        persisted = locale;
+        return new Response("{}", { status: 200 });
+      }
+      if (url.endsWith("/inventory")) return new Response(JSON.stringify({ revision: 1, server_default: "en", packs: [ja.meta], user_preference: persisted }));
+      return new Response(ja.raw);
+    }});
+    client.setSession("https://srv.example", "acc-1", "tok-1");
+    const first = client.setPreference("ja");
+    const second = client.setPreference("en");
+    await Promise.resolve();
+    const beforeRelease = [...writes];
+    release();
+    await Promise.all([first, second]);
+    expect(beforeRelease).toEqual(["ja"]);
+    expect(writes).toEqual(["ja", "en"]);
+    expect(persisted).toBe("en");
+    expect(client.getState().resolution.effectiveLocale).toBe("en");
+  });
+
+  it("does not dispatch queued writes after logout and does not block a new account", async () => {
+    const writes: string[] = [];
+    let release!: () => void;
+    const delayed = new Promise<void>(resolve => { release = resolve; });
+    const client = new LocalizationCatalogClient({ storage: null, sha256Hex, fetchImpl: async (url, init) => {
+      if (url.endsWith("/preference")) {
+        const auth = (init?.headers as Record<string, string>).Authorization;
+        const locale = JSON.parse(String(init?.body)).locale;
+        writes.push(`${auth}:${locale}`);
+        if (auth === "Bearer old" && locale === "ja") await delayed;
+        return new Response("{}", { status: 200 });
+      }
+      return new Response(JSON.stringify({ revision: 1, server_default: "en", packs: [], user_preference: "en" }));
+    }});
+    client.setSession("https://srv.example", "acc-old", "old");
+    const first = client.setPreference("ja");
+    const second = client.setPreference("en");
+    await Promise.resolve();
+    client.clearForLogout();
+    client.setSession("https://srv.example", "acc-new", "new");
+    const third = client.setPreference("en");
+    try { await third; } finally { release(); }
+    await Promise.all([first, second]);
+    expect(writes).toEqual(["Bearer old:ja", "Bearer new:en"]);
+    expect(client.getState().accountId).toBe("acc-new");
+  });
+
+  it("continues processing preference writes after a rejected request", async () => {
+    const writes: string[] = [];
+    const client = new LocalizationCatalogClient({ storage: null, sha256Hex, fetchImpl: async (url, init) => {
+      if (url.endsWith("/preference")) {
+        writes.push(JSON.parse(String(init?.body)).locale);
+        return new Response("{}", { status: writes.length === 1 ? 409 : 200 });
+      }
+      return new Response(JSON.stringify({ revision: 1, server_default: "en", packs: [], user_preference: "" }));
+    }});
+    client.setSession("https://srv.example", "acc-1", "tok-1");
+    const failed = expect(client.setPreference("ja")).rejects.toThrow("409");
+    const later = client.setPreference(null);
+    await failed;
+    expect((await later).resolution.effectiveLocale).toBe("en");
+    expect(writes).toEqual(["ja", ""]);
+  });
+
   it("uses verified offline snapshot on network error and evicts revoked packs on reconnect", async () => {
     const storage = new MemoryStorage();
     const ja = makePack("ja", { "settings.title": "設定" });

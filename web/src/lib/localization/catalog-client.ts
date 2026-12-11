@@ -139,6 +139,7 @@ export class LocalizationCatalogClient {
   private token = "";
   private generation = 0;
   private syncSequence = 0;
+  private preferenceTail: Promise<void> = Promise.resolve();
   private state: LocalizationClientState = emptyState("", "");
 
   constructor(opts: {
@@ -178,6 +179,9 @@ export class LocalizationCatalogClient {
       return;
     }
     this.generation++;
+    if (this.instanceOrigin !== cleanOrigin || this.accountId !== cleanAccount) {
+      this.preferenceTail = Promise.resolve();
+    }
     this.instanceOrigin = cleanOrigin;
     this.accountId = cleanAccount;
     this.token = token;
@@ -191,6 +195,7 @@ export class LocalizationCatalogClient {
     const prevOrigin = this.instanceOrigin;
     const prevAccount = this.accountId;
     this.generation++;
+    this.preferenceTail = Promise.resolve();
     this.instanceOrigin = "";
     this.accountId = "";
     this.token = "";
@@ -303,19 +308,26 @@ export class LocalizationCatalogClient {
     const account = this.accountId;
     const token = this.token;
 
-    const resp = await this.fetchImpl(`${origin}/api/localization/preference`, {
-      method: "PUT",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ locale: locale ?? "" }),
+    // Serialize writes within a session so a slow earlier request cannot
+    // overwrite a later choice. Fence queued work before dispatch as well.
+    const operation = this.preferenceTail.then(async () => {
+      if (!this.isCurrent(gen, origin, account)) return this.state;
+      const resp = await this.fetchImpl(`${origin}/api/localization/preference`, {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ locale: locale ?? "" }),
+      });
+      if (!this.isCurrent(gen, origin, account)) return this.state;
+      if (!resp.ok) {
+        throw new Error(`Failed to save locale preference (${resp.status})`);
+      }
+      return this.sync();
     });
-    if (!this.isCurrent(gen, origin, account)) return this.state;
-    if (!resp.ok) {
-      throw new Error(`Failed to save locale preference (${resp.status})`);
-    }
-    return this.sync();
+    this.preferenceTail = operation.then(() => undefined, () => undefined);
+    return operation;
   }
 
   private isCurrent(gen: number, origin: string, account: string): boolean {
