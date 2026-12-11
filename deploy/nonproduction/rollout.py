@@ -254,6 +254,9 @@ class Target:
 
 
 def backup(target):
+    # The caller has stopped the exact data writer before entering. Record
+    # a conservative capture timestamp, not a mutable filesystem mtime.
+    captured_at = datetime.now(timezone.utc).isoformat()
     directory = target.directory / "backups"
     directory.mkdir(mode=0o700, exist_ok=True)
     owned(directory, directory=True)
@@ -291,7 +294,8 @@ def backup(target):
             os.fsync(fd)
         finally:
             os.close(fd)
-        return {"file": str(path.relative_to(target.directory)), "sha256": checksum}
+        return {"file": str(path.relative_to(target.directory)), "sha256": checksum,
+                "captured_at": captured_at}
     except BaseException:
         path.unlink(missing_ok=True)
         raise

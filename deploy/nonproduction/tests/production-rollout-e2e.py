@@ -20,6 +20,7 @@ import production_rollout as transaction
 from stage_acceptance_lab import create_key, digest, rejected, write_evidence, write_review
 from production_rollout import CUTOVER, NAMESPACE, Production, prepare, promote, write_image_env
 from promote_candidate import make_request
+from operations_readiness import contour_sample, snapshot
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -247,6 +248,34 @@ def main():
             assert dev.container(image)["Id"] == dev_id and stage.container(good)["Id"] == stage_id
             assert docker("exec", stage_id, "cat", "/data/promotion-marker") == "stage"
 
+            # The observer reads the actual deployment and backup, not a
+            # synthetic Docker response. The lab has no external acceptance.
+            policy = {"schema": 1, "min_memory_available_mib": 1, "min_disk_free_mib": 1,
+                      "min_disk_free_percent": 1, "min_inode_free_percent": 1,
+                      "max_backup_age_seconds": {name: 3600 for name in
+                                                 ("development", "staging", "production")},
+                      "require_initialized": {name: False for name in ("development", "staging", "production")}}
+            targets_by_name = {"development": dev, "staging": stage, "production": prod}
+            observed_report = snapshot(targets_by_name, policy, verify_hash=True)
+            assert all(value["service"] == "pass" for value in observed_report["contours"].values()), observed_report
+            assert observed_report["contours"]["production"]["backup"]["integrity"] == "verified"
+            assert observed_report["contours"]["development"]["backup"]["status"] == "missing"
+            assert observed_report["contours"]["production"]["database_query"] == "pass"
+            assert observed_report["contours"]["production"]["initialized"] is False
+            strict = dict(policy, require_initialized=dict(policy["require_initialized"], production=True))
+            assert contour_sample("production", prod, strict)["service"] == "not_initialized"
+            assert observed_report["status"] == "attention"
+            with target_lock(stage):
+                assert contour_sample("staging", stage, policy)["service"] == "busy"
+            # Verify real archive corruption is detected before restoring bytes.
+            original_archive = archive.read_bytes()
+            with archive.open("ab") as stream:
+                stream.write(b"synthetic-corruption")
+            assert contour_sample("production", prod, policy, verify_hash=True)["backup"]["status"] == "integrity_failed"
+            archive.write_bytes(original_archive)
+            assert contour_sample("production", prod, policy, verify_hash=True)["backup"]["integrity"] == "verified"
+            assert private_record(prod.state_path) == record
+
             # Restore the actual production archive, not a separately made
             # fixture archive, into a disposable volume. Check DB contents
             # independently from the live volume.
@@ -306,6 +335,14 @@ def main():
             else:
                 raise AssertionError("Unresolved failed promotion accepted retry")
             assert prod.container()["Id"] == failed["Id"] and not prod.container()["State"]["Running"]
+            failure_report = snapshot(targets_by_name, policy, verify_hash=True)
+            assert failure_report["status"] == "attention"
+            assert failure_report["contours"]["production"]["deployment"] == "recovery-required"
+            assert failure_report["contours"]["production"]["service"] != "pass"
+            assert failure_report["contours"]["production"]["backup"]["integrity"] == "verified"
+            assert failure_report["contours"]["development"]["service"] == "pass"
+            assert failure_report["contours"]["staging"]["service"] == "pass"
+            print("PASS: actual three-contour observation, healthy/missing-backup/busy/integrity-failed/recovery-required states and independent service health")
             print("PASS: real post-mutation candidate failure fenced, candidate ref and backups retained, no previous-binary restart, other contours healthy")
         finally:
             if prod is not None:

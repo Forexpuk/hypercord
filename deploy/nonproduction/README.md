@@ -709,6 +709,123 @@ publication is claimed. Disposable runner acceptance is not deployed
 STAGE or real VPS/media/browser acceptance. Do not activate the draft as a
 completed operational release system until the remaining live gates pass.
 
+## Operational readiness and TLS observation (prepared, not installed)
+
+The root-only `operations_readiness.py` is a private local post-cutover
+observation, not a production admission or recovery command. Use the reviewed
+root-owned implementation and the existing trusted target/control files.
+It opens the existing deployment locks in shared nonblocking mode; missing
+locks or records are not created, contention is reported as busy, and
+pending/recovery-required records never become healthy merely because a
+container responds. The bootstrap production instance is unobserved until
+a trusted production record exists; do not fabricate one.
+
+The existing app observation checks the expected container/image, mount,
+network, runtime policy and start identity. The local health endpoint checks
+a database query and distinguishes initialized from uninitialized. This is
+not a full SQLite integrity check or authentication/media/transport test.
+A restart that changes the recorded instance requires reconciliation.
+The report includes restart count and configured container CPU/memory limits,
+guest memory availability, CPU affinity count, one-minute load average,
+and free MiB/percentage/inodes for Docker storage, verified data volumes and
+backup locations. These are measurements, not a capacity acceptance or
+container usage time series. Separate observations may refer to the same
+filesystem; never sum their free space. Observations across contours are
+not an atomic global snapshot.
+
+Provision the private root-owned directory `/etc/hypercord/operations`
+(0700) and its owner-only `readiness.json` (0600) after owner approval.
+Its schema requires exactly these fields. The values below are illustrative
+lab thresholds, not accepted VPS budgets or recovery objectives:
+
+```json
+{
+  "schema": 1,
+  "min_memory_available_mib": 128,
+  "min_disk_free_mib": 1024,
+  "min_disk_free_percent": 10,
+  "min_inode_free_percent": 10,
+  "max_backup_age_seconds": {
+    "development": 86400,
+    "staging": 86400,
+    "production": 86400
+  },
+  "require_initialized": {
+    "development": false,
+    "staging": true,
+    "production": true
+  }
+}
+```
+
+PROD initialization must be required. Choose actual limits, cadence and
+recovery objectives using measured host/load/storage and approved policy.
+A successful local health query does not make an uninitialized required
+contour ready. Backup freshness uses the trusted record's conservative
+capture timestamp recorded at the start of the offline archive, not file
+mtime. Older records without the capture timestamp are reported as
+age_unverified; do not infer historical capture time. A new archive or
+mtime change cannot by itself prove a consistent snapshot. The observer
+checks the recorded local archive's name, private permissions and age;
+`--verify-backups` additionally reads its bytes and compares SHA-256.
+That optional operation holds shared locks while reading the archives
+and may delay a deployment, so schedule it separately from frequent
+metadata observations. A local archive is not an off-host backup or a
+successful restore drill.
+
+```sh
+python3 /opt/hypercord/nonproduction/operations_readiness.py
+python3 /opt/hypercord/nonproduction/operations_readiness.py --verify-backups
+```
+
+Exit 0 means the explicitly selected local checks passed; exit 1 means
+attention (including busy, unknown, missing, stale or failed conditions);
+exit 2 means invalid/unavailable trusted configuration. JSON contains
+fixed contour names, safe numeric measurements and statuses, not raw
+Docker diagnostics, paths, digests, secret values or health response
+payloads. It explicitly enumerates checks not assessed, including off-site
+backup, restore drill, full database integrity, external HTTPS/TLS,
+WebSocket, TURN/SFU and alert delivery. No automatic remediation, backup
+generation or deletion is performed.
+
+Use the separate root-only `tls_readiness.py` from an authorized probe
+location. Its private `tls.json` requires schema 1, three distinct
+approved canonical DNS hostnames under `hostnames` (development,
+staging, production), and a positive `min_remaining_seconds` expiry
+threshold up to 365 days. The CLI connects only to those approved names
+on port 443, with system CA/hostname validation, SNI and TLS 1.2 minimum.
+It reports remaining certificate lifetime, expiry threshold violation,
+invalid certificate or connection failure, not certificate contents.
+It does not verify HTTP application routing, WSS or media. An operator
+must approve the probe vantage point and schedule; no TLS probing of
+actual production hosts is performed by tests. Use an overall execution
+timeout in the scheduler, including DNS resolution.
+
+```sh
+python3 /opt/hypercord/nonproduction/tls_readiness.py
+```
+
+Provision monitoring outside the application deployment identities.
+Choose a bounded, nonoverlapping schedule and private log retention;
+route exit 1/2, absent observations and repeated busy results to the
+approved operator alerting channel. Treat missing monitor runs as
+unknown, not healthy. A monitor on the single VPS cannot alert when that
+VPS itself is unavailable; an independent approved external probe and
+notification receiver are required. No schedule or alert destination is
+configured by this change. Exercise actual notification delivery and
+TLS renewal, full transport acceptance, and off-host backup/restore
+with independently approved credentials before claiming those gates.
+
+The new offline archive format is supported by the existing PROD
+[off-site copy helper](../offsite-backup.md), requiring the exact recorded
+SHA-256 before upload. This does not schedule consistent snapshots or
+assign a recovery objective. The disposable production transaction E2E
+checks actual three-contour observations, initialization, missing backup,
+lock contention, archive tampering and recovery-required fencing.
+Additional tests observe actual filesystem/memory thresholds and real
+loopback TLS handshakes with a disposable CA. These tests use no live
+operator credentials or VPS data.
+
 ## Local verification
 
 ```sh
