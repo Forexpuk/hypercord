@@ -13,7 +13,8 @@ namespace HyperCord;
 internal static class DpapiVault
 {
     private const uint CryptProtectUiForbidden = 0x1;
-    private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("HyperCord-Windows-DPAPI-KEK-v1");
+    private static readonly byte[] LegacyEntropy = Encoding.UTF8.GetBytes("HyperCord-Windows-DPAPI-KEK-v1");
+    private static readonly byte[] V2Magic = Encoding.ASCII.GetBytes("HCDPAPI2");
 
     [StructLayout(LayoutKind.Sequential)]
     private struct DataBlob
@@ -47,10 +48,20 @@ internal static class DpapiVault
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr LocalFree(IntPtr hMem);
 
-    internal static string VaultFilePath(string originKey, string? vaultDirOverride = null)
+    private static string NormalizeOriginKey(string? originKey)
     {
         var normalized = (originKey ?? "").Trim().ToLowerInvariant();
-        if (string.IsNullOrEmpty(normalized)) normalized = "default";
+        return string.IsNullOrEmpty(normalized) ? "default" : normalized;
+    }
+
+    private static byte[] BuildOriginEntropy(string? originKey)
+    {
+        return SHA256.HashData(Encoding.UTF8.GetBytes($"HyperCord-Windows-DPAPI-KEK-v2|{NormalizeOriginKey(originKey)}"));
+    }
+
+    internal static string VaultFilePath(string originKey, string? vaultDirOverride = null)
+    {
+        var normalized = NormalizeOriginKey(originKey);
         var hashHex = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized))).ToLowerInvariant();
         var dir = string.IsNullOrWhiteSpace(vaultDirOverride)
             ? Path.Combine(
@@ -66,11 +77,22 @@ internal static class DpapiVault
     {
         if (string.IsNullOrEmpty(plainText) || plainText.Length > 256) return false;
         var plainBytes = Encoding.UTF8.GetBytes(plainText);
+        var originEntropy = BuildOriginEntropy(originKey);
+        string? tmpPath = null;
         try
         {
-            var protectedBytes = Protect(plainBytes);
+            var protectedBytes = Protect(plainBytes, originEntropy);
             if (protectedBytes is null) return false;
-            File.WriteAllBytes(VaultFilePath(originKey, vaultDirOverride), protectedBytes);
+            var targetPath = VaultFilePath(originKey, vaultDirOverride);
+            tmpPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
+            using (var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                fs.Write(V2Magic, 0, V2Magic.Length);
+                fs.Write(protectedBytes, 0, protectedBytes.Length);
+                fs.Flush(flushToDisk: true);
+            }
+            File.Move(tmpPath, targetPath, overwrite: true);
+            tmpPath = null;
             return true;
         }
         catch
@@ -79,18 +101,39 @@ internal static class DpapiVault
         }
         finally
         {
+            if (tmpPath is not null)
+            {
+                try
+                {
+                    if (File.Exists(tmpPath)) File.Delete(tmpPath);
+                }
+                catch
+                {
+                }
+            }
+            Array.Clear(originEntropy);
             Array.Clear(plainBytes);
         }
     }
 
     internal static string? LoadSecret(string originKey, string? vaultDirOverride = null)
     {
+        byte[]? originEntropy = null;
         try
         {
             var path = VaultFilePath(originKey, vaultDirOverride);
             if (!File.Exists(path)) return null;
-            var protectedBytes = File.ReadAllBytes(path);
-            var plainBytes = Unprotect(protectedBytes);
+            var rawBytes = File.ReadAllBytes(path);
+            byte[]? plainBytes;
+            if (rawBytes.Length >= V2Magic.Length && rawBytes.AsSpan(0, V2Magic.Length).SequenceEqual(V2Magic))
+            {
+                originEntropy = BuildOriginEntropy(originKey);
+                plainBytes = Unprotect(rawBytes[V2Magic.Length..], originEntropy);
+            }
+            else
+            {
+                plainBytes = Unprotect(rawBytes, LegacyEntropy);
+            }
             if (plainBytes is null) return null;
             try
             {
@@ -105,25 +148,30 @@ internal static class DpapiVault
         {
             return null;
         }
+        finally
+        {
+            if (originEntropy is not null) Array.Clear(originEntropy);
+        }
     }
 
-    internal static void ClearSecret(string originKey, string? vaultDirOverride = null)
+    internal static bool ClearSecret(string originKey, string? vaultDirOverride = null)
     {
         try
         {
             var path = VaultFilePath(originKey, vaultDirOverride);
             if (File.Exists(path)) File.Delete(path);
+            return true;
         }
         catch
         {
-            // Ignore cleanup failure
+            return false;
         }
     }
 
-    private static byte[]? Protect(byte[] data)
+    private static byte[]? Protect(byte[] data, byte[] entropy)
     {
         var inBlob = ToBlob(data);
-        var entBlob = ToBlob(Entropy);
+        var entBlob = ToBlob(entropy);
         var outBlob = new DataBlob();
         try
         {
@@ -143,10 +191,10 @@ internal static class DpapiVault
         }
     }
 
-    private static byte[]? Unprotect(byte[] data)
+    private static byte[]? Unprotect(byte[] data, byte[] entropy)
     {
         var inBlob = ToBlob(data);
-        var entBlob = ToBlob(Entropy);
+        var entBlob = ToBlob(entropy);
         var outBlob = new DataBlob();
         try
         {

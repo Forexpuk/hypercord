@@ -108,9 +108,54 @@ public sealed class DesktopConfigAndVaultTests
             File.WriteAllBytes(p1, bytes);
             Assert.Null(DpapiVault.LoadSecret("https://a.b", dir));
 
-            // ClearSecret removes vault file.
-            DpapiVault.ClearSecret("https://ab", dir);
+            // ClearSecret removes vault file and reports true.
+            Assert.True(DpapiVault.ClearSecret("https://ab", dir));
             Assert.Null(DpapiVault.LoadSecret("https://ab", dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void DpapiVaultRejectsCrossOriginBlobSubstitutionAndReportsClearFailureOnWindows()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var dir = Path.Combine(Path.GetTempPath(), "hc-win-vault-v2-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            const string originA = "https://origin-a.example";
+            const string originB = "https://origin-b.example";
+            const string syntheticKek = "synthetic-test-kek-origin-bound-123456";
+
+            Assert.True(DpapiVault.SaveSecret(originA, syntheticKek, dir));
+            Assert.True(DpapiVault.SaveSecret(originA, syntheticKek + "-updated", dir));
+            Assert.Equal(syntheticKek + "-updated", DpapiVault.LoadSecret(originA, dir));
+            Assert.Empty(Directory.GetFiles(dir, "*.tmp"));
+
+            // Copying origin A's protected blob into origin B's vault slot must fail closed.
+            var pathA = DpapiVault.VaultFilePath(originA, dir);
+            var pathB = DpapiVault.VaultFilePath(originB, dir);
+            File.Copy(pathA, pathB, overwrite: true);
+            Assert.Null(DpapiVault.LoadSecret(originB, dir));
+
+            // Exclusive lock prevents File.Delete -> ClearSecret must return false instead of claiming success.
+            using (var lockStream = new FileStream(pathA, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.False(DpapiVault.ClearSecret(originA, dir));
+            }
+            Assert.True(File.Exists(pathA));
+
+            // Once unlocked, ClearSecret succeeds and subsequent clears remain idempotent.
+            Assert.True(DpapiVault.ClearSecret(originA, dir));
+            Assert.False(File.Exists(pathA));
+            Assert.True(DpapiVault.ClearSecret(originA, dir));
         }
         finally
         {
