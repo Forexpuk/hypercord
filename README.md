@@ -80,7 +80,7 @@ irm https://raw.githubusercontent.com/nexxrt/safkjkgfasgfkdjalkaffa/main/scripts
 
 ### Modular Architecture v2.0 (Core + Built-in & Installable Modules)
 
-The [Stage 0 architecture boundary specification](docs/ARCHITECTURE_BOUNDARIES.md) defines the target ownership and eight acceptance invariants. The current built-ins still have compiled dependencies on Core; the import guard prevents new classified cross-boundary imports while extraction and runtime isolation remain pending.
+The Stage 0 architecture boundary rules defined in [`scripts/architecture/boundaries.json`](scripts/architecture/boundaries.json) and enforced by [`scripts/architecture/check-boundaries.mjs`](scripts/architecture/check-boundaries.mjs) track component ownership and prevent new cross-boundary imports while built-in module extraction and runtime isolation remain pending.
 
 - **Core:** Text channels, strict 2-party private DMs (`POST /api/channels/dm`), direct 1-on-1 P2P calls, multi-user Go-SFU voice channels, and E2EE file exchange (Server v2/v3 + P2P DataChannel v2).
 - **Built-in Modules (toggleable, protected from deletion):** `builtin.whiteboard`, `builtin.kanban`, `builtin.mcp`, and `builtin.tamagotchi`. Disabling a built-in module fail-closes its backend endpoints (`503`) and hides its client surface cleanly.
@@ -169,7 +169,7 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 | Document | Contents |
 |:---|:---|
 | [`SPEC.md`](SPEC.md) | Technical architecture, E2EE/PQC/CNSA cryptography, SFU, MCP v2, and API specification. |
-| [`docs/CI_CD.md`](docs/CI_CD.md) | Deduplicated CI/CD pipelines, security gates, Linux/Windows/Android/MCP releases, and governance. |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) / [`.github/workflows/security.yml`](.github/workflows/security.yml) | Deduplicated CI/CD pipelines, security gates, Linux/Windows/Android/MCP releases, and verification checks. |
 | [`deploy/README.md`](deploy/README.md) | Production Docker Compose, Caddy PQC TLS, coturn, SSH monitoring, and rollback deployment. |
 | [`SECURITY.md`](SECURITY.md) | Vulnerability reporting and security boundaries. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and engineering notes. |
