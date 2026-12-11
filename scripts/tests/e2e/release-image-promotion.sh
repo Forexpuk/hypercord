@@ -101,10 +101,10 @@ export GITHUB_OUTPUT="$WORK/build-output.txt"
 cd "$WORK"
 
 printf '%s\n' 'Build candidate using the exact release workflow shell step.'
-bash "$WORK/build-candidate.sh"
+bash -euo pipefail "$WORK/build-candidate.sh"
 DIGEST="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
 [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
-RAW_DIGEST="$(docker buildx imagetools inspect --raw "$IMAGE:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" | sha256sum | awk '{print "sha256:" $1}')"
+RAW_DIGEST="$(docker buildx imagetools inspect --raw "$IMAGE:candidate-$GITHUB_SHA" | sha256sum | awk '{print "sha256:" $1}')"
 test "$RAW_DIGEST" = "$DIGEST"
 
 export IMAGE_DIGEST="$DIGEST"
@@ -121,6 +121,16 @@ if RELEASE_TAG=v1.1.2 bash "$WORK/verify-candidate.sh"; then
 fi
 unset RELEASE_SHA RELEASE_TAG
 
+printf '%s\n' 'Verify retry before promotion reuses the candidate without rebuilding.'
+export GITHUB_RUN_ATTEMPT=2
+export GITHUB_OUTPUT="$WORK/pre-promotion-retry.txt"
+rm -f "$RUNNER_TEMP/hypercord-image-metadata.json"
+mv "$WORK/Dockerfile" "$WORK/Dockerfile.saved"
+bash -euo pipefail "$WORK/build-candidate.sh"
+mv "$WORK/Dockerfile.saved" "$WORK/Dockerfile"
+REUSED="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
+test "$REUSED" = "$DIGEST"
+
 printf '%s\n' 'Promote the scanned digest using the exact release workflow shell step.'
 export IMAGE_DIGEST="$DIGEST"
 bash "$WORK/promote-digest.sh"
@@ -132,7 +142,7 @@ done
 printf '%s\n' 'Verify reruns reuse the immutable version digest.'
 export GITHUB_RUN_ID="${GITHUB_RUN_ID}-retry"
 export GITHUB_OUTPUT="$WORK/retry-output.txt"
-bash "$WORK/build-candidate.sh"
+bash -euo pipefail "$WORK/build-candidate.sh"
 REUSED="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
 test "$REUSED" = "$DIGEST"
 
@@ -155,6 +165,13 @@ docker buildx build \
   "$WORK/other"
 OTHER_DIGEST="$(jq -r '.["containerimage.digest"] // empty' "$other_metadata")"
 [[ "$OTHER_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+# An existing candidate/version alias disagreement must fail before any build.
+docker buildx imagetools create --tag "$IMAGE:candidate-$GITHUB_SHA" "$IMAGE@$OTHER_DIGEST"
+if bash -euo pipefail "$WORK/build-candidate.sh" > "$WORK/negative-reuse.log" 2>&1; then
+  echo 'Candidate retry accepted conflicting release aliases.' >&2
+  exit 1
+fi
+grep -q 'Conflicting existing release aliases' "$WORK/negative-reuse.log"
 CONFLICT_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 docker buildx imagetools create --tag "$IMAGE:sha-$CONFLICT_SHA" "$IMAGE@$OTHER_DIGEST"
 export GITHUB_REF_NAME=v1.1.2

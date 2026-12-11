@@ -191,7 +191,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('release_tag:', workflow)
         self.assertIn('Release workflows must be dispatched from main', workflow)
         self.assertIn('environment: release-management', workflow)
-        build = workflow.index('candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT')
+        build = workflow.index('candidate-$release_sha')
         scan = workflow.index('Scan both published image platforms by immutable digest')
         promote = workflow.index('Promote scanned digest to version and commit tags')
         self.assertLess(build, scan)
@@ -269,7 +269,9 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         for required in (
             'Build and publish immutable release image',
             'Promote scanned digest to version and commit tags',
-            'candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT',
+            'candidate-$GITHUB_SHA',
+            'Verify retry before promotion reuses the candidate without rebuilding',
+            'Conflicting existing release aliases',
             'Refusing to overwrite immutable tag',
             'Promotion partially created the version tag',
             'registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373',

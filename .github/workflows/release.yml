@@ -628,22 +628,31 @@ jobs:
           RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
         shell: bash
         run: |
-          existing_manifest="$RUNNER_TEMP/hypercord-existing-version-index.json"
-          inspect_error="$RUNNER_TEMP/hypercord-existing-version-index.err"
+          set -euo pipefail
           release_tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
           release_sha="${RELEASE_SHA:-$GITHUB_SHA}"
-          if docker buildx imagetools inspect --raw "$IMAGE:$release_tag" > "$existing_manifest" 2> "$inspect_error"; then
-            # A previous attempt may have promoted the version tag before a later
-            # job failed. Reuse and re-scan that exact immutable digest; never rebuild
-            # and silently move an already-created version tag.
-            digest="$(sha256sum "$existing_manifest" | awk '{print "sha256:" $1}')"
-            echo "Reusing existing version tag $IMAGE:$release_tag at $digest."
-          else
-            if ! grep -Eiq 'manifest unknown|no such manifest|not found|404' "$inspect_error"; then
+          [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$release_sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          candidate_tag="candidate-$release_sha"
+          digest=''
+          # Reuse a candidate even if a previous attempt stopped before scanning
+          # or promotion. Check every existing alias before accepting any of them.
+          for tag in "$release_tag" "sha-$release_sha" "$candidate_tag"; do
+            manifest="$RUNNER_TEMP/hypercord-existing-$tag.json"
+            inspect_error="$RUNNER_TEMP/hypercord-existing-$tag.err"
+            if docker buildx imagetools inspect --raw "$IMAGE:$tag" > "$manifest" 2> "$inspect_error"; then
+              existing_digest="$(sha256sum "$manifest" | awk '{print "sha256:" $1}')"
+              if [[ -n "$digest" && "$digest" != "$existing_digest" ]]; then
+                echo "::error::Conflicting existing release aliases for $release_sha; refusing to build or promote."; exit 1
+              fi
+              digest="$existing_digest"
+              echo "Reusing existing tag $IMAGE:$tag at $digest."
+            elif ! grep -Eiq 'manifest unknown|no such manifest|not found|404' "$inspect_error"; then
               cat "$inspect_error" >&2
-              echo '::error::Could not safely determine whether the versioned GHCR tag already exists.'
-              exit 1
+              echo '::error::Could not safely determine whether a release alias exists.'; exit 1
             fi
+          done
+          if [[ -z "$digest" ]]; then
+            rm -f "$RUNNER_TEMP/hypercord-image-metadata.json"
             docker buildx build \
               --platform linux/amd64,linux/arm64 \
               --build-arg HYPERCORD_VERSION="$(cat VERSION)" \
@@ -652,11 +661,13 @@ jobs:
               --pull \
               --provenance=true \
               --sbom=true \
-              --tag "$IMAGE:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+              --tag "$IMAGE:$candidate_tag" \
               --metadata-file "$RUNNER_TEMP/hypercord-image-metadata.json" \
               .
             digest="$(jq -r '.["containerimage.digest"] // empty' "$RUNNER_TEMP/hypercord-image-metadata.json")"
-            echo "Published isolated candidate $IMAGE:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT."
+            published_digest="$(docker buildx imagetools inspect --raw "$IMAGE:$candidate_tag" | sha256sum | awk '{print "sha256:" $1}')"
+            [[ "$published_digest" == "$digest" ]] || { echo '::error::Published candidate digest mismatch.'; exit 1; }
+            echo "Published isolated candidate $IMAGE:$candidate_tag."
           fi
           if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
             echo '::error::Could not resolve a valid OCI image digest.'
