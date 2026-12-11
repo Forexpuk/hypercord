@@ -577,7 +577,7 @@ try {
   await type(codeSelector,enrollmentCode);
   await click(".hc-auth-primary");
   await find('[aria-label="Мой профиль"]');
-  const peerToken=await wait("peer authenticated session",async()=>(await sessionFor(peer))?.token||null);
+  let peerToken=await wait("peer authenticated session",async()=>(await sessionFor(peer))?.token||null);
   assert.ok(peerToken!==token,"peer token equals primary token");
   assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"peer session not accepted");
   checks.push("independent invited Firefox account enrolled and authenticated");
@@ -624,11 +624,21 @@ try {
     activeBrowser=browser;
     await wait("both post-join messages remain decrypted",async()=>await visible(fromPrimary)&&await visible(fromPeer));
   }
-  checks.push("both independent accounts decrypt post-join history; second-device login separately covers history recovery");
+  checks.push("both independent accounts decrypt post-join history in the active session");
+  // Preserve main's explicit history reload coverage under the memory-only session contract.
+  for (const browser of [primary,peer]) {
+    activeBrowser=browser;
+    await command("/refresh","POST",{});
+    await find(".hc-auth-card");
+    const renewed=await loginWithPassword(browser,browser===primary?"browser-e2e":"browser-e2e-peer",encryptionPassword,browser===primary?secret:peerSecret);
+    if (browser===primary) token=renewed; else peerToken=renewed;
+    await wait("both post-join messages restored after re-authentication",async()=>await visible(fromPrimary)&&await visible(fromPeer));
+  }
+  checks.push("both independent accounts recover post-join history after reload and re-authentication");
   // Preserve the existing legacy history-grant behavior, not a new policy.
   activeBrowser=peer;
-  await wait("legacy authorized history after join",()=>visible(text));
-  checks.push("peer receives authorized legacy history after join");
+  await wait("legacy authorized history after re-authentication",()=>evaluate("return (document.querySelector('#messages')?.innerText || '').split(arguments[0]).length === 3",[text]));
+  checks.push("peer recovers authorized legacy history after reload and re-authentication");
 
   // A fresh device must authenticate independently, not clone a browser profile
   // or copy an authenticated session. Wait for a genuinely fresh TOTP step.
@@ -692,6 +702,16 @@ try {
     await wait("device retains pre- and post-rotation history",async()=>await visible(fromPrimary)&&await visible(fromPeer)&&await visible(fromDeviceOne)&&await visible(fromDeviceTwo));
   }
   checks.push("both devices retain history spanning key rotation");
+  for (const browser of [peer,secondDevice]) {
+    activeBrowser=browser;
+    await command("/refresh","POST",{});
+    await find(".hc-auth-card");
+    const renewed=await loginWithPassword(browser,"browser-e2e-peer",encryptionPassword,peerSecret);
+    if (browser===peer) peerToken=renewed; else secondToken=renewed;
+    assert.deepEqual(await deviceIdentity(),browser===peer?peerIdentity:secondIdentity,"device identity changed after reload");
+    await wait("device restores pre- and post-rotation history after re-authentication",async()=>await visible(fromPrimary)&&await visible(fromPeer)&&await visible(fromDeviceOne)&&await visible(fromDeviceTwo));
+  }
+  checks.push("both devices recover history spanning rotation after reload and re-authentication");
 
   // Leave the application without logging out. The server-side session remains
   // valid, but the browser's in-memory token is discarded by a top-level navigation.
