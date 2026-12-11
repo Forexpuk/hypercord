@@ -69,6 +69,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      packages: read
+      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,6 +89,7 @@ jobs:
           [[ "$ENABLED" == true && "$LEGACY_PROD" != true ]]
           python3 deploy/nonproduction/candidate_evidence.py verify "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" prod "$RUNNER_TEMP/candidate.json"
           [[ "$(jq -c . "$RUNNER_TEMP/candidate.json")" == "$VERIFIED_CANDIDATE" ]]
+          bash deploy/nonproduction/verify-candidate-oci.sh "$RUNNER_TEMP/candidate.json"
 
       - name: Promote exact candidate through host-side signed acceptance gate
         env:
@@ -98,3 +101,11 @@ jobs:
           PROD_PROMOTION_SSH_KEY: ${{ secrets.PROD_PROMOTION_SSH_KEY }}
           PROD_PROMOTION_KNOWN_HOSTS: ${{ secrets.PROD_PROMOTION_KNOWN_HOSTS }}
         run: python3 deploy/nonproduction/promote_candidate.py
+
+      - name: Upload public build-only promotion evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-promotion-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/publication.json
+          if-no-files-found: error
+          retention-days: 30

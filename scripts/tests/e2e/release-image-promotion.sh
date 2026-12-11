@@ -44,12 +44,11 @@ extract_step \
   build-candidate.sh
 extract_step \
   'Verify candidate index and platform source identity' \
-  'Scan both published image platforms by immutable digest' \
+  'Attest only newly built immutable OCI candidate' \
   verify-candidate.sh
-extract_step \
-  'Promote scanned digest to version and commit tags' \
-  'Remove temporary GitHub Container Registry credentials' \
-  promote-digest.sh
+# Promote scanned digest to version and commit tags is now a separate,
+# protected publication workflow. Exercise its exact implementation.
+cp "$ROOT/deploy/nonproduction/publish-image-aliases.sh" "$WORK/promote-digest.sh"
 
 cat > "$WORK/Dockerfile" <<'DOCKERFILE'
 FROM scratch
@@ -106,6 +105,13 @@ DIGEST="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
 [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
 RAW_DIGEST="$(docker buildx imagetools inspect --raw "$IMAGE:candidate-$GITHUB_SHA" | sha256sum | awk '{print "sha256:" $1}')"
 test "$RAW_DIGEST" = "$DIGEST"
+# Candidate build must not publish stable aliases.
+for tag in "$GITHUB_REF_NAME" "sha-$GITHUB_SHA"; do
+  if docker buildx imagetools inspect --raw "$IMAGE:$tag" >/dev/null 2>&1; then
+    echo "Candidate build prematurely published stable alias $tag." >&2; exit 1
+  fi
+done
+grep -qx 'fresh=true' "$GITHUB_OUTPUT"
 
 export IMAGE_DIGEST="$DIGEST"
 export RELEASE_TAG="$GITHUB_REF_NAME"
@@ -151,8 +157,15 @@ bash -euo pipefail "$WORK/build-candidate.sh"
 mv "$WORK/Dockerfile.saved" "$WORK/Dockerfile"
 REUSED="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
 test "$REUSED" = "$DIGEST"
+grep -qx 'fresh=false' "$GITHUB_OUTPUT"
+for tag in "$GITHUB_REF_NAME" "sha-$GITHUB_SHA"; do
+  if docker buildx imagetools inspect --raw "$IMAGE:$tag" >/dev/null 2>&1; then
+    echo "Candidate retry prematurely published stable alias $tag." >&2; exit 1
+  fi
+done
 
-printf '%s\n' 'Promote the scanned digest using the exact release workflow shell step.'
+printf '%s\n' 'Promote the scanned digest using the exact accepted publication implementation.'
+export RELEASE_TAG="$GITHUB_REF_NAME" RELEASE_SHA="$GITHUB_SHA"
 export IMAGE_DIGEST="$DIGEST"
 bash "$WORK/promote-digest.sh"
 for tag in "$GITHUB_REF_NAME" "sha-$GITHUB_SHA"; do
@@ -197,6 +210,7 @@ CONFLICT_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 docker buildx imagetools create --tag "$IMAGE:sha-$CONFLICT_SHA" "$IMAGE@$OTHER_DIGEST"
 export GITHUB_REF_NAME=v1.1.2
 export GITHUB_SHA="$CONFLICT_SHA"
+export RELEASE_TAG="$GITHUB_REF_NAME" RELEASE_SHA="$GITHUB_SHA"
 export IMAGE_DIGEST="$DIGEST"
 if bash "$WORK/promote-digest.sh" > "$WORK/negative-promotion.log" 2>&1; then
   echo 'Promotion unexpectedly accepted a conflicting immutable commit tag.' >&2

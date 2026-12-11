@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Trusted runner: request a single approved production promotion."""
+import json
 import os
+from pathlib import Path
 import re
 import subprocess
 import sys
 
-from candidate_evidence import DIGEST, Invalid, object_json, require, validate_record
+from candidate_evidence import DIGEST, SHA, REPO, Invalid, number, object_json, require, validate_record
 from deploy_candidate import ssh_exchange
 
 FIELDS = {"phase", "promotion_id", "digest", "image_id", "source_sha",
-          "lease_id", "approval_sha256"}
+          "lease_id", "approval_sha256", "client_artifacts_digest"}
 
 
 def make_request(candidate, lease_id, predecessor, approval_sha256):
@@ -30,8 +32,20 @@ def verify_receipt(receipt, request):
             and receipt["source_sha"] == candidate["source_sha"]
             and receipt["image_id"] in {value["image"] for value in candidate["platforms"].values()}
             and receipt["lease_id"] == request["lease_id"]
-            and receipt["approval_sha256"] == request["approval_sha256"],
+            and receipt["approval_sha256"] == request["approval_sha256"]
+            and DIGEST.fullmatch(receipt["client_artifacts_digest"]),
             "Production receipt subject mismatch")
+
+
+def publication_record(candidate, receipt, env):
+    require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_REF"] == "refs/heads/main"
+            and SHA.fullmatch(env["GITHUB_SHA"]), "Invalid publication evidence context")
+    # Only public build identity and accepted client manifest digest.
+    return {"schema": 1, "repository": REPO, "candidate": candidate,
+            "promotion_run_id": number(env["GITHUB_RUN_ID"]),
+            "promotion_run_attempt": number(env["GITHUB_RUN_ATTEMPT"]),
+            "promotion_source_sha": env["GITHUB_SHA"],
+            "client_artifacts_digest": receipt["client_artifacts_digest"]}
 
 
 def main():
@@ -43,6 +57,11 @@ def main():
                            env["PROD_PROMOTION_SSH_KEY"], env["PROD_PROMOTION_KNOWN_HOSTS"],
                            timeout=1200)
     verify_receipt(receipt, request)
+    record = publication_record(candidate, receipt, env)
+    path = Path(env["RUNNER_TEMP"]) / "publication.json"
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(record, stream, sort_keys=True, separators=(",", ":"))
+        stream.write("\n")
     print(f"Verified running production candidate {candidate['index_digest']}")
 
 

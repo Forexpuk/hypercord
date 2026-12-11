@@ -85,28 +85,28 @@ def gh_json(path):
     return object_json(gh_bytes(path))
 
 
-def validate_run(run, run_id, attempt):
+def validate_run(run, run_id, attempt, *, workflow=WORKFLOW, conclusions=("success", "failure")):
     require(run["id"] == run_id and run["run_attempt"] == attempt
             and run["repository"]["full_name"] == REPO
             and run["head_repository"]["full_name"] == REPO
-            and run["head_branch"] == "main" and run["path"] == WORKFLOW
+            and run["head_branch"] == "main" and run["path"] == workflow
             and run["event"] == "workflow_dispatch"
-            and run["status"] == "completed" and run["conclusion"] in ("success", "failure")
+            and run["status"] == "completed" and run["conclusion"] in conclusions
             and SHA.fullmatch(run["head_sha"]),
             "Run is not the latest completed trusted main release attempt")
     return run["head_sha"]
 
 
-def validate_jobs(jobs, run_id, attempt, source):
+def validate_jobs(jobs, run_id, attempt, source, *, name=JOB, steps_required=None):
     require(jobs["total_count"] == len(jobs["jobs"]), "Incomplete job list")
-    matches = [job for job in jobs["jobs"] if job["name"] == JOB]
+    matches = [job for job in jobs["jobs"] if job["name"] == name]
     require(len(matches) == 1, "Missing or ambiguous candidate job")
     job = matches[0]
     require(job["run_id"] == run_id and job["run_attempt"] == attempt
             and job["head_sha"] == source and job["status"] == "completed"
             and job["conclusion"] == "success", "Candidate runtime job did not pass")
     # Require the actual steps as well, not a skipped gate or artifact alone.
-    for name in ("Pull and verify exact candidate without build or tag resolution",
+    for name in steps_required or ("Verify trusted provenance and pull exact candidate without build or tag resolution",
                  "Run disposable same-host, HTTPS and media acceptance on candidate",
                  "Record verified candidate evidence", "Upload immutable candidate evidence"):
         steps = [step for step in job["steps"] if step["name"] == name]
@@ -114,14 +114,14 @@ def validate_jobs(jobs, run_id, attempt, source):
                 and steps[0]["conclusion"] == "success", "Required candidate step did not pass")
 
 
-def select_artifact(artifacts, run, attempt):
+def select_artifact(artifacts, run, attempt, *, prefix="release-candidate", maximum=MAX_ARCHIVE):
     require(artifacts["total_count"] == len(artifacts["artifacts"]), "Incomplete artifact list")
-    name = f"release-candidate-{run['id']}-{attempt}"
+    name = f"{prefix}-{run['id']}-{attempt}"
     matches = [item for item in artifacts["artifacts"] if item["name"] == name]
     require(len(matches) == 1, "Missing or ambiguous candidate artifact")
     item = matches[0]
     subject = item["workflow_run"]
-    require(item["expired"] is False and 0 < item["size_in_bytes"] <= MAX_ARCHIVE
+    require(item["expired"] is False and 0 < item["size_in_bytes"] <= maximum
             and DIGEST.fullmatch(item["digest"])
             and type(item["id"]) is int and item["id"] > 0
             and subject["id"] == run["id"] and subject["head_sha"] == run["head_sha"]
@@ -132,16 +132,19 @@ def select_artifact(artifacts, run, attempt):
     return item
 
 
-def decode_artifact(archive, item, run_id, attempt, source):
+def decode_json_archive(archive, item, filename):
     require(len(archive) == item["size_in_bytes"] and len(archive) <= MAX_ARCHIVE
             and "sha256:" + hashlib.sha256(archive).hexdigest() == item["digest"],
             "Candidate artifact bytes do not match authenticated checksum")
     with zipfile.ZipFile(io.BytesIO(archive)) as zipped:
         entries = zipped.infolist()
-        require(len(entries) == 1 and entries[0].filename == "candidate.json"
+        require(len(entries) == 1 and entries[0].filename == filename
                 and 0 < entries[0].file_size <= MAX_ARCHIVE, "Unexpected candidate archive")
-        record = object_json(zipped.read(entries[0]))
-    return validate_record(record, run_id, attempt, source)
+        return object_json(zipped.read(entries[0]))
+
+
+def decode_artifact(archive, item, run_id, attempt, source):
+    return validate_record(decode_json_archive(archive, item, "candidate.json"), run_id, attempt, source)
 
 
 def resolve(run_id, attempt, api=gh_json, download=gh_bytes):
@@ -172,7 +175,7 @@ def validate_environment(environment, info, policies):
 
 
 def check_environment(environment, api=gh_json):
-    require(environment in ("development", "staging", "production-promotion"), "Invalid environment")
+    require(environment in ("development", "staging", "production-promotion", "release-publication"), "Invalid environment")
     path = f"environments/{environment}"
     validate_environment(environment, api(path), api(f"{path}/deployment-branch-policies"))
 
@@ -205,7 +208,7 @@ def main():
     verify.add_argument("target", choices=("dev", "stage", "prod"))
     verify.add_argument("output", type=Path)
     policy = sub.add_parser("environment")
-    policy.add_argument("name", choices=("development", "staging", "production-promotion"))
+    policy.add_argument("name", choices=("development", "staging", "production-promotion", "release-publication"))
     args = parser.parse_args()
     if args.action == "environment":
         require(os.environ["GITHUB_REPOSITORY"] == REPO

@@ -43,7 +43,7 @@ class CandidateEvidenceTests(unittest.TestCase):
             "name": evidence.JOB, "run_id": RUN, "run_attempt": ATTEMPT,
             "head_sha": SOURCE, "status": "completed", "conclusion": "success",
             "steps": [{"name": name, "status": "completed", "conclusion": "success"} for name in (
-                "Pull and verify exact candidate without build or tag resolution",
+                "Verify trusted provenance and pull exact candidate without build or tag resolution",
                 "Run disposable same-host, HTTPS and media acceptance on candidate",
                 "Record verified candidate evidence", "Upload immutable candidate evidence")],
         }

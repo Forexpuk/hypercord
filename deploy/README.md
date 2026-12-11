@@ -163,11 +163,11 @@ authorization to roll out an image.
 
 ## Release flow
 
-1. A stable vMAJOR.MINOR.PATCH tag must point to a commit already merged into main and match the pending Release Please draft.
+1. A reserved immutable vMAJOR.MINOR.PATCH Git tag must point to the exact main dispatch commit and match the unpublished Release Please draft.
 2. CI and Security must pass for the exact release commit. The server image build does not depend on Android signing or Windows packaging jobs.
-3. The image is pushed to GHCR with BuildKit SBOM/provenance metadata and scanned for both supported platforms. The candidate runtime job tests the exact immutable digest and records the verified build identities.
+3. The candidate image is pushed to GHCR, its exact digest and platform identities are verified, new builds are attested, existing provenance is verified, and both supported platforms are scanned. The candidate runtime job tests that exact digest. Client artifacts are assembled into an attested, attempt-bound manifest, not published as stable releases.
 4. The independent nonproduction rollout workflow, once explicitly authorized and configured, may deploy the same digest through DEV and STAGE. The signed STAGE acceptance lease is described in [Nonproduction deployment](nonproduction/README.md).
-5. Release does not deploy to PROD; a legacy enabled flag is rejected. The separate main-only production promotion workflow requires live signed STAGE acceptance, separate PROD approval, exact predecessor and fail-closed recovery. The implementation is tested in disposable Docker and SSH labs, not on the deployed VPS; do not activate before operational cutover and full acceptance. Android/Windows artifact publication remains a separate release result; final publication gating is still outstanding.
+5. Release does not deploy to PROD; a legacy enabled flag is rejected. The separate main-only production promotion workflow requires live signed STAGE acceptance, separate PROD approval, exact predecessor and fail-closed recovery. The implementation is tested in disposable Docker and SSH labs, not on the deployed VPS; do not activate before operational cutover and full acceptance. Final publication is a separate disabled workflow consuming the successful PROD promotion and signed client manifest digest. Server aliases and client release publication have separate gates; no stable release is written by candidate build. See the [accepted publication and credential contract](nonproduction/README.md#release-candidate-and-accepted-publication-prepared-disabled).
 
 
 
@@ -201,12 +201,11 @@ authenticated active DAST separately against a disposable staging deployment,
 with test accounts and synthetic data. Never point an active scan at production.
 
 An optional VirusTotal hash-reputation check can be enabled for the three main
-release binaries by setting the `release-management` Environment secret
+release binaries by setting the `release-candidate` Environment secret
 `VT_API_KEY` and the Environment variable `VT_REPUTATION_SCAN_ENABLED=true`.
 The workflow only queries existing SHA-256 records; it never uploads binaries.
-A malicious detection blocks publication, a suspicious result produces a
-warning, and an unknown hash is reported as unknown rather than treated as
-clean. Enable this only with an API plan whose terms and quota permit CI use;
+A malicious or suspicious detection blocks publication pending triage;
+an unknown hash is reported as unknown rather than treated as clean. Enable this only with an API plan whose terms and quota permit CI use;
 the public API is rate-limited and is not intended for commercial CI/CD use.
 Do not upload private builds or customer data to public scanning services.
 

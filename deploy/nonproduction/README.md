@@ -201,13 +201,15 @@ downloaded ZIP checksum, and the record's source and platform identities.
 It refuses a superseded attempt, missing artifact, skipped check or
 inconsistent evidence. The artifact is retained for 30 days; absence or
 expiry requires a fresh eligible release record. GitHub API authenticated
-metadata and artifact integrity do not constitute signed OCI provenance.
+metadata and artifact integrity do not themselves establish signed OCI provenance.
+The candidate build and protected deployment jobs additionally verify the
+GitHub-signed OCI attestation described below.
 
 The independent workflow has no production credentials or deployment
 operation, does not rebuild, and does not hold the release-management
 concurrency lock while waiting for reviewers. Its STAGE job depends on
 successful DEV deployment of the same record. Both jobs repeat the
-candidate and environment checks after approval, then send only the
+candidate, OCI provenance and environment checks after approval, then send only the
 approved request through the fixed contour SSH identity. The runner
 checks that the ready receipt matches the requested source and digest
 and that the observed image ID belongs to one of the recorded platform
@@ -239,8 +241,8 @@ production job and refuses the legacy enabled flag before candidate build.
 The currently installed host commands and deployed main remain unchanged.
 Neither variable, the GitHub settings nor the VPS are changed by
 this code. Do not activate or merge as a finished three-contour system
-until the independently reviewed STAGE acceptance/lease and fail-closed
-PROD path are implemented and verified. The current workflow checks
+until the independently reviewed STAGE acceptance and fail-closed
+PROD path are verified in the actual deployment. The current workflow checks
 deployed app health and identity; it does not execute the full deployed
 browser, media, plugin or migration acceptance matrix.
 
@@ -484,8 +486,8 @@ synthetic acceptance reports; it is required in CI and candidate runtime
 jobs. The SSH-only lab separately verifies actual OpenSSH/sudo boundaries
 without a Docker socket. No end-to-end live Release-to-VPS promotion,
 external TLS/media/browser acceptance, production-schema migration or
-production authority-continuity result is claimed. Stable release alias
-and final client publication gating still require a separate implementation.
+production authority-continuity result is claimed. The separate final
+publication gate and provenance checks are described below.
 
 ## Shared ingress (prepared, not activated)
 
@@ -592,27 +594,115 @@ TURN realms, secrets and certificate custody; do not reuse host-network
 TURN defaults. Validate real relay, SFU, TLS and client calls before calling
 STAGE production-like.
 
-## Release artifact validation (pre-cutover)
+## Release candidate and accepted publication (prepared, disabled)
 
+Release Please reserves the immutable Git version tag and unpublished draft.
+The candidate build does not publish that draft, change rolling client tags,
+or create stable OCI version/commit aliases. Release management waits for the
+candidate pipeline only, not long-lived STAGE acceptance or final publication.
 The Release workflow requires the draft tag to resolve to the dispatch SHA
-that its reusable CI and Security workflows test. The container job checks the
-immutable OCI index digest and both platform configuration revision/version
-labels before scanning or publishing immutable tags. A stable candidate tag
-keyed by source SHA allows interrupted runs to reuse the previously pushed
-index before version promotion. Existing candidate, version and commit aliases
-must agree; deployments always consume the digest, not a mutable alias.
-A separate read-only
-runtime job pulls that exact published digest (no rebuild) and executes the
-existing same-host isolation, HTTPS and private media lab tests on its amd64
-image. This gate is mandatory for normal automated server deployment and
-versioned client release publication. The labels check metadata consistency;
-it does not by itself establish authenticated build provenance.
+tested by reusable CI and Security. A source-keyed candidate OCI tag allows
+reuse without a rebuild; existing candidate/version/commit aliases must agree.
+The registry may expose candidate bytes and the public repository's Actions
+artifacts to authorized readers before final publication. This is a release
+promotion gate, not a confidentiality or prerelease distribution boundary.
 
-The disposable runner lab is **not the deployed STAGE acceptance gate**. It
-has no deployment credentials, no persistent staging database and no live VPS
-network or browser acceptance evidence. Do not cut over or merge this draft as
-a completed promotion mechanism until trusted deployed DEV/STAGE promotion,
-acceptance evidence, migration/recovery and production enforcement are ready.
+After verifying index/platform content and source metadata, the candidate
+build issues a GitHub build-provenance attestation for a newly built OCI
+digest, before the security scan. Reused images are never re-attested as
+fresh builds. Both fresh and reused digests must verify against the canonical
+repository, exact release source SHA, main ref, exact signer workflow and
+signer SHA, SLSA provenance predicate, and GitHub-hosted runner policy using
+`gh attestation verify`. A candidate pushed before its attestation succeeds
+requires authorized quarantine/reconciliation; do not manufacture a new
+attestation for an existing unverified build. A later scan failure can be
+retried using the same already attested digest. The runtime lab and protected
+DEV/STAGE/PROD jobs reverify provenance before consuming the digest. The host
+operator path still relies on authenticated import of the candidate record
+and trusted private custody; it does not independently query GitHub.
+
+The existing client/CLI builds, SBOM, checksums, YARA-X and configured
+VirusTotal hash checks prepare an exact bundle. Every component artifact is
+named by the release attempt. `release-manifest.json` binds source, version,
+run/attempt, OCI index digest and every expected asset's SHA-256 and size,
+including notes and checksums. The manifest and files are attested and
+uploaded as `release-bundle-<run-id>-<attempt>`, retained for 30 days.
+No missing, extra, symlinked or mismatched file is accepted. Partial reruns
+that cannot retrieve all same-attempt artifacts require a complete retry;
+a superseded release attempt also requires refreshed STAGE acceptance.
+For STAGE review, obtain the exact authenticated bundle and verify its
+manifest and client acceptance. Its manifest-file SHA-256 (with sha256:
+prefix) is the private stage-policy `client_artifacts_digest`. The signed
+PROD subject binds that digest and the successful host receipt returns it.
+
+The successful production-promotion runner uploads a small build-only
+`release-promotion-<run-id>-<attempt>` record with candidate and accepted
+manifest identities, not host, lease, approval or container identifiers.
+If the response or artifact upload is lost, the exact approved request can
+reissue its ready receipt without rebuilding, restarting or backing up,
+only while the original signed acceptance/approval remain valid and the
+recorded production instance is unchanged. Expired approval, restart,
+changed custody or another deployment requires operator reconciliation.
+
+A separate main-only `release-publication.yml` workflow takes the completed
+production promotion run/attempt, not a caller-provided digest. It verifies
+authenticated latest successful promotion job and steps, exact small ZIP
+checksum, original release candidate and required Environment policies.
+It shares the production workflow concurrency group and refuses historical
+evidence when a newer main promotion run exists, even if it failed.
+This is evidence of a completed promotion, not continuous live monitoring
+of out-of-band root actions. It rechecks after protected approval; no
+deployment secrets or server SSH operations are involved.
+
+Server aliases and client publication are independently gated jobs. The
+server job reverifies the signed OCI provenance and reserved Git tag, then
+writes the immutable version and commit aliases without a rebuild. A missing
+client bundle does not prevent server alias publication. The client job
+selects the exact successful prepare-publication job and artifact ID from
+the same release attempt; the pinned download action fails on archive
+digest mismatch. It verifies the complete signed manifest and its provenance
+before publication. The final publisher refuses a newer published stable
+version or conflicting/stale rolling refs, uploads only missing exact draft
+assets without overwriting existing stable files, verifies their hashes and
+sizes via GitHub API, and publishes the versioned release before updating
+rolling channels. The stable manifest is included as a release asset. Rolling
+Git tags move atomically with exact old-ref leases; mutable rolling assets
+may be replaced only under their known names, with readback verification.
+GitHub Release assets, Git refs and registry tags are not a single atomic
+transaction; retry only the same accepted evidence after partial publication.
+Unexpected stable bytes, immutable rolling releases or ambiguous state
+require operator reconciliation, not automatic deletion. GHCR alias safety
+relies on exclusive trusted publication writers and registry policy; the
+registry API does not provide an atomic compare-and-swap for these tags.
+
+Before cutover, configure the separate protected main-only
+`release-publication` Environment with independent reviewers, self-review
+and administrator bypass disabled, and only its scoped
+`RELEASE_PUBLICATION_TOKEN` write credential. Keep deployment keys out.
+Configure `release-management` with `RELEASE_MANAGEMENT_TOKEN` for Release
+Please, and a separate main-only `release-candidate` Environment with a
+`RELEASE_DRAFT_READ_TOKEN` restricted to Contents:read on this repository
+under an authorized draft reader (draft listings require push access for
+the identity). Verify actual draft visibility with the scoped credential;
+do not substitute the write token. Move optional VirusTotal configuration
+to release-candidate. Revoke the old RELEASE_PLEASE_TOKEN, check historic
+workflow reruns, tag/package write permissions and effective secret scope
+before activation; repository changes alone cannot revoke an existing
+credential or external writer. Keep AUTO_DEPLOY_ENABLED absent.
+`RELEASE_PUBLICATION_ENABLED=true` is a separate owner-authorized switch,
+absent by default. No settings or credentials are provisioned by this code.
+
+The local registry E2E verifies absence of stable aliases during candidate
+build/retry, exact multiarch digest publication and conflict refusal; real
+local Git verifies atomic rolling refs and stale/newer ref denial. The
+publication API tests use synthetic state, not actual GitHub release writes.
+The current local gh CLI lacks attestation support; actual GitHub-hosted
+issuance and cryptographic verification for a HyperCord release require a
+trusted main candidate run after cutover. The pinned action input contracts
+and current CLI flags were checked, but no real attestation or live final
+publication is claimed. Disposable runner acceptance is not deployed
+STAGE or real VPS/media/browser acceptance. Do not activate the draft as a
+completed operational release system until the remaining live gates pass.
 
 ## Local verification
 

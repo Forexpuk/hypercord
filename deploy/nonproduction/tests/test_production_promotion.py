@@ -26,7 +26,8 @@ class PromotionRequestTests(unittest.TestCase):
                         "digest": self.candidate["index_digest"],
                         "image_id": self.candidate["platforms"]["amd64"]["image"],
                         "source_sha": self.candidate["source_sha"], "lease_id": self.request["lease_id"],
-                        "approval_sha256": self.request["approval_sha256"]}
+                        "approval_sha256": self.request["approval_sha256"],
+                        "client_artifacts_digest": digest("9")}
 
     def test_exact_request_and_receipt(self):
         self.assertEqual(gateway.read_request(io.BytesIO(json.dumps(self.request).encode())), self.request)
@@ -46,7 +47,7 @@ class PromotionRequestTests(unittest.TestCase):
     def test_mismatched_runtime_receipt_denied(self):
         for key, value in (("digest", digest("0")), ("image_id", digest("0")),
                            ("phase", "pending"), ("lease_id", "0"*32),
-                           ("approval_sha256", digest("0")), ("source_sha", "0"*40)):
+                           ("approval_sha256", digest("0")), ("client_artifacts_digest", "invalid"), ("source_sha", "0"*40)):
             with self.subTest(key=key), self.assertRaises(Invalid):
                 verify_receipt(dict(self.receipt, **{key: value}), self.request)
 

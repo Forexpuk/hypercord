@@ -82,6 +82,7 @@ def main():
     print(json.dumps({"phase": record["phase"], "promotion_id": record["promotion_id"],
                       "digest": observed["digest"], "image_id": observed["image_id"],
                       "source_sha": record["subject"]["source_sha"],
+                      "client_artifacts_digest": record["subject"]["client_artifacts_digest"],
                       "lease_id": request["lease_id"],
                       "approval_sha256": record["approval_sha256"]}, sort_keys=True))
 

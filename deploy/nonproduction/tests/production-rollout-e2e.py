@@ -233,6 +233,12 @@ def main():
                                    sha256_file(control / "approval.json"))
             record = promote(stage, prod, lease_id, image, expected_request=request)
             assert record["phase"] == "ready" and record["observed"]["image_id"] == good
+            # Lost runner response/failed artifact upload is recoverable without
+            # running the candidate twice, provided the exact approvals remain valid.
+            before_retry = prod.state_path.read_bytes()
+            assert promote(stage, prod, lease_id, image, expected_request=request) == record
+            assert prod.state_path.read_bytes() == before_retry
+            assert prod.observe(good, healthy=True) == record["observed"]
             assert record["observed"]["container_id"] != original["container_id"]
             archive = app / record["backup"]["file"]
             with archive.open("rb") as stream:

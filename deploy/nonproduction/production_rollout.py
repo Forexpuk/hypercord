@@ -278,6 +278,7 @@ def accepted_subject(stage, prod, lease_id, predecessor):
             "candidate_platform": arch, "candidate_manifest": candidate["platforms"][arch]["manifest"],
             "candidate_image": candidate["platforms"][arch]["image"],
             "configuration_digest": prod.configuration_digest,
+            "client_artifacts_digest": lease["policy"]["client_artifacts_digest"],
             "stage_issuer": lease["policy"]["issuer"]}
 
 
@@ -341,12 +342,49 @@ def prepare(stage, prod, lease_id, predecessor):
         return subject
 
 
+def retry_ready_receipt(stage, prod, lease_id, predecessor, request):
+    """Return a receipt only for the exact still-running completed transaction.
+
+    A runner may lose its response or artifact upload after the host commits.
+    Reissuing the same authorized receipt must not redeploy or touch the volume.
+    """
+    path = prod.state_path
+    if not path.exists() and not path.is_symlink():
+        return None
+    record = private_record(path)
+    if record.get("phase") != "ready":
+        return None
+    subject = record["subject"]
+    if (subject["production"]["digest"] != predecessor
+            or subject["stage"]["lease_id"] != lease_id
+            or subject["candidate_digest"] != request["candidate"]["index_digest"]
+            or record["approval_sha256"] != request["approval_sha256"]):
+        return None
+    require(request["lease_id"] == lease_id and request["expected_previous"] == predecessor,
+            "Requested receipt subject differs")
+    require(request["candidate"] == stage_lease(stage)["candidate"],
+            "Requested release candidate differs")
+    expected = {key: value for key, value in subject.items() if key != "production"}
+    require(accepted_subject(stage, prod, lease_id, predecessor) == expected,
+            "STAGE acceptance changed since production promotion")
+    require(signed_approval(stage, prod, subject) == record["approval_sha256"],
+            "Production approval changed")
+    observed = prod.observe(subject["candidate_digest"], healthy=True,
+                            expected_image=subject["candidate_image"])
+    require(observed == record["observed"], "Production instance changed since promotion")
+    return record
+
+
 def promote(stage, prod, lease_id, predecessor, *, wait=180, expected_request=None):
     stage.validate()
     prod.validate()
     # Fixed order on every path: STAGE then PROD. Never release STAGE during
     # downtime, backup or execution. No old printed receipt is trusted.
     with target_lock(stage), target_lock(SimpleNamespace(directory=prod.deploy_dir)):
+        if expected_request is not None:
+            receipt = retry_ready_receipt(stage, prod, lease_id, predecessor, expected_request)
+            if receipt is not None:
+                return receipt
         subject = full_subject(stage, prod, lease_id, predecessor)
         previous = subject["production"]
         prod.ensure_available(previous)

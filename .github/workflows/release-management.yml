@@ -7,8 +7,8 @@ on:
 
 permissions: {}
 
-# One release manager at a time. It waits for the complete publication workflow
-# before another main update is allowed to create the next version tag.
+# One release manager at a time. It waits for the candidate build only.
+# Long DEV/STAGE/PROD acceptance and final publication are independent.
 concurrency:
   group: hypercord-release-management
   cancel-in-progress: false
@@ -42,11 +42,11 @@ jobs:
 
       - name: Require the Release Please credential
         env:
-          RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          RELEASE_MANAGEMENT_TOKEN: ${{ secrets.RELEASE_MANAGEMENT_TOKEN }}
         shell: bash
         run: |
-          if [[ -z "$RELEASE_PLEASE_TOKEN" ]]; then
-            echo '::error::Configure the RELEASE_PLEASE_TOKEN Actions secret so Release Please can create PRs whose workflows run automatically.'
+          if [[ -z "$RELEASE_MANAGEMENT_TOKEN" ]]; then
+            echo '::error::Configure the RELEASE_MANAGEMENT_TOKEN Actions secret so Release Please can create PRs whose workflows run automatically.'
             exit 1
           fi
 
@@ -54,12 +54,12 @@ jobs:
         id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          token: ${{ secrets.RELEASE_MANAGEMENT_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           target-branch: main
 
-      - name: Dispatch and verify the versioned release pipeline
+      - name: Dispatch and verify the candidate build pipeline
         if: ${{ steps.release.outputs.release_created == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -95,7 +95,7 @@ jobs:
           fi
 
           # Run the trusted workflow code from protected main. The exact immutable
-          # version tag is passed as input and validated before build/deploy.
+          # version tag is passed as input and validated before candidate build.
           baseline="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --limit 100 \
             --json databaseId | jq 'map(.databaseId) | max // 0')"
           gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f release_tag="$RELEASE_TAG"
@@ -156,7 +156,7 @@ jobs:
                 ( "$author" == 'app/github-actions' || "$author" == 'github-actions[bot]' ) ]]; then
             author_is_trusted=true
           elif [[ "${author,,}" == "${owner,,}" ]]; then
-            # RELEASE_PLEASE_TOKEN may be a repository owner's PAT, which
+            # RELEASE_MANAGEMENT_TOKEN may be a repository owner's PAT, which
             # makes GitHub attribute the automation PR to that owner.
             author_is_trusted=true
           fi

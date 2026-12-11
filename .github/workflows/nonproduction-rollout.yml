@@ -74,6 +74,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      packages: read
+      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,6 +94,7 @@ jobs:
           [[ "$ENABLED" == true && "$LEGACY_PROD" != true ]]
           python3 deploy/nonproduction/candidate_evidence.py verify "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" dev "$RUNNER_TEMP/candidate.json"
           [[ "$(jq -c . "$RUNNER_TEMP/candidate.json")" == "$VERIFIED_CANDIDATE" ]]
+          bash deploy/nonproduction/verify-candidate-oci.sh "$RUNNER_TEMP/candidate.json"
 
       - name: Deploy exact approved candidate to DEV
         env:
@@ -114,6 +117,8 @@ jobs:
     permissions:
       contents: read
       actions: read
+      packages: read
+      attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,6 +137,7 @@ jobs:
           [[ "$ENABLED" == true && "$LEGACY_PROD" != true ]]
           python3 deploy/nonproduction/candidate_evidence.py verify "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" stage "$RUNNER_TEMP/candidate.json"
           [[ "$(jq -c . "$RUNNER_TEMP/candidate.json")" == "$VERIFIED_CANDIDATE" ]]
+          bash deploy/nonproduction/verify-candidate-oci.sh "$RUNNER_TEMP/candidate.json"
 
       - name: Deploy exact approved candidate to STAGE
         env:
