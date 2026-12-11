@@ -283,7 +283,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo metadata --manifest-path linux/Cargo.toml --locked --format-version 1 --features tauri-gui --filter-platform x86_64-unknown-linux-gnu > "$RUNNER_TEMP/cargo-license-metadata.json"
-          python3 scripts/collect_cargo_notices.py --metadata "$RUNNER_TEMP/cargo-license-metadata.json" --out linux/target/release/licenses
+          python3 scripts/collect_cargo_notices.py --metadata "$RUNNER_TEMP/cargo-license-metadata.json" --out linux/target/release/licenses --supplements linux/third-party-notices --lock linux/Cargo.lock
           readelf -d linux/target/release/hypercord-linux > linux/target/release/licenses/ELF_DYNAMIC.txt
           test -s linux/target/release/licenses/RUST_THIRD_PARTY_NOTICES.txt
           test -s linux/target/release/licenses/CARGO_LICENSE_INVENTORY.json
