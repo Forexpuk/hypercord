@@ -374,6 +374,25 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("Development fork: https://github.com/Forexpuk/hypercord", notices)
         self.assertNotIn("original project: https://github.com/Forexpuk/hypercord", hcl + notices)
 
+    def test_public_terms_successor_grants_and_development_brand_are_distinct(self) -> None:
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        notices = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
+        marks = (ROOT / "TRADEMARKS.md").read_text(encoding="utf-8")
+        governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        public = license_text.split("3. NO SOFTWARE RESALE OR COMMERCIAL HOSTED SERVICES", 1)[1].split("4. COMMERCIAL ACTIVITIES", 1)[0]
+        self.assertIn("expressly authorised product-specific successor and downstream permissions", public)
+        self.assertIn("no special founder privilege passes to an ordinary Recipient", public)
+        self.assertIn("do not replace the licence terms governing HCL-covered material with different terms without separate permission", license_text)
+        self.assertIn("does not impose HCL on separately licensed independent material", license_text)
+        self.assertIn("Official status or brand permission does not waive Section 3", license_text)
+        self.assertIn("Official status or brand permission does not waive Section 3", notices)
+        self.assertIn("Official brand permission does not waive HCL Section 3", marks)
+        self.assertIn("shared-project development in the designated development fork", agreement)
+        self.assertIn("shared-project development in the designated development fork", marks)
+        self.assertIn("clearly identified as development rather than the production service", governance)
+        self.assertIn("Reserved decisions cannot impose a new approval requirement on an already authorised independent activity", governance)
+
     def test_infrastructure_permission_is_separate_from_independent_ip_grant(self) -> None:
         agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
         governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")

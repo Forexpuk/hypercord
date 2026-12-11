@@ -62,7 +62,7 @@ d. offer, operate, or provide a Commercial Hosted Service using the Software or 
 
 A Project-wide Commercial Licence is valid only if it is approved in writing by both Project Authors and by each additional copyright holder whose material is included, or by representatives authorised to grant those rights. Neither Project Author acting alone may grant rights owned or controlled by the other Project Author or by another copyright holder. A licence granted by one holder alone applies only to rights that holder owns or controls and does not authorise any activity prohibited by this Section with respect to the complete Software or a Fork.
 
-Section 16 preserves separate founder grants solely for Covered Common Material and qualifying Founder Products. Such grants are not Project-wide Commercial Licences and require no further approval for their authorised exercise. All other Recipients remain subject to this Section.
+Section 16 preserves separate founder grants solely for Covered Common Material and qualifying Founder Products, including expressly authorised product-specific successor and downstream permissions. Such grants are not Project-wide Commercial Licences and require no further approval for their authorised exercise. All other Recipients remain subject to this Section when relying on this License; no special founder privilege passes to an ordinary Recipient.
 
 This Section does not prohibit free distribution at zero software price, free non-commercial hosted services, or the independently provided services expressly permitted by Section 4.
 
@@ -89,6 +89,8 @@ a. retain existing copyright, licence, and attribution notices in the source fil
 b. include a copy of this License and applicable third-party notices with the redistributed Software or Fork; and
 c. provide clear, reasonably prominent attribution identifying HyperCord as the original project and linking to https://github.com/nexxrt/safkjkgfasgfkdjalkaffa as the official upstream and https://github.com/Forexpuk/hypercord as the development fork.
 
+When relying on this License, do not replace the licence terms governing HCL-covered material with different terms without separate permission from the relevant rights holders. This does not impose HCL on separately licensed independent material.
+
 If you redistribute a modified Fork, you must additionally:
 
 d. identify material modifications to the Software; and
@@ -97,6 +99,8 @@ e. ensure that the attribution does not falsely imply that the Fork is the offic
 For a source-code distribution, the attribution and licence must be included in the distributed source tree or accompanying documentation. For a binary or application distribution, the attribution must be available in a reasonably accessible place, such as an About, Credits, Legal, or Notices screen, or in accompanying documentation or notices. If the product has no user-facing interface, include the attribution in the accompanying distribution materials.
 
 If you operate a Managed Hosted Service using the Software or a Fork, you must make the attribution required by this Section reasonably accessible to users of the service, in an About, Credits, Legal, or Notices page or in accompanying service documentation. If the service uses a modified Fork, it must also identify the material modifications and, unless the service is authorised as official under Section 6, state that it is independently operated and is not the official HyperCord service or endorsed by the project.
+
+Official status or brand permission does not waive Section 3.
 
 A suitable attribution is "Based on HyperCord — official upstream: https://github.com/nexxrt/safkjkgfasgfkdjalkaffa; development fork: https://github.com/Forexpuk/hypercord". For a modified Fork, include the modification and independent-status notices required above. The links identify project provenance, not endorsement or ownership of every contribution.
 

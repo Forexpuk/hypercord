@@ -24,6 +24,8 @@ If HCL becomes effective, standalone software resale, resale of paid access, and
 
 ## Attribution for redistributions
 
+When relying on HCL, its terms remain operative for HCL-covered material unless the relevant holders expressly authorise different terms. This does not extend HCL to separately licensed independent material or displace valid founder grants. Official status or brand permission does not waive Section 3.
+
 Once HCL is effective, every redistribution of the Software or a Fork must retain applicable copyright and licence notices, include HCL and applicable third-party notices, and provide clear attribution identifying HyperCord as the original project with links identifying the official upstream and development fork as required by Section 5. A modified Fork must additionally identify material modifications and must not falsely imply official status or endorsement. See Section 5 of LICENSE. Operators of a Managed Hosted Service must provide the same attribution in a reasonably accessible About, Credits, Legal, or Notices page or service documentation; modified hosted Forks must also be identified as independently operated and not official or endorsed unless actually authorised as official under Section 6 of LICENSE.
 
 Suggested attribution for an unmodified copy:
