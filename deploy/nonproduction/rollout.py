@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""Operator-only DEV/STAGE application deployment; never grant as arbitrary sudo."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import gzip
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+from dataclasses import dataclass
+from decimal import Decimal
+from datetime import datetime, timezone
+
+IMAGE = "ghcr.io/nexxrt/hypercord"
+BACKUP_IMAGE = "alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+SHA = re.compile(r"[0-9a-f]{40}")
+COMPOSE = Path(__file__).resolve().with_name("compose.vps.yml")
+
+
+class Refusal(RuntimeError):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise Refusal(reason)
+
+
+def docker(*args, env=None, stdout=subprocess.PIPE, timeout=120):
+    # Do not inherit Compose overrides, an alternate Docker endpoint or proxies.
+    clean = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": os.environ.get("HOME", "/root")}
+    if env:
+        clean.update(env)
+    result = subprocess.run(
+        ["docker", "--host", "unix:///var/run/docker.sock", *args],
+        env=clean, stdout=stdout, stderr=subprocess.PIPE, timeout=timeout, check=False,
+    )
+    if result.returncode:
+        # Docker/Compose diagnostics can contain runtime environment values.
+        raise Refusal(f"Docker operation failed: {args[0]} (exit {result.returncode})")
+    return result.stdout.decode().strip() if stdout == subprocess.PIPE else None
+
+
+def inspect(kind, target):
+    values = json.loads(docker(kind, "inspect", target))
+    require(isinstance(values, list) and len(values) == 1, "Ambiguous Docker identity")
+    return values[0]
+
+
+def owned(path, *, directory=False):
+    st = path.lstat()
+    require((stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode))
+            and st.st_uid == os.geteuid() and not st.st_mode & 0o077,
+            f"Expected private operator-owned {'directory' if directory else 'file'}: {path.name}")
+
+
+def save(path, record):
+    fd, name = tempfile.mkstemp(prefix=".deployment-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w") as out:
+            json.dump(record, out, sort_keys=True)
+            out.write("\n")
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(name, path)
+        fd = os.open(path.parent, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+@dataclass(frozen=True)
+class Target:
+    environment: str
+    directory: Path
+    project: str
+    network_id: str
+    cpu: str
+    memory: str
+
+    def validate(self):
+        require(self.environment in ("dev", "stage"), "Nonproduction environment required")
+        # Suffixes are only used by disposable integration tests. CLI fixes the project.
+        require(re.fullmatch(r"hypercord-" + self.environment + r"(?:-lab-[0-9a-f]{16})?", self.project),
+                "Invalid nonproduction project identity")
+        require(re.fullmatch(r"[0-9a-f]{64}", self.network_id), "Expected pinned network ID")
+        require(re.fullmatch(r"(?:[1-9][0-9]*|0\.[0-9]*[1-9][0-9]*|[1-9][0-9]*\.[0-9]+)", self.cpu),
+                "Invalid CPU limit")
+        require(re.fullmatch(r"[1-9][0-9]*[mk]", self.memory), "Invalid memory limit")
+        owned(self.directory, directory=True)
+        owned(self.directory / "runtime.env")
+        network = inspect("network", self.project + "_edge")
+        require(network["Id"] == self.network_id and network["Internal"] is True
+                and network["Driver"] == "bridge", "Unexpected edge network")
+
+    @property
+    def volume(self):
+        return self.project + "_app_data"
+
+    def compose(self, image, *args, timeout=120):
+        return docker("compose", "--env-file", "/dev/null", "-f", str(COMPOSE),
+                      "-p", self.project, *args, timeout=timeout, env={
+                          "NONPROD_IMAGE": image,
+                          "NONPROD_EDGE_NETWORK": self.project + "_edge",
+                          "NONPROD_ENV_FILE": str(self.directory / "runtime.env"),
+                          "NONPROD_UPSTREAM": self.project + "-upstream",
+                          "NONPROD_CPU_LIMIT": self.cpu,
+                          "NONPROD_MEMORY_LIMIT": self.memory,
+                      })
+
+    def container(self, image):
+        ids = self.compose(image, "ps", "--all", "-q", "nonprod-app").splitlines()
+        require(len(ids) <= 1, "Ambiguous nonproduction service")
+        return inspect("container", ids[0]) if ids else None
+
+    def volume_exists(self):
+        names = docker("volume", "ls", "--format", "{{.Name}}").splitlines()
+        if self.volume not in names:
+            return False
+        volume = inspect("volume", self.volume)
+        labels = volume.get("Labels") or {}
+        require(volume["Driver"] == "local" and not volume.get("Options")
+                and labels.get("com.docker.compose.project") == self.project
+                and labels.get("com.docker.compose.volume") == "app_data",
+                "Unexpected nonproduction volume identity")
+        return True
+
+    def verify(self, container, image_id, *, healthy):
+        require(container is not None, "Missing application container")
+        labels = container["Config"].get("Labels") or {}
+        mounts = container["Mounts"]
+        networks = container["NetworkSettings"]["Networks"]
+        require(labels.get("com.docker.compose.project") == self.project
+                and labels.get("com.docker.compose.service") == "nonprod-app"
+                and container["Image"] == image_id
+                and len(mounts) == 1 and mounts[0]["Type"] == "volume"
+                and mounts[0]["Name"] == self.volume and mounts[0]["Destination"] == "/data"
+                and set(networks) == {self.project + "_edge"}
+                and networks[self.project + "_edge"]["NetworkID"] == self.network_id
+                and not container["HostConfig"]["PortBindings"]
+                and not container["HostConfig"]["Privileged"]
+                and container["HostConfig"]["ReadonlyRootfs"]
+                and container["Config"]["User"] == "10001:10001"
+                and container["HostConfig"]["PidsLimit"] == 128
+                and container["HostConfig"]["NanoCpus"] == int(Decimal(self.cpu) * 10**9)
+                and container["HostConfig"]["Memory"] == int(self.memory[:-1]) * (
+                    1024**2 if self.memory[-1] == "m" else 1024),
+                "Container image, storage or isolation does not match the target")
+        require(self.volume_exists(), "Expected data volume missing")
+        users = docker("ps", "-aq", "--no-trunc", "--filter", f"volume={self.volume}").splitlines()
+        require(users == [container["Id"]], "Data volume is also attached to another container")
+        if healthy:
+            require(container["State"].get("Running")
+                    and container["State"].get("Health", {}).get("Status") == "healthy",
+                    "Application is not healthy")
+            docker("exec", container["Id"], "wget", "-q", "-O", "/dev/null",
+                   "http://127.0.0.1:8080/healthz", timeout=10)
+
+
+def backup(target):
+    directory = target.directory / "backups"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    owned(directory, directory=True)
+    fd, name = tempfile.mkstemp(prefix="data-", suffix=".tar.gz", dir=directory)
+    path = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as out:
+            docker("run", "--rm", "--pull=missing", "--network", "none", "--read-only",
+                   "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt",
+                   "no-new-privileges", "--mount",
+                   f"type=volume,src={target.volume},dst=/data,readonly",
+                   BACKUP_IMAGE, "tar", "-czf", "-", "-C", "/data", ".",
+                   stdout=out, timeout=300)
+            out.flush()
+            os.fsync(out.fileno())
+        # Read all regular-file contents, not only the archive header.
+        with tarfile.open(path, "r:gz") as archive:
+            require(archive.next() is not None, "Empty backup archive")
+        with tarfile.open(path, "r:gz") as archive:
+            for member in archive:
+                if member.isfile():
+                    stream = archive.extractfile(member)
+                    require(stream is not None, "Unreadable backup member")
+                    with stream:
+                        while stream.read(1024 * 1024):
+                            pass
+        # Consume the gzip trailer as well, including its CRC.
+        with gzip.open(path, "rb") as stream:
+            while stream.read(1024 * 1024):
+                pass
+        with path.open("rb") as stream:
+            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+        fd = os.open(directory, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return {"file": str(path.relative_to(target.directory)), "sha256": checksum}
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait=90):
+    target.validate()
+    require(SHA.fullmatch(source_sha), "Invalid source SHA")
+    require(expected_previous == "none" or DIGEST.fullmatch(expected_previous),
+            "Invalid expected predecessor")
+    if lab:
+        require(re.fullmatch(r"hypercord-(dev|stage)-lab-[0-9a-f]{16}", target.project)
+                and DIGEST.fullmatch(image_ref), "Local image IDs are for disposable labs only")
+        digest = image_ref
+    else:
+        require(image_ref.startswith(IMAGE + "@"), "Expected canonical registry image")
+        digest = image_ref.split("@", 1)[1]
+        require(DIGEST.fullmatch(digest), "Expected immutable registry digest")
+    state_path = target.directory / "deployment.json"
+    lock_path = target.directory / ".deploy.lock"
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+") as lock:
+        owned(lock_path)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise Refusal("Another deployment holds the target lock") from exc
+        previous = None
+        if state_path.exists() or state_path.is_symlink():
+            owned(state_path)
+            previous = json.loads(state_path.read_text())
+            require(previous.get("phase") == "ready", "Unresolved deployment; operator recovery required")
+            require(previous.get("environment") == target.environment
+                    and previous.get("project") == target.project
+                    and previous.get("network_id") == target.network_id,
+                    "Deployment state belongs to another instance")
+        require((previous["digest"] if previous else "none") == expected_previous,
+                "Expected predecessor changed")
+        current = target.container(image_ref)
+        exists = target.volume_exists()
+        if previous:
+            require(exists, "Recorded data volume is missing")
+            require(DIGEST.fullmatch(previous["image_id"]), "Invalid recorded image ID")
+            target.verify(current, previous["image_id"], healthy=True)
+        else:
+            require(current is None and not exists, "Existing unrecorded application or data; reconcile manually")
+        if not lab:
+            docker("pull", image_ref, timeout=300)
+        candidate = inspect("image", image_ref)
+        image_id = candidate["Id"]
+        require(DIGEST.fullmatch(image_id), "Invalid candidate image ID")
+        if not lab:
+            require((candidate["Config"].get("Labels") or {}).get(
+                    "org.opencontainers.image.revision") == source_sha, "Candidate source SHA mismatch")
+        if previous and previous["digest"] == digest:
+            require(previous["image_id"] == image_id and previous["source_sha"] == source_sha,
+                    "Recorded candidate identity mismatch")
+            return previous
+        target.compose(image_ref, "config", "--quiet")
+        record = {"phase": "pending", "environment": target.environment, "project": target.project,
+                  "network_id": target.network_id, "digest": digest, "image_id": image_id,
+                  "source_sha": source_sha, "previous": previous and {
+                      k: previous[k] for k in ("digest", "image_id", "source_sha")},
+                  "backup": None, "created_at": datetime.now(timezone.utc).isoformat()}
+        save(state_path, record)
+        candidate_started = False
+        try:
+            if previous:
+                target.compose(previous["image_id"], "stop", "nonprod-app")
+                stopped = target.container(previous["image_id"])
+                target.verify(stopped, previous["image_id"], healthy=False)
+                require(not stopped["State"]["Running"], "Previous application still running")
+                record["backup"] = backup(target)
+                save(state_path, record)
+            candidate_started = True
+            target.compose(image_ref, "up", "-d", "--no-deps", "--pull", "never",
+                           "--wait", "--wait-timeout", str(wait), "nonprod-app", timeout=wait + 30)
+            target.verify(target.container(image_ref), image_id, healthy=True)
+            record["phase"] = "ready"
+            save(state_path, record)
+            return record
+        except BaseException:
+            # After any attempt to run new code, schema compatibility is unknown.
+            # Do not restart the old binary on potentially migrated state.
+            if candidate_started:
+                try:
+                    target.compose(image_ref, "stop", "nonprod-app")
+                finally:
+                    record["phase"] = "recovery-required"
+                    save(state_path, record)
+            elif previous:
+                try:
+                    target.compose(previous["image_id"], "up", "-d", "--no-deps", "--pull", "never",
+                                   "--wait", "--wait-timeout", str(wait), "nonprod-app", timeout=wait + 30)
+                    target.verify(target.container(previous["image_id"]), previous["image_id"], healthy=True)
+                    save(state_path, previous)
+                except BaseException:
+                    record["phase"] = "recovery-required"
+                    save(state_path, record)
+                    raise
+            raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("environment", choices=("dev", "stage"))
+    parser.add_argument("digest")
+    parser.add_argument("source_sha")
+    parser.add_argument("expected_previous", help="Exact current digest, or none for an empty target")
+    args = parser.parse_args()
+    require(os.geteuid() == 0, "Operator root access required; not an unrestricted sudo command")
+    require(DIGEST.fullmatch(args.digest), "Invalid candidate digest")
+    base = Path("/etc/hypercord/nonproduction")
+    directory = base / args.environment
+    # All configuration and script installation parents must be trusted by root.
+    for path in (base, directory):
+        owned(path, directory=True)
+    config_path = directory / "target.json"
+    owned(config_path)
+    config = json.loads(config_path.read_text())
+    require(set(config) == {"network_id", "cpu", "memory"}, "Unexpected target configuration")
+    target = Target(args.environment, directory, "hypercord-" + args.environment,
+                    config["network_id"], config["cpu"], config["memory"])
+    result = rollout(target, IMAGE + "@" + args.digest, args.source_sha, args.expected_previous)
+    print(json.dumps({k: result[k] for k in ("phase", "environment", "project", "digest", "image_id", "source_sha")}))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Refusal, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+        # Never dump raw configuration or subprocess output.
+        print(f"Deployment refused: {exc if isinstance(exc, Refusal) else type(exc).__name__}", file=sys.stderr)
+        sys.exit(1)

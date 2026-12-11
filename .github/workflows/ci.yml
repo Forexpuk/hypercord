@@ -505,6 +505,11 @@ jobs:
           image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"
           bash deploy/nonproduction/vps-smoke.sh "$image_id"
 
+      - name: Test persistent nonproduction rollout and isolated recovery
+        run: |
+          image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"
+          python3 deploy/nonproduction/tests/rollout-e2e.py "$image_id"
+
       - name: Test three-contour HTTPS routing and access boundaries
         run: |
           image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"

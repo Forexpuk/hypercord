@@ -55,6 +55,78 @@ production forced-command deployment must not be reused unchanged for DEV
 or STAGE: image authorization, locks, paths, backup and rollback scopes
 require explicit separation.
 
+## Persistent application rollout (operator-only, pre-cutover)
+
+`rollout.py` is the first application-only persistent deployment transaction
+for DEV and STAGE. It is not installed on the VPS and is not an SSH forced
+command. Do not grant it as an unrestricted sudo command or use it for PROD.
+Install reviewed code and `compose.vps.yml` in a trusted root-owned location
+only after approving the live topology and capacity. The operator must have
+authorized read access to the release registry; the tool consumes a digest
+and checks its source revision label, not a mutable image tag.
+
+For each contour, prepare the independent root-owned, mode-0700 directory
+`/etc/hypercord/nonproduction/dev` or `/etc/hypercord/nonproduction/stage`
+under a root-owned mode-0700 parent. Create these mode-0600 files:
+
+- `runtime.env`: independently provisioned synthetic/nonproduction application
+  settings. Do not copy production data or credentials.
+- `target.json`: approved non-secret configuration with exactly
+  `network_id` (the complete pre-provisioned internal bridge Docker ID),
+  `cpu` (decimal CPU limit as a string) and `memory` (memory limit as a
+  string, with a k or m suffix). Derive these from reviewed inventory and
+  capacity; no live values are supplied by this repository.
+
+The target's project, volume, network name and upstream are derived from
+the selected contour; the operator cannot supply arbitrary Compose paths,
+project names or volume names. Example command shape (replace placeholders
+with approved values):
+
+```sh
+python3 rollout.py dev <candidate-digest> <source-sha> <expected-current-digest-or-none>
+```
+
+The first rollout refuses any existing unrecorded application or volume.
+Every later rollout requires the recorded predecessor, the observed
+healthy container with the exact image ID, matching resource limits,
+expected volume identity and pinned network identity. A volume attached
+to another container is refused. A per-contour lock serializes changes.
+Retries against the current accepted digest are no-ops; an outdated
+predecessor is refused. The local operator still authorizes the target
+digest: this is not authenticated release provenance or a trusted
+STAGE acceptance decision.
+
+Before updating, stop the prior app and create an owner-only offline archive
+from its own volume with a pinned utility image, no network and a read-only
+volume mount. Check archive readability and gzip integrity and record the
+SHA-256 checksum. The transaction persists an atomic `deployment.json`
+record before changing runtime state. A backup failure before attempting
+the new image restores the prior healthy app. Once new code may have
+executed, failure stops the candidate and records `recovery-required`;
+it never automatically restores an old binary on potentially migrated
+data. Preserve the archive and state; inspect and resolve the migration
+and authority continuity before approved recovery. An abrupt interruption
+can leave a `pending` record with uncertain actual service state; reconcile
+manually before retry. Neither state authorizes production promotion.
+
+The disposable Docker E2E creates two random project identities, exercises
+deployment, stale/locked/wrong-network/foreign-volume denial, same-digest
+retry, backup failure recovery and a failed candidate, and restores the
+actual archive into a third volume. It checks SQLite integrity and foreign
+keys and boots the previous application on the restored synthetic state
+with no network. Run with an existing immutable local image ID:
+
+```sh
+python3 deploy/nonproduction/tests/rollout-e2e.py "$(docker image inspect hypercord:ci --format '{{.Id}}')"
+```
+
+The CI container job and published-candidate runtime job run this test.
+It does not prove a live VPS rollout, registry pull authorization, real
+production-schema migration, off-host recovery, revocation continuity,
+browser acceptance, or a full STAGE gate. Automatic backup pruning is
+intentionally omitted until an approved retention and recovery policy is
+implemented.
+
 ## Shared ingress (prepared, not activated)
 
 Use one Caddy on the production Compose project and the existing 80/443

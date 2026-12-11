@@ -830,6 +830,7 @@ jobs:
         run: |
           set -euo pipefail
           bash deploy/nonproduction/vps-smoke.sh "$IMAGE_ID"
+          python3 deploy/nonproduction/tests/rollout-e2e.py "$IMAGE_ID"
           bash deploy/nonproduction/ingress-smoke.sh "$IMAGE_ID"
           bash deploy/nonproduction/media-lab-smoke.sh "$IMAGE_ID"
 
