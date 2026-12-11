@@ -18,19 +18,25 @@ rules = ["gcp-api-key"]
 
 [[allowlists]]
 description = "Protocol algorithm identifiers are public format labels, not credentials."
+condition = "AND"
+targetRules = ["generic-api-key"]
 paths = [
   '''(^|/)server/internal/e2ee/room_key_v3\.go$''',
   '''(^|/)web/src/lib/pqc-crypto\.ts$''',
 ]
 regexes = [
-  '''X25519-(?:MLKEM1024-)?AES256GCM-SHA384''',
+  '''^X25519-(?:MLKEM1024-)?AES256GCM-SHA384$''',
 ]
 
 [[allowlists]]
-description = "The fixed room_key bytes in the v3 wire-interop fixture are deterministic public test-vector material."
+description = "Exact deterministic public bytes 0..31 in the v3 room-key and signed-record interop fixtures; never a production credential."
+condition = "AND"
+targetRules = ["generic-api-key"]
 paths = [
   '''(^|/)server/internal/e2ee/testdata/pqc-wire-interop-v3\.json$''',
+  '''(^|/)server/internal/e2ee/testdata/account-key-record-interop\.json$''',
+  '''(^|/)server/internal/e2ee/testdata/room-key-grant-batch-interop\.json$''',
 ]
 regexes = [
-  '''AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8''',
+  '''^AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8$''',
 ]
