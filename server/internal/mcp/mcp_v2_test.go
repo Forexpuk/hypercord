@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdh"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -19,7 +20,7 @@ import (
 	"hypercord/server/internal/ws"
 )
 
-func setupMCPV2TestServer(t *testing.T) (*Server, *store.Store, string) {
+func setupMCPV2TestServer(t *testing.T) (*Server, *store.Store, string, ed25519.PrivateKey) {
 	t.Helper()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
@@ -34,27 +35,31 @@ func setupMCPV2TestServer(t *testing.T) (*Server, *store.Store, string) {
 
 	adminID := "u-admin-v2"
 	priv, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	authPub, authPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityPub := priv.PublicKey().Bytes()
+	keyRecordMessage, err := e2ee.AccountKeyRecordMessage(adminID, 1, identityPub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	u := store.User{
-		UserID:         adminID,
-		Username:       "alice",
-		DisplayName:    "Alice",
-		Role:           "admin",
-		KdfSalt:        "0123456789abcdef0123456789abcdef",
-		AuthPubkey:     make([]byte, 32),
-		IdentityPubkey: priv.PublicKey().Bytes(),
-		EncKeyBundle:   "{}",
-		BundleVersion:  2,
-		CreatedAt:      100,
+		UserID: adminID, Username: "alice", DisplayName: "Alice", Role: "admin",
+		KdfSalt: "0123456789abcdef0123456789abcdef", AuthPubkey: authPub,
+		IdentityPubkey: identityPub, KeyGeneration: 1,
+		KeyRecordSignature: ed25519.Sign(authPriv, keyRecordMessage), KeyRecordSignerUserID: adminID,
+		EncKeyBundle: "{}", BundleVersion: 2, CreatedAt: 100,
 	}
 	d := store.Device{DeviceID: "dev-alice", UserID: adminID, DeviceName: "Web", CreatedAt: 100, LastSeenAt: 100}
 	if err := st.CreateUserByAdmin(10, u, d, nil); err != nil {
 		t.Fatal(err)
 	}
-	return srv, st, adminID
+	return srv, st, adminID, authPriv
 }
 
 func TestLeakedCompositeKeyRejectedFailClosed(t *testing.T) {
-	srv, _, _ := setupMCPV2TestServer(t)
+	srv, _, _, _ := setupMCPV2TestServer(t)
 
 	seed := make([]byte, 32)
 	_, _ = rand.Read(seed)
@@ -75,7 +80,7 @@ func TestLeakedCompositeKeyRejectedFailClosed(t *testing.T) {
 }
 
 func TestMCPKeyScopedE2EEWhoamiChannelNameAndRevocation(t *testing.T) {
-	srv, st, adminID := setupMCPV2TestServer(t)
+	srv, st, adminID, authPriv := setupMCPV2TestServer(t)
 
 	// Create a named channel
 	if err := st.CreateChannelWithACL(store.Channel{
@@ -100,18 +105,50 @@ func TestMCPKeyScopedE2EEWhoamiChannelNameAndRevocation(t *testing.T) {
 		t.Fatalf("CreateMCPKeyForUserWithE2EE: %v", err)
 	}
 
-	// Seal 2 epochs of room keys strictly to this MCP key's pubkey
+	// Seed epoch 1, then use the real atomic transition API for epoch 2.
 	rk1 := make([]byte, 32)
 	rk2 := make([]byte, 32)
 	_, _ = rand.Read(rk1)
 	_, _ = rand.Read(rk2)
-	sealed1, _ := e2ee.SealRoomKey(rk1, keyPriv.PublicKey().Bytes())
-	sealed2, _ := e2ee.SealRoomKey(rk2, keyPriv.PublicKey().Bytes())
-	if err := st.SaveMCPKeyRoomKeys(k.KeyID, []store.RoomKey{
-		{Epoch: 1, UserID: k.KeyID, EncryptedRoomKey: sealed1, GrantedBy: adminID, CreatedAt: 102},
-		{Epoch: 2, UserID: k.KeyID, EncryptedRoomKey: sealed2, GrantedBy: adminID, CreatedAt: 103},
-	}); err != nil {
-		t.Fatalf("SaveMCPKeyRoomKeys: %v", err)
+	sealed1, err := e2ee.SealRoomKeyV3(rk1, keyPriv.PublicKey().Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "mcp", RecipientID: k.KeyID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed2, err := e2ee.SealRoomKeyV3(rk2, keyPriv.PublicKey().Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 2, RecipientType: "mcp", RecipientID: k.KeyID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveMCPTestRoomKeyGrantBatch(t, st, adminID, authPriv, []store.RoomKeyGrant{{Epoch: 1, RecipientType: "mcp", RecipientID: k.KeyID, EncryptedRoomKey: sealed1}}); err != nil {
+		t.Fatalf("SaveMCPKeyRoomKeys epoch 1: %v", err)
+	}
+	adminUser, err := st.GetUserByUsername("alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminEnvelope, err := e2ee.SealRoomKeyV3(rk2, adminUser.IdentityPubkey, nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 2, RecipientType: "user", RecipientID: adminID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	transitionID := "22222222-2222-4222-8222-222222222222"
+	transitionHash, err := e2ee.RoomKeyEpochTransitionHash(adminID, transitionID, 1, 2, []e2ee.RoomKeyTransitionRecipient{
+		{Epoch: 2, RecipientType: "user", RecipientID: adminID, EncryptedRoomKey: adminEnvelope},
+		{Epoch: 2, RecipientType: "mcp", RecipientID: k.KeyID, EncryptedRoomKey: sealed2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	transitionSignature := ed25519.Sign(authPriv, e2ee.RoomKeyEpochTransitionSigningMessage(transitionHash))
+	if _, err := st.SaveRoomKeyTransition(adminID, transitionID, 1,
+		[]store.RoomKey{{Epoch: 2, UserID: adminID, EncryptedRoomKey: adminEnvelope, GrantedBy: adminID, CreatedAt: 103}},
+		[]store.MCPRoomKeyGrant{{KeyID: k.KeyID, EncryptedRoomKey: sealed2}}, transitionSignature, 103,
+	); err != nil {
+		t.Fatalf("SaveRoomKeyTransition epoch 2: %v", err)
 	}
 
 	actor, err := srv.AuthenticateKey(rawKey)

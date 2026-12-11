@@ -280,6 +280,8 @@ func (b *bridge) refreshRoomKeys() error {
 		return err
 	}
 	devID, _ := payload["device_id"].(string)
+	actorUserID, _ := payload["user_id"].(string)
+	keyScope, _ := payload["key_scope"].(string)
 	rawKeys, _ := payload["keys"].([]any)
 
 	b.mu.Lock()
@@ -310,7 +312,16 @@ func (b *bridge) refreshRoomKeys() error {
 		if encKey == "" {
 			continue
 		}
-		rk, unsealErr := e2ee.UnsealRoomKeyAny(encKey, b.cfg.IdentityPriv, nil)
+		recipientID, _ := m["user_id"].(string)
+		if recipientID == "" {
+			recipientID = actorUserID
+		}
+		recipientType := "user"
+		if keyScope == "mcp_key" {
+			recipientType = "mcp"
+		}
+		context := e2ee.RoomKeyContext{RoomScope: e2ee.GlobalRoomScope, Epoch: ep, RecipientType: recipientType, RecipientID: recipientID}
+		rk, unsealErr := e2ee.UnsealRoomKeyAny(encKey, b.cfg.IdentityPriv, nil, context)
 		if unsealErr != nil {
 			continue
 		}

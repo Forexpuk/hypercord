@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"bytes"
+	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -17,6 +18,7 @@ import (
 
 	"hypercord/server/internal/auth"
 	"hypercord/server/internal/config"
+	"hypercord/server/internal/e2ee"
 	"hypercord/server/internal/store"
 	"hypercord/server/internal/ws"
 )
@@ -67,19 +69,28 @@ func newTestEnv(t *testing.T, mutCfg func(*config.Config)) *testEnv {
 	}
 }
 
-func createUser(t *testing.T, st *store.Store, userID, username, role string) {
+func createUser(t *testing.T, st *store.Store, userID, username, role string) ed25519.PrivateKey {
 	t.Helper()
-	pub, _, _ := ed25519.GenerateKey(rand.Reader)
-	idPub := make([]byte, 32)
-	_, _ = rand.Read(idPub)
+	pub, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityPrivateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityPub := identityPrivateKey.PublicKey().Bytes()
+	message, err := e2ee.AccountKeyRecordMessage(userID, 1, identityPub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signature := ed25519.Sign(privateKey, message)
 	u := store.User{
 		UserID: userID, Username: username, Role: role,
-		KdfSalt:        base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef")),
-		AuthPubkey:     pub,
-		IdentityPubkey: idPub,
-		EncKeyBundle:   "enc-bundle",
-		BundleVersion:  2,
-		CreatedAt:      time.Now().Unix(),
+		KdfSalt:    base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef")),
+		AuthPubkey: pub, IdentityPubkey: identityPub, KeyGeneration: 1,
+		KeyRecordSignature: signature, KeyRecordSignerUserID: userID,
+		EncKeyBundle: "enc-bundle", BundleVersion: 2, CreatedAt: time.Now().Unix(),
 	}
 	d := store.Device{
 		DeviceID: "dev-" + userID, UserID: userID, DeviceName: "pc",
@@ -88,6 +99,7 @@ func createUser(t *testing.T, st *store.Store, userID, username, role string) {
 	if err := st.CreateUserAndDevice(u, d, nil); err != nil {
 		t.Fatalf("CreateUserAndDevice(%s): %v", username, err)
 	}
+	return privateKey
 }
 
 func callHTTP(t *testing.T, h http.Handler, method, target, key string, body []byte, origin string) *httptest.ResponseRecorder {
@@ -610,10 +622,10 @@ func TestMCPExtendedToolsCoverage(t *testing.T) {
 	}
 
 	// Verify room_keys_list strict per-user isolation and kanban_list_events audit log.
-	_ = env.store.SaveRoomKeys([]store.RoomKey{
-		{Epoch: 1, UserID: "admin-1", EncryptedRoomKey: `{"c":"admin-secret"}`, GrantedBy: "admin-1", CreatedAt: 10},
-		{Epoch: 1, UserID: "member-1", EncryptedRoomKey: `{"c":"bob-secret"}`, GrantedBy: "admin-1", CreatedAt: 10},
-	})
+	_, _ = env.store.DB.Exec(
+		`INSERT INTO room_keys (epoch, user_id, encrypted_room_key, granted_by, created_at) VALUES (1, ?, ?, ?, 10), (1, ?, ?, ?, 10)`,
+		"admin-1", `{"c":"admin-secret"}`, "admin-1", "member-1", `{"c":"bob-secret"}`, "admin-1",
+	)
 	recBobRK := callHTTP(t, env.srv, http.MethodPost, "/mcp", bobKey, toolCallBody(t, 20, "room_keys_list", nil), "")
 	rkOut, isErr, rpcErr := decodeToolResult(t, recBobRK)
 	if isErr || rpcErr != nil {

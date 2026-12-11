@@ -15,6 +15,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"hypercord/server/internal/e2ee"
 	"hypercord/server/internal/whiteboard"
 )
 
@@ -41,28 +42,32 @@ type Store struct {
 }
 
 type User struct {
-	UserID          string          `json:"user_id"`
-	Username        string          `json:"username"`
-	DisplayName     string          `json:"display_name"`
-	Bio             string          `json:"bio"`
-	AvatarColor     string          `json:"avatar_color"`
-	AvatarURL       string          `json:"avatar_url"`
-	Role            string          `json:"role"`
-	KdfSalt         string          `json:"kdf_salt"`
-	AuthPubkey      []byte          `json:"auth_pubkey"`
-	IdentityPubkey  []byte          `json:"identity_pubkey"`
-	EncKeyBundle    string          `json:"enc_key_bundle"`
-	BundleVersion   int             `json:"bundle_version"`
-	SyncKey         string          `json:"-"`
-	TotpSecret      string          `json:"-"`
-	TotpVerified    bool            `json:"totp_verified"`
-	StatusText      string          `json:"status_text"`
-	StatusColor     string          `json:"status_color"`
-	CreatedAt       int64           `json:"created_at"`
-	Disabled        bool            `json:"disabled"`
-	IsBot           bool            `json:"is_bot"`
-	PermissionsJSON string          `json:"-"`
-	Permissions     UserPermissions `json:"permissions"`
+	UserID                string          `json:"user_id"`
+	Username              string          `json:"username"`
+	DisplayName           string          `json:"display_name"`
+	Bio                   string          `json:"bio"`
+	AvatarColor           string          `json:"avatar_color"`
+	AvatarURL             string          `json:"avatar_url"`
+	Role                  string          `json:"role"`
+	KdfSalt               string          `json:"kdf_salt"`
+	AuthPubkey            []byte          `json:"auth_pubkey"`
+	IdentityPubkey        []byte          `json:"identity_pubkey"`
+	PQCKEMPubkey          []byte          `json:"-"`
+	KeyGeneration         int64           `json:"key_generation"`
+	KeyRecordSignature    []byte          `json:"-"`
+	KeyRecordSignerUserID string          `json:"-"`
+	EncKeyBundle          string          `json:"enc_key_bundle"`
+	BundleVersion         int             `json:"bundle_version"`
+	SyncKey               string          `json:"-"`
+	TotpSecret            string          `json:"-"`
+	TotpVerified          bool            `json:"totp_verified"`
+	StatusText            string          `json:"status_text"`
+	StatusColor           string          `json:"status_color"`
+	CreatedAt             int64           `json:"created_at"`
+	Disabled              bool            `json:"disabled"`
+	IsBot                 bool            `json:"is_bot"`
+	PermissionsJSON       string          `json:"-"`
+	Permissions           UserPermissions `json:"permissions"`
 }
 
 type Device struct {
@@ -84,6 +89,7 @@ type RoomKey struct {
 	EncryptedRoomKey string `json:"encrypted_room_key"`
 	GrantedBy        string `json:"granted_by"`
 	CreatedAt        int64  `json:"created_at"`
+	GrantBatchID     string `json:"grant_batch_id"`
 }
 
 type Channel struct {
@@ -186,6 +192,10 @@ CREATE TABLE IF NOT EXISTS users (
   kdf_salt         TEXT NOT NULL,
   auth_pubkey      BLOB NOT NULL,
   identity_pubkey  BLOB NOT NULL,
+  pqc_kem_pubkey   BLOB,
+  key_generation   INTEGER NOT NULL DEFAULT 0,
+  key_record_signature BLOB NOT NULL DEFAULT X'',
+  key_record_signer_user_id TEXT NOT NULL DEFAULT '',
   enc_key_bundle   TEXT NOT NULL,
   bundle_version  INTEGER NOT NULL DEFAULT 1,
   sync_key         TEXT NOT NULL DEFAULT '',
@@ -224,7 +234,50 @@ CREATE TABLE IF NOT EXISTS room_keys (
   encrypted_room_key TEXT NOT NULL,
   granted_by         TEXT NOT NULL,
   created_at         INTEGER NOT NULL,
+  grant_batch_id     TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (epoch, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS room_key_epoch_commits (
+  epoch             INTEGER PRIMARY KEY CHECK(epoch > 1),
+  transition_id     TEXT NOT NULL UNIQUE,
+  previous_epoch    INTEGER NOT NULL CHECK(previous_epoch > 0),
+  actor_user_id     TEXT NOT NULL REFERENCES users(user_id),
+  request_hash      TEXT NOT NULL,
+  transition_hash   TEXT NOT NULL DEFAULT '',
+  transition_signature BLOB NOT NULL DEFAULT X'',
+  actor_auth_pubkey BLOB NOT NULL DEFAULT X'',
+  created_at        INTEGER NOT NULL,
+  recipient_sequence_snapshot INTEGER NOT NULL DEFAULT -1,
+  CHECK(epoch = previous_epoch + 1)
+);
+
+CREATE TABLE IF NOT EXISTS room_key_epoch_recipients (
+  epoch          INTEGER NOT NULL REFERENCES room_key_epoch_commits(epoch) ON DELETE CASCADE,
+  recipient_type TEXT NOT NULL CHECK(recipient_type IN ('user', 'mcp')),
+  recipient_id   TEXT NOT NULL,
+  PRIMARY KEY (epoch, recipient_type, recipient_id)
+);
+
+CREATE TABLE IF NOT EXISTS room_key_epoch_transition_entries (
+  transition_epoch INTEGER NOT NULL REFERENCES room_key_epoch_commits(epoch) ON DELETE CASCADE,
+  grant_epoch      INTEGER NOT NULL CHECK(grant_epoch > 0),
+  recipient_type   TEXT NOT NULL CHECK(recipient_type IN ('user', 'mcp')),
+  recipient_id     TEXT NOT NULL,
+  envelope_hash    TEXT NOT NULL CHECK(length(envelope_hash) = 64),
+  PRIMARY KEY (transition_epoch, grant_epoch, recipient_type, recipient_id),
+  CHECK(grant_epoch <= transition_epoch)
+);
+
+-- Durable creation ordering for room-key recipients. Unlike Unix-second
+-- timestamps or SQLite rowids, AUTOINCREMENT sequence values are monotonic
+-- across same-second registrations and VACUUM operations.
+CREATE TABLE IF NOT EXISTS room_key_recipient_sequence (
+  seq            INTEGER PRIMARY KEY AUTOINCREMENT,
+  recipient_type TEXT NOT NULL CHECK(recipient_type IN ('user', 'mcp')),
+  recipient_id   TEXT NOT NULL,
+  created_at     INTEGER NOT NULL,
+  UNIQUE (recipient_type, recipient_id)
 );
 
 CREATE TABLE IF NOT EXISTS channels (
@@ -403,8 +456,31 @@ CREATE TABLE IF NOT EXISTS mcp_key_room_keys (
   encrypted_room_key TEXT NOT NULL,
   granted_by         TEXT NOT NULL,
   created_at         INTEGER NOT NULL,
+  grant_batch_id     TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (key_id, epoch)
 );
+
+CREATE TABLE IF NOT EXISTS room_key_grant_batches (
+  batch_id           TEXT PRIMARY KEY,
+  actor_user_id      TEXT NOT NULL REFERENCES users(user_id),
+  grant_hash         TEXT NOT NULL CHECK(length(grant_hash) = 64),
+  signature          BLOB NOT NULL CHECK(length(signature) = 64),
+  actor_auth_pubkey  BLOB NOT NULL CHECK(length(actor_auth_pubkey) = 32),
+  created_at         INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS room_key_grant_batch_entries (
+  batch_id           TEXT NOT NULL REFERENCES room_key_grant_batches(batch_id) ON DELETE CASCADE,
+  grant_epoch        INTEGER NOT NULL CHECK(grant_epoch > 0),
+  recipient_type     TEXT NOT NULL CHECK(recipient_type IN ('user', 'mcp')),
+  recipient_id       TEXT NOT NULL,
+  envelope_hash      TEXT NOT NULL CHECK(length(envelope_hash) = 64),
+  PRIMARY KEY (batch_id, grant_epoch, recipient_type, recipient_id),
+  UNIQUE (grant_epoch, recipient_type, recipient_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_room_key_grant_batch_recipient
+  ON room_key_grant_batch_entries(recipient_type, recipient_id);
 
 CREATE TABLE IF NOT EXISTS audit_logs (
   audit_id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -531,6 +607,15 @@ CREATE TABLE IF NOT EXISTS module_secrets (
 		{"users", "presence_status", "TEXT NOT NULL DEFAULT 'online'"},
 		{"users", "is_bot", "INTEGER NOT NULL DEFAULT 0"},
 		{"users", "pqc_kem_pubkey", "BLOB"},
+		{"users", "key_generation", "INTEGER NOT NULL DEFAULT 0"},
+		{"users", "key_record_signature", "BLOB NOT NULL DEFAULT X''"},
+		{"users", "key_record_signer_user_id", "TEXT NOT NULL DEFAULT ''"},
+		{"room_key_epoch_commits", "recipient_sequence_snapshot", "INTEGER NOT NULL DEFAULT -1"},
+		{"room_key_epoch_commits", "transition_hash", "TEXT NOT NULL DEFAULT ''"},
+		{"room_key_epoch_commits", "transition_signature", "BLOB NOT NULL DEFAULT X''"},
+		{"room_key_epoch_commits", "actor_auth_pubkey", "BLOB NOT NULL DEFAULT X''"},
+		{"room_keys", "grant_batch_id", "TEXT NOT NULL DEFAULT ''"},
+		{"mcp_key_room_keys", "grant_batch_id", "TEXT NOT NULL DEFAULT ''"},
 		{"channels", "allowed_users", "TEXT NOT NULL DEFAULT '[]'"},
 		{"channels", "kind", "TEXT NOT NULL DEFAULT 'text'"},
 		{"channels", "max_participants", "INTEGER NOT NULL DEFAULT 10"},
@@ -549,6 +634,26 @@ CREATE TABLE IF NOT EXISTS module_secrets (
 		if err := s.ensureColumn(migration.table, migration.column, migration.definition); err != nil {
 			return fmt.Errorf("migrate %s.%s: %w", migration.table, migration.column, err)
 		}
+	}
+	if _, err := s.DB.Exec(`
+		INSERT OR IGNORE INTO room_key_recipient_sequence (recipient_type, recipient_id, created_at)
+		SELECT recipient_type, recipient_id, created_at FROM (
+			SELECT 'user' AS recipient_type, user_id AS recipient_id, created_at FROM users
+			UNION ALL
+			SELECT 'mcp' AS recipient_type, key_id AS recipient_id, created_at FROM mcp_api_keys
+		) ORDER BY created_at, recipient_type, recipient_id
+	`); err != nil {
+		return fmt.Errorf("seed room-key recipient sequence: %w", err)
+	}
+	if _, err := s.DB.Exec(`
+		UPDATE room_key_epoch_commits
+		SET recipient_sequence_snapshot = COALESCE((
+			SELECT MAX(seq) FROM room_key_recipient_sequence
+			WHERE created_at <= room_key_epoch_commits.created_at
+		), 0)
+		WHERE recipient_sequence_snapshot < 0
+	`); err != nil {
+		return fmt.Errorf("backfill room-key recipient snapshots: %w", err)
 	}
 	if _, err := s.DB.Exec(`CREATE INDEX IF NOT EXISTS idx_messages_has_file_seq ON messages(has_file, seq DESC)`); err != nil {
 		return fmt.Errorf("create has_file index: %w", err)
@@ -616,17 +721,44 @@ func (s *Store) TotalUserCount() (int, error) {
 	return n, err
 }
 
+func validateInsertedAccountKeyRecord(u User) error {
+	if u.KeyGeneration == 0 {
+		if len(u.PQCKEMPubkey) != 0 || len(u.KeyRecordSignature) != 0 || u.KeyRecordSignerUserID != "" {
+			return ErrConflict
+		}
+		return nil
+	}
+	if u.IsBot || u.KeyRecordSignerUserID != u.UserID ||
+		e2ee.VerifyAccountKeyRecord(u.UserID, uint64(u.KeyGeneration), u.AuthPubkey, u.IdentityPubkey, u.PQCKEMPubkey, u.KeyRecordSignature) != nil {
+		return ErrConflict
+	}
+	return nil
+}
+
 func insertUserAndDevice(tx *sql.Tx, u User, d Device, initialRoomKey *RoomKey) error {
+	if err := validateInsertedAccountKeyRecord(u); err != nil {
+		return err
+	}
 	bundleVersion := u.BundleVersion
 	if bundleVersion < 1 {
 		bundleVersion = 1
 	}
+	keyRecordSignature := u.KeyRecordSignature
+	if keyRecordSignature == nil {
+		keyRecordSignature = []byte{}
+	}
 	_, err := tx.Exec(
-		`INSERT INTO users (user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
-		u.UserID, u.Username, u.DisplayName, u.Bio, u.AvatarColor, u.AvatarURL, u.Role, u.KdfSalt, u.AuthPubkey, u.IdentityPubkey, u.EncKeyBundle, bundleVersion, u.SyncKey, u.TotpSecret, boolToInt(u.TotpVerified), u.StatusText, u.StatusColor, u.CreatedAt, boolToInt(u.IsBot),
+		`INSERT INTO users (user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+		u.UserID, u.Username, u.DisplayName, u.Bio, u.AvatarColor, u.AvatarURL, u.Role, u.KdfSalt, u.AuthPubkey, u.IdentityPubkey, u.PQCKEMPubkey, u.KeyGeneration, keyRecordSignature, u.KeyRecordSignerUserID, u.EncKeyBundle, bundleVersion, u.SyncKey, u.TotpSecret, boolToInt(u.TotpVerified), u.StatusText, u.StatusColor, u.CreatedAt, boolToInt(u.IsBot),
 	)
 	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO room_key_recipient_sequence (recipient_type, recipient_id, created_at) VALUES ('user', ?, ?)`,
+		u.UserID, u.CreatedAt,
+	); err != nil {
 		return err
 	}
 
@@ -780,9 +912,9 @@ func (s *Store) GetUserByUsername(username string) (User, error) {
 	var u User
 	var disabled, verified, isBot int
 	err := s.DB.QueryRow(
-		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
+		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users WHERE username = ?`, username,
-	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.EncKeyBundle, &u.BundleVersion, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
+	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -803,9 +935,9 @@ func getUserByID(q interface {
 	var u User
 	var disabled, verified, isBot int
 	err := q.QueryRow(
-		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
+		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users WHERE user_id = ?`, userID,
-	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.EncKeyBundle, &u.BundleVersion, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
+	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -821,10 +953,10 @@ func (s *Store) ListActiveUsers() ([]User, error) {
 }
 
 func (s *Store) ListUsers(includeDisabled bool) ([]User, error) {
-	query := `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, status_text, status_color, created_at, disabled, is_bot, permissions_json
+	query := `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users WHERE disabled = 0 ORDER BY created_at ASC`
 	if includeDisabled {
-		query = `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, enc_key_bundle, bundle_version, status_text, status_color, created_at, disabled, is_bot, permissions_json
+		query = `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users ORDER BY created_at ASC`
 	}
 	rows, err := s.DB.Query(query)
@@ -836,7 +968,7 @@ func (s *Store) ListUsers(includeDisabled bool) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var disabled, isBot int
-		if err := rows.Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.EncKeyBundle, &u.BundleVersion, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON); err != nil {
+		if err := rows.Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON); err != nil {
 			return nil, err
 		}
 		u.Disabled = disabled != 0
@@ -847,14 +979,20 @@ func (s *Store) ListUsers(includeDisabled bool) ([]User, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) UpdateUserBundleVersion(userID, encKeyBundle string, bundleVersion int) error {
+func (s *Store) UpdateUserBundleVersion(userID, encKeyBundle string, bundleVersion int, kdfSalt string) error {
 	var res sql.Result
 	var err error
 	switch bundleVersion {
 	case 1:
 		res, err = s.DB.Exec(`UPDATE users SET enc_key_bundle = ? WHERE user_id = ? AND bundle_version = 1`, encKeyBundle, userID)
 	case 2:
-		res, err = s.DB.Exec(`UPDATE users SET enc_key_bundle = ?, bundle_version = 2, sync_key = '' WHERE user_id = ?`, encKeyBundle, userID)
+		if kdfSalt != "" {
+			// A salt is supplied only for the one-way v1 -> v2 migration. Existing
+			// v2 bundle updates must retain their original password-derived KEK salt.
+			res, err = s.DB.Exec(`UPDATE users SET enc_key_bundle = ?, bundle_version = 2, kdf_salt = ?, sync_key = '' WHERE user_id = ? AND bundle_version = 1`, encKeyBundle, kdfSalt, userID)
+		} else {
+			res, err = s.DB.Exec(`UPDATE users SET enc_key_bundle = ? WHERE user_id = ? AND bundle_version = 2`, encKeyBundle, userID)
+		}
 	default:
 		return ErrConflict
 	}
@@ -1069,30 +1207,7 @@ func (s *Store) ConsumeInvite(codeHash, usedBy string, now int64) (string, error
 	return role, tx.Commit()
 }
 
-// SaveRoomKeys persists sealed room-key records in append-only mode.
-// Existing (epoch, user_id) entries are strictly immutable and are never overwritten
-// so neither a compromised call nor a race can poison previously distributed epochs.
-func (s *Store) SaveRoomKeys(keys []RoomKey) error {
-	tx, err := s.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-	for _, k := range keys {
-		_, err := tx.Exec(
-			`INSERT INTO room_keys (epoch, user_id, encrypted_room_key, granted_by, created_at)
-			 VALUES (?, ?, ?, ?, ?)
-			 ON CONFLICT(epoch, user_id) DO NOTHING`,
-			k.Epoch, k.UserID, k.EncryptedRoomKey, k.GrantedBy, k.CreatedAt,
-		)
-		if err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
-}
-
-// MaxRoomKeyEpoch returns the highest epoch recorded in room_keys or mcp_key_room_keys (0 if empty).
+// MaxRoomKeyEpoch returns the highest committed or recorded room-key epoch (0 if empty).
 func (s *Store) MaxRoomKeyEpoch() (int, error) {
 	var maxEp int
 	err := s.DB.QueryRow(
@@ -1100,6 +1215,8 @@ func (s *Store) MaxRoomKeyEpoch() (int, error) {
 			SELECT COALESCE(MAX(epoch), 0) AS ep FROM room_keys
 			UNION ALL
 			SELECT COALESCE(MAX(epoch), 0) AS ep FROM mcp_key_room_keys
+			UNION ALL
+			SELECT COALESCE(MAX(epoch), 0) AS ep FROM room_key_epoch_commits
 		)`,
 	).Scan(&maxEp)
 	return maxEp, err
@@ -1111,7 +1228,7 @@ func (s *Store) GetRoomKeysForUser(userID string) ([]RoomKey, error) {
 
 func getRoomKeysForUserWith(q messageQueryExecutor, userID string) ([]RoomKey, error) {
 	rows, err := q.Query(
-		`SELECT epoch, user_id, encrypted_room_key, granted_by, created_at
+		`SELECT epoch, user_id, encrypted_room_key, granted_by, created_at, grant_batch_id
 		 FROM room_keys WHERE user_id = ? ORDER BY epoch ASC`, userID,
 	)
 	if err != nil {
@@ -1121,7 +1238,7 @@ func getRoomKeysForUserWith(q messageQueryExecutor, userID string) ([]RoomKey, e
 	var out []RoomKey
 	for rows.Next() {
 		var k RoomKey
-		if err := rows.Scan(&k.Epoch, &k.UserID, &k.EncryptedRoomKey, &k.GrantedBy, &k.CreatedAt); err != nil {
+		if err := rows.Scan(&k.Epoch, &k.UserID, &k.EncryptedRoomKey, &k.GrantedBy, &k.CreatedAt, &k.GrantBatchID); err != nil {
 			return nil, err
 		}
 		out = append(out, k)

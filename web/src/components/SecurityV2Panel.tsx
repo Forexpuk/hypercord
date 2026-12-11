@@ -39,11 +39,13 @@ interface AuditEntry {
 export function SecurityV2Panel({
   token,
   role,
-  onSavePqcSeed,
+  pqcSeed,
+  onRegisterPqcKey,
 }: {
   token?: string;
   role: string;
-  onSavePqcSeed?: (seed64: Uint8Array) => Promise<void>;
+  pqcSeed?: string;
+  onRegisterPqcKey?: (seed64: Uint8Array, publicKey: Uint8Array) => Promise<void>;
 }) {
   const t = useCoreMessages();
   // TOTP recovery codes
@@ -68,9 +70,10 @@ export function SecurityV2Panel({
   const loadStatus = useCallback(async () => {
     if (!token) return;
     try {
-      const [recRes, pkRes] = await Promise.all([
+      const [recRes, pkRes, pqcRes] = await Promise.all([
         fetch("/api/users/me/totp/recovery-codes", { headers: { Authorization: `Bearer ${token}` } }),
         fetch("/api/auth/passkeys", { headers: { Authorization: `Bearer ${token}` } }),
+        fetch("/api/users/me/pqc-key", { headers: { Authorization: `Bearer ${token}` } }),
       ]);
       if (recRes.ok) {
         const d = await recRes.json();
@@ -79,6 +82,10 @@ export function SecurityV2Panel({
       if (pkRes.ok) {
         const d = await pkRes.json();
         setPasskeys(Array.isArray(d.credentials) ? d.credentials : []);
+      }
+      if (pqcRes.ok) {
+        const d = await pqcRes.json();
+        setPqcStatus(d.registered ? {key: "settings.securityV2.pqc.registered"} : null);
       }
     } catch {}
   }, [token]);
@@ -117,21 +124,34 @@ export function SecurityV2Panel({
     setBusy(true);
     setPqcStatus(null);
     try {
-      const pair = generateMLKEM1024Keypair();
-      if (onSavePqcSeed) {
-        await onSavePqcSeed(pair.seed64);
-      }
-      const pubB64 = b64uEncode(pair.publicKey);
-      const res = await fetch("/api/users/me/pqc-key", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ pqc_kem_pubkey: pubB64 }),
+      const statusRes = await fetch("/api/users/me/pqc-key", {
+        headers: { Authorization: `Bearer ${token}` },
       });
-      if (!res.ok) {
-        setPqcStatus({key: "settings.securityV2.pqc.http", status: res.status});
+      if (!statusRes.ok) {
+        setPqcStatus({key: "settings.securityV2.pqc.http", status: statusRes.status});
         return;
       }
-      setPqcStatus({key: onSavePqcSeed ? "settings.securityV2.pqc.saved" : "settings.securityV2.pqc.registered"});
+      const status = await statusRes.json() as { registered?: boolean; pqc_kem_pubkey?: string };
+      const localSeed = pqcSeed ? b64uDecode(pqcSeed) : undefined;
+      if (status.registered) {
+        if (!localSeed || localSeed.length !== 64 || !status.pqc_kem_pubkey) {
+          throw new Error("The server has a registered ML-KEM key but this encrypted bundle has no matching private seed.");
+        }
+        const existingPair = generateMLKEM1024Keypair(localSeed);
+        const serverPublicKey = b64uDecode(status.pqc_kem_pubkey);
+        if (serverPublicKey.length !== existingPair.publicKey.length || !existingPair.publicKey.every((byte, index) => byte === serverPublicKey[index])) {
+          throw new Error("The local ML-KEM seed does not match the immutable public key registered on the server.");
+        }
+        setPqcStatus({key: "settings.securityV2.pqc.registered"});
+        return;
+      }
+
+      if (!onRegisterPqcKey) {
+        throw new Error("Atomic encrypted-bundle registration is unavailable; refusing to register an undecryptable public key.");
+      }
+      const pair = localSeed ? generateMLKEM1024Keypair(localSeed) : generateMLKEM1024Keypair();
+      await onRegisterPqcKey(pair.seed64, pair.publicKey);
+      setPqcStatus({key: "settings.securityV2.pqc.saved"});
     } catch {
       setPqcStatus({key: "settings.securityV2.pqc.error"});
     } finally {
@@ -371,6 +391,7 @@ export function SecurityV2Panel({
           </div>
           <button
             type="button"
+            data-testid="register-pqc-key-btn"
             disabled={busy}
             onClick={() => void handleEnrollPQC()}
             className="shrink-0 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
