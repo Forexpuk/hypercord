@@ -30,7 +30,8 @@ class ReadinessTests(unittest.TestCase):
         self.archive = self.directory / "backups/data-abcd1234.tar.gz"
         self.archive.write_bytes(b"synthetic archive bytes")
         self.archive.chmod(0o600)
-        self.now = self.archive.stat().st_mtime
+        self.now = int(self.archive.stat().st_mtime)
+        os.utime(self.archive, (self.now, self.now))
         self.record = {"file": "backups/data-abcd1234.tar.gz",
                        "sha256": hashlib.sha256(self.archive.read_bytes()).hexdigest(),
                        "captured_at": datetime.fromtimestamp(self.now, timezone.utc).isoformat()}

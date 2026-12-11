@@ -85,6 +85,22 @@ def save(path, record):
             os.unlink(name)
 
 
+def retain_deployment_record(directory, record):
+    """Preserve superseded private deployment evidence under the caller's lock.
+
+    No pruning or implicit authorization to restore an old snapshot.
+    """
+    history = directory / "deployment-history"
+    history.mkdir(mode=0o700, exist_ok=True)
+    owned(history, directory=True)
+    record_id = uuid.uuid4().hex
+    path = history / (record_id + ".json")
+    require(not path.exists() and not path.is_symlink(), "Deployment history collision")
+    save(path, {"schema": 1, "retained_at": datetime.now(timezone.utc).isoformat(),
+                "record": record})
+    return record_id
+
+
 @contextmanager
 def target_lock(target):
     lock_path = target.directory / ".deploy.lock"
@@ -253,7 +269,8 @@ class Target:
                    "http://127.0.0.1:8080/healthz", timeout=10)
 
 
-def backup(target):
+def backup(target, *, pull_policy="missing"):
+    require(pull_policy in ("missing", "never"), "Invalid backup utility pull policy")
     # The caller has stopped the exact data writer before entering. Record
     # a conservative capture timestamp, not a mutable filesystem mtime.
     captured_at = datetime.now(timezone.utc).isoformat()
@@ -264,7 +281,7 @@ def backup(target):
     path = Path(name)
     try:
         with os.fdopen(fd, "wb") as out:
-            docker("run", "--rm", "--pull=missing", "--network", "none", "--read-only",
+            docker("run", "--rm", "--pull=" + pull_policy, "--network", "none", "--read-only",
                    "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt",
                    "no-new-privileges", "--mount",
                    f"type=volume,src={target.volume},dst=/data,readonly",
@@ -375,6 +392,8 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
                       k: previous[k] for k in ("digest", "image_id", "source_sha")},
                   "backup": None, "application_policy": application_policy,
                   "created_at": datetime.now(timezone.utc).isoformat()}
+        if previous is not None:
+            record["prior_record_id"] = retain_deployment_record(target.directory, previous)
         save(state_path, record)
         candidate_started = False
         try:
@@ -415,6 +434,8 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
                     require(previous.get("application_policy") == target.application_policy(),
                             "Previous application policy changed; operator reconciliation required")
                     bind_observed_instance(previous, observed)
+                    record["phase"] = "aborted"
+                    previous["last_aborted_record_id"] = retain_deployment_record(target.directory, record)
                     save(state_path, previous)
                 except BaseException:
                     record["phase"] = "recovery-required"

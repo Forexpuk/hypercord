@@ -147,11 +147,27 @@ def contour_sample(name, target, policy, *, verify_hash=False):
             path = target.state_path if production else target.directory / "deployment.json"
             record = private_record(path)
             phase = record.get("phase")
-            result["deployment"] = phase if phase in ("ready", "aborted", "pending", "recovery-required") else "invalid"
-            result["backup"] = archive_sample(target.directory, record.get("backup"),
+            result["deployment"] = phase if phase in ("ready", "aborted", "maintenance-ready", "pending", "recovery-required") else "invalid"
+            periodic = record.get("periodic_backup")
+            selected = record.get("backup")
+            if periodic is not None:
+                if not isinstance(periodic, dict) or set(periodic) != {"file", "sha256", "captured_at", "snapshot_id"}:
+                    raise Refusal("Invalid periodic backup record")
+                snapshot_id = periodic["snapshot_id"]
+                if not isinstance(snapshot_id, str) or not re.fullmatch(r"[a-f0-9]{32}", snapshot_id):
+                    raise Refusal("Invalid snapshot ID")
+                history = (target.control if production else target.directory) / "snapshots"
+                owned(history, directory=True)
+                evidence = private_record(history / (snapshot_id + ".json"))
+                selected = {key: periodic[key] for key in ("file", "sha256", "captured_at")}
+                if (evidence.get("phase") != "ready" or evidence.get("snapshot_id") != snapshot_id
+                        or evidence.get("contour") != name or evidence.get("project") != target.project
+                        or evidence.get("volume") != target.volume or evidence.get("backup") != selected):
+                    raise Refusal("Periodic backup evidence differs")
+            result["backup"] = archive_sample(target.directory, selected,
                                                policy["max_backup_age_seconds"][name],
                                                verify_hash=verify_hash)
-            if phase not in (("ready", "aborted") if production else ("ready",)):
+            if phase not in (("ready", "aborted", "maintenance-ready") if production else ("ready",)):
                 return result
             if production:
                 digest = record["observed"]["digest"]
@@ -248,7 +264,7 @@ def snapshot(targets, policy, *, verify_hash=False):
     report["status"] = "pass" if (
         report["host"]["status"] == "pass"
         and all(value["status"] == "pass" for value in report["filesystems"].values())
-        and all(value["service"] == "pass" and value["deployment"] == "ready"
+        and all(value["service"] == "pass" and value["deployment"] in ("ready", "maintenance-ready")
                 and value["backup"]["status"] == "pass"
                 for value in report["contours"].values())) else "attention"
     return report

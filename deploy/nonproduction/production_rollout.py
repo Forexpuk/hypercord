@@ -19,7 +19,7 @@ import uuid
 
 from candidate_evidence import Invalid
 from rollout import (DIGEST, IMAGE, Refusal, backup, docker, inspect, load_target,
-                     owned, private_record, require, save, stage_lease, target_lock)
+                     owned, private_record, require, retain_deployment_record, save, stage_lease, target_lock)
 from stage_acceptance import PRINCIPAL, sha256_file, verify_review_locked
 
 NAMESPACE = "hypercord-production-promotion"
@@ -243,7 +243,7 @@ class Production:
         path = self.state_path
         if path.exists() or path.is_symlink():
             state = private_record(path)
-            require(state.get("phase") in ("ready", "aborted"), "Unresolved production promotion")
+            require(state.get("phase") in ("ready", "aborted", "maintenance-ready"), "Unresolved production promotion")
             require(state.get("observed") == observed,
                     "Production changed since recorded promotion; reconcile manually")
 
@@ -416,6 +416,8 @@ def promote(stage, prod, lease_id, predecessor, *, wait=180, expected_request=No
         fresh(healthy=True)
         record = {"schema": 1, "phase": "pending", "promotion_id": uuid.uuid4().hex,
                   "subject": subject, "approval_sha256": approval_digest, "backup": None}
+        if prod.state_path.exists() or prod.state_path.is_symlink():
+            record["prior_record_id"] = retain_deployment_record(prod.control, private_record(prod.state_path))
         save(prod.state_path, record)
         candidate_started = False
         try:

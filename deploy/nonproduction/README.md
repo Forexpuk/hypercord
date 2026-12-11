@@ -826,6 +826,120 @@ Additional tests observe actual filesystem/memory thresholds and real
 loopback TLS handshakes with a disposable CA. These tests use no live
 operator credentials or VPS data.
 
+## Periodic offline snapshots and retained recovery evidence (prepared, disabled)
+
+The root-only `periodic_backup.py` is separate from deployment and accepts
+one of development, staging or production. It is an opt-in maintenance
+operation with planned application downtime, not an online backup.
+It requires the trusted post-cutover deployment record and a healthy,
+exactly observed instance. It cannot initialize an unrecorded application.
+Only the existing container may be stopped and restarted; no replacement,
+image pull, schema change, automatic restoration or volume recreation is
+performed. A currently leased STAGE instance cannot be backed up this way,
+because restarting it would invalidate acceptance.
+
+The owner-approved private `/etc/hypercord/operations/backup-policy.json`
+(schema 1) must have exactly the following shape. This example is disabled
+for every contour; times, intervals and free-space floors are illustrative,
+not approved downtime, capacity or RPO values.
+
+```json
+{
+  "schema": 1,
+  "contours": {
+    "development": {
+      "enabled": false,
+      "start_utc": "01:00",
+      "end_utc": "02:00",
+      "min_remaining_seconds": 900,
+      "min_interval_seconds": 86400,
+      "min_free_mib": 1024
+    },
+    "staging": {
+      "enabled": false,
+      "start_utc": "02:00",
+      "end_utc": "03:00",
+      "min_remaining_seconds": 900,
+      "min_interval_seconds": 86400,
+      "min_free_mib": 1024
+    },
+    "production": {
+      "enabled": false,
+      "start_utc": "03:00",
+      "end_utc": "04:00",
+      "min_remaining_seconds": 900,
+      "min_interval_seconds": 86400,
+      "min_free_mib": 1024
+    }
+  }
+}
+```
+
+All files remain owner-only and the directory root-owned. The operation
+uses the existing per-target exclusive deployment lock and a separate
+single-host periodic-capture lock. It refuses disabled or outside-window
+starts, insufficient time before the window ends, insufficient free
+space, too-recent periodic capture, unavailable pinned local backup
+utility or changed runtime identity. These are admission checks, not a
+guaranteed maximum downtime or reservation of sufficient disk space for
+a growing archive. Measure actual archive size, I/O and runtime before
+approving a schedule; allow for command timeouts, compression, validation
+and restart, including operations that may exceed the window. No scheduler
+is installed. Do not schedule simultaneous maintenance/deployment of other
+contours without a separately verified resource budget.
+
+```sh
+python3 /opt/hypercord/nonproduction/periodic_backup.py development
+python3 /opt/hypercord/nonproduction/periodic_backup.py staging
+python3 /opt/hypercord/nonproduction/periodic_backup.py production
+```
+
+Before stopping, the operation records a private pending maintenance fence.
+It requires a graceful stop of the exact old container and uses the existing
+offline archive utility with no network, read-only data mount, and no
+image pull. It checks archive contents and gzip integrity, records the
+conservative capture timestamp and SHA-256, then restarts only that same
+container and verifies its health and identity. The private snapshot record
+under `snapshots/<snapshot-id>.json` binds contour, project, volume, digest,
+source, image ID, previous and resumed instance times, archive identity,
+outcome and elapsed maintenance time. For nonproduction it is stored in
+the target directory, for PROD in the production control directory.
+The current deployment record links the last successful periodic snapshot
+separately from its existing rollback archive. Readiness verifies that
+link before observing the archive.
+
+A capture failure attempts same-container recovery, but never marks the
+failed capture successful. An unsuccessful restart leaves recovery-required
+state and retains any captured bytes; an abrupt termination may leave
+pending state. Further mutation requires operator reconciliation. A
+successful restart changes the instance identity. DEV/STAGE receive
+fresh deployment identity when restarted, and PROD becomes maintenance-ready
+with a new observed start time; historical promotion receipts are not
+reissued as current deployment evidence. A subsequent PROD promotion
+requires a new subject and signed approval.
+
+Subsequent rollouts preserve superseded private deployment records in
+`deployment-history/<record-id>.json` before replacing the current record.
+Periodic snapshots and previously captured rollback archive bytes are not
+pruned by this implementation. Retention of a record is not an immutable
+registry pin, protection against out-of-band Docker/registry pruning,
+or authorization to restore old authority. No automatic deletion or
+retention-policy enforcement has been added. Before enabling cleanup,
+review the full current/history/snapshot/lease reference graph, off-host
+copies, restore evidence and retention authorization.
+
+The disposable three-contour E2E restores each actual periodic archive
+to a separate synthetic volume, verifies the restored SQLite bytes and
+integrity/foreign-key checks, and boots the exact saved image with no
+network or live configuration. It checks that prior records and archive
+bytes survive later deployment and failure; it also exercises failure
+after stopping, restart failure fencing, and unaffected neighbor contours.
+The measured local restore durations are lab observations only, not
+deployed RTO evidence. The test does not restore production identities
+or prove revocation continuity. Actual off-host copy and recovery,
+approved RPO/RTO, signed recovery records, scheduled operation and
+artifact deletion guards remain separate operational acceptance work.
+
 ## Local verification
 
 ```sh
