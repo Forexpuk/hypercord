@@ -433,7 +433,7 @@ jobs:
         run: |
           set -euo pipefail
           docker build --pull -f deploy/nonproduction/tests/Dockerfile.ssh-boundary -t hypercord:ssh-boundary-test deploy/nonproduction/tests
-          docker run --rm --network none --hostname hypercord-ssh-lab \
+          docker run --rm --user 0:0 --network none --hostname hypercord-ssh-lab \
             --mount "type=bind,src=$PWD/deploy/nonproduction,dst=/test,readonly" \
             hypercord:ssh-boundary-test bash /test/tests/ssh-boundary-e2e.sh
 
