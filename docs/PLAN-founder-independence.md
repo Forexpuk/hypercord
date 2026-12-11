@@ -23,7 +23,8 @@ Acceptance criteria:
 - [x] Reproduce and correct the Git ancestry false positive: a side-parent commit reachable through an ours merge was accepted by the old CLI. The new first-parent range check rejects it and preserves support for genuine two-parent merges and squash/cherry-pick-equivalent deltas.
 - [x] Local final audit verification: 97 tests passed (30 licensing, 10 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests); HCL copies byte-identical; MIT unchanged.
 - [x] Independent follow-up consistency review on top of d12757c: clarify scoped successor/customer permissions versus public HCL terms, official branding use in the development fork, and the inability of reserved decisions to expand approval requirements for independent activities. Re-ran 98 targeted local tests (31 licensing, 10 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests); all passed; HCL copies byte-identical; MIT unchanged.
-- [ ] Verify CI and Security at the final audit revision.
+- [x] Follow-up cross-document check: allow prospective written resumption and repeat withdrawal without retroactive pool expansion; freeze the notice conditions of vested grants to the approved licence revision; clarify the distinct Section 9 admission of already-integrated material. Combined local verification: 99 targeted tests passed (32 licensing, 10 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests).
+- [ ] Verify CI and Security at the final follow-up revision.
 - [ ] Complete rights schedule, identify parties, choose law/forum, obtain both signatures and affected rights-holder consent, and review legal enforceability before public adoption.
 - [ ] Resolve existing third-party licence audit release blockers independently.
 
@@ -40,6 +41,8 @@ Owner scope decision: defer existing-IP inventory, separate deployment, and lega
 | Partial integration | Only the authorised integrated scope enters the pool. |
 | Qualifying merge before separation, evidence recorded afterwards | Earlier grant survives; evidence does not move the cutoff. |
 | Integration at or after separation | Ordinary admission closed; a new express grant and both Founders' agreement are necessary. |
+| Joint cooperation resumes, then a Founder withdraws again | Written prospective resumption only; no automatic admission of intervening work; the next cutoff preserves all valid grants. |
+| Later HCL amendments | Do not enlarge notice obligations or diminish vested separate grants without express consent. |
 | Repository or host access revoked | Vested IP rights remain; no right to continued access. |
 | Independent product, pricing, hosting, brand or qualifying business transfer | No second-Founder veto within the effective grant and separately owned or cleared rights. |
 | Change of common licence, official designation, shared marks, common assets or new project-wide commercial permission | Reserved consent remains necessary; no change to independent grants. |
