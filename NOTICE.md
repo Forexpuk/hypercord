@@ -6,7 +6,7 @@ Project repository: https://github.com/Forexpuk/hypercord
 
 ## Project authors
 
-nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant rights in the other's material or authorise a project-wide commercial resale. See AUTHORS.md and Section 13 of LICENSE.
+nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant rights in the other's material or authorise project-wide commercial resale or commercial hosted services. See AUTHORS.md and Section 13 of LICENSE.
 
 ## Licence boundaries
 
@@ -15,6 +15,10 @@ nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant
 - First-party code under plugins/packages/ is proposed to be covered by HCL. Other paths under plugins/ must carry their own licence or be expressly added to a future licence notice.
 - Third-party libraries, assets, fonts, media, and other components retain their own licences and notices.
 - Documentation outside the paths expressly listed in LICENSE, branding, images, fonts, media, and other assets are not covered by HCL unless separately identified. The MIT-licensed plugin paths remain outside HCL.
+
+## Commercial hosting and resale
+
+If HCL becomes effective, standalone software resale, resale of paid access, and third-party commercial hosted application services require a separate written Project-wide Commercial Licence. Free non-commercial hosting, internal corporate use, ordinary infrastructure rental, and paid support for customer-controlled deployments remain permitted under Sections 3 and 4. Attribution is not a substitute for commercial authorisation.
 
 ## Attribution for redistributions
 

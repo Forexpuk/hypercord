@@ -23,9 +23,11 @@ Documentation, specifications, changelogs, and project instructions outside the 
 
 "Independent Plugin" means a separately identifiable extension that communicates with the Software through documented APIs, SDKs, extension points, protocols, or other interfaces, and that does not contain, copy, or adapt protectable portions of the Software. Copying or adapting material expressly licensed under MIT by plugins/LICENSE does not, by itself, make a plugin subject to this License. Merely loading code into the same process, using an API, or being distributed alongside the Software does not by itself determine whether a work is independent; applicable copyright law governs.
 
-"Self-Hosted Deployment" means an installation of the Software operated on infrastructure controlled by the customer, user, or another party on that customer's behalf, rather than a hosted service operated as the provider's own service.
+"Self-Hosted Deployment" means an installation of the Software controlled by the customer or user for their own purposes, including internal organisational use, on owned or rented infrastructure. A contractor may administer the installation on the customer's behalf, provided the customer retains control of access, deployment decisions, and the ability to replace the contractor without purchasing continued access to the Software.
 
-"Managed Hosted Service" means a service in which the provider operates and administers the Software on infrastructure under the provider's operational control and provides the customer with a managed service, such as hosting, maintenance, backups, monitoring, availability, or operational support. A label such as "SaaS", "cloud", or "managed" is not conclusive; the actual operation and substance of the service govern.
+"Managed Hosted Service" means a service in which a provider operates the Software or a Fork for third parties as the provider's own hosted application service, regardless of who owns or rents the underlying infrastructure. A label such as "SaaS", "cloud", or "managed" is not conclusive; the actual operation and substance of the service govern. It does not include ordinary infrastructure rental or bona fide administration of a customer-controlled Self-Hosted Deployment under Section 4.
+
+"Commercial Hosted Service" means a Managed Hosted Service operated for direct or indirect commercial benefit attributable to providing that service, including paid access, subscriptions, per-user or per-instance fees, mandatory donations, advertising revenue, or bundling access with a paid product or service. Unconditional voluntary donations that do not purchase access, features, priority, or other service benefits do not alone make a free service commercial.
 
 "Standalone Software Sale" means charging consideration primarily for a copy, download, licence, or other delivery of the Software or a Fork as software, without a bona fide separately provided service. It includes charging for a modified or rebranded build where the Software or Fork itself is the product being sold.
 
@@ -47,30 +49,31 @@ g. develop, use, distribute, and monetize Independent Plugins and other independ
 
 You may exercise these rights without asking for permission and without paying royalties, provided you comply with this License.
 
-3. NO STANDALONE SOFTWARE RESALE
+3. NO SOFTWARE RESALE OR COMMERCIAL HOSTED SERVICES
 
 You may not, without a separate written Project-wide Commercial Licence:
 
 a. conduct a Standalone Software Sale of the Software or a Fork;
-b. charge a fee, subscription, licence charge, access fee, or other consideration whose substance is payment for a copy or delivery of the Software or a Fork as software; or
-c. sell or resell paid access to a Self-Hosted Deployment operated for, or controlled by, a customer or another third party, where the transaction is in substance the resale of access to that deployment rather than a Managed Hosted Service operated by the provider.
+b. charge a fee, subscription, licence charge, access fee, or other consideration whose substance is payment for a copy or delivery of the Software or a Fork as software;
+c. sell or resell paid access to a Self-Hosted Deployment operated for, or controlled by, a customer or another third party; or
+d. offer, operate, or provide a Commercial Hosted Service using the Software or a Fork, including under another name or through an intermediary.
 
 A Project-wide Commercial Licence is valid only if it is approved in writing by both Project Authors and by each additional copyright holder whose material is included, or by representatives authorised to grant those rights. Neither Project Author acting alone may grant rights owned or controlled by the other Project Author or by another copyright holder. A licence granted by one holder alone applies only to rights that holder owns or controls and does not authorise any activity prohibited by this Section with respect to the complete Software or a Fork.
 
-This Section does not prohibit free distribution, including distribution with a nominal or zero software price.
+This Section does not prohibit free distribution at zero software price, free non-commercial hosted services, or the independently provided services expressly permitted by Section 4.
 
 4. COMMERCIAL ACTIVITIES THAT ARE PERMITTED
 
 Nothing in this License prohibits a Recipient from conducting the following activities, including for profit, provided that the Recipient does not conduct an activity prohibited by Section 3:
 
-a. operating and charging for a bona fide Managed Hosted Service;
-b. providing hosting, infrastructure, deployment, installation, migration, configuration, administration, maintenance, monitoring, backup, incident response, consulting, training, or technical support services;
-c. creating, selling, licensing, maintaining, or supporting Independent Plugins, themes, integrations, extensions, connectors, and other independent add-ons;
-d. charging for custom development, integration, or professional services;
-e. monetizing a service through advertising, sponsorship, donations, affiliate links, or other revenue models; and
-f. charging for the provider's own infrastructure, labour, availability, support, or other independently provided service.
+a. using the Software internally within a commercial organisation, without selling access to the Software or operating a Commercial Hosted Service;
+b. providing general-purpose hosting or infrastructure rental, including VPS, dedicated servers, and cloud infrastructure, for customer-controlled Self-Hosted Deployments;
+c. providing paid deployment, installation, migration, configuration, administration, maintenance, monitoring, backup, incident response, consulting, training, or technical support services for customer-controlled Self-Hosted Deployments;
+d. creating, selling, licensing, maintaining, or supporting Independent Plugins, themes, integrations, extensions, connectors, and other independent add-ons;
+e. charging for custom development, integration, or professional services, subject to Section 3; and
+f. operating a free non-commercial Managed Hosted Service, including accepting unconditional voluntary donations as defined in Section 1.
 
-A provider may distribute the Software as part of a Managed Hosted Service or provide customers with access to a provider-operated instance. The provider may not use this exception as a pretext for a Standalone Software Sale or for reselling access to a customer's Self-Hosted Deployment.
+Charges for genuine infrastructure or labour under paragraphs (b) and (c) are permitted even when specifically incurred for HyperCord, provided they are not consideration for access to the Software as a hosted application service. Fees for such independent services must not be used to circumvent Section 3. Commercial use of the Software as an internal tool for providing unrelated goods or services remains permitted.
 
 Independent Plugins may be distributed under their own licence terms. This License does not impose royalties, revenue sharing, mandatory publication of plugin source code, or a requirement to obtain prior approval from the HyperCord project for an Independent Plugin. A plugin that includes or adapts material governed by this License remains subject to this License with respect to that material. The SDK, developer guide, and starter templates identified in Section 7 are proposed to be separately licensed under MIT.
 

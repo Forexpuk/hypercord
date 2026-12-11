@@ -87,6 +87,27 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("any other plugins/ path is not covered by either notice", license_text)
         self.assertNotIn("material under plugins/ outside plugins/packages/", license_text)
 
+    def test_commercial_hosting_requires_separate_permission(self) -> None:
+        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        restrictions = license_text.split("3. NO SOFTWARE RESALE OR COMMERCIAL HOSTED SERVICES", 1)[1].split("4. COMMERCIAL ACTIVITIES", 1)[0]
+        permitted = license_text.split("4. COMMERCIAL ACTIVITIES THAT ARE PERMITTED", 1)[1].split("5. ATTRIBUTION AND FORKS", 1)[0]
+        self.assertIn("without a separate written Project-wide Commercial Licence", restrictions)
+        self.assertIn("offer, operate, or provide a Commercial Hosted Service using the Software or a Fork", restrictions)
+        self.assertIn("approved in writing by both Project Authors", restrictions)
+        self.assertNotIn("rather than a Managed Hosted Service", restrictions)
+        self.assertNotIn("operating and charging for a bona fide Managed Hosted Service", permitted)
+        self.assertNotIn("monetizing a service through advertising", permitted)
+        self.assertIn("customer-controlled Self-Hosted Deployments", permitted)
+        self.assertIn("general-purpose hosting or infrastructure rental", permitted)
+        self.assertIn("internal tool for providing unrelated goods or services remains permitted", permitted)
+        self.assertIn("free non-commercial Managed Hosted Service", permitted)
+        self.assertIn("selling, licensing, maintaining, or supporting Independent Plugins", permitted)
+        self.assertIn("do not alone make a free service commercial", license_text)
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        notice = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
+        self.assertIn("third-party commercial hosted application services", readme)
+        self.assertIn("third-party commercial hosted application services require a separate written", notice)
+
     def test_equal_authors_and_draft_approval_are_recorded(self) -> None:
         authors = (ROOT / "AUTHORS.md").read_text(encoding="utf-8")
         license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
