@@ -2,6 +2,8 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { TemplateWorkspace } from "../../src/components/template/TemplateWorkspace";
 import { makeWorkspaceProps } from "../../src/components/template/__tests__/workspace-fixture";
+import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "../../src/lib/localization/core-messages";
 import { useModules } from "../../src/modules/registry";
 import type { ClientModuleAdapter, ModuleState } from "../../src/modules/contracts";
 
@@ -58,7 +60,7 @@ export async function runModuleCatalogRoutingFlow(): Promise<string[]> {
   }
   const clickModule = (id: string) => click('[data-catalog-plugin="' + id + '"] button.item');
   try {
-    root.render(<Fixture />);
+    root.render(<CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}><Fixture /></CoreMessageProvider>);
     await waitFor(() => runtime?.adapterStates[failed.module_id] === "failed", "failed adapter");
     await openCatalog();
     clickModule(failed.module_id);

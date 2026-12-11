@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { PluginsDialog } from "../../src/components/template/TemplateDialogs";
 import { ModuleRuntimeController } from "../../src/modules/registry";
 import type { ModuleManifest } from "../../src/modules/contracts";
+import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "../../src/lib/localization/core-messages";
 
 export async function runLocalManifestRetentionFlow(): Promise<string[]> {
   const account = "synthetic-retention-browser";
@@ -59,12 +61,18 @@ export async function runLocalManifestRetentionFlow(): Promise<string[]> {
       throw new Error("Local plugin catalog fixture timed out: " + label);
     };
     try {
-      root.render(React.createElement(PluginsDialog, {
-        open: true, onClose: noop, isAdmin: false, modules: partial.getSnapshot().modules,
-        pinnedIds: [], onTogglePin: noop, onOpenModule: noop,
-        onSetModuleEnabled: unused, onInstallModule: unused, onUninstallModule: unused,
-        onUpdateModuleSettings: (id, settings) => partial.updateModuleSettings(id, settings),
-      }));
+      root.render(
+        React.createElement(
+          CoreMessageProvider,
+          { value: createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN }) },
+          React.createElement(PluginsDialog, {
+            open: true, onClose: noop, isAdmin: false, modules: partial.getSnapshot().modules,
+            pinnedIds: [], onTogglePin: noop, onOpenModule: noop,
+            onSetModuleEnabled: unused, onInstallModule: unused, onUninstallModule: unused,
+            onUpdateModuleSettings: (id, settings) => partial.updateModuleSettings(id, settings),
+          }),
+        ),
+      );
       const settings = () => host.querySelector<HTMLButtonElement>('button[aria-label="Настройки Synthetic fixture"]');
       await waitFor(() => Boolean(settings()), "settings button");
       settings()!.click();
