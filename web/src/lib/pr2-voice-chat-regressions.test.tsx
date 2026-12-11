@@ -23,6 +23,8 @@ import {
   setChannelQuiet,
   shouldSendComposerOnEnter,
 } from "@/lib/composer-channel-state";
+import { CoreMessageProvider } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
 import { TemplateCallSurface } from "@/components/template/TemplateCallSurface";
 import { TemplateWorkspace } from "@/components/template/TemplateWorkspace";
 
@@ -268,8 +270,9 @@ describe("PR 2 Voice Audio, E2EE Consistency & Chat UX Regressions", () => {
       },
     ];
     const html = renderToStaticMarkup(
-      <TemplateCallSurface
-        callStatus="connected"
+      <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>
+        <TemplateCallSurface
+          callStatus="connected"
         callTopology="sfu"
         activeVoiceChannelId="voice-general"
         voiceChannel={CHANNELS[1]}
@@ -331,7 +334,8 @@ describe("PR 2 Voice Audio, E2EE Consistency & Chat UX Regressions", () => {
         incomingCall={null}
         onAcceptIncoming={() => {}}
         onRejectIncoming={() => {}}
-      />,
+      />
+      </CoreMessageProvider>,
     );
     expect(html).toContain('id="call-transfer"');
     expect(html).toContain('id="transfer-recipient"');

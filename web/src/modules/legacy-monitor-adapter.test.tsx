@@ -4,12 +4,15 @@ import { describe,it,expect,vi } from "vitest";
 import { LegacyMonitorButton,createLegacyMonitorAdapter } from "./legacy-monitor-adapter";
 import { BUILTIN_MODULE_IDS,type ModuleState,type ModuleWidgetSnapshot } from "./contracts";
 import { CoreMessageProvider } from "@/lib/localization/core-message-context";
-import { createCoreMessageLookup } from "@/lib/localization/core-messages";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
 
 const snapshot:ModuleWidgetSnapshot={lastMessageAt:0,connected:true,latencyMs:24,loadHigh:false,
   clientVersion:"1.0.0",serverVersion:"1.0.0",ramPercent:42.7};
+const LEGACY_RU_LOOKUP = createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN });
 const render=(patch:Partial<ModuleWidgetSnapshot>={})=>renderToStaticMarkup(
-  <LegacyMonitorButton snapshot={{...snapshot,...patch}} onOpen={()=>{}}/>);
+  <CoreMessageProvider value={LEGACY_RU_LOOKUP}>
+    <LegacyMonitorButton snapshot={{...snapshot,...patch}} onOpen={()=>{}}/>
+  </CoreMessageProvider>);
 describe("Legacy monitor compatibility without compiled pet",()=>{
   it("preserves monitoring tooltip with ping and RAM and uses only fixed navigation artwork",()=>{
     const html=render();
@@ -29,7 +32,7 @@ describe("Legacy monitor compatibility without compiled pet",()=>{
   });
   it("retains the old registry identity only for the existing monitor navigation",()=>{
     const open=vi.fn();
-    const adapter=createLegacyMonitorAdapter(open);
+    const adapter=createLegacyMonitorAdapter(open, BUILTIN_MODULE_IDS.TAMAGOTCHI, LEGACY_RU_LOOKUP);
     const m={module_id:BUILTIN_MODULE_IDS.TAMAGOTCHI} as ModuleState;
     expect(adapter.id).toBe(m.module_id);
     expect(adapter.getContributions!(m,{isAdmin:false})).toEqual({moduleId:m.module_id});

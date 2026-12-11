@@ -31,6 +31,10 @@ describe("LOC-06 ServerMonitorModal module-owned localization", () => {
       formatDuration: () => "1h 0m",
     };
 
+    const defaultHtml = renderToStaticMarkup(<ServerMonitorModal {...baseProps} />);
+    expect(defaultHtml).toContain("Server and connection monitoring");
+    expect(defaultHtml).not.toMatch(/[А-Яа-яЁё]/u);
+
     const enHtml = renderToStaticMarkup(<ServerMonitorModal {...baseProps} locale="en" />);
     expect(enHtml).toContain("Server and connection monitoring");
     expect(enHtml).toContain("Server updated to v2.4.0");
@@ -43,7 +47,7 @@ describe("LOC-06 ServerMonitorModal module-owned localization", () => {
     expect(jaHtml).toContain("Server and connection monitoring");
     expect(jaHtml).not.toMatch(/[А-Яа-яЁё]/u);
 
-    const ruHtml = renderToStaticMarkup(<ServerMonitorModal {...baseProps} />);
+    const ruHtml = renderToStaticMarkup(<ServerMonitorModal {...baseProps} locale="ru" />);
     expect(ruHtml).toContain("Мониторинг сервера и связи");
     expect(ruHtml).toContain("Сервер обновлён до v2.4.0");
     expect(ruHtml).toContain("4 ядер");

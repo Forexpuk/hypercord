@@ -18,12 +18,11 @@ import {
 import { copyToClipboard } from "@/lib/sound";
 import {
   createScopedModuleTranslator,
+  MODULE_ENGLISH_LOCALE,
   validateModuleCatalogBundle,
 } from "@/module-sdk/localization";
 import {
-  MCP_PRESET_META,
   MCP_PRESET_SCOPES,
-  MCP_SCOPE_GROUPS,
   buildCompositeMcpKey,
   buildCreateBotPayload,
   buildUpdateBotPayload,
@@ -31,6 +30,8 @@ import {
   formatKeyFingerprint,
   formatUnixTimestamp,
   generateLocalMcpE2EEKeypair,
+  getMcpPresetMeta,
+  getMcpScopeGroups,
   getPresetsForRole,
   isAdminOnlyScope,
   scopesIncludeChat,
@@ -201,7 +202,7 @@ export function AdminBotsTab({
   isOpen,
   onGrantBotRoomKeys,
   onMembersChanged,
-  locale = "ru",
+  locale = MODULE_ENGLISH_LOCALE,
 }: {
   token?: string;
   channels: AdminChannelOption[];
@@ -211,6 +212,8 @@ export function AdminBotsTab({
   locale?: string;
 }) {
   const { t, format } = useMemo(() => createScopedModuleTranslator(ADMIN_BOTS_CATALOG, locale), [locale]);
+  const presetMeta = useMemo(() => getMcpPresetMeta(locale), [locale]);
+  const scopeGroups = useMemo(() => getMcpScopeGroups(locale), [locale]);
   const [bots, setBots] = useState<BotRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -756,7 +759,7 @@ export function AdminBotsTab({
                       : "border-zinc-700 bg-[#242429] text-zinc-300 hover:border-zinc-500"
                   }`}
                 >
-                  {MCP_PRESET_META[p].label}
+                  {presetMeta[p].label}
                 </button>
               ))}
               <button
@@ -771,7 +774,7 @@ export function AdminBotsTab({
 
             {showCreateScopes && (
               <div className="grid gap-3 rounded-lg border border-zinc-700/70 bg-[#242429]/70 p-3 md:grid-cols-2">
-                {MCP_SCOPE_GROUPS.map((g) => (
+                {scopeGroups.map((g) => (
                   <div key={g.id} className="space-y-1">
                     <div className="text-[11px] font-bold uppercase text-zinc-400">{g.label}</div>
                     {g.scopes.map(({ scope, label }) => {
@@ -1156,7 +1159,7 @@ export function AdminBotsTab({
                       <div className="space-y-1.5">
                         <div className="text-[11px] font-semibold uppercase text-zinc-400">{t("bots.edit.scopesLabel")}</div>
                         <div className="grid gap-2 md:grid-cols-2">
-                          {MCP_SCOPE_GROUPS.flatMap((g) => g.scopes).map(({ scope, label }) => {
+                          {scopeGroups.flatMap((g) => g.scopes).map(({ scope, label }) => {
                             const disabled = isAdminOnlyScope(scope);
                             return (
                               <label

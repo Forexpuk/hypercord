@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   createScopedModuleTranslator,
+  MODULE_ENGLISH_LOCALE,
   validateModuleCatalogBundle,
 } from "@/module-sdk/localization";
 
@@ -238,7 +239,7 @@ function toDateInputValue(unix?: number | null): string {
 export function KanbanBoardModal({
   isOpen,
   token,
-  locale = "ru",
+  locale = MODULE_ENGLISH_LOCALE,
   selfUserId,
   selfRole,
   currentRoomKey,

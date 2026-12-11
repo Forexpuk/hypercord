@@ -3,6 +3,7 @@
 import React from "react";
 import {
   createScopedModuleTranslator,
+  MODULE_ENGLISH_LOCALE,
   validateModuleCatalogBundle,
 } from "@/module-sdk/localization";
 
@@ -133,7 +134,7 @@ function SparklineChart({
 export function ServerMonitorModal({
   isOpen,
   onClose,
-  locale = "ru",
+  locale = MODULE_ENGLISH_LOCALE,
   wsConnected,
   pingMs,
   packetLossPct,

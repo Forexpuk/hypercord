@@ -12,6 +12,10 @@ describe("LOC-06 SoundpadModal module-owned localization", () => {
       onClose: () => {},
     };
 
+    const defaultHtml = renderToStaticMarkup(<SoundpadModal {...baseProps} />);
+    expect(defaultHtml).toContain("Soundpad (shared in room)");
+    expect(defaultHtml).not.toMatch(/[А-Яа-яЁё]/u);
+
     const enHtml = renderToStaticMarkup(<SoundpadModal {...baseProps} locale="en" />);
     expect(enHtml).toContain("Soundpad (shared in room)");
     expect(enHtml).toContain('aria-label="Close Soundpad"');
@@ -26,8 +30,8 @@ describe("LOC-06 SoundpadModal module-owned localization", () => {
     expect(jaHtml).toContain("Soundpad (shared in room)");
     expect(jaHtml).not.toMatch(/[А-Яа-яЁё]/u);
 
-    // Default Russian compatibility preserved
-    const ruHtml = renderToStaticMarkup(<SoundpadModal {...baseProps} />);
+    // Explicit Russian compatibility preserved
+    const ruHtml = renderToStaticMarkup(<SoundpadModal {...baseProps} locale="ru" />);
     expect(ruHtml).toContain("Soundpad (общий для комнаты)");
     expect(ruHtml).toContain("Встроенные звуки");
     expect(ruHtml).toContain("👏 Аплодисменты");

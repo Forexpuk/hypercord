@@ -15,6 +15,10 @@ describe("LOC-06 WhiteboardModal module-owned localization", () => {
       onClose: () => {},
     };
 
+    const defaultHtml = renderToStaticMarkup(<WhiteboardModal {...baseProps} />);
+    expect(defaultHtml).toContain('aria-label="Whiteboard"');
+    expect(defaultHtml).not.toMatch(/[А-Яа-яЁё]/u);
+
     const enHtml = renderToStaticMarkup(<WhiteboardModal {...baseProps} locale="en" />);
     expect(enHtml).toContain('aria-label="Whiteboard"');
     expect(enHtml).toContain("Diagram board");
@@ -28,7 +32,7 @@ describe("LOC-06 WhiteboardModal module-owned localization", () => {
     expect(jaHtml).toContain("Diagram board");
     expect(jaHtml).not.toMatch(/[А-Яа-яЁё]/u);
 
-    const ruHtml = renderToStaticMarkup(<WhiteboardModal {...baseProps} />);
+    const ruHtml = renderToStaticMarkup(<WhiteboardModal {...baseProps} locale="ru" />);
     expect(ruHtml).toContain('aria-label="Доска (Whiteboard)"');
     expect(ruHtml).toContain("Доска схем");
     expect(ruHtml).toContain("Автосохранение");

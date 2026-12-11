@@ -13,6 +13,10 @@ describe("LOC-06 AdminBotsTab module-owned localization", () => {
       channels: [{ channel_id: "c1", name: "general", type: "text" }],
     };
 
+    const defaultHtml = renderToStaticMarkup(<AdminBotsTab {...baseProps} />);
+    expect(defaultHtml).toContain("Total bots:");
+    expect(defaultHtml).not.toMatch(/[А-Яа-яЁё]/u);
+
     const enHtml = renderToStaticMarkup(<AdminBotsTab {...baseProps} locale="en" />);
     expect(enHtml).toContain("Total bots:");
     expect(enHtml).toContain("Create chat bot");
@@ -25,7 +29,7 @@ describe("LOC-06 AdminBotsTab module-owned localization", () => {
     expect(jaHtml).toContain("No chat bots have been created yet.");
     expect(jaHtml).not.toMatch(/[А-Яа-яЁё]/u);
 
-    const ruHtml = renderToStaticMarkup(<AdminBotsTab {...baseProps} />);
+    const ruHtml = renderToStaticMarkup(<AdminBotsTab {...baseProps} locale="ru" />);
     expect(ruHtml).toContain("Всего ботов:");
     expect(ruHtml).toContain("Создать чат-бота");
     expect(ruHtml).toContain("Чат-боты пока не созданы.");

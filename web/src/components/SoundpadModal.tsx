@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { Trash2, Upload, Volume2, X } from "lucide-react";
 import {
   createScopedModuleTranslator,
+  MODULE_ENGLISH_LOCALE,
   validateModuleCatalogBundle,
 } from "@/module-sdk/localization";
 
@@ -52,7 +53,7 @@ export { playSoundpadEffect } from "@/lib/soundpad-effects";
 export function SoundpadModal({
   isOpen,
   token,
-  locale = "ru",
+  locale = MODULE_ENGLISH_LOCALE,
   onPlay,
   onClose,
 }: {

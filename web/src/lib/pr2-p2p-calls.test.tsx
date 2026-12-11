@@ -3,6 +3,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { TemplateCallSurface } from "@/components/template/TemplateCallSurface";
 import { EMPTY_AUDIO_DIAGNOSTICS } from "@/hooks/useCallManager";
+import { CoreMessageProvider } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
+
+const renderRu = (ui: React.ReactElement) =>
+  renderToStaticMarkup(
+    <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>{ui}</CoreMessageProvider>,
+  );
 
 const BASE_PROPS = {
   callStatus: "idle" as const,
@@ -90,7 +97,7 @@ const BASE_PROPS = {
 
 describe("PR 2 P2P call scenarios & auto-E2EE accept UI", () => {
   it("renders one-click auto-enable E2EE v4 accept button on encrypted incoming calls", () => {
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateCallSurface
         {...BASE_PROPS}
         callStatus="ringing"
@@ -113,7 +120,7 @@ describe("PR 2 P2P call scenarios & auto-E2EE accept UI", () => {
   });
 
   it("renders 2nd incoming call switch warning while already in an active P2P call", () => {
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateCallSurface
         {...BASE_PROPS}
         callStatus="connected"
@@ -136,7 +143,7 @@ describe("PR 2 P2P call scenarios & auto-E2EE accept UI", () => {
   });
 
   it("renders one-click reconnect banner after unexpected P2P disconnect", () => {
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateCallSurface
         {...BASE_PROPS}
         disconnectedCallPeer={{

@@ -7,6 +7,13 @@ import { BUILTIN_MODULE_IDS, type ModuleState } from "@/modules/contracts";
 import { TemplateWorkspace } from "./TemplateWorkspace";
 import { PluginsDialog } from "./TemplateDialogs";
 import { TemplateCallSurface } from "./TemplateCallSurface";
+import { CoreMessageProvider } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
+
+const renderRu = (ui: React.ReactElement) =>
+  renderToStaticMarkup(
+    <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>{ui}</CoreMessageProvider>,
+  );
 
 const SAMPLE_SESSION: SessionData = {
   token: "tok",
@@ -258,7 +265,7 @@ describe("v2.0 Template UI, Voice Channels & Modular Plugins", () => {
   });
 
   it("protects built-in modules from deletion while allowing third-party hybrid module uninstall", () => {
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <PluginsDialog
         open={true}
         onClose={() => {}}
@@ -286,7 +293,7 @@ describe("v2.0 Template UI, Voice Channels & Modular Plugins", () => {
   });
 
   it("renders SFU voice room inline call surface alongside incoming P2P call notification", () => {
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateCallSurface
         callStatus="connected"
         callTopology="sfu"

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   createScopedModuleTranslator,
+  MODULE_ENGLISH_LOCALE,
   validateModuleCatalogBundle,
 } from "@/module-sdk/localization";
 
@@ -158,7 +159,7 @@ function hitTest(el: WbElement, px: number, py: number): boolean {
 export function WhiteboardModal({
   isOpen,
   token,
-  locale = "ru",
+  locale = MODULE_ENGLISH_LOCALE,
   wsConnected = true,
   remoteEvent,
   remoteCursors,

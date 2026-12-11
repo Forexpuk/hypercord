@@ -17,18 +17,19 @@ import {
 import { copyToClipboard } from "@/lib/sound";
 import {
   createScopedModuleTranslator,
+  MODULE_ENGLISH_LOCALE,
   validateModuleCatalogBundle,
 } from "@/module-sdk/localization";
 import {
-  MCP_PRESET_META,
   MCP_PRESET_SCOPES,
-  MCP_SCOPE_GROUPS,
   buildCompositeMcpKey,
   buildCreateMCPKeyPayload,
   buildMcpConnectionSnippets,
   filterAssignableScopes,
   formatUnixTimestamp,
   generateLocalMcpE2EEKeypair,
+  getMcpPresetMeta,
+  getMcpScopeGroups,
   getPresetsForRole,
   isAdminOnlyScope,
   resolveKeyStatus,
@@ -211,7 +212,7 @@ export function AdminMcpKeysTab({
   channels,
   isOpen,
   onGrantMcpKeyRoomKeys,
-  locale = "ru",
+  locale = MODULE_ENGLISH_LOCALE,
 }: {
   token?: string;
   currentUserId: string;
@@ -222,6 +223,8 @@ export function AdminMcpKeysTab({
   locale?: string;
 }) {
   const { t, format } = useMemo(() => createScopedModuleTranslator(ADMIN_MCP_KEYS_CATALOG, locale), [locale]);
+  const presetMeta = useMemo(() => getMcpPresetMeta(locale), [locale]);
+  const scopeGroups = useMemo(() => getMcpScopeGroups(locale), [locale]);
   const [keys, setKeys] = useState<MCPAPIKeyRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -854,14 +857,14 @@ export function AdminMcpKeysTab({
                   key={preset}
                   type="button"
                   onClick={() => applyPreset(preset)}
-                  title={MCP_PRESET_META[preset].description}
+                  title={presetMeta[preset].description}
                   className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                     active
                       ? "border-[#6986a8] bg-[#6986a8]/25 text-[#cfe0f5]"
                       : "border-zinc-700 bg-[#242429] text-zinc-300 hover:border-zinc-500"
                   }`}
                 >
-                  {MCP_PRESET_META[preset].label}
+                  {presetMeta[preset].label}
                 </button>
               );
             })}
@@ -885,7 +888,7 @@ export function AdminMcpKeysTab({
         {/* Granular scopes grid */}
         {showCustomScopes && (
           <div className="grid gap-3 rounded-lg border border-zinc-700/70 bg-[#242429]/70 p-3 md:grid-cols-2">
-            {MCP_SCOPE_GROUPS.map((group) => (
+            {scopeGroups.map((group) => (
               <div key={group.id} className="space-y-1.5">
                 <div className="text-[11px] font-bold uppercase text-zinc-400">{group.label}</div>
                 <div className="space-y-1">

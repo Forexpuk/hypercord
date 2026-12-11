@@ -56,6 +56,7 @@ describe("v1.6.0 UI components & Kanban/Tamagotchi/Monitor/SecurityV2 contracts"
     const html = renderToStaticMarkup(
       <ServerMonitorModal
         isOpen={true}
+        locale="ru"
         onClose={() => {}}
         wsConnected={true}
         pingMs={60}
@@ -97,6 +98,7 @@ describe("v1.6.0 UI components & Kanban/Tamagotchi/Monitor/SecurityV2 contracts"
     const noBannerHtml = renderToStaticMarkup(
       <ServerMonitorModal
         isOpen={true}
+        locale="ru"
         onClose={() => {}}
         wsConnected={true}
         pingMs={25}
@@ -143,6 +145,7 @@ describe("v1.6.0 UI components & Kanban/Tamagotchi/Monitor/SecurityV2 contracts"
     const modalHtml = renderToStaticMarkup(
       <KanbanBoardModal
         isOpen={true}
+        locale="ru"
         token="tok"
         selfUserId="u1"
         selfRole="admin"

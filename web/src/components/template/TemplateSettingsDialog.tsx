@@ -16,6 +16,8 @@ import { TIcon } from "./TemplateIcons";
 import type { LayoutResetStatus } from "@/hooks/useResizableLayout";
 import { formatCoreBytes, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageLookup } from "@/lib/localization/core-messages";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { useLocalizationRuntime } from "@/lib/localization/LocalizationRuntimeProvider";
+import { LanguageSettingsPanel } from "./LanguageSettingsPanel";
 
 const SecurityV2Panel = dynamic(
   () => import("@/components/SecurityV2Panel").then((m) => m.SecurityV2Panel),
@@ -149,6 +151,7 @@ export function TemplateSettingsDialog({
 }: TemplateSettingsDialogProps) {
   const isAdmin = role === "admin";
   const t = useCoreMessages();
+  const localizationRuntime = useLocalizationRuntime();
 
   const visibleTabs = [
     { id: "appearance" as const, label: t("settings.appearance.title"), icon: "tiles", group: "core" },
@@ -453,6 +456,13 @@ export function TemplateSettingsDialog({
                     {t("settings.appearance.layout.reset")}
                   </button>
                 </div>
+                {localizationRuntime && token && (
+                  <LanguageSettingsPanel
+                    client={localizationRuntime.client}
+                    token={token}
+                    isAdmin={isAdmin}
+                  />
+                )}
               </section>
 
               {/* 2. СООБЩЕНИЯ (v14 exact) */}
@@ -1017,6 +1027,7 @@ export function TemplateSettingsDialog({
                       channels={channels}
                       isOpen={open && tab === "mcp"}
                       onGrantMcpKeyRoomKeys={onGrantMcpKeyRoomKeys}
+                      locale={t.locale}
                     />
                   )}
                   {mcpSubTab === "bots" && token && (
@@ -1026,6 +1037,7 @@ export function TemplateSettingsDialog({
                       isOpen={open && tab === "mcp"}
                       onGrantBotRoomKeys={onGrantBotRoomKeys}
                       onMembersChanged={onMembersChanged}
+                      locale={t.locale}
                     />
                   )}
                   {mcpSubTab === "files" && (

@@ -7,6 +7,13 @@ import { TemplateAvatar } from "@/components/template/TemplateAvatar";
 import { DEFAULT_CLIENT_SETTINGS, type Channel, type SessionData } from "@/lib/app-types";
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import { EMPTY_AUDIO_DIAGNOSTICS } from "@/hooks/useCallManager";
+import { CoreMessageProvider } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
+
+const renderRu = (ui: React.ReactElement) =>
+  renderToStaticMarkup(
+    <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>{ui}</CoreMessageProvider>,
+  );
 
 const SESSION: SessionData = {
   token: "tok",
@@ -134,7 +141,7 @@ const MSGS: ChatMessage[] = [
 
 describe("PR 4 Chat UX, sidebar order, read receipts, progress bars, cross-channel files & presence dots", () => {
   it("renders sidebar sections in exact order: Text -> Voice -> Direct Messages", () => {
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateWorkspace
         session={SESSION}
         wsConnected={true}
@@ -314,7 +321,7 @@ describe("PR 4 Chat UX, sidebar order, read receipts, progress bars, cross-chann
         created_at: 1700000250,
       },
     ];
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateFilesDialog
         open={true}
         onClose={vi.fn()}

@@ -13,6 +13,10 @@ describe("LOC-06 KanbanBoardModal module-owned localization", () => {
       onClose: () => {},
     };
 
+    const defaultHtml = renderToStaticMarkup(<KanbanBoardModal {...baseProps} />);
+    expect(defaultHtml).toContain('aria-label="Task board (Kanban)"');
+    expect(defaultHtml).not.toMatch(/[А-Яа-яЁё]/u);
+
     const enHtml = renderToStaticMarkup(<KanbanBoardModal {...baseProps} locale="en" />);
     expect(enHtml).toContain('aria-label="Task board (Kanban)"');
     expect(enHtml).toContain("Task board");
@@ -27,7 +31,7 @@ describe("LOC-06 KanbanBoardModal module-owned localization", () => {
     expect(jaHtml).toContain("Task board");
     expect(jaHtml).not.toMatch(/[А-Яа-яЁё]/u);
 
-    const ruHtml = renderToStaticMarkup(<KanbanBoardModal {...baseProps} />);
+    const ruHtml = renderToStaticMarkup(<KanbanBoardModal {...baseProps} locale="ru" />);
     expect(ruHtml).toContain("Доска задач");
     expect(ruHtml).toContain("К выполнению");
     expect(ruHtml).toContain("Новая задача");

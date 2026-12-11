@@ -39,6 +39,7 @@ import { createLegacyMonitorAdapter } from "@/modules/legacy-monitor-adapter";
 import { monitorRegistryCompatibility } from "@/composition/monitor-compatibility";
 import { useTypingIndicator } from "@/hooks/useTypingIndicator";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { useLocalizationRuntime } from "@/lib/localization/LocalizationRuntimeProvider";
 import { useOutboxAndSync } from "@/hooks/useOutboxAndSync";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useP2PFileTransfer } from "@/hooks/useP2PFileTransfer";
@@ -137,6 +138,20 @@ export default function HyperCordPage() {
     onInitialChannelRestored: (channelId) => setActiveChannelId(channelId),
     onLogoutCleanup: () => logoutCleanupRef.current(),
   });
+  const localizationRuntime = useLocalizationRuntime();
+  const setLocalizationSession = localizationRuntime?.setAuthSession;
+  useEffect(() => {
+    if (!setLocalizationSession) return;
+    if (auth.session?.token && auth.session.userId && typeof window !== "undefined") {
+      setLocalizationSession({
+        token: auth.session.token,
+        accountId: auth.session.userId,
+        instanceOrigin: window.location.origin,
+      });
+    } else {
+      setLocalizationSession(null);
+    }
+  }, [setLocalizationSession, auth.session?.token, auth.session?.userId]);
 
   // Transitional trusted bindings live at the composition root, not in the Shell context.
   // The runtime guards each contributed action; modal mounting remains gated below.
@@ -820,6 +835,7 @@ export default function HyperCordPage() {
       <ServerMonitorModal
         isOpen={showServerMonitor}
         onClose={() => setShowServerMonitor(false)}
+        locale={t.locale}
         wsConnected={wsConnected}
         pingMs={wsConn.pingMs}
         packetLossPct={call.packetLossPct}
@@ -992,6 +1008,7 @@ export default function HyperCordPage() {
         <SoundpadModal
           isOpen={showSoundpad}
           token={session.token}
+          locale={t.locale}
           onPlay={(soundId, soundName) => {
             sendWsEvent(wsRef.current, "fx.trigger", {
               effect: "soundpad",
@@ -1008,6 +1025,7 @@ export default function HyperCordPage() {
         <WhiteboardModal
           isOpen={showBoard}
           token={session.token}
+          locale={t.locale}
           wsConnected={wsConnected}
           remoteEvent={wbRemoteEvent}
           remoteCursors={wbRemoteCursors}
@@ -1046,6 +1064,7 @@ export default function HyperCordPage() {
         <KanbanBoardModal
           isOpen={showKanban}
           token={session.token}
+          locale={t.locale}
           selfUserId={session.userId}
           selfRole={session.role}
           currentRoomKey={auth.currentRoomKey}
