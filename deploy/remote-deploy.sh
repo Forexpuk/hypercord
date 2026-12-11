@@ -65,6 +65,12 @@ mkdir -p "$(dirname "$IMAGE_ENV")"
 command -v flock >/dev/null 2>&1 || die 'flock is required to prevent overlapping production deployments.'
 exec 9>"$APP_DIR/deploy/.deploy.lock"
 flock -n 9 || die 'Another production deployment is already in progress.'
+# At authorized cutover the new gated transaction and legacy command
+# share this lock; the marker fences the legacy mutation path.
+[[ ! -e "$APP_DIR/deploy/promotion-only" && ! -L "$APP_DIR/deploy/promotion-only" ]] ||
+  die 'Legacy direct deployment disabled by STAGE-gated cutover.'
+RECOVERY_FENCE="$APP_DIR/deploy/recovery-required"
+[[ ! -e "$RECOVERY_FENCE" && ! -L "$RECOVERY_FENCE" ]] || die 'Unresolved deployment; operator recovery required.'
 
 previous_image=''
 if [[ -e "$IMAGE_ENV" ]]; then
@@ -115,13 +121,22 @@ cleanup() {
 }
 image_env_changed=0
 server_stopped=0
+candidate_started=0
 rollback() {
   local status=$?
   trap - EXIT
   set +e
   unset COMPOSE_IMAGE_ENV
   if (( status != 0 )); then
-    log 'Deployment failed; attempting application rollback.'
+    if (( candidate_started )); then
+      log 'Candidate may have migrated data; stopping candidate and retaining recovery evidence.'
+      COMPOSE_IMAGE_ENV="$PENDING_IMAGE_ENV"
+      compose stop server || log 'Could not stop candidate; immediate operator recovery required.'
+      log 'Recovery required; no automatic previous-binary restart.'
+      cleanup
+      exit "$status"
+    fi
+    log 'Deployment failed before candidate execution; attempting to recover previous application.'
     if [[ -n "$previous_image" ]]; then
       rollback_image_restored=1
       if (( image_env_changed )) && ! write_image_env "$previous_image"; then
@@ -274,6 +289,14 @@ if [[ "$volume_exists" == true ]]; then
   tar -tzf "$BACKUP_DIR/$backup_name" >/dev/null || die 'Data backup archive is corrupt.'
 fi
 
+# Before candidate execution, record both image identities and backup.
+# Sync the file and containing filesystem before any possible schema mutation.
+fence_tmp="$(mktemp "$APP_DIR/deploy/.recovery-required.XXXXXX")"
+printf 'previous_image=%s\ncandidate_image=%s\nbackup=%s\n' \
+  "$previous_image" "$new_image" "${backup_name:-none}" > "$fence_tmp"
+sync -f "$fence_tmp"
+mv -T "$fence_tmp" "$RECOVERY_FENCE"
+sync -f "$APP_DIR/deploy"
 # Keep the previous image.env intact until the data backup is complete.
 # The pending file remains available to stop a partially created first container.
 image_env_changed=1
@@ -284,14 +307,20 @@ log "Starting $new_image."
 # Mark the service as potentially changed before invoking Compose: a failed `up` can
 # still have created or partially replaced a container and must trigger rollback.
 server_stopped=1
+candidate_started=1
 compose up -d --no-deps server
 if ! wait_for_healthy; then
   die 'New container failed its health check or did not become healthy within 180 seconds.'
 fi
 
+# The candidate has passed health. Do not stop a healthy candidate if
+# removing/syncing the completed transaction fence itself fails.
+candidate_started=0
 server_stopped=0
 image_env_changed=0
 unset COMPOSE_IMAGE_ENV
+rm -f -- "$RECOVERY_FENCE"
+sync -f "$APP_DIR/deploy"
 # Retain backups throughout the rollout and rollback window; prune only after health passes.
 if ! find "$BACKUP_DIR" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' -mtime "+$BACKUP_RETENTION_DAYS" -delete; then
   log 'Deployment is healthy, but expired backup pruning failed; manual cleanup may be needed.'

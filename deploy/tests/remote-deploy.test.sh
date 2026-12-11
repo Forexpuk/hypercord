@@ -210,7 +210,7 @@ fi
 [[ "$(stat -c %a "$app/deploy/image.env")" == '600' ]] || fail 'image.env must be owner-readable only'
 grep -Fq 'alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2' "$state/commands.log" || fail 'backup container did not use the pinned utility image'
 
-# Failure: the new image is unhealthy, so the previous digest must be restored and restarted.
+# Once a candidate may have migrated data, do not restart an old binary.
 app="$(make_fixture rollback)"
 state="$TMP/rollback-state"
 if run_deploy "$app" "$state" unhealthy-then-healthy; then
@@ -219,15 +219,18 @@ else
   result=$?
 fi
 assert_eq "$result" '1' 'unhealthy release must fail the deployment job'
-assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'previous immutable image reference was not restored'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'candidate image reference must remain available for recovery'
+[[ -s "$app/deploy/recovery-required" ]] || fail 'durable recovery fence missing'
+[[ "$(stat -c %a "$app/deploy/recovery-required")" == 600 ]] || fail 'recovery fence is not private'
+[[ -f "$state/server-stopped" ]] || fail 'unhealthy candidate was not stopped'
 [[ -f "$app/backups/hypercord-data-stale.tar.gz" ]] || fail 'old backup was pruned before a successful deployment'
 rollback_backup_count="$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' | wc -l)"
 assert_eq "$rollback_backup_count" '2' 'failed deployment must retain both the previous backup and the new pre-deploy backup'
 rollback_starts="$(grep -c 'up -d --no-deps' "$state/commands.log")"
-if [[ "$rollback_starts" != '2' ]]; then
-  cat "$state/commands.log" >&2
-  fail "expected new start and rollback restart (got $rollback_starts)"
-fi
+assert_eq "$rollback_starts" '1' 'old binary must not start on potentially migrated data'
+before="$(sha256sum "$state/commands.log")"
+if run_deploy "$app" "$state" healthy; then fail 'unresolved recovery accepted a retry'; fi
+assert_eq "$(sha256sum "$state/commands.log")" "$before" 'retry touched Docker despite recovery fence'
 
 # If Compose partially stops the current container and then fails, rollback must still restart it.
 app="$(make_fixture partial-stop-failure)"
@@ -465,6 +468,15 @@ wait "$LOCK_PID" || true
 LOCK_PID=''
 [[ "$result" -ne 0 ]] || fail 'concurrent deployment lock was not enforced'
 [[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked while another deployment held the lock'
+
+# Authorized cutover fences the old SSH mutation path even with a token.
+app="$(make_fixture stage-gated-cutover)"
+state="$TMP/stage-gated-cutover-state"
+printf 'stage-gated-v1\n' > "$app/deploy/promotion-only"
+chmod 600 "$app/deploy/promotion-only"
+if run_deploy "$app" "$state" healthy; then fail 'legacy direct deployment bypassed cutover'; fi
+[[ ! -f "$state/commands.log" ]] || fail 'legacy cutover rejection contacted Docker'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'legacy cutover rejection changed image reference'
 
 # Empty stdin must reject a smoke probe before Docker, locks, backups or image changes.
 app="$(make_fixture missing-token)"
