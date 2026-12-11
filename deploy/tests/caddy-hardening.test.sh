@@ -13,6 +13,36 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$qa/deploy"
+# Exercise the generated DEV/STAGE ingress Caddyfile with the exact pinned
+# production Caddy image. The synthetic fixture mirrors the reviewed live
+# baseline; patch only its expected hash inside this isolated test process.
+python3 - "$repo" "$qa/ingress.Caddyfile" <<'PYTHON'
+import hashlib
+import importlib.util
+import sys
+from pathlib import Path
+
+repo = Path(sys.argv[1])
+fixture = repo / "deploy/nonproduction/tests/fixtures/live_vps_baseline.Caddyfile"
+module = repo / "deploy/nonproduction/render-ingress.py"
+spec = importlib.util.spec_from_file_location("render_ingress", module)
+ingress = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ingress)
+ingress.LIVE_VPS_CADDYFILE_SHA256 = hashlib.sha256(fixture.read_bytes()).hexdigest()
+config = ingress.render(
+    ingress.TEMPLATE.read_text(), ingress.read_production_config(fixture),
+    "prod.example.test", "dev.example.test", "stage.example.test",
+    ["198.51.100.10/32"], ["198.51.100.20/32"],
+    ["192.0.2.0/25"], ["192.0.2.128/25"],
+)
+Path(sys.argv[2]).write_text(config, encoding="utf-8")
+PYTHON
+caddy_image=$(sed -n 's/^    image: \(caddy:.*\)$/\1/p' "$repo/deploy/docker-compose.yml")
+[[ $caddy_image =~ ^caddy:[^@]+@sha256:[0-9a-f]{64}$ ]]
+docker run --rm --network none --read-only \
+  --mount "type=bind,src=$qa/ingress.Caddyfile,dst=/etc/caddy/Caddyfile,readonly" \
+  "$caddy_image" caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+printf 'Generated DEV/STAGE ingress Caddyfile syntax: PASS\n'
 cp "$repo/deploy/docker-compose.yml" "$repo/deploy/Caddyfile" "$qa/deploy/"
 cat > "$qa/.env" <<'ENV'
 DOMAIN=hc-qa.localhost

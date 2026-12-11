@@ -12,10 +12,15 @@ SITE = "{$DOMAIN} {"
 # Exact previously reviewed stock production template, before header hardening.
 # Reject every other customized installed configuration.
 LEGACY_TEMPLATE_SHA256 = "052b91ddf2910293c6e156bd4b72e4f6746a5832ae29710cdebe2cbd48f45a82"
+# Exact live VPS Caddyfile baseline with gazenwagen and orch site blocks.
+# Adapter activates only on this exact hash; any drift fails closed.
+LIVE_VPS_CADDYFILE_SHA256 = "4a53188681caf1c33199f9d1bb76c30116f7e4499445c44f50d50bb97186323b"
 PROXY = """    reverse_proxy server:8080 {
         flush_interval -1
     }
 """
+GAZENWAGEN_MARKER = "gazenwagen.nexxrt.com {"
+ORCH_MARKER = "orch.nexxrt.com {"
 
 
 def hostname(value):
@@ -59,8 +64,10 @@ def render(template, production, production_host, dev_host, stage_host,
            dev_allow, stage_allow, dev_edge, stage_edge):
     # A custom installed production config requires a separate reviewed adapter.
     # Do not silently drop site blocks, global options or local hardening.
-    if (production != template and
-            hashlib.sha256(production.encode("utf-8")).hexdigest() != LEGACY_TEMPLATE_SHA256):
+    production_hash = hashlib.sha256(production.encode("utf-8")).hexdigest()
+    is_live_vps = production_hash == LIVE_VPS_CADDYFILE_SHA256
+    is_legacy = production_hash == LEGACY_TEMPLATE_SHA256
+    if production != template and not is_live_vps and not is_legacy:
         raise ValueError("Installed production Caddyfile differs from the reviewed template")
     if template.count("\n" + SITE) != 1 or template.count(PROXY) != 1:
         raise ValueError("Reviewed production template structure changed")
@@ -106,7 +113,59 @@ def render(template, production, production_host, dev_host, stage_host,
         hosts[1:], ("hypercord-dev-upstream", "hypercord-stage-upstream"), allows
     ):
         result.append(sites.replace("{$DOMAIN}", host).replace(PROXY, route(upstream, allowed)))
+
+    # Live VPS adapter: preserve site blocks from the exact verified byte baseline.
+    # Normalize CRLF only after hashing, so Windows-style line endings do not
+    # change the identity check and the generated Caddyfile remains LF-only.
+    if is_live_vps:
+        preserved_source = production.replace("\r\n", "\n")
+        gazenwagen_block = _extract_site_block(preserved_source, GAZENWAGEN_MARKER)
+        orch_block = _extract_site_block(preserved_source, ORCH_MARKER)
+        # Verify each expected site marker occurs exactly once and in expected order.
+        if preserved_source.count(GAZENWAGEN_MARKER) != 1:
+            raise ValueError("Live VPS baseline: gazenwagen site marker count mismatch")
+        if preserved_source.count(ORCH_MARKER) != 1:
+            raise ValueError("Live VPS baseline: orch site marker count mismatch")
+        gazenwagen_pos = preserved_source.index(GAZENWAGEN_MARKER)
+        orch_pos = preserved_source.index(ORCH_MARKER)
+        if not (gazenwagen_pos < orch_pos):
+            raise ValueError("Live VPS baseline: site block order mismatch")
+        # Insert import strip_server_fingerprint immediately inside each preserved site's opening block.
+        gazenwagen_block = _inject_header_import(gazenwagen_block)
+        orch_block = _inject_header_import(orch_block)
+        result.append(gazenwagen_block)
+        result.append(orch_block)
+
     return "\n".join(part.rstrip() for part in result) + "\n"
+
+
+def _extract_site_block(config, marker):
+    """Extract a complete site block starting with the given marker."""
+    start = config.index(marker)
+    # Find the matching closing brace for the site block.
+    brace_count = 0
+    i = start
+    while i < len(config):
+        if config[i] == '{':
+            brace_count += 1
+        elif config[i] == '}':
+            brace_count -= 1
+            if brace_count == 0:
+                return config[start:i+1]
+        i += 1
+    raise ValueError(f"Unclosed site block for {marker}")
+
+
+def _inject_header_import(block):
+    """Insert 'import strip_server_fingerprint' immediately inside the site's opening block."""
+    # Find the first '{' and insert after it.
+    first_brace = block.index('{')
+    return block[:first_brace+1] + "\n    import strip_server_fingerprint" + block[first_brace+1:]
+
+
+def read_production_config(path):
+    """Read exact UTF-8 bytes without universal-newline translation."""
+    return path.read_bytes().decode("utf-8")
 
 
 def main():
@@ -120,7 +179,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        config = render(TEMPLATE.read_text(), args.production_config.read_text(),
+        config = render(TEMPLATE.read_text(), read_production_config(args.production_config),
                         args.production_host, args.dev_host, args.stage_host,
                         args.dev_allow, args.stage_allow, args.dev_edge, args.stage_edge)
         with args.output.open("x", encoding="utf-8") as output:
