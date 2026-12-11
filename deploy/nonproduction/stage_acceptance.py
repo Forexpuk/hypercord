@@ -9,9 +9,11 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import uuid
+from pathlib import Path
 
 from candidate_evidence import Invalid, validate_record
 from rollout import (DIGEST, SHA, MAX_STAGE_LEASE_HOURS, Refusal, lease_active, load_target,
@@ -22,6 +24,201 @@ PRINCIPAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}")
 CHECKS = frozenset(("ci", "security", "identity", "core", "media", "plugins",
                     "configuration", "migration", "recovery", "clients"))
 MAX_EVIDENCE_BYTES = 16 * 1024 * 1024
+LEASE_ID_RE = re.compile(r"[0-9a-f]{32}")
+
+
+def _read_raw_lease_bytes(target):
+    path = target.directory / "acceptance-lease.json"
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return None
+    require(stat.S_ISREG(st.st_mode), "Lease path is not a regular file")
+    require(st.st_uid == os.geteuid(), "Lease file owner mismatch")
+    require((st.st_mode & 0o777) == 0o600, "Lease file mode must be 0600")
+    owned(path)
+    with path.open("rb") as stream:
+        raw = stream.read(65537)
+    require(len(raw) <= 65536, "Private record too large")
+    return raw
+
+
+def _ensure_history_directory(target):
+    history_dir = target.directory / "acceptance-lease-history"
+    try:
+        st = history_dir.lstat()
+    except FileNotFoundError:
+        history_dir.mkdir(mode=0o700)
+        st = history_dir.lstat()
+        require(stat.S_ISDIR(st.st_mode), "History path is not a directory")
+        require(st.st_uid == os.geteuid(), "History directory owner mismatch")
+        require((st.st_mode & 0o777) == 0o700, "History directory mode must be 0700")
+        fd = os.open(target.directory, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        owned(history_dir, directory=True)
+        return history_dir
+    require(stat.S_ISDIR(st.st_mode), "History path is not a directory")
+    require(st.st_uid == os.geteuid(), "History directory owner mismatch")
+    require((st.st_mode & 0o777) == 0o700, "History directory mode must be 0700")
+    owned(history_dir, directory=True)
+    return history_dir
+
+
+def _cleanup_stale_history_temps(history_dir):
+    """Remove crash-residue .history-*.tmp files from a validated history directory.
+
+    Runs under target_lock. Fails closed on any unexpected file type, ownership,
+    or permissions. Only regular non-symlink files owned by the effective user
+    with mode 0600 and matching the exact .history-*.tmp pattern are unlinked.
+    """
+    removed = False
+    for entry in history_dir.iterdir():
+        if not (entry.name.startswith(".history-") and entry.name.endswith(".tmp")):
+            continue
+        try:
+            st = entry.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            raise Refusal(f"Stale history temp is a symlink: {entry.name}")
+        if not stat.S_ISREG(st.st_mode):
+            raise Refusal(f"Stale history temp is not a regular file: {entry.name}")
+        if st.st_uid != os.geteuid():
+            raise Refusal(f"Stale history temp owner mismatch: {entry.name}")
+        if (st.st_mode & 0o777) != 0o600:
+            raise Refusal(f"Stale history temp mode must be 0600: {entry.name}")
+        entry.unlink()
+        removed = True
+    if removed:
+        fd = os.open(history_dir, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
+def _atomic_write_history(history_dir, lease_id, raw_bytes):
+    """Write history file atomically without overwriting existing file.
+
+    Uses a temp file + hard link (no-clobber) pattern. If the final file
+    already exists, validates exact byte equality and leaves it unchanged.
+    """
+    require(LEASE_ID_RE.fullmatch(lease_id), "Invalid lease_id for history")
+    import tempfile
+    temp_fd, temp_name = tempfile.mkstemp(prefix=".history-", suffix=".tmp", dir=history_dir)
+    temp_path = Path(temp_name)
+    try:
+        os.fchmod(temp_fd, 0o600)
+        with os.fdopen(temp_fd, "wb") as out:
+            out.write(raw_bytes)
+            out.flush()
+            os.fsync(out.fileno())
+        final_path = history_dir / (lease_id + ".json")
+        try:
+            os.link(temp_name, final_path)
+        except FileExistsError:
+            st = final_path.lstat()
+            require(stat.S_ISREG(st.st_mode), "Pre-existing history path is not a regular file")
+            require(st.st_uid == os.geteuid(), "Pre-existing history file owner mismatch")
+            require((st.st_mode & 0o777) == 0o600, "Pre-existing history file mode must be 0600")
+            with final_path.open("rb") as existing:
+                existing_bytes = existing.read(65537)
+            require(len(existing_bytes) <= 65536, "Pre-existing history record too large")
+            require(existing_bytes == raw_bytes,
+                    "Pre-existing history record content mismatch")
+        else:
+            fd = os.open(history_dir, os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+    finally:
+        try:
+            temp_path.unlink()
+        except OSError as exc:
+            raise Refusal(f"Failed to clean up temporary history file: {exc}") from exc
+
+
+def _validate_history_record(history_dir, lease_id):
+    """Validate a single history record for use in evidence validation.
+
+    Returns True if valid, raises Refusal if invalid.
+    """
+    path = history_dir / (lease_id + ".json")
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        return False
+    require(stat.S_ISREG(st.st_mode), "History record is not a regular file")
+    require(st.st_uid == os.geteuid(), "History record owner mismatch")
+    require((st.st_mode & 0o777) == 0o600, "History record mode must be 0600")
+    owned(path)
+    raw = path.read_bytes()
+    require(len(raw) <= 65536, "History record too large")
+
+    record = private_record(path)
+    require(record.get("lease_id") == lease_id, "History record lease_id mismatch")
+    require(type(record.get("schema")) is int and record["schema"] == 1, "Invalid history schema")
+    require(record.get("phase") in ("active", "revoked"), "Invalid history phase")
+    return True
+
+
+def _collect_valid_lease_ids(target, current_lease_id):
+    """Collect all valid lease IDs: current + validated history records."""
+    valid_ids = {current_lease_id} if current_lease_id else set()
+    history_dir = target.directory / "acceptance-lease-history"
+    try:
+        st = history_dir.lstat()
+    except FileNotFoundError:
+        return valid_ids
+    require(stat.S_ISDIR(st.st_mode), "History path is not a directory")
+    require(not history_dir.is_symlink(), "History path is a symlink")
+    require(st.st_uid == os.geteuid(), "History directory owner mismatch")
+    require((st.st_mode & 0o777) == 0o700, "History directory mode must be 0700")
+    owned(history_dir, directory=True)
+    _cleanup_stale_history_temps(history_dir)
+    for entry in history_dir.iterdir():
+        match = LEASE_ID_RE.fullmatch(entry.name[:-5]) if entry.name.endswith(".json") else None
+        if not (entry.is_file() and not entry.is_symlink() and match):
+            raise Refusal(f"Invalid history entry: {entry.name}")
+        lease_id = match.group(0)
+        if not _validate_history_record(history_dir, lease_id):
+            raise Refusal(f"Invalid history record: {lease_id}")
+        valid_ids.add(lease_id)
+    return valid_ids
+
+
+def _check_evidence_orphans(target, valid_lease_ids):
+    """Check for orphaned evidence directories.
+
+    An evidence directory is valid only if its name matches a valid lease ID.
+    Raises Refusal if any orphan found or if any entry is invalid.
+    """
+    evidence_root = target.directory / "acceptance-evidence"
+    try:
+        st = evidence_root.lstat()
+    except FileNotFoundError:
+        return
+    require(stat.S_ISDIR(st.st_mode), "Evidence root is not a directory")
+    require(not evidence_root.is_symlink(), "Evidence root is a symlink")
+    require(st.st_uid == os.geteuid(), "Evidence root owner mismatch")
+    require((st.st_mode & 0o777) == 0o700, "Evidence root mode must be 0700")
+    owned(evidence_root, directory=True)
+    for entry in evidence_root.iterdir():
+        try:
+            st = entry.lstat()
+        except FileNotFoundError:
+            raise Refusal(f"Evidence entry disappeared during scan: {entry.name}")
+        require(stat.S_ISDIR(st.st_mode), f"Evidence entry is not a directory: {entry.name}")
+        require(not entry.is_symlink(), f"Evidence entry is a symlink: {entry.name}")
+        require(st.st_uid == os.geteuid(), f"Evidence directory owner mismatch: {entry.name}")
+        require((st.st_mode & 0o777) == 0o700, f"Evidence directory mode must be 0700: {entry.name}")
+        require(LEASE_ID_RE.fullmatch(entry.name), f"Evidence directory name is not a valid lease ID: {entry.name}")
+        if entry.name not in valid_lease_ids:
+            raise Refusal(f"Orphaned acceptance evidence directory: {entry.name}")
 
 
 def sha256_file(path, maximum=MAX_EVIDENCE_BYTES):
@@ -98,6 +295,20 @@ def acquire(target, expected_deployment, predecessor, hours, *, now=None):
     with target_lock(target):
         prior = stage_lease(target)
         require(prior is None or not lease_active(prior, now), "STAGE acceptance lease is active")
+
+        # Archive prior lease if it exists (expired or revoked)
+        prior_lease_id = prior["lease_id"] if prior else None
+        if prior is not None:
+            raw_bytes = _read_raw_lease_bytes(target)
+            require(raw_bytes is not None, "Prior lease disappeared during acquisition")
+            history_dir = _ensure_history_directory(target)
+            _atomic_write_history(history_dir, prior_lease_id, raw_bytes)
+
+        # Collect valid lease IDs (current + validated history) for evidence validation
+        valid_lease_ids = _collect_valid_lease_ids(target, prior_lease_id)
+        # Check for orphaned evidence directories before proceeding
+        _check_evidence_orphans(target, valid_lease_ids)
+
         observed = observe(target)
         require(observed["deployment_id"] == expected_deployment, "STAGE deployment changed")
         generation = custody_generation(target)

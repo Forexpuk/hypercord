@@ -3,9 +3,14 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import unittest.mock
+import os
+import json
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rollout import Refusal, Target, lease_active, private_record, require_stage_unleased, save
+import rollout
+import stage_acceptance
 
 
 class StageLeaseTests(unittest.TestCase):
@@ -61,6 +66,410 @@ class StageLeaseTests(unittest.TestCase):
         path.chmod(0o644)
         with self.assertRaisesRegex(Refusal, "Expected private"):
             private_record(path)
+
+
+class StageLeaseHistoryTests(unittest.TestCase):
+    """Regression tests for STAGE acceptance lease history archival and evidence orphan detection."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name)
+        self.now = datetime.now(timezone.utc)
+        self.base_record = {
+            "schema": 1, "phase": "active", "lease_id": "a" * 32,
+            "issued_at": (self.now - timedelta(minutes=1)).isoformat(),
+            "expires_at": (self.now + timedelta(hours=1)).isoformat(),
+            "candidate": {"index_digest": "sha256:" + "b" * 64, "source_sha": "c" * 40},
+            "platform": "amd64",
+            "deployment": {"deployment_id": "d" * 32},
+            "expected_prod_predecessor": "sha256:" + "e" * 64,
+            "policy": {"schema": 1, "issuer": "test", "suite_sha": "f" * 40},
+            "policy_digest": "sha256:" + "8" * 64,
+            "reviewer_signers_digest": "sha256:" + "9" * 64,
+            "custody_generation": {},
+        }
+
+        def _docker_side_effect(*args, **kwargs):
+            self.assertEqual(args, ("network", "inspect", "hypercord-stage_edge"))
+            target = self.target("stage")
+            network_id = target.network_id
+            return json.dumps([{"Id": network_id, "Internal": True, "Driver": "bridge"}])
+
+        docker_patcher = unittest.mock.patch.object(rollout, "docker", side_effect=_docker_side_effect)
+        docker_patcher.start()
+        self.addCleanup(docker_patcher.stop)
+
+        def _observe_side_effect(target):
+            state = private_record(target.directory / "deployment.json")
+            return {key: state[key] for key in ("project", "network_id", "digest", "image_id",
+                                                 "source_sha", "deployment_id", "container_id",
+                                                 "started_at", "application_policy")}
+
+        observe_patcher = unittest.mock.patch.object(stage_acceptance, "observe", side_effect=_observe_side_effect)
+        observe_patcher.start()
+        self.addCleanup(observe_patcher.stop)
+
+    def target(self, environment):
+        return Target(environment, self.directory, "hypercord-" + environment,
+                      "a" * 64, "0.5", "256m")
+
+    def _setup_minimal_stage(self, lease_record=None):
+        """Set up minimal STAGE target directory structure for acquire()."""
+        target_dir = self.directory
+        target_dir.mkdir(parents=True, exist_ok=True)
+        (target_dir / "runtime.env").write_text("TEST=1\n")
+        (target_dir / "runtime.env").chmod(0o600)
+        (target_dir / "candidate.json").write_text('{"schema":1,"repository":"Forexpuk/hypercord","run_id":1,"run_attempt":1,"source_sha":"' + "c" * 40 + '","release_tag":"v1.0.0","index_digest":"sha256:' + "b" * 64 + '","runtime_tested_platform":"amd64","platforms":{"amd64":{"manifest":"sha256:' + "1" * 64 + '","image":"sha256:' + "2" * 64 + '"},"arm64":{"manifest":"sha256:' + "3" * 64 + '","image":"sha256:' + "4" * 64 + '"}}}')
+        (target_dir / "candidate.json").chmod(0o600)
+        (target_dir / "stage-policy.json").write_text('{"schema":1,"issuer":"test","suite_sha":"' + "f" * 40 + '","configuration_digest":"sha256:' + "5" * 64 + '","dependencies_digest":"sha256:' + "6" * 64 + '","client_artifacts_digest":"sha256:' + "7" * 64 + '"}')
+        (target_dir / "stage-policy.json").chmod(0o600)
+        (target_dir / "reviewer-allowed-signers").write_text("test ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIN7+test\n")
+        (target_dir / "reviewer-allowed-signers").chmod(0o600)
+        (target_dir / "deployment.json").write_text('{"phase":"ready","environment":"stage","project":"hypercord-stage","network_id":"' + "a" * 64 + '","digest":"sha256:' + "b" * 64 + '","image_id":"sha256:' + "2" * 64 + '","source_sha":"' + "c" * 40 + '","deployment_id":"' + "d" * 32 + '","container_id":"container123","started_at":"2024-01-01T00:00:00Z","application_policy":{}}')
+        (target_dir / "deployment.json").chmod(0o600)
+        if lease_record:
+            save(target_dir / "acceptance-lease.json", lease_record)
+
+    def test_expired_lease_archival_exact_bytes_and_id_addressed(self):
+        """Expired lease is archived with exact bytes to ID-addressed path."""
+        expired_record = dict(self.base_record,
+                              issued_at=(self.now - timedelta(hours=2)).isoformat(),
+                              expires_at=(self.now - timedelta(hours=1)).isoformat())
+        self._setup_minimal_stage(expired_record)
+
+        # Capture original bytes
+        original_path = self.directory / "acceptance-lease.json"
+        original_bytes = original_path.read_bytes()
+
+        # Acquire new lease (should archive the expired one)
+        new_lease = stage_acceptance.acquire(
+            self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+
+        # Verify history file exists at ID-addressed path
+        history_path = self.directory / "acceptance-lease-history" / ("a" * 32 + ".json")
+        self.assertTrue(history_path.exists())
+        self.assertFalse(history_path.is_symlink())
+
+        # Verify exact byte-for-byte match
+        archived_bytes = history_path.read_bytes()
+        self.assertEqual(archived_bytes, original_bytes)
+
+        # Verify history directory mode 0700
+        history_dir = self.directory / "acceptance-lease-history"
+        self.assertEqual(history_dir.stat().st_mode & 0o777, 0o700)
+
+        # Verify history file mode 0600
+        self.assertEqual(history_path.stat().st_mode & 0o777, 0o600)
+
+        # Verify new lease is active and different
+        self.assertNotEqual(new_lease["lease_id"], "a" * 32)
+        self.assertEqual(new_lease["phase"], "active")
+
+    def test_revoked_lease_archival_exact_bytes(self):
+        """Revoked lease is archived with exact bytes."""
+        revoked_record = dict(self.base_record, phase="revoked",
+                              revoked_at=(self.now - timedelta(minutes=5)).isoformat())
+        self._setup_minimal_stage(revoked_record)
+
+        original_bytes = (self.directory / "acceptance-lease.json").read_bytes()
+
+        new_lease = stage_acceptance.acquire(
+            self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+
+        history_path = self.directory / "acceptance-lease-history" / ("a" * 32 + ".json")
+        self.assertTrue(history_path.exists())
+        self.assertEqual(history_path.read_bytes(), original_bytes)
+
+    def test_preexisting_exact_history_record_idempotent_not_overwritten(self):
+        """Pre-existing exact history record is idempotent and not replaced."""
+        expired_record = dict(self.base_record,
+                              issued_at=(self.now - timedelta(hours=2)).isoformat(),
+                              expires_at=(self.now - timedelta(hours=1)).isoformat())
+        self._setup_minimal_stage(expired_record)
+
+        # Pre-create history directory and file with exact same content
+        history_dir = self.directory / "acceptance-lease-history"
+        history_dir.mkdir(mode=0o700)
+        original_bytes = (self.directory / "acceptance-lease.json").read_bytes()
+        history_path = history_dir / ("a" * 32 + ".json")
+        history_path.write_bytes(original_bytes)
+        history_path.chmod(0o600)
+        original_inode = history_path.stat().st_ino
+
+        # Acquire new lease
+        new_lease = stage_acceptance.acquire(
+            self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+
+        # Verify history file unchanged (same inode = not replaced)
+        self.assertEqual(history_path.stat().st_ino, original_inode)
+        self.assertEqual(history_path.read_bytes(), original_bytes)
+
+    def test_same_id_history_content_mismatch_fails_closed(self):
+        """Same-ID history content mismatch fails closed, current lease unchanged."""
+        expired_record = dict(self.base_record,
+                              issued_at=(self.now - timedelta(hours=2)).isoformat(),
+                              expires_at=(self.now - timedelta(hours=1)).isoformat())
+        self._setup_minimal_stage(expired_record)
+
+        # Pre-create history directory with DIFFERENT content for same lease_id
+        history_dir = self.directory / "acceptance-lease-history"
+        history_dir.mkdir(mode=0o700)
+        history_path = history_dir / ("a" * 32 + ".json")
+        history_path.write_bytes(b'{"different": "content"}')
+        history_path.chmod(0o600)
+
+        original_lease_bytes = (self.directory / "acceptance-lease.json").read_bytes()
+
+        # Acquisition should fail
+        with self.assertRaisesRegex(Refusal, "Pre-existing history record content mismatch"):
+            stage_acceptance.acquire(
+                self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+
+        # Current lease must remain byte-identical
+        self.assertEqual((self.directory / "acceptance-lease.json").read_bytes(), original_lease_bytes)
+
+    def test_orphan_evidence_directory_fails_closed(self):
+        """Orphan evidence directory fails closed, current lease unchanged."""
+        expired_record = dict(self.base_record,
+                              issued_at=(self.now - timedelta(hours=2)).isoformat(),
+                              expires_at=(self.now - timedelta(hours=1)).isoformat())
+        self._setup_minimal_stage(expired_record)
+
+        # Create orphan evidence directory (lease_id not in current or history)
+        evidence_root = self.directory / "acceptance-evidence"
+        evidence_root.mkdir(mode=0o700)
+        orphan_dir = evidence_root / ("f" * 32)
+        orphan_dir.mkdir(mode=0o700)
+
+        original_lease_bytes = (self.directory / "acceptance-lease.json").read_bytes()
+
+        # Acquisition should fail
+        with self.assertRaisesRegex(Refusal, "Orphaned acceptance evidence directory"):
+            stage_acceptance.acquire(
+                self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+
+        # Current lease must remain byte-identical
+        self.assertEqual((self.directory / "acceptance-lease.json").read_bytes(), original_lease_bytes)
+
+    def test_active_lease_acquisition_refusal_no_archive(self):
+        """Active lease acquisition refusal leaves current lease byte-identical and does not archive."""
+        self._setup_minimal_stage(self.base_record)
+
+        original_lease_bytes = (self.directory / "acceptance-lease.json").read_bytes()
+
+        # Acquisition should fail (active lease)
+        with self.assertRaisesRegex(Refusal, "STAGE acceptance lease is active"):
+            stage_acceptance.acquire(
+                self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+
+        # Current lease must remain byte-identical
+        self.assertEqual((self.directory / "acceptance-lease.json").read_bytes(), original_lease_bytes)
+
+        # No history directory should be created
+        history_dir = self.directory / "acceptance-lease-history"
+        self.assertFalse(history_dir.exists())
+
+    def test_history_directory_and_file_modes(self):
+        """History directory 0700, history file 0600, owned by effective user."""
+        expired_record = dict(self.base_record,
+                              issued_at=(self.now - timedelta(hours=2)).isoformat(),
+                              expires_at=(self.now - timedelta(hours=1)).isoformat())
+        self._setup_minimal_stage(expired_record)
+
+        new_lease = stage_acceptance.acquire(
+            self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+
+        history_dir = self.directory / "acceptance-lease-history"
+        history_path = history_dir / ("a" * 32 + ".json")
+
+        # Directory mode 0700
+        self.assertEqual(history_dir.stat().st_mode & 0o777, 0o700)
+        # File mode 0600
+        self.assertEqual(history_path.stat().st_mode & 0o777, 0o600)
+        # Owned by effective user
+        self.assertEqual(history_dir.stat().st_uid, os.geteuid())
+        self.assertEqual(history_path.stat().st_uid, os.geteuid())
+
+    def test_atomic_install_failure_leaves_lease_unchanged_no_partial_files(self):
+        """Atomic install failure (os.link OSError) leaves current lease byte-identical, no history file, no temp file."""
+        expired_record = dict(self.base_record,
+                              issued_at=(self.now - timedelta(hours=2)).isoformat(),
+                              expires_at=(self.now - timedelta(hours=1)).isoformat())
+        self._setup_minimal_stage(expired_record)
+
+        original_lease_bytes = (self.directory / "acceptance-lease.json").read_bytes()
+
+        # Simulate os.link failure during atomic write
+        with unittest.mock.patch.object(stage_acceptance.os, "link", side_effect=OSError("simulated atomic install failure")):
+            with self.assertRaises(OSError):
+                stage_acceptance.acquire(
+                    self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+
+        # Current lease must remain byte-identical
+        self.assertEqual((self.directory / "acceptance-lease.json").read_bytes(), original_lease_bytes)
+
+        # Expected history file must not exist
+        history_path = self.directory / "acceptance-lease-history" / ("a" * 32 + ".json")
+        self.assertFalse(history_path.exists())
+
+        # No temp files should remain
+        history_dir = self.directory / "acceptance-lease-history"
+        if history_dir.exists():
+            temp_files = list(history_dir.glob(".history-*.tmp"))
+            self.assertEqual(len(temp_files), 0)
+
+    def test_invalid_history_entry_non_json_suffix_fails_closed(self):
+        """History entry with non-.json suffix (e.g. .txt) fails closed, no lease created."""
+        # No current lease
+        self._setup_minimal_stage()
+
+        # Create history directory with mode 0700
+        history_dir = self.directory / "acceptance-lease-history"
+        history_dir.mkdir(mode=0o700)
+
+        # Create invalid history file: <32hex>.txt with valid JSON and matching lease_id
+        invalid_lease_id = "b" * 32
+        invalid_history = {
+            "schema": 1, "phase": "active", "lease_id": invalid_lease_id,
+            "issued_at": (self.now - timedelta(minutes=1)).isoformat(),
+            "expires_at": (self.now + timedelta(hours=1)).isoformat(),
+            "candidate": {"index_digest": "sha256:" + "b" * 64, "source_sha": "c" * 40},
+            "platform": "amd64",
+            "deployment": {"deployment_id": "d" * 32},
+            "expected_prod_predecessor": "sha256:" + "e" * 64,
+            "policy": {"schema": 1, "issuer": "test", "suite_sha": "f" * 40},
+            "policy_digest": "sha256:" + "8" * 64,
+            "reviewer_signers_digest": "sha256:" + "9" * 64,
+            "custody_generation": {},
+        }
+        history_path = history_dir / (invalid_lease_id + ".txt")
+        history_path.write_text(json.dumps(invalid_history))
+        history_path.chmod(0o600)
+
+        # Acquisition should fail with Refusal for invalid history entry
+        with self.assertRaisesRegex(Refusal, "Invalid history entry"):
+            stage_acceptance.acquire(
+                self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+
+        # No acceptance-lease.json should be created
+        lease_path = self.directory / "acceptance-lease.json"
+        self.assertFalse(lease_path.exists())
+
+    def test_stale_history_temp_cleanup_on_acquire(self):
+        """Crash-residue .history-*.tmp file is cleaned up during acquire(); archival succeeds."""
+        expired_record = dict(self.base_record,
+                              issued_at=(self.now - timedelta(hours=2)).isoformat(),
+                              expires_at=(self.now - timedelta(hours=1)).isoformat())
+        self._setup_minimal_stage(expired_record)
+
+        # Capture original lease bytes
+        original_lease_bytes = (self.directory / "acceptance-lease.json").read_bytes()
+
+        # Pre-create history directory with mode 0700
+        history_dir = self.directory / "acceptance-lease-history"
+        history_dir.mkdir(mode=0o700)
+
+        # Create stale temp file representing crash residue (regular file, 0600, owned by euid)
+        stale_temp = history_dir / ".history-crash.tmp"
+        stale_temp.write_bytes(b"stale crash residue")
+        stale_temp.chmod(0o600)
+
+        # Acquire new lease (should clean up stale temp and archive expired lease)
+        new_lease = stage_acceptance.acquire(
+            self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+
+        # Verify stale temp file is gone
+        self.assertFalse(stale_temp.exists())
+
+        # Verify history file exists at ID-addressed path with exact original bytes
+        history_path = history_dir / ("a" * 32 + ".json")
+        self.assertTrue(history_path.exists())
+        self.assertFalse(history_path.is_symlink())
+        archived_bytes = history_path.read_bytes()
+        self.assertEqual(archived_bytes, original_lease_bytes)
+
+        # Verify history directory mode 0700 and file mode 0600
+        self.assertEqual(history_dir.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(history_path.stat().st_mode & 0o777, 0o600)
+
+        # Verify new lease is active and different
+        self.assertNotEqual(new_lease["lease_id"], "a" * 32)
+        self.assertEqual(new_lease["phase"], "active")
+
+    def test_stale_history_temp_symlink_fails_closed(self):
+        """Stale .history-*.tmp symlink fails closed, no lease created."""
+        # No current lease
+        self._setup_minimal_stage()
+
+        # Create history directory with mode 0700
+        history_dir = self.directory / "acceptance-lease-history"
+        history_dir.mkdir(mode=0o700)
+
+        # Create a symlink as stale temp (pointing to /dev/null to avoid permission issues)
+        stale_temp = history_dir / ".history-symlink.tmp"
+        stale_temp.symlink_to("/dev/null")
+
+        # Acquisition should fail with Refusal for symlink
+        with self.assertRaisesRegex(Refusal, "Stale history temp is a symlink"):
+            stage_acceptance.acquire(
+                self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+
+        # No acceptance-lease.json should be created
+        lease_path = self.directory / "acceptance-lease.json"
+        self.assertFalse(lease_path.exists())
+
+    def test_stale_history_temp_wrong_mode_fails_closed(self):
+        """Stale .history-*.tmp with wrong mode (e.g. 0644) fails closed, no lease created."""
+        # No current lease
+        self._setup_minimal_stage()
+
+        # Create history directory with mode 0700
+        history_dir = self.directory / "acceptance-lease-history"
+        history_dir.mkdir(mode=0o700)
+
+        # Create stale temp file with wrong mode (0644 instead of 0600)
+        stale_temp = history_dir / ".history-wrongmode.tmp"
+        stale_temp.write_bytes(b"wrong mode")
+        stale_temp.chmod(0o644)
+
+        # Acquisition should fail with Refusal for wrong mode
+        with self.assertRaisesRegex(Refusal, "Stale history temp mode must be 0600"):
+            stage_acceptance.acquire(
+                self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+
+        # No acceptance-lease.json should be created
+        lease_path = self.directory / "acceptance-lease.json"
+        self.assertFalse(lease_path.exists())
+
+    def test_stale_history_temp_not_owned_fails_closed(self):
+        """Stale .history-*.tmp not owned by effective user fails closed (if test can create it)."""
+        # This test is skipped if running as root (cannot create file owned by different user)
+        if os.geteuid() == 0:
+            self.skipTest("Cannot test ownership mismatch as root")
+        # No current lease
+        self._setup_minimal_stage()
+
+        # Create history directory with mode 0700
+        history_dir = self.directory / "acceptance-lease-history"
+        history_dir.mkdir(mode=0o700)
+
+        # Create stale temp file with different owner (requires root to set up, so skip in non-root)
+        # This is a placeholder for the concept; actual test would need root setup
+        stale_temp = history_dir / ".history-notowned.tmp"
+        stale_temp.write_bytes(b"not owned")
+        stale_temp.chmod(0o600)
+        # Cannot change owner without root. Exercise the helper directly so
+        # mocking the shared os module does not alter rollout.Target validation.
+        effective_uid = os.geteuid()
+        with unittest.mock.patch.object(stage_acceptance.os, "geteuid", return_value=effective_uid + 1):
+            with self.assertRaisesRegex(Refusal, "Stale history temp owner mismatch"):
+                stage_acceptance._cleanup_stale_history_temps(history_dir)
+        self.assertTrue(stale_temp.is_file())
+
+        # No acceptance-lease.json should be created
+        lease_path = self.directory / "acceptance-lease.json"
+        self.assertFalse(lease_path.exists())
 
 
 if __name__ == "__main__":

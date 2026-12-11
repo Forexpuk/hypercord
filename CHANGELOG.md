@@ -310,3 +310,42 @@ Architecture maintenance: [Stage 0 boundary specification and import guard](chan
 - Verify the real Go/Firefox hybrid-envelope and v1/v3 message exchange with fresh synthetic keys and ciphertexts in the opt-in browser E2E flow.
 
 See [cryptographic hardening details](changelogs/2026-12-10-crypto-hardening.md) and [the cryptographic audit](security/CRYPTOGRAPHIC_AUDIT.md).
+
+## 2026-12-12 — STAGE Lease Stale-Temp Crash Recovery
+
+### Bug Fixes
+
+- **deploy:** Fix crash-recovery defect in STAGE acceptance lease history archival where a process/power crash after successful hard-link + directory fsync but before temp file unlink left `.history-*.tmp` files behind. `_collect_valid_lease_ids()` treated all non-`.json` entries as invalid and refused future acquisitions permanently. Added `_cleanup_stale_history_temps()` helper that runs under `target_lock` to safely remove only regular non-symlink 0600 files owned by the effective user matching the exact `.history-*.tmp` pattern, then fsyncs the history directory. Fails closed on any unexpected type, ownership, or permissions.
+
+### Tests
+
+- Added regression test `test_stale_history_temp_cleanup_on_acquire` verifying crash residue cleanup, successful acquisition, and exact byte-for-byte archival of expired lease.
+- Added negative tests `test_stale_history_temp_symlink_fails_closed`, `test_stale_history_temp_wrong_mode_fails_closed`, `test_stale_history_temp_not_owned_fails_closed` verifying fail-closed behavior for suspicious temp files.
+
+### Documentation
+
+- Explicitly documented that automatic backup pruning is intentionally disabled; backups accumulate and operator must monitor disk capacity and perform manual cleanup only under a separately reviewed recovery/retention procedure.
+- Updated `docs/PLAN-artifact-retention.md` to record the independently reviewed false-positive: expired leases retain `phase='active'` in the stored record and are correctly archived based on `lease_active()` evaluating `expires_at`, so `_validate_history_record` must accept `active` and `revoked` phases. Do not restrict phase to `revoked`.
+
+See [crash recovery details](changelogs/2026-12-12-stage-lease-stale-temp-recovery.md).
+
+### Limitations
+
+- Tests use synthetic fixtures; real SSH signature verification not exercised in unit tests.
+- History validation does not re-verify cryptographic signatures on archived leases (audit-only).
+- No automated pruning or retention-days config reintroduced.
+
+### Verification (this session)
+- Nonproduction Python suite: 95 passed, 136 subtests.
+- Deployment regression: success, rollback, volume safety, architecture, no-token preflight, forced-command validation.
+- Shell syntax, `git diff --check`: passed.
+- ShellCheck not available on this host; not claimed as run.
+
+
+## 2026-12-12 — Deployment Backup Retention
+
+### Bug Fixes
+
+- **deploy:** Remove automatic age-based pruning of local backup archives and the implicit 14-day configuration. Preserve previous archives across successful and failed rollouts; require a separately approved retention/recovery policy before manual deletion. GitHub Actions artifact TTLs remain active.
+
+See [deployment backup retention details](changelogs/2026-12-12-deployment-backup-retention.md).

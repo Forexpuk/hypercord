@@ -139,7 +139,14 @@ def exercise(target, original, updated, updated_source):
     rejected(verify, "custody files were replaced or edited")
     revoke(target, lease_id)
     expired_or_revoked_id = lease_id
+    revoked_lease_bytes = lease_path.read_bytes()
     lease = acquire(target, deployment_id, predecessor, 1)
+    history_path = directory / "acceptance-lease-history" / (expired_or_revoked_id + ".json")
+    assert history_path.is_file() and not history_path.is_symlink()
+    assert history_path.read_bytes() == revoked_lease_bytes
+    assert history_path.stat().st_mode & 0o777 == 0o600
+    assert history_path.parent.stat().st_mode & 0o777 == 0o700
+    assert private_record(history_path)["phase"] == "revoked"
     lease_id = lease["lease_id"]
     rejected(lambda: verify_review(target, expired_or_revoked_id, predecessor), "superseded")
     evidence = evidence_root / lease_id
