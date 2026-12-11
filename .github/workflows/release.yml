@@ -211,7 +211,11 @@ jobs:
           --no-restore
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:HyperCordExportLicenseInputs=true
           -o artifacts/windows
+
+      - name: Collect exact Windows publish package notice candidates
+        run: python scripts/collect_windows_notices.py --assets windows/obj/project.assets.json --lock windows/packages.lock.json --runtime-inputs windows/obj/hypercord-runtime-notice-inputs.txt --out artifacts/windows/HyperCord-windows-notices.zip
 
       - name: Prepare Windows release artifact (optional Authenticode signing)
         env:
@@ -221,6 +225,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
           Copy-Item artifacts/windows/HyperCord.exe release/HyperCord-win-x64.exe
+          Copy-Item artifacts/windows/HyperCord-windows-notices.zip release/HyperCord-windows-notices.zip
           if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64) -and -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)) {
             $pfxPath = Join-Path $env:RUNNER_TEMP "hypercord-code-sign.pfx"
             try {
@@ -241,7 +246,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hypercord-windows-release
-          path: release/HyperCord-win-x64.exe
+          path: |
+            release/HyperCord-win-x64.exe
+            release/HyperCord-windows-notices.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -435,11 +442,13 @@ jobs:
           cd release || exit
           sha256sum HyperCord-android.apk > HyperCord-android.apk.sha256
           sha256sum HyperCord-win-x64.exe > HyperCord-win-x64.exe.sha256
+          sha256sum HyperCord-windows-notices.zip > HyperCord-windows-notices.zip.sha256
           sha256sum HyperCord-linux-x86_64.tar.gz > HyperCord-linux-x86_64.tar.gz.sha256
           sha256sum hypercord-sbom.cdx.json > hypercord-sbom.cdx.json.sha256
           sha256sum \
             HyperCord-android.apk \
             HyperCord-win-x64.exe \
+            HyperCord-windows-notices.zip \
             HyperCord-linux-x86_64.tar.gz \
             hypercord-mcp-linux-amd64 \
             hypercord-mcp-linux-arm64 \
@@ -519,6 +528,7 @@ jobs:
           subject-path: |
             release/HyperCord-android.apk
             release/HyperCord-win-x64.exe
+            release/HyperCord-windows-notices.zip
             release/HyperCord-linux-x86_64.tar.gz
             release/hypercord-mcp-linux-amd64
             release/hypercord-mcp-linux-arm64
@@ -531,6 +541,7 @@ jobs:
             release/hypercord-go-THIRD_PARTY_NOTICES.txt
             release/HyperCord-android.apk.sha256
             release/HyperCord-win-x64.exe.sha256
+            release/HyperCord-windows-notices.zip.sha256
             release/HyperCord-linux-x86_64.tar.gz.sha256
             release/hypercord-sbom.cdx.json
 
@@ -573,7 +584,9 @@ jobs:
           make_latest: false
           files: |
             release/HyperCord-win-x64.exe
+            release/HyperCord-windows-notices.zip
             release/HyperCord-win-x64.exe.sha256
+            release/HyperCord-windows-notices.zip.sha256
 
       - name: Update Linux latest release alias
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
@@ -604,6 +617,7 @@ jobs:
           files: |
             release/HyperCord-android.apk
             release/HyperCord-win-x64.exe
+            release/HyperCord-windows-notices.zip
             release/HyperCord-linux-x86_64.tar.gz
             release/hypercord-mcp-linux-amd64
             release/hypercord-mcp-linux-arm64
@@ -616,6 +630,7 @@ jobs:
             release/hypercord-go-THIRD_PARTY_NOTICES.txt
             release/HyperCord-android.apk.sha256
             release/HyperCord-win-x64.exe.sha256
+            release/HyperCord-windows-notices.zip.sha256
             release/HyperCord-linux-x86_64.tar.gz.sha256
             release/hypercord-sbom.cdx.json
             release/hypercord-sbom.cdx.json.sha256

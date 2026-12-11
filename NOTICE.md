@@ -50,6 +50,8 @@ The Linux desktop archive packaging now collects original Rust crate notice file
 
 CI and signed Android release builds collect original notice files from resolved, locked runtime AAR/JAR artifacts (including nested JARs), and package the candidate inventory and notice text at `assets/hypercord-licenses/` in the APK. Missing notices and artifact-free components are explicitly flagged for review. These are not a complete notice set or a determination of exact DEX contents.
 
+Windows self-contained publish builds record the actual SDK-selected .NET runtime and host packs and the locked WebView2 SDK. Original notice files and the candidate inventory are distributed alongside the unchanged executable in `HyperCord-windows-notices.zip`; the bundle is not legal clearance or a complete link map. The separately installed WebView2 Runtime is not assumed to be bundled.
+
 See [the dependency and packaging audit](docs/THIRD_PARTY_LICENSE_AUDIT.md) for the recorded evidence and unresolved release obligations. This record is not a complete third-party notice set.
 
 ## Plugins
