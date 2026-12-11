@@ -54,7 +54,7 @@
 | Windows Desktop | .NET 10 LTS, WinForms, WebView2, Win32 DPAPI (`crypt32.dll`), Global Hotkeys (`user32.dll`) |
 | Linux Desktop | Rust (2021), Tauri v2, WebKitGTK 4.1, system tray, `url_policy` + XDG config |
 | Android | Kotlin, Android WebView, Firebase Messaging + Firebase Installations, `AndroidKeyStore`, `CallNotificationService` |
-| Backend | Go `1.26.11` (stdlib `crypto/mlkem`, `crypto/fips140`), `coder/websocket`, `modernc.org/sqlite`, `pion/webrtc/v4` |
+| Backend | Go `1.26.12` (stdlib `crypto/mlkem`, `crypto/fips140`), `coder/websocket`, `modernc.org/sqlite`, `pion/webrtc/v4` |
 | Деплой (VPS) | Docker Compose + Caddy + coturn (Ubuntu Linux, UID 10001, read-only rootfs, `cap_drop: ALL`) |
 
 ---
