@@ -58,7 +58,7 @@ TMP_FETCH="$(mktemp -d)"
 trap 'rm -rf "$TMP_FETCH"' EXIT
 
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${TAG}"
-for rel in deploy/docker-compose.yml deploy/Caddyfile deploy/coturn/turnserver.conf deploy/render-coturn-config.sh deploy/migrate-turn-secret.sh .env.example; do
+for rel in deploy/docker-compose.yml deploy/Caddyfile deploy/coturn/turnserver.conf deploy/render-coturn-config.sh deploy/migrate-turn-secret.sh deploy/rotate-turn-secret.sh .env.example; do
   log "Fetching ${rel}..."
   tmp_file="${TMP_FETCH}/$(basename "$rel")"
   curl --proto '=https' --tlsv1.2 -fsSL "${RAW_BASE}/${rel}" -o "$tmp_file"

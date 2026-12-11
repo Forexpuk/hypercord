@@ -138,9 +138,21 @@ async function liveSignedWidgetFlow(){
     await type(activation+' input:not([type="checkbox"])',pin);
     await clickText("Проверить ключ и права");
     await find(activationReview);
+    const activationButton=activation+' button.primary';
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),true,
+      "activation must remain disabled until required display consent is explicit");
+    // ModuleState.enabled is not signed-widget activation; the managed Shell projection is the security boundary.
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"widget must remain hidden before activation consent");
     await click(activationReview+' input[type="checkbox"]:nth-of-type(1)');
-    // The second checkbox is inside its own label; use the two distinct labels.
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
+      "required display consent enables activation");
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"consent acknowledgement alone must not activate the widget");
+    // Opening the optional action remains an independent, optional permission.
     await click(activationReview+' label.choice:nth-of-type(2) input');
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
+      "optional action permission does not change the required-consent gate");
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,
+      "optional action permission alone must not activate the widget");
     await clickText("Запустить на 5 минут");
     await wait("approved widget in actual Shell",()=>evaluate("return Boolean(document.querySelector(arguments[0]+' svg'))",[widgetButton]));
   };
@@ -288,16 +300,40 @@ try {
   await type("#draft",text);
   await click('button[aria-label="Отправить"]');
   await wait("message in history",()=>evaluate("return document.querySelector('#messages')?.innerText.includes(arguments[0]) || false",[text]));
-  await wait("server persisted ciphertext",async()=>{
+  async function storedEncryptedMessages(count) {
     const res=await api("/api/messages?channel_id=general",token);
     assert.equal(res.status,200,"history API failed");
     const {messages}=await res.json();
-    return messages.length===1 && typeof messages[0].ciphertext==="string" && messages[0].ciphertext.length>0 && !JSON.stringify(messages).includes(text);
-  });
+    if (messages.length!==count) return false;
+    assert.ok(!JSON.stringify(messages).includes(text),"history exposes synthetic plaintext");
+    for (const message of messages) {
+      assert.equal(typeof message.ciphertext,"string","missing ciphertext");
+      assert.ok(message.ciphertext.length>0,"empty ciphertext");
+      assert.equal(typeof message.nonce,"string","missing nonce");
+      const nonce=Buffer.from(message.nonce,"base64url");
+      // The current normal Web writer is legacy XChaCha20-Poly1305.
+      // Change this expectation only with an explicitly reviewed profile migration.
+      assert.equal(nonce.length,24,"unexpected active Web message nonce format");
+      assert.equal(nonce.toString("base64url"),message.nonce,"noncanonical nonce encoding");
+      assert.ok(Number.isSafeInteger(message.key_epoch) && message.key_epoch>0,"invalid key epoch");
+    }
+    return messages;
+  }
+  await wait("server persisted ciphertext",()=>storedEncryptedMessages(1));
   checks.push("message sent and stored as ciphertext");
+  checks.push("active Web writer uses legacy 24-byte nonce profile");
+  // Send the same public synthetic content as a second logical message.
+  await type("#draft",text);
+  await click('button[aria-label="Отправить"]');
+  const messages=await wait("second encrypted message persisted",()=>storedEncryptedMessages(2));
+  assert.notEqual(messages[0].message_id,messages[1].message_id,"duplicate message identity");
+  assert.equal(messages[0].key_epoch,messages[1].key_epoch,"unexpected epoch change in stable room");
+  assert.notEqual(messages[0].nonce,messages[1].nonce,"distinct sends reused a nonce");
+  assert.notEqual(messages[0].ciphertext,messages[1].ciphertext,"distinct sends reused ciphertext");
+  checks.push("distinct same-content sends use distinct wire envelopes");
   await command("/refresh","POST",{});
-  await wait("decrypted history after reload",()=>evaluate("return document.querySelector('#messages')?.innerText.includes(arguments[0]) || false",[text]));
-  checks.push("reload restores history");
+  await wait("both decrypted messages after reload",()=>evaluate("return (document.querySelector('#messages')?.innerText || '').split(arguments[0]).length === 3",[text]));
+  checks.push("reload restores both encrypted messages");
   await liveSignedWidgetFlow();
   await click('[aria-label="Мой профиль"]');
   await clickText("Выйти");

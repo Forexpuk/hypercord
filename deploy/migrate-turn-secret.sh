@@ -2,6 +2,7 @@
 # Move an existing Coturn static secret from Compose argv into turnserver.conf.
 # The default is read-only. --apply changes files; --restart also recreates Coturn.
 set -euo pipefail
+set +x
 
 usage() {
   cat >&2 <<'USAGE'
@@ -21,7 +22,7 @@ die() {
 
 mode=check
 restart=0
-install_dir=/opt/hypercord
+install_dir_arg=''
 while (($#)); do
   case "$1" in
     --check) mode=check ;;
@@ -29,7 +30,10 @@ while (($#)); do
     --restart) restart=1 ;;
     --help|-h) usage ;;
     --*) usage ;;
-    *) install_dir=$1 ;;
+    *)
+      [[ -z "$install_dir_arg" ]] || usage
+      install_dir_arg=$1
+      ;;
   esac
   shift
 done
@@ -38,7 +42,23 @@ done
 
 command -v docker >/dev/null 2>&1 || die "docker is required."
 command -v jq >/dev/null 2>&1 || die "jq is required."
+command -v stat >/dev/null 2>&1 || die "stat is required."
 
+config_file=${HYPERCORD_DEPLOY_CONFIG:-/etc/hypercord-deploy.conf}
+[[ ! -L "$config_file" ]] || die 'Deployment config must not be a symlink.'
+if [[ -e "$config_file" ]]; then
+  [[ -f "$config_file" && -r "$config_file" ]] || die 'Deployment config must be a readable regular file.'
+  [[ "$(stat -c '%u' "$config_file")" == 0 ]] || die 'Deployment config must be root-owned.'
+  config_mode=$(stat -c '%a' "$config_file")
+  (( (8#$config_mode & 022) == 0 )) || die 'Deployment config must not be group/world writable.'
+  # This file is trusted root-owned deployment configuration, matching remote-deploy.sh.
+  # shellcheck source=/dev/null
+  source "$config_file"
+fi
+install_dir=${install_dir_arg:-${HYPERCORD_DEPLOY_DIR:-/opt/hypercord}}
+[[ "$install_dir" == /* ]] || die 'Deployment directory must be an absolute path.'
+compose_project=${HYPERCORD_COMPOSE_PROJECT:-deploy}
+[[ "$compose_project" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die 'Invalid Docker Compose project name.'
 install_dir=$(realpath -e -- "$install_dir")
 env_file="$install_dir/.env"
 image_env="$install_dir/deploy/image.env"
@@ -52,15 +72,38 @@ done
 umask 077
 if [[ "$mode" == apply ]]; then
   command -v flock >/dev/null 2>&1 || die "flock is required for --apply."
-  exec 9>"$install_dir/.turn-secret-migration.lock"
-  flock -n 9 || die "Another TURN migration is already running."
+  for dir in "$install_dir" "$install_dir/deploy"; do
+    [[ -d "$dir" && ! -L "$dir" ]] || die "Deployment directory must not be a symlink: $dir"
+    [[ "$(stat -c '%u' "$dir")" == 0 ]] || die "Deployment directory must be root-owned: $dir"
+    dir_mode=$(stat -c '%a' "$dir")
+    (( (8#$dir_mode & 022) == 0 )) || die "Deployment directory must not be group/world writable: $dir"
+  done
+  deploy_lock_file="$install_dir/deploy/.deploy.lock"
+  [[ ! -L "$deploy_lock_file" ]] || die 'The deployment lock must not be a symlink.'
+  if [[ -e "$deploy_lock_file" ]]; then
+    [[ -f "$deploy_lock_file" && "$(stat -c '%u' "$deploy_lock_file")" == 0 ]] \
+      || die 'The deployment lock must be a root-owned regular file.'
+  fi
+  exec 8>>"$deploy_lock_file"
+  chmod 0600 "$deploy_lock_file"
+  flock -n 8 || die 'Another production deployment is in progress.'
+
+  lock_file="$install_dir/.turn-secret-operation.lock"
+  [[ ! -L "$lock_file" ]] || die "The TURN operation lock must not be a symlink."
+  if [[ -e "$lock_file" ]]; then
+    [[ -f "$lock_file" && "$(stat -c '%u' "$lock_file")" == 0 ]] \
+      || die 'The TURN operation lock must be a root-owned regular file.'
+  fi
+  exec 9>>"$lock_file"
+  chmod 0600 "$lock_file"
+  flock -n 9 || die "Another TURN migration or rotation is already running."
 fi
 
 compose() {
   docker compose \
     --env-file "$env_file" \
     --env-file "$image_env" \
-    -p "${HYPERCORD_COMPOSE_PROJECT:-deploy}" \
+    -p "$compose_project" \
     --project-directory "$install_dir/deploy" \
     -f "$compose_file" "$@"
 }
@@ -84,7 +127,7 @@ validate_files() {
   jq -e '
     (.services.coturn.command | type == "array") and
     any(.services.coturn.command[]; . == "--pidfile=/tmp/turnserver.pid") and
-    all(.services.coturn.command[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not)) and
+    all(.services.coturn.command[]; ((. == "--static-auth-secret" or startswith("--static-auth-secret=") or . == "--realm" or startswith("--realm=")) | not)) and
     ((.services.coturn.environment // {}) | type == "object") and
     all(((.services.coturn.environment // {}) | keys[]); . != "TURN_SECRET" and . != "TURN_REALM")
   ' "$compose_json" >/dev/null || return 11
@@ -123,7 +166,7 @@ rollback() {
     cp -p -- "$backup_dir/docker-compose.yml" "$compose_file"
     cp -p -- "$backup_dir/turnserver.conf" "$config_file"
     if [[ $restart -eq 1 ]]; then
-      compose up -d --no-deps --force-recreate coturn >/dev/null 2>&1 || \
+      compose up -d --no-deps --force-recreate --pull never coturn >/dev/null 2>&1 || \
         echo "[hypercord-turn-migration] WARNING: automatic Coturn rollback restart failed; inspect Docker Compose manually." >&2
     fi
   fi
@@ -149,7 +192,7 @@ changed=1
 
 validate_files || die "Post-migration validation failed; the original files will be restored."
 if [[ $restart -eq 1 ]]; then
-  compose up -d --no-deps --force-recreate coturn >/dev/null
+  compose up -d --no-deps --force-recreate --pull never coturn >/dev/null
   container_id=$(compose ps -q coturn)
   [[ -n "$container_id" ]] || die "Coturn container was not created."
   running=false
@@ -160,13 +203,13 @@ if [[ $restart -eq 1 ]]; then
   done
   [[ "$running" == true ]] || die "Coturn did not reach the running state."
   docker inspect --format '{{json .Config.Cmd}}' "$container_id" \
-    | jq -e 'all(.[]; (startswith("--static-auth-secret=") | not) and (startswith("--realm=") | not))' >/dev/null \
+    | jq -e 'all(.[]; ((. == "--static-auth-secret" or startswith("--static-auth-secret=") or . == "--realm" or startswith("--realm=")) | not))' >/dev/null \
     || die "Coturn container still exposes a credential argument."
   docker inspect --format '{{json .Config.Env}}' "$container_id" \
     | jq -e 'all(.[]; (startswith("TURN_SECRET=") | not) and (startswith("TURN_REALM=") | not))' >/dev/null \
     || die "Coturn container environment still exposes TURN credentials or realm."
   process_args=$(docker top "$container_id" -eo pid,args) || die "Unable to inspect the running Coturn process arguments."
-  if grep -Eq -- '--static-auth-secret=|--realm=' <<<"$process_args"; then
+  if grep -Eq -- '--static-auth-secret($|=|[[:space:]])|--realm($|=|[[:space:]])' <<<"$process_args"; then
     die "The running Coturn process still exposes a credential argument."
   fi
   echo "Coturn was recreated and no TURN secret or realm is present in its configured or running process arguments."
