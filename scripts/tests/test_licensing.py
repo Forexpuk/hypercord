@@ -128,7 +128,10 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn('goroot="$(go env GOROOT)"', docker)
         self.assertIn('cp "$goroot/LICENSE" "$goroot/PATENTS" /out/licenses/go/', docker)
         self.assertIn("COPY --from=server-builder /out/licenses/go/ /usr/share/licenses/hypercord/go/", docker)
-        self.assertIn("sha256sum LICENSE PATENTS > SHA256SUMS", docker)
+        self.assertIn("sha256sum LICENSE PATENTS THIRD_PARTY_NOTICES.txt > SHA256SUMS", docker)
+        self.assertIn("go run ./tools/collect-notices -out /out/licenses/go/THIRD_PARTY_NOTICES.txt", docker)
+        self.assertIn("test -s THIRD_PARTY_NOTICES.txt", ci)
+        self.assertIn("go run ./tools/collect-notices -out ../release/hypercord-go-THIRD_PARTY_NOTICES.txt", release)
         self.assertIn("cd /usr/share/licenses/hypercord/go", ci)
         self.assertIn("sha256sum -c SHA256SUMS", ci)
         self.assertIn('cp "$goroot/LICENSE" ../release/hypercord-go-LICENSE.txt', release)
@@ -139,11 +142,12 @@ class LicensingMetadataTests(unittest.TestCase):
             "Publish immutable versioned release",
         ):
             block = release.split(f"      - name: {section}\n", 1)[1].split("\n      - name:", 1)[0].split("\n  container-publish:", 1)[0]
-            for filename in ("hypercord-go-LICENSE.txt", "hypercord-go-PATENTS.txt"):
+            for filename in ("hypercord-go-LICENSE.txt", "hypercord-go-PATENTS.txt", "hypercord-go-THIRD_PARTY_NOTICES.txt"):
                 self.assertIn(f"release/{filename}", block)
         checksums = release.split("      - name: Generate artifact checksums\n", 1)[1].split("\n      - name:", 1)[0]
         self.assertIn("hypercord-go-LICENSE.txt", checksums)
         self.assertIn("hypercord-go-PATENTS.txt", checksums)
+        self.assertIn("hypercord-go-THIRD_PARTY_NOTICES.txt", checksums)
 
     def test_equal_authors_and_draft_approval_are_recorded(self) -> None:
         authors = (ROOT / "AUTHORS.md").read_text(encoding="utf-8")

@@ -25,7 +25,8 @@ RUN test -n "$TARGETOS" && test -n "$TARGETARCH" && \
 RUN goroot="$(go env GOROOT)" && \
     mkdir -p /out/licenses/go && \
     cp "$goroot/LICENSE" "$goroot/PATENTS" /out/licenses/go/ && \
-    cd /out/licenses/go && sha256sum LICENSE PATENTS > SHA256SUMS
+    go run ./tools/collect-notices -out /out/licenses/go/THIRD_PARTY_NOTICES.txt /out/hypercord-server /out/hypercord-mcp /out/hypercord-kanban-bot /out/hypercord-monitor-migrate && \
+    cd /out/licenses/go && sha256sum LICENSE PATENTS THIRD_PARTY_NOTICES.txt > SHA256SUMS
 
 # Stage 3: Minimal runtime image
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf

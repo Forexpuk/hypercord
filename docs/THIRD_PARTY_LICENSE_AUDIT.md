@@ -59,6 +59,12 @@ The previous container reports standard library go1.27.4. The separately release
 
 The build now copies both notices from the effective GOROOT in the same module directory used to build the binaries. The runtime image carries them at /usr/share/licenses/hypercord/go/, with a checksum manifest validated in the container CI smoke path. The CLI release workflow uploads the two notice files alongside the existing binaries, includes them in SHA256SUMS and attestation subjects, and publishes them as separate release assets. Existing binary filenames and installer contracts are unchanged. These changes do not clear third-party Go module notices, other embedded third-party material, Alpine obligations, or the remaining platform packaging gaps.
 
+## Build-time Go module notice collection
+
+The collector reads Go build information from the actual target binaries, unions their module/version records, rejects replaced modules or missing checksums, and retrieves cached source for the exact recorded versions. It compares the module checksum recorded in the binary with the cache download metadata. It preserves root and nested conventional licence, copyright, notice, patent and attribution files, including LICENSES directories, and fails if a module lacks a root licence or has an empty or non-regular notice file. Output is sorted by module and relative file path. The collector does not infer SPDX terms, rewrite legal text, or claim to discover every possible obligation.
+
+The container build runs it on all four target binaries. CLI packaging runs it on all six platform binaries and includes the resulting notice file in the release assets, checksum manifest and attestation subjects. The actual dependency set may vary by target architecture; therefore the collection is generated separately during each container build, rather than reusing a fixed lockfile report. The output must still be reviewed for nonstandard filenames, embedded third-party material, and any additional obligations. CI results for this implementation are pending.
+
 ## Release blockers
 
 - Retrieve exact upstream licence/notice files from locked packages; confirm the two Android runtime candidates, WebView2 terms and actual included components.

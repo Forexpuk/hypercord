@@ -316,6 +316,10 @@ jobs:
           cp "$goroot/PATENTS" ../release/hypercord-go-PATENTS.txt
           test -s ../release/hypercord-go-LICENSE.txt
           test -s ../release/hypercord-go-PATENTS.txt
+          go run ./tools/collect-notices -out ../release/hypercord-go-THIRD_PARTY_NOTICES.txt \
+            ../release/hypercord-mcp-linux-amd64 ../release/hypercord-mcp-linux-arm64 \
+            ../release/hypercord-mcp-windows-amd64.exe ../release/hypercord-mcp-darwin-arm64 \
+            ../release/hypercord-monitor-migrate-linux-amd64 ../release/hypercord-monitor-migrate-linux-arm64
 
       - name: Upload MCP and monitor migration CLI binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -330,6 +334,7 @@ jobs:
             release/hypercord-monitor-migrate-linux-arm64
             release/hypercord-go-LICENSE.txt
             release/hypercord-go-PATENTS.txt
+            release/hypercord-go-THIRD_PARTY_NOTICES.txt
           if-no-files-found: error
           retention-days: 14
 
@@ -424,6 +429,7 @@ jobs:
             hypercord-monitor-migrate-linux-arm64 \
             hypercord-go-LICENSE.txt \
             hypercord-go-PATENTS.txt \
+            hypercord-go-THIRD_PARTY_NOTICES.txt \
             hypercord-sbom.cdx.json > SHA256SUMS
 
       - name: Scan release binaries and packaged files with YARA-X
@@ -502,6 +508,7 @@ jobs:
             release/hypercord-monitor-migrate-linux-arm64
             release/hypercord-go-LICENSE.txt
             release/hypercord-go-PATENTS.txt
+            release/hypercord-go-THIRD_PARTY_NOTICES.txt
             release/HyperCord-android.apk.sha256
             release/HyperCord-win-x64.exe.sha256
             release/HyperCord-linux-x86_64.tar.gz.sha256
@@ -586,6 +593,7 @@ jobs:
             release/hypercord-monitor-migrate-linux-arm64
             release/hypercord-go-LICENSE.txt
             release/hypercord-go-PATENTS.txt
+            release/hypercord-go-THIRD_PARTY_NOTICES.txt
             release/HyperCord-android.apk.sha256
             release/HyperCord-win-x64.exe.sha256
             release/HyperCord-linux-x86_64.tar.gz.sha256
