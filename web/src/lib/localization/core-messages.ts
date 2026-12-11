@@ -12,6 +12,36 @@ export const CORE_ENGLISH = Object.freeze({
   "registry.alreadyInstalled": "Plugin with ID “{id}” is already installed",
   "registry.manifestIdMismatch": "Manifest ID “{manifestId}” does not match target “{moduleId}”",
   "registry.cannotDeleteBuiltin": "Built-in modules cannot be removed — they can only be disabled",
+  "registry.manifest.mustBeObject": "Manifest must be a JSON object",
+  "registry.manifest.exceedsMaxBytes": "Manifest exceeds the 128 KB limit",
+  "registry.manifest.invalidId": "Invalid module ID \"{id}\" (expected pattern [a-z][a-z0-9._-], 2 to 64 characters)",
+  "registry.manifest.reservedBuiltinPrefix": "Custom plugins cannot use the reserved \"builtin.\" prefix",
+  "registry.manifest.invalidNameLength": "Plugin name must be between 1 and 64 characters",
+  "registry.manifest.descriptionTooLong": "Plugin description exceeds 280 characters",
+  "registry.manifest.invalidSemver": "Invalid SemVer version \"{version}\"",
+  "registry.manifest.incompatibleApiVersion": "Incompatible api_version \"{apiVersion}\" (2.x required)",
+  "registry.manifest.clientKindOnly": "Only plugins with kind: \"client\" can be installed locally on the client",
+  "registry.manifest.missingClientEntrypoint": "Client plugin manifest must contain entrypoints.client",
+  "registry.manifest.serverEntrypointForbidden": "A local client plugin cannot declare entrypoints.server",
+  "registry.manifest.unsupportedSlot": "Unsupported client slot \"{slot}\"",
+  "registry.manifest.declarativeViewOnly": "A local client plugin can only use view_type: \"declarative\"",
+  "registry.manifest.markdownTooLong": "declarative_markdown exceeds the 8192-character limit",
+  "registry.manifest.permissionsMustBeArray": "permissions must be an array",
+  "registry.manifest.actionsMustBeArray": "entrypoints.client.actions must be an array",
+  "registry.manifest.settingsSchemaMustBeArray": "settings_schema must be an array",
+  "registry.manifest.permissionForbidden": "Permission \"{permission}\" is not allowed for a local client plugin",
+  "registry.manifest.invalidClientAction": "Invalid client action definition",
+  "registry.manifest.invalidOrDuplicateActionId": "Invalid or duplicate action id \"{actionId}\"",
+  "registry.manifest.invalidActionLabel": "Action \"{actionId}\" label must be between 1 and 64 characters",
+  "registry.manifest.serverActionForbidden": "A local client plugin cannot call server_action \"{serverAction}\"",
+  "registry.manifest.invalidActionEventTopic": "Action \"{actionId}\" event_topic must start with \"mod.{id}.\"",
+  "registry.manifest.tooManySettingsFields": "Too many settings_schema fields (maximum 64)",
+  "registry.manifest.invalidSettingField": "Invalid settings_schema field",
+  "registry.manifest.invalidOrDuplicateSettingKey": "Invalid or duplicate setting key \"{key}\"",
+  "registry.manifest.unsupportedSettingType": "Unsupported setting type \"{type}\"",
+  "registry.manifest.secretSettingForbidden": "Local client plugins do not support server secrets (\"{key}\")",
+  "registry.manifest.selectSettingOptionsRequired": "Select setting \"{key}\" must have options",
+  "registry.manifest.normalizedExceedsMaxBytes": "Normalized manifest exceeds the 128 KB limit",
   "workspace.signedWidget.activationUnavailable": "Activation is unavailable",
   "workspace.signedWidget.closeDetails": "Close details",
   "workspace.notice.moduleUiUnavailable": "Interface for module “{name}” is unavailable",
@@ -1212,6 +1242,36 @@ export const LEGACY_RUSSIAN = Object.freeze({
   "registry.alreadyInstalled": "Плагин с ID \"{id}\" уже установлен",
   "registry.manifestIdMismatch": "ID манифеста \"{manifestId}\" не совпадает с обновляемым \"{moduleId}\"",
   "registry.cannotDeleteBuiltin": "Встроенные модули нельзя удалить — их можно только отключить",
+  "registry.manifest.mustBeObject": "Манифест должен быть JSON-объектом",
+  "registry.manifest.exceedsMaxBytes": "Манифест превышает лимит 128 КБ",
+  "registry.manifest.invalidId": "Некорректный ID модуля \"{id}\" (ожидается [a-z][a-z0-9._-], от 2 до 64 символов)",
+  "registry.manifest.reservedBuiltinPrefix": "Пользовательские плагины не могут использовать зарезервированный префикс \"builtin.\"",
+  "registry.manifest.invalidNameLength": "Название плагина должно содержать от 1 до 64 символов",
+  "registry.manifest.descriptionTooLong": "Описание плагина превышает 280 символов",
+  "registry.manifest.invalidSemver": "Некорректная SemVer-версия \"{version}\"",
+  "registry.manifest.incompatibleApiVersion": "Несовместимая api_version \"{apiVersion}\" (требуется 2.x)",
+  "registry.manifest.clientKindOnly": "Локально на клиенте можно устанавливать только плагины с kind: \"client\"",
+  "registry.manifest.missingClientEntrypoint": "Манифест client-плагина обязан содержать entrypoints.client",
+  "registry.manifest.serverEntrypointForbidden": "Локальный client-плагин не может объявлять entrypoints.server",
+  "registry.manifest.unsupportedSlot": "Неподдерживаемый клиентский слот \"{slot}\"",
+  "registry.manifest.declarativeViewOnly": "Локальный client-плагин может использовать только view_type: \"declarative\"",
+  "registry.manifest.markdownTooLong": "declarative_markdown превышает лимит 8192 символов",
+  "registry.manifest.permissionsMustBeArray": "permissions должен быть массивом",
+  "registry.manifest.actionsMustBeArray": "entrypoints.client.actions должен быть массивом",
+  "registry.manifest.settingsSchemaMustBeArray": "settings_schema должен быть массивом",
+  "registry.manifest.permissionForbidden": "Право \"{permission}\" недоступно для локального client-плагина",
+  "registry.manifest.invalidClientAction": "Некорректное описание client action",
+  "registry.manifest.invalidOrDuplicateActionId": "Некорректный или дублирующийся id действия \"{actionId}\"",
+  "registry.manifest.invalidActionLabel": "Название действия \"{actionId}\" должно быть от 1 до 64 символов",
+  "registry.manifest.serverActionForbidden": "Локальный client-плагин не может вызывать server_action \"{serverAction}\"",
+  "registry.manifest.invalidActionEventTopic": "event_topic действия \"{actionId}\" должен начинаться с \"mod.{id}.\"",
+  "registry.manifest.tooManySettingsFields": "Слишком много полей settings_schema (максимум 64)",
+  "registry.manifest.invalidSettingField": "Некорректное поле settings_schema",
+  "registry.manifest.invalidOrDuplicateSettingKey": "Некорректный или дублирующийся ключ настройки \"{key}\"",
+  "registry.manifest.unsupportedSettingType": "Неподдерживаемый тип настройки \"{type}\"",
+  "registry.manifest.secretSettingForbidden": "Локальные client-плагины не поддерживают серверные секреты (\"{key}\")",
+  "registry.manifest.selectSettingOptionsRequired": "Настройка select \"{key}\" должна иметь options",
+  "registry.manifest.normalizedExceedsMaxBytes": "Нормализованный манифест превышает лимит 128 КБ",
   "workspace.signedWidget.activationUnavailable": "Активация недоступна",
   "workspace.signedWidget.closeDetails": "Закрыть сведения",
   "workspace.notice.moduleUiUnavailable": "Интерфейс модуля «{name}» недоступен",
@@ -2414,6 +2474,19 @@ type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
   "registry.localLimitReached": {max: number};
   "registry.alreadyInstalled": {id: string};
   "registry.manifestIdMismatch": {manifestId: string; moduleId: string};
+  "registry.manifest.invalidId": {id: string};
+  "registry.manifest.invalidSemver": {version: string};
+  "registry.manifest.incompatibleApiVersion": {apiVersion: string};
+  "registry.manifest.unsupportedSlot": {slot: string};
+  "registry.manifest.permissionForbidden": {permission: string};
+  "registry.manifest.invalidOrDuplicateActionId": {actionId: string};
+  "registry.manifest.invalidActionLabel": {actionId: string};
+  "registry.manifest.serverActionForbidden": {serverAction: string};
+  "registry.manifest.invalidActionEventTopic": {actionId: string; id: string};
+  "registry.manifest.invalidOrDuplicateSettingKey": {key: string};
+  "registry.manifest.unsupportedSettingType": {type: string};
+  "registry.manifest.secretSettingForbidden": {key: string};
+  "registry.manifest.selectSettingOptionsRequired": {key: string};
   "workspace.notice.moduleUiUnavailable": {name: string};
   "monitor.button.updateAvailable": {server: string; client: string};
   "monitor.button.connectedTitle": {ping: number; ram: string};

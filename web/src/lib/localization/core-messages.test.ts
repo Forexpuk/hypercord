@@ -6,7 +6,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1191);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1221);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("registry.")).sort()).toEqual([
       "registry.alreadyInstalled",
       "registry.cannotDeleteBuiltin",
@@ -15,6 +15,36 @@ describe("Embedded Core settings catalog", () => {
       "registry.localIssueBanner",
       "registry.localLimitReached",
       "registry.localUnavailable",
+      "registry.manifest.actionsMustBeArray",
+      "registry.manifest.clientKindOnly",
+      "registry.manifest.declarativeViewOnly",
+      "registry.manifest.descriptionTooLong",
+      "registry.manifest.exceedsMaxBytes",
+      "registry.manifest.incompatibleApiVersion",
+      "registry.manifest.invalidActionEventTopic",
+      "registry.manifest.invalidActionLabel",
+      "registry.manifest.invalidClientAction",
+      "registry.manifest.invalidId",
+      "registry.manifest.invalidNameLength",
+      "registry.manifest.invalidOrDuplicateActionId",
+      "registry.manifest.invalidOrDuplicateSettingKey",
+      "registry.manifest.invalidSemver",
+      "registry.manifest.invalidSettingField",
+      "registry.manifest.markdownTooLong",
+      "registry.manifest.missingClientEntrypoint",
+      "registry.manifest.mustBeObject",
+      "registry.manifest.normalizedExceedsMaxBytes",
+      "registry.manifest.permissionForbidden",
+      "registry.manifest.permissionsMustBeArray",
+      "registry.manifest.reservedBuiltinPrefix",
+      "registry.manifest.secretSettingForbidden",
+      "registry.manifest.selectSettingOptionsRequired",
+      "registry.manifest.serverActionForbidden",
+      "registry.manifest.serverEntrypointForbidden",
+      "registry.manifest.settingsSchemaMustBeArray",
+      "registry.manifest.tooManySettingsFields",
+      "registry.manifest.unsupportedSettingType",
+      "registry.manifest.unsupportedSlot",
       "registry.manifestIdMismatch",
       "registry.moduleKindFallback",
     ]);

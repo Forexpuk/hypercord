@@ -1163,7 +1163,7 @@ export class ModuleRuntimeController {
   }
 
   async installLocalClientModule(manifest: ModuleManifest): Promise<ModuleState> {
-    const clean = validateClientPluginManifest(manifest);
+    const clean = validateClientPluginManifest(manifest, this.messageLookup);
     if (this.localModules.length >= MAX_LOCAL_CLIENT_PLUGINS) {
       throw new Error(formatCoreMessage(this.messageLookup, "registry.localLimitReached", { max: MAX_LOCAL_CLIENT_PLUGINS }));
     }
@@ -1205,7 +1205,7 @@ export class ModuleRuntimeController {
     const existingLocal = this.localModules.find((m) => m.module_id === moduleId);
     if (existingLocal) {
       if (existingLocal.widget_package) throw new Error("Signed widget requires a signed update");
-      const clean = validateClientPluginManifest({ ...manifest, id: manifest.id || moduleId });
+      const clean = validateClientPluginManifest({ ...manifest, id: manifest.id || moduleId }, this.messageLookup);
       if (clean.id !== moduleId) {
         throw new Error(formatCoreMessage(this.messageLookup, "registry.manifestIdMismatch", { manifestId: clean.id, moduleId }));
       }
