@@ -230,16 +230,30 @@ export function useAuthSession({
         } catch {}
       }
       if (changed) {
-        const updated = { ...sess, bundle: nextBundle };
+        const current = sessionRef.current;
+        if (!current || current.token !== sess.token || current.userId !== sess.userId || current.deviceId !== sess.deviceId) return;
+        // A grant read must not replace a bundle advanced while it was awaiting
+        // network/crypto operations. Only merge newly accepted, absent epochs.
+        const roomKeys = { ...current.bundle.room_keys };
+        let merged = false;
+        for (const [epoch, key] of Object.entries(nextBundle.room_keys)) {
+          if (Object.hasOwn(sess.bundle.room_keys, epoch) || Object.hasOwn(roomKeys, epoch)) continue;
+          roomKeys[epoch] = key;
+          merged = true;
+        }
+        if (!merged) return;
+        const bundle = { ...current.bundle, room_keys: roomKeys };
+        const updated = { ...current, bundle };
+        sessionRef.current = updated;
         persistSession(updated);
-        const encB = encryptBundle(nextBundle, b64uDecode(sess.kekB64));
+        const encB = encryptBundle(bundle, b64uDecode(current.kekB64));
         await apiFetch(
           "/api/users/me/bundle",
           {
             method: "PUT",
-            body: JSON.stringify({ enc_key_bundle: encB, bundle_version: sess.bundleVersion || 1 }),
+            body: JSON.stringify({ enc_key_bundle: encB, bundle_version: current.bundleVersion || 1 }),
           },
-          sess.token,
+          current.token,
         );
       }
     },

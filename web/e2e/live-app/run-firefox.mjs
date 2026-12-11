@@ -14,39 +14,7 @@ assert.equal(base.protocol, "http:");
 assert.equal(base.hostname, "127.0.0.1");
 const setupToken = process.env.HC_TEST_SETUP_TOKEN;
 assert.ok(setupToken, "test setup token required");
-const listener = net.createServer();
-listener.listen(0, "127.0.0.1");
-await once(listener, "listening");
-const port = listener.address().port;
-await new Promise((resolve, reject) => listener.close(e => e ? reject(e) : resolve()));
-// Keep the generated profile accessible to both driver and packaged Firefox.
-const profileRoot = await mkdtemp(join(homedir(), "hypercord-browser-e2e-"));
-const driver = spawn(process.env.GECKODRIVER || "geckodriver", [
-  "--host", "127.0.0.1", "--port", String(port),
-  "--websocket-port", "0", "--profile-root", profileRoot, "--log", "warn",
-], {stdio:["ignore","pipe","pipe"], detached:process.platform !== "win32"});
-const driverUrl = "http://127.0.0.1:" + port;
 const runSignal = AbortSignal.timeout(150_000);
-let session;
-let spawnError;
-let startupLog = "";
-driver.on("error", err => { spawnError = err; });
-for (const stream of [driver.stdout, driver.stderr]) {
-  stream.on("data", chunk => {
-    // Capture only startup diagnostics, before navigation or auth commands.
-    if (!session) startupLog = (startupLog + chunk.toString()).slice(-2048);
-  });
-}
-const exited = () => driver.exitCode !== null || driver.signalCode !== null;
-const stop = signal => {
-  if (!driver.pid) return;
-  try {
-    if (process.platform === "win32") driver.kill(signal);
-    else process.kill(-driver.pid, signal);
-  } catch (error) {
-    if (error.code !== "ESRCH") throw error;
-  }
-};
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function wait(name, fn, timeout = 20000) {
   const end = Date.now() + timeout;
@@ -57,8 +25,64 @@ async function wait(name, fn, timeout = 20000) {
   } while (Date.now() < end);
   throw new Error("Timed out: " + name);
 }
-const request = createDriverRequest(driverUrl, runSignal);
-const command = (path, method, data, missing) => request("/session/" + session + path, method, data, missing);
+const browsers=[];
+async function createBrowser() {
+  const listener=net.createServer();
+  listener.listen(0,"127.0.0.1");
+  await once(listener,"listening");
+  const port=listener.address().port;
+  await new Promise((resolve,reject)=>listener.close(e=>e?reject(e):resolve()));
+  // Each account has an independent browser process and persistent profile.
+  const profileRoot=await mkdtemp(join(homedir(),"hypercord-browser-e2e-"));
+  const driver=spawn(process.env.GECKODRIVER||"geckodriver",[
+    "--host","127.0.0.1","--port",String(port),"--websocket-port","0",
+    "--profile-root",profileRoot,"--log","warn",
+  ],{stdio:["ignore","pipe","pipe"],detached:process.platform!=="win32"});
+  const request=createDriverRequest("http://127.0.0.1:"+port,runSignal);
+  const browser={profileRoot,driver,request,session:null};
+  browsers.push(browser);
+  let spawnError, startupLog="";
+  driver.on("error",err=>{spawnError=err;});
+  for(const stream of [driver.stdout,driver.stderr]) stream.on("data",chunk=>{
+    if(!browser.session) startupLog=(startupLog+chunk.toString()).slice(-2048);
+  });
+  try {
+    await wait("WebDriver startup",async()=>{
+      if(spawnError||driver.exitCode!==null||driver.signalCode!==null) throw new Error("geckodriver failed to start");
+      try{return (await request("/status"))?.ready===true;}catch{return false;}
+    });
+    const result=await request("/session","POST",{capabilities:{alwaysMatch:{browserName:"firefox","moz:firefoxOptions":{args:["-headless"]}}}});
+    browser.session=result.sessionId;
+    assert.ok(browser.session,"missing browser session");
+    const cmd=(path,method,data)=>request("/session/"+browser.session+path,method,data);
+    await cmd("/timeouts","POST",{script:10000,pageLoad:30000,implicit:0});
+    await cmd("/window/rect","POST",{width:1440,height:1000});
+    await cmd("/url","POST",{url:base.href});
+    return browser;
+  } catch(error) {
+    if(!browser.session&&startupLog.trim()) console.error("Driver startup diagnostics:\n"+startupLog.trim());
+    throw error;
+  }
+}
+async function closeBrowser({driver,request,session,profileRoot}) {
+  const exited=()=>driver.exitCode!==null||driver.signalCode!==null;
+  const stop=signal=>{
+    if(!driver.pid) return;
+    try {
+      if(process.platform==="win32") driver.kill(signal);
+      else process.kill(-driver.pid,signal);
+    } catch(error) {if(error.code!=="ESRCH") throw error;}
+  };
+  try {
+    if(session) await request("/session/"+session,"DELETE",undefined,false,true).catch(()=>{});
+    stop("SIGTERM");
+    if(!exited()&&driver.pid) await Promise.race([once(driver,"exit"),sleep(3000)]);
+    if(process.platform!=="win32"||!exited()) stop("SIGKILL");
+    if(!exited()&&driver.pid) await Promise.race([once(driver,"exit"),sleep(3000)]);
+  } finally {await rm(profileRoot,{recursive:true,force:true});}
+}
+let activeBrowser;
+const command=(path,method,data,missing)=>activeBrowser.request("/session/"+activeBrowser.session+path,method,data,missing);
 async function find(selector) {
   return wait("element " + selector, async () => {
     const element = await command("/element", "POST", {using:"css selector",value:selector}, true);
@@ -120,7 +144,7 @@ async function liveSignedWidgetFlow(){
   const {publicKey,privateKey}=generateKeyPairSync("ed25519");
   const pin=Buffer.from(publicKey.export({format:"jwk"}).x,"base64url").toString("hex");
   const raw=buildSignedTamagotchiPackage(privateKey);
-  const pkg=join(profileRoot,"signed-widget.json");
+  const pkg=join(activeBrowser.profileRoot,"signed-widget.json");
   await writeFile(pkg,raw,{mode:0o600});
   const review=installer+' [data-testid="signed-widget-review"]';
   const activationReview=activation+' [data-testid="signed-widget-activation-review"]';
@@ -261,17 +285,9 @@ async function liveSignedWidgetFlow(){
   checks.push("all "+before.length+" static export files unchanged by signed package installation");
 }
 try {
-  await wait("WebDriver startup",async()=>{
-    if(spawnError || exited()) throw new Error("geckodriver failed to start");
-    try{return (await request("/status"))?.ready === true;}catch{return false;}
-  });
-  console.log("WebDriver ready; creating Firefox session");
-  const result=await request("/session","POST",{capabilities:{alwaysMatch:{browserName:"firefox","moz:firefoxOptions":{args:["-headless"]}}}});
-  session=result.sessionId;assert.ok(session,"missing browser session");
-  console.log("Firefox session ready");
-  await command("/timeouts","POST",{script:10000,pageLoad:30000,implicit:0});
-  await command("/window/rect","POST",{width:1440,height:1000});
-  await command("/url","POST",{url:base.href});
+  const primary=await createBrowser();
+  activeBrowser=primary;
+  console.log("Primary Firefox session ready");
   assert.equal((await api("/api/users/me/permissions")).status,401,"unauthenticated request must fail");
   checks.push("unauthenticated API denied");
   await clickText("Создать");
@@ -335,6 +351,194 @@ try {
   await wait("both decrypted messages after reload",()=>evaluate("return (document.querySelector('#messages')?.innerText || '').split(arguments[0]).length === 3",[text]));
   checks.push("reload restores both encrypted messages");
   await liveSignedWidgetFlow();
+  const inviteResponse=await fetch(new URL("/api/invites",base),{
+    method:"POST",headers:{authorization:"Bearer "+token},signal:AbortSignal.timeout(5000),
+  });
+  assert.equal(inviteResponse.status,201,"synthetic invite creation failed");
+  const invite=(await inviteResponse.json()).invite_code;
+  assert.ok(typeof invite==="string"&&invite.length>0,"missing synthetic invite");
+  const peer=await createBrowser();
+  activeBrowser=peer;
+  assert.equal(await evaluate("return localStorage.getItem('hc_web_session') === null"),true,"peer profile inherited primary session");
+  await clickText("Инвайт");
+  await type('input[placeholder="HC-XXXX-XXXX"]',invite);
+  await type('input[autocomplete="username"]',"browser-e2e-peer");
+  await click(".hc-auth-primary");
+  const peerSecret=await wait("peer TOTP enrollment",()=>evaluate("return document.querySelector('.hc-auth-body code')?.textContent?.trim() || null"));
+  const enrollmentStep=Math.floor(Date.now()/30000);
+  const enrollmentCode=totp(peerSecret);
+  await type(codeSelector,enrollmentCode);
+  await click(".hc-auth-primary");
+  await find('[aria-label="Мой профиль"]');
+  const peerToken=await wait("peer authenticated session",()=>evaluate("return JSON.parse(localStorage.getItem('hc_web_session')||'null')?.token||null"));
+  assert.ok(peerToken!==token,"peer token equals primary token");
+  assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"peer session not accepted");
+  checks.push("independent invited Firefox account enrolled and authenticated");
+  const latestEpoch=()=>evaluate("const epochs=Object.keys(JSON.parse(localStorage.getItem('hc_web_session')||'null')?.bundle?.room_keys||{}).map(Number);return epochs.length?Math.max(...epochs):0");
+  const priorEpoch=messages[0].key_epoch;
+  const peerEpoch=await wait("peer received new epoch",async()=>{const epoch=await latestEpoch();return epoch>priorEpoch?epoch:false;}).catch(async error=>{
+    const peerLocal=await latestEpoch();
+    const peerSyncRequests=await evaluate("return performance.getEntriesByType('resource').filter(e=>['/api/room/keys','/api/ws-ticket'].includes(new URL(e.name).pathname)).map(e=>({path:new URL(e.name).pathname,start:Math.round(e.startTime),end:Math.round(e.responseEnd)}))");
+    console.log(JSON.stringify({peerSyncRequests}));
+    activeBrowser=primary;
+    const primaryLocal=await latestEpoch();
+    const grants=async tok=>{const res=await api("/api/room/keys",tok);return {status:res.status,epochs:res.ok?(await res.json()).keys.map(k=>k.epoch):[]};};
+    console.log(JSON.stringify({priorEpoch,peerLocal,primaryLocal,peerGrants:await grants(peerToken),primaryGrants:await grants(token)}));
+    throw error;
+  });
+  activeBrowser=primary;
+  await wait("primary advanced to peer epoch",async()=>await latestEpoch()===peerEpoch);
+  checks.push("both accounts observe the same new epoch after join");
+  const fromPrimary="browser-e2e-primary-to-peer";
+  const fromPeer="browser-e2e-peer-to-primary";
+  const send=async value=>{await type("#draft",value);await click('button[aria-label="Отправить"]');};
+  const visible=value=>evaluate("return document.querySelector('#messages')?.innerText.includes(arguments[0])||false",[value]);
+  await send(fromPrimary);
+  activeBrowser=peer;
+  await wait("peer decrypts primary live message",()=>visible(fromPrimary));
+  await send(fromPeer);
+  activeBrowser=primary;
+  await wait("primary decrypts peer live message",()=>visible(fromPeer));
+  checks.push("bidirectional live message decryption across isolated accounts");
+  const afterJoin=await wait("post-join messages persisted",()=>storedEncryptedMessages(4));
+  const newMessages=afterJoin.filter(m=>m.key_epoch===peerEpoch);
+  assert.equal(newMessages.length,2,"new sends not persisted under agreed epoch");
+  assert.ok(!JSON.stringify(afterJoin).includes(fromPrimary)&&!JSON.stringify(afterJoin).includes(fromPeer),"history exposes synthetic peer plaintext");
+  checks.push("both post-join messages persisted under the same new epoch");
+  for(const browser of [primary,peer]) {
+    activeBrowser=browser;
+    await command("/refresh","POST",{});
+    await wait("both post-join messages restored",async()=>await visible(fromPrimary)&&await visible(fromPeer));
+  }
+  checks.push("both independent accounts decrypt post-join history after reload");
+  // Preserve the existing legacy history-grant behavior, not a new policy.
+  activeBrowser=peer;
+  await wait("legacy authorized history after reload",()=>evaluate("return (document.querySelector('#messages')?.innerText || '').split(arguments[0]).length === 3",[text]));
+  checks.push("peer retains authorized legacy history after reload");
+
+  // A fresh device must authenticate independently, not clone a browser profile
+  // or copy an authenticated session. Wait for a genuinely fresh TOTP step.
+  const deviceIdentity=()=>evaluate("const s=JSON.parse(localStorage.getItem('hc_web_session')||'null');return s?{userId:s.userId,deviceId:s.deviceId}:null");
+  const peerIdentity=await deviceIdentity();
+  const secondDevice=await createBrowser();
+  activeBrowser=secondDevice;
+  assert.equal(await deviceIdentity(),null,"second profile inherited an authenticated session");
+  await type('input[autocomplete="username"]',"browser-e2e-peer");
+  const loginCode=await wait("fresh authenticator time step",()=>{
+    const code=totp(peerSecret);
+    return Math.floor(Date.now()/30000)>enrollmentStep&&code!==enrollmentCode?code:false;
+  },35000);
+  await type(codeSelector,loginCode);
+  await click(".hc-auth-primary");
+  await find('[aria-label="Мой профиль"]');
+  const secondToken=await wait("second device authenticated",()=>evaluate("return JSON.parse(localStorage.getItem('hc_web_session')||'null')?.token||null"));
+  assert.ok(secondToken!==peerToken&&secondToken!==token,"second device reused an existing session");
+  const secondIdentity=await deviceIdentity();
+  assert.equal(secondIdentity.userId,peerIdentity.userId,"second device signed into the wrong account");
+  assert.ok(secondIdentity.deviceId&&secondIdentity.deviceId!==peerIdentity.deviceId,"second device identity not independent");
+  assert.equal((await api("/api/users/me/permissions",secondToken)).status,200);
+  assert.equal((await api("/api/users/me/permissions",peerToken)).status,200);
+  checks.push("same account independently authenticates two device identities");
+  await wait("new device restores authorized encrypted history",async()=>await latestEpoch()===peerEpoch&&await visible(fromPrimary)&&await visible(fromPeer));
+  await wait("new device restores legacy history",()=>evaluate("return (document.querySelector('#messages')?.innerText || '').split(arguments[0]).length === 3",[text]));
+  checks.push("second device recovers current and legacy authorized history");
+
+  // Exercise an ordinary administrator-initiated room-key reissue through UI.
+  activeBrowser=primary;
+  await click('[aria-label="Настройки"]');
+  await click('#settings-tab-security');
+  await clickText("Перевыпустить ключ");
+  await wait("admin reissue advances epoch",async()=>await latestEpoch()===peerEpoch+1);
+  await click('#settings-dialog [aria-label="Закрыть настройки"]');
+  for(const browser of [peer,secondDevice]) {
+    activeBrowser=browser;
+    await wait("device receives rotated epoch",async()=>await latestEpoch()===peerEpoch+1);
+  }
+  checks.push("administrator reissue converges on both devices without reload");
+  const fromDeviceOne="browser-e2e-device-one-after-rotation";
+  const fromDeviceTwo="browser-e2e-device-two-after-rotation";
+  activeBrowser=peer;
+  await send(fromDeviceOne);
+  activeBrowser=secondDevice;
+  await wait("second device decrypts first device message",()=>visible(fromDeviceOne));
+  await send(fromDeviceTwo);
+  activeBrowser=peer;
+  await wait("first device decrypts second device message",()=>visible(fromDeviceTwo));
+  activeBrowser=primary;
+  await wait("admin decrypts both rotated messages",async()=>await visible(fromDeviceOne)&&await visible(fromDeviceTwo));
+  checks.push("both devices and admin decrypt rotated live messages");
+  const rotated=await wait("rotated messages persisted",()=>storedEncryptedMessages(6));
+  const newEpochMessages=rotated.filter(m=>m.key_epoch===peerEpoch+1);
+  assert.equal(newEpochMessages.length,2,"rotated messages not stored under agreed epoch");
+  assert.deepEqual(newEpochMessages.map(m=>m.sender_device_id).sort(),[peerIdentity.deviceId,secondIdentity.deviceId].sort(),"rotated messages did not originate from distinct devices");
+  assert.ok(!JSON.stringify(rotated).includes(fromDeviceOne)&&!JSON.stringify(rotated).includes(fromDeviceTwo),"server history exposes synthetic plaintext");
+  checks.push("rotated messages persist as ciphertext from distinct devices");
+  for(const browser of [peer,secondDevice]) {
+    activeBrowser=browser;
+    await command("/refresh","POST",{});
+    await wait("device restores pre- and post-rotation history",async()=>await visible(fromPrimary)&&await visible(fromPeer)&&await visible(fromDeviceOne)&&await visible(fromDeviceTwo));
+  }
+  checks.push("both devices recover history spanning key rotation");
+
+  // Leave the application without logging out, retaining the device's ordinary
+  // persistent session. Confirm the socket is gone using normal presence data.
+  const deviceOnline=async id=>{
+    const response=await api("/api/room/members",token);
+    assert.equal(response.status,200,"member presence read failed");
+    const {members}=await response.json();
+    return members.some(member=>(member.online_device_ids||[]).includes(id));
+  };
+  await wait("second device connected before disconnect",()=>deviceOnline(secondIdentity.deviceId));
+  activeBrowser=secondDevice;
+  await command("/url","POST",{url:"about:blank"});
+  await wait("second device disconnected",async()=>!(await deviceOnline(secondIdentity.deviceId)));
+  assert.equal((await api("/api/users/me/permissions",secondToken)).status,200,"offline device session unexpectedly revoked");
+  checks.push("one device disconnects while retaining authorized session");
+  activeBrowser=primary;
+  await click('[aria-label="Настройки"]');
+  await click('#settings-tab-security');
+  await clickText("Перевыпустить ключ");
+  await wait("admin advances epoch during offline interval",async()=>await latestEpoch()===peerEpoch+2);
+  await click('#settings-dialog [aria-label="Закрыть настройки"]');
+  activeBrowser=peer;
+  await wait("online device receives offline-interval rotation",async()=>await latestEpoch()===peerEpoch+2);
+  const whileOffline="browser-e2e-message-during-offline-rotation";
+  await send(whileOffline);
+  activeBrowser=primary;
+  await wait("admin decrypts message sent during offline interval",()=>visible(whileOffline));
+  const offlineMessages=await wait("offline-interval ciphertext persisted",()=>storedEncryptedMessages(7));
+  assert.equal(offlineMessages.filter(m=>m.key_epoch===peerEpoch+2).length,1,"offline-interval message has wrong epoch");
+  assert.ok(!JSON.stringify(offlineMessages).includes(whileOffline),"offline-interval plaintext persisted");
+  assert.equal(await deviceOnline(secondIdentity.deviceId),false,"second device reconnected before offline-interval send");
+  checks.push("online clients rotate and exchange ciphertext while second device is absent");
+  activeBrowser=secondDevice;
+  await command("/url","POST",{url:base.href});
+  await wait("returning device restores current epoch",async()=>await latestEpoch()===peerEpoch+2);
+  assert.deepEqual(await deviceIdentity(),secondIdentity,"returning device identity changed");
+  await wait("returning device registered again",()=>deviceOnline(secondIdentity.deviceId));
+  await wait("returning device decrypts missed history",async()=>await visible(whileOffline)&&await visible(fromDeviceTwo)&&await visible(fromPrimary));
+  checks.push("returning device restores new epoch and missed history without manual reload");
+  const afterReturn="browser-e2e-message-after-offline-recovery";
+  await send(afterReturn);
+  for(const browser of [primary,peer]) {
+    activeBrowser=browser;
+    await wait("online client decrypts recovered device message",()=>visible(afterReturn));
+  }
+  const recoveredMessages=await wait("recovered device ciphertext persisted",()=>storedEncryptedMessages(8));
+  assert.equal(recoveredMessages.filter(m=>m.key_epoch===peerEpoch+2&&m.sender_device_id===secondIdentity.deviceId).length,1,"recovered device did not write in current epoch");
+  assert.ok(!JSON.stringify(recoveredMessages).includes(afterReturn),"recovered device plaintext persisted");
+  checks.push("returning device writes current-epoch ciphertext decryptable by both clients");
+  activeBrowser=secondDevice;
+  await click('[aria-label="Мой профиль"]');
+  await clickText("Выйти");
+  await find(".hc-auth-card");
+  await wait("second device session revoked",async()=>(await api("/api/users/me/permissions",secondToken)).status===401);
+  assert.equal(await evaluate("return localStorage.getItem('hc_web_session') === null"),true,"second device session retained after logout");
+  activeBrowser=peer;
+  assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"second device logout revoked first device");
+  assert.equal(await visible(fromDeviceTwo),true,"remaining device lost history after independent logout");
+  checks.push("same-account device logout preserves other device session");
+  activeBrowser=primary;
   await click('[aria-label="Мой профиль"]');
   await clickText("Выйти");
   await find(".hc-auth-card");
@@ -345,20 +549,16 @@ try {
   await find(".hc-auth-card");
   assert.equal(await evaluate("return Boolean(document.querySelector('#messages'))"),false,"authenticated workspace after logout");
   checks.push("logout revokes session and survives reload");
+  activeBrowser=peer;
+  assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"primary logout revoked independent peer session");
+  assert.equal(await visible(fromPeer),true,"peer workspace disappeared after primary logout");
+  await click('[aria-label="Мой профиль"]');
+  await clickText("Выйти");
+  await find(".hc-auth-card");
+  await wait("revoked peer session",async()=>(await api("/api/users/me/permissions",peerToken)).status===401);
+  checks.push("independent account sessions revoke separately");
   console.log(JSON.stringify({browser:"Firefox",checks,ok:true}));
-} catch (error) {
-  if (!session && startupLog.trim()) console.error("Driver startup diagnostics:\n" + startupLog.trim());
-  throw error;
 } finally {
-  try {
-    if(session) await request("/session/"+session,"DELETE",undefined,false,true).catch(()=>{});
-    stop("SIGTERM");
-    if (!exited() && driver.pid) await Promise.race([once(driver,"exit"),sleep(3000)]);
-    // The session creation response may have been lost. Terminate any
-    // remaining members of our dedicated process group, not other browsers.
-    if (process.platform !== "win32" || !exited()) stop("SIGKILL");
-    if (!exited() && driver.pid) await Promise.race([once(driver,"exit"),sleep(3000)]);
-  } finally {
-    await rm(profileRoot,{recursive:true,force:true});
-  }
+  const cleanup=await Promise.allSettled(browsers.map(closeBrowser));
+  for(const result of cleanup) if(result.status==="rejected") throw result.reason;
 }
