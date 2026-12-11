@@ -138,6 +138,7 @@ export class LocalizationCatalogClient {
   private accountId = "";
   private token = "";
   private generation = 0;
+  private syncSequence = 0;
   private state: LocalizationClientState = emptyState("", "");
 
   constructor(opts: {
@@ -212,6 +213,10 @@ export class LocalizationCatalogClient {
     const origin = this.instanceOrigin;
     const account = this.accountId;
     const token = this.token;
+    // A newer refresh supersedes any pending refresh for the same session,
+    // including preference changes that do not advance the inventory revision.
+    const sequence = ++this.syncSequence;
+    const isCurrent = () => this.isCurrent(gen, origin, account) && sequence === this.syncSequence;
 
     try {
       const resp = await this.fetchImpl(`${origin}/api/localization/inventory`, {
@@ -219,12 +224,12 @@ export class LocalizationCatalogClient {
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
       });
-      if (!this.isCurrent(gen, origin, account)) return this.state;
+      if (!isCurrent()) return this.state;
       if (!resp.ok) {
-        return this.applyOfflineFallback(gen, origin, account);
+        return this.applyOfflineFallback(origin, account, isCurrent);
       }
       const inv = (await resp.json()) as ServerLocalizationInventory;
-      if (!this.isCurrent(gen, origin, account)) return this.state;
+      if (!isCurrent()) return this.state;
       if (typeof inv.revision !== "number" || inv.revision < this.state.revision) {
         // Stale or out-of-order response from an older revision — ignore.
         return this.state;
@@ -246,8 +251,8 @@ export class LocalizationCatalogClient {
       if (resolution.effectiveLocale !== ENGLISH_LOCALE) {
         const meta = compatiblePacks.find((p) => p.locale === resolution.effectiveLocale);
         if (meta) {
-          const loaded = await this.loadVerifiedCatalog(gen, origin, account, token, meta);
-          if (!this.isCurrent(gen, origin, account)) return this.state;
+          const loaded = await this.loadVerifiedCatalog(origin, account, token, meta, isCurrent);
+          if (!isCurrent()) return this.state;
           if (loaded) {
             activeCatalog = loaded;
             activeDigest = meta.content_digest.toLowerCase();
@@ -280,8 +285,8 @@ export class LocalizationCatalogClient {
       this.emit(next);
       return next;
     } catch {
-      if (!this.isCurrent(gen, origin, account)) return this.state;
-      return this.applyOfflineFallback(gen, origin, account);
+      if (!isCurrent()) return this.state;
+      return this.applyOfflineFallback(origin, account, isCurrent);
     }
   }
 
@@ -318,11 +323,11 @@ export class LocalizationCatalogClient {
   }
 
   private async loadVerifiedCatalog(
-    gen: number,
     origin: string,
     account: string,
     token: string,
     meta: ServerLanguagePackMeta,
+    isCurrent: () => boolean,
   ): Promise<MessageCatalog | null> {
     const expectedDigest = meta.content_digest.toLowerCase();
     const cKey = catalogKey(origin, account, meta.locale, expectedDigest);
@@ -331,7 +336,7 @@ export class LocalizationCatalogClient {
     const cachedRaw = this.readStorage(cKey);
     if (cachedRaw && cachedRaw.length <= MAX_CACHED_CATALOG_BYTES) {
       const digest = await this.sha256Hex(new TextEncoder().encode(cachedRaw));
-      if (!this.isCurrent(gen, origin, account)) return null;
+      if (!isCurrent()) return null;
       if (digest === expectedDigest) {
         const msgs = parseVerifiedMessages(cachedRaw);
         if (msgs) return Object.freeze(msgs);
@@ -349,13 +354,13 @@ export class LocalizationCatalogClient {
           cache: "no-store",
         },
       );
-      if (!this.isCurrent(gen, origin, account) || !resp.ok) return null;
+      if (!isCurrent() || !resp.ok) return null;
       const buf = new Uint8Array(await resp.arrayBuffer());
-      if (!this.isCurrent(gen, origin, account)) return null;
+      if (!isCurrent()) return null;
       if (buf.byteLength === 0 || buf.byteLength > MAX_CACHED_CATALOG_BYTES) return null;
 
       const actualDigest = await this.sha256Hex(buf);
-      if (!this.isCurrent(gen, origin, account)) return null;
+      if (!isCurrent()) return null;
       if (actualDigest !== expectedDigest) return null;
 
       const rawText = new TextDecoder("utf-8", { fatal: true }).decode(buf);
@@ -369,8 +374,8 @@ export class LocalizationCatalogClient {
     }
   }
 
-  private async applyOfflineFallback(gen: number, origin: string, account: string): Promise<LocalizationClientState> {
-    if (!this.isCurrent(gen, origin, account)) return this.state;
+  private async applyOfflineFallback(origin: string, account: string, isCurrent: () => boolean): Promise<LocalizationClientState> {
+    if (!isCurrent()) return this.state;
     const raw = this.readStorage(scopeKey(origin, account));
     if (!raw || raw.length > MAX_CACHED_CATALOG_BYTES) return this.state;
     try {
@@ -408,7 +413,7 @@ export class LocalizationCatalogClient {
           cachedPack.length <= MAX_CACHED_CATALOG_BYTES
         ) {
           const actualDigest = await this.sha256Hex(new TextEncoder().encode(cachedPack));
-          if (!this.isCurrent(gen, origin, account)) return this.state;
+          if (!isCurrent()) return this.state;
           if (actualDigest === expectedDigest) {
             const messages = parseVerifiedMessages(cachedPack);
             if (messages) {

@@ -146,6 +146,55 @@ describe("LOC-04 LocalizationCatalogClient", () => {
     expect(client.getState().resolution.effectiveLocale).toBe("en");
   });
 
+  it("does not replace a newer locale inventory when an earlier download finishes later", async () => {
+    const storage = new MemoryStorage();
+    const ja = makePack("ja", { "settings.title": "設定" });
+    let release!: (response: Response) => void;
+    const delayedPack = new Promise<Response>(resolve => { release = resolve; });
+    let started!: () => void;
+    const packStarted = new Promise<void>(resolve => { started = resolve; });
+    let inventoryCalls = 0;
+    const fetchImpl: FetchLike = async (url) => {
+      if (url.endsWith("/inventory")) {
+        return new Response(JSON.stringify(++inventoryCalls === 1
+          ? { revision: 1, server_default: "ja", packs: [ja.meta], user_preference: "ja" }
+          : { revision: 2, server_default: "en", packs: [], user_preference: "ja" }));
+      }
+      started();
+      return delayedPack;
+    };
+    const client = new LocalizationCatalogClient({ fetchImpl, storage, sha256Hex });
+    client.setSession("https://srv.example", "acc-1", "tok-1");
+    const first = client.sync();
+    await packStarted;
+    const second = await client.sync();
+    expect(second.revision).toBe(2);
+    release(new Response(ja.raw));
+    await first;
+    expect(client.getState()).toBe(second);
+    expect(storage.keys().some(key => key.includes(":cat:"))).toBe(false);
+  });
+
+  it("retains the newer preference when two refreshes use the same inventory revision", async () => {
+    const ja = makePack("ja", { "settings.title": "設定" });
+    let release!: (response: Response) => void;
+    const delayed = new Promise<Response>(resolve => { release = resolve; });
+    let calls = 0;
+    const fetchImpl: FetchLike = async (url) => {
+      if (!url.endsWith("/inventory")) return new Response(ja.raw);
+      if (++calls === 1) return delayed;
+      return new Response(JSON.stringify({ revision: 1, server_default: "en", packs: [ja.meta], user_preference: "en" }));
+    };
+    const client = new LocalizationCatalogClient({ fetchImpl, storage: null, sha256Hex });
+    client.setSession("https://srv.example", "acc-1", "tok-1");
+    const first = client.sync();
+    const second = await client.sync();
+    release(new Response(JSON.stringify({ revision: 1, server_default: "en", packs: [ja.meta], user_preference: "ja" })));
+    await first;
+    expect(client.getState()).toBe(second);
+    expect(client.getState().resolution.effectiveLocale).toBe("en");
+  });
+
   it("rejects tampered catalog digest and falls back cleanly to English", async () => {
     const storage = new MemoryStorage();
     const ja = makePack("ja", { "settings.title": "設定" });
