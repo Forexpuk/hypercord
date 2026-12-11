@@ -79,3 +79,81 @@ func TestLoadParsesMCPAndBotSettings(t *testing.T) {
 		t.Fatalf("expected valid high-entropy MCP config, got %#v", cfg)
 	}
 }
+
+func TestLoadValidatedAcceptsValidSettings(t *testing.T) {
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://client.example/, http://localhost:3000")
+	t.Setenv("TURN_TLS_PORT", "0")
+	t.Setenv("FILE_TTL_DAYS", "0")
+	t.Setenv("LOG_LEVEL", "Production")
+
+	cfg, err := LoadValidated()
+	if err != nil {
+		t.Fatalf("expected valid config to load cleanly, got %v", err)
+	}
+	if cfg.TurnTLSPort != 0 || cfg.FileTTLDays != 0 {
+		t.Fatalf("expected zero optional TURN_TLS_PORT and FILE_TTL_DAYS, got tls=%d ttl=%d", cfg.TurnTLSPort, cfg.FileTTLDays)
+	}
+}
+
+func TestLoadValidatedRejectsMalformedAndOutOfRangeValues(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+	}{
+		{name: "whitespace HTTP_ADDR", env: map[string]string{"HTTP_ADDR": "   "}},
+		{name: "whitespace DATA_DIR", env: map[string]string{"DATA_DIR": " \t "}},
+		{name: "malformed MCP_ENABLED", env: map[string]string{"MCP_ENABLED": "maybe"}},
+		{name: "malformed SFU_FORCE_TURN", env: map[string]string{"SFU_FORCE_TURN": "nope"}},
+		{name: "unparsable MAX_USERS", env: map[string]string{"MAX_USERS": "abc"}},
+		{name: "unparsable MAX_BOTS", env: map[string]string{"MAX_BOTS": "abc"}},
+		{name: "unparsable TURN_PORT", env: map[string]string{"TURN_PORT": "abc"}},
+		{name: "unparsable TURN_TLS_PORT", env: map[string]string{"TURN_TLS_PORT": "abc"}},
+		{name: "unparsable TURN_TTL_HOURS", env: map[string]string{"TURN_TTL_HOURS": "abc"}},
+		{name: "unparsable STORAGE_QUOTA_GB", env: map[string]string{"STORAGE_QUOTA_GB": "abc"}},
+		{name: "unparsable MAX_FILE_GB", env: map[string]string{"MAX_FILE_GB": "abc"}},
+		{name: "unparsable FILE_TTL_DAYS", env: map[string]string{"FILE_TTL_DAYS": "abc"}},
+		{name: "unparsable MESSAGE_RETENTION_DAYS", env: map[string]string{"MESSAGE_RETENTION_DAYS": "abc"}},
+		{name: "zero MAX_USERS", env: map[string]string{"MAX_USERS": "0"}},
+		{name: "negative MAX_USERS", env: map[string]string{"MAX_USERS": "-1"}},
+		{name: "zero MAX_BOTS", env: map[string]string{"MAX_BOTS": "0"}},
+		{name: "zero TURN_PORT", env: map[string]string{"TURN_PORT": "0"}},
+		{name: "high TURN_PORT", env: map[string]string{"TURN_PORT": "65536"}},
+		{name: "negative TURN_TLS_PORT", env: map[string]string{"TURN_TLS_PORT": "-1"}},
+		{name: "high TURN_TLS_PORT", env: map[string]string{"TURN_TLS_PORT": "65536"}},
+		{name: "zero TURN_TTL_HOURS", env: map[string]string{"TURN_TTL_HOURS": "0"}},
+		{name: "negative TURN_TTL_HOURS", env: map[string]string{"TURN_TTL_HOURS": "-1"}},
+		{name: "zero STORAGE_QUOTA_GB", env: map[string]string{"STORAGE_QUOTA_GB": "0"}},
+		{name: "overflow STORAGE_QUOTA_GB", env: map[string]string{"STORAGE_QUOTA_GB": "8589934592"}},
+		{name: "zero MAX_FILE_GB", env: map[string]string{"MAX_FILE_GB": "0"}},
+		{name: "overflow MAX_FILE_GB", env: map[string]string{"MAX_FILE_GB": "8589934592"}},
+		{name: "negative FILE_TTL_DAYS", env: map[string]string{"FILE_TTL_DAYS": "-1"}},
+		{name: "high FILE_TTL_DAYS", env: map[string]string{"FILE_TTL_DAYS": "3651"}},
+		{name: "negative MESSAGE_RETENTION_DAYS", env: map[string]string{"MESSAGE_RETENTION_DAYS": "-1"}},
+		{name: "invalid LOG_LEVEL", env: map[string]string{"LOG_LEVEL": "invalid-level"}},
+		{name: "invalid CORS scheme", env: map[string]string{"CORS_ALLOWED_ORIGINS": "ftp://example.com"}},
+		{name: "CORS userinfo", env: map[string]string{"CORS_ALLOWED_ORIGINS": "https://user:pass@example.com"}},
+		{name: "CORS path", env: map[string]string{"CORS_ALLOWED_ORIGINS": "https://example.com/path"}},
+		{name: "CORS query", env: map[string]string{"CORS_ALLOWED_ORIGINS": "https://example.com?q=1"}},
+		{name: "CORS fragment", env: map[string]string{"CORS_ALLOWED_ORIGINS": "https://example.com#frag"}},
+		{name: "CORS invalid url", env: map[string]string{"CORS_ALLOWED_ORIGINS": "://bad"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			if _, err := LoadValidated(); err == nil {
+				t.Fatalf("expected LoadValidated() to fail for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestConfigValidateRejectsInvalidDirectStruct(t *testing.T) {
+	cfg := Load()
+	cfg.HTTPAddr = ""
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected Validate() to fail on empty HTTPAddr")
+	}
+}

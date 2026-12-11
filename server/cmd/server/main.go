@@ -27,7 +27,11 @@ func main() {
 	loadDotEnv(".env")
 	loadDotEnv(filepath.Join("..", ".env"))
 
-	cfg := config.Load()
+	cfg, err := config.LoadValidated()
+	if err != nil {
+		slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError})).Error("invalid server configuration", "err", err)
+		os.Exit(1)
+	}
 	lvl := slog.LevelInfo
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("LOG_LEVEL"))) {
 	case "production", "warn":
