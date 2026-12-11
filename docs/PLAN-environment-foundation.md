@@ -50,7 +50,7 @@ Prepare one VPS for three logically isolated HyperCord contours: DEV, STAGE and 
 3. Privileged Docker, volume, network, backup and journal inspection remains incomplete. The available deployment account cannot perform passwordless sudo. Do not infer the contents or health of root-owned production state.
 4. Backup verification and an isolated restore of the existing production data remain mandatory before deployment.
 5. The existing STAGE deployment has not yet been verified against the required independent app/database model.
-6. `dev.hc.nexxrt.com` and `stage.hc.nexxrt.com` did not resolve through the VPS resolver at the last inspection. DNS and external/VPS resolution checks remain prerequisites for TLS and cutover.
+6. As of 2026-12-12 02:54 MSK, `dev.hc.nexxrt.com` and `stage.hc.nexxrt.com` return `NXDOMAIN` through public resolvers `1.1.1.1` and `8.8.8.8`; the VPS resolver also returns no result. The names need authoritative DNS records before TLS and cutover.
 7. Required SSH credentials, per-environment runtime configuration, signed approvals and activation variables are not provisioned. Keep DEV/STAGE/PROD deployment and release publication disabled.
 8. GHCR package-version inventory remains incomplete because the current token lacks `read:packages`.
 9. Real external integration checks (ACME issuance/renewal, browser WebRTC through public TURN/TLS, production-schema migration and remote off-site backup/restore) have not been performed; local CA, synthetic TURN, simulated migration and local restic tests are not equivalent.
