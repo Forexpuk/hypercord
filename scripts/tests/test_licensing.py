@@ -252,13 +252,30 @@ class LicensingMetadataTests(unittest.TestCase):
         governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
         marks = (ROOT / "TRADEMARKS.md").read_text(encoding="utf-8")
         self.assertIn("Forexpuk retains administrative control", governance)
-        self.assertIn("nexxrt retains control", governance)
+        self.assertIn("The existing official production upstream is https://github.com/nexxrt/safkjkgfasgfkdjalkaffa", governance)
+        self.assertIn("https://github.com/Forexpuk/hypercord, the existing development fork", governance)
+        self.assertIn("it does not designate the development fork as the official production repository", governance)
+        self.assertIn("before upstream integration must be expressly agreed by both Founders", governance)
         self.assertIn("No transfer, detachment, deletion, archive, forced sync or migration is required", governance)
         self.assertIn("No special second-Founder approval is required for each ordinary change or release beyond those existing rules", governance)
         self.assertIn("Both Founders must approve in writing", governance)
         self.assertIn("keep the last approved terms", governance)
         self.assertIn("must have distinct identities", marks)
         self.assertIn("A routine official release within existing authority does not require fresh approval", marks)
+
+    def test_infrastructure_permission_is_separate_from_independent_ip_grant(self) -> None:
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
+        for phrase in (
+            "without the other Founder's consent, assistance or continued access to any existing host",
+            "that operational permission may be given orally",
+            "The owner may limit or withdraw it without affecting the vested independent IP grants",
+            "Neither Founder is required by this agreement to provide, maintain, renew, fund, transfer or guarantee access",
+            "Oral operational permission does not amend this agreement",
+        ):
+            self.assertIn(phrase, agreement)
+        self.assertIn("Such permission is revocable", governance)
+        self.assertIn("No changes to provider accounts, credentials, DNS, production configuration or existing data are authorised", governance)
 
     def test_founder_draft_activation_is_not_implied_by_repository_status(self) -> None:
         license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")

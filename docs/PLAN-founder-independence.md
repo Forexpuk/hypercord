@@ -6,7 +6,9 @@ Goal: give nexxrt and Forexpuk symmetric, independent, royalty-free commercial r
 
 Acceptance criteria:
 - [x] Separate reciprocal copyright and limited patent permissions, independent products and finances, survival of grants, scope-limited product sublicensing.
-- [x] Distinguish the existing repositories, official governance, historical upstream, and personal projects without changing repository ownership or access.
+- [x] Distinguish the existing production upstream administered by nexxrt from Forexpuk's feature-development fork; preserve the current deployment and repository ownership.
+- [x] Record that domain and VPS administration stays with the respective owners, with actual oral permission for Forexpuk; no guaranteed access or infrastructure obligations. Independent hosting does not require the other Founder's consent.
+- [ ] Agree whether acceptance in the development fork is sufficient for common-material admission before upstream integration, subject to express rights-holder grants; record the precise rule before execution.
 - [x] Explicit initial rights inventory and future admissions; separate consent from third-party contributors; no automatic transfer of private developments.
 - [x] Reconcile HCL Sections 2–5, 6, 8, 10, 12–14 and new Section 16, retain all existing public restrictions and MIT plugin scope.
 - [x] Separate founder grant effectiveness from later public HCL publication, while keeping public adoption contingent on execution.
