@@ -123,3 +123,112 @@ Do not create a Terraform provider configuration until the VPS provider and
 resource identifiers are confirmed. The current audit establishes the guest
 configuration but does not identify enough provider-side resource metadata to
 import the VPS safely. Start with a provider inventory and a no-op import plan.
+
+### Prepared single-VPS inventory and import admission
+
+The existing provider-free `infra/terraform/inventory` module now requires
+measured host capacity and explicit budgets for development, staging,
+production, shared services and reserved headroom. It rejects CPU, memory
+and disk over-allocation, missing contour/headroom budgets and malformed
+values. CPU units are integer millicores and memory/disk units are MiB.
+RAM budgets account for the full resident allocation (no swap assumption);
+disk budgets are incremental data growth, backup and log allocations on
+one observed storage filesystem. Existing bytes, including existing PROD
+data, already reduce measured free space. Do not compare incremental disk
+budgets with total disk size or add free space from different filesystems.
+If Docker data and backup storage reside on separate filesystems, the
+single-filesystem model is not sufficient: budget each filesystem
+separately before proceeding. The returned DEV/STAGE limits are ceilings
+for the entire contour, not automatic container limits; reserve the
+contour's media and supporting-service share before assigning app limits.
+Measure actual concurrent workload and enforce runtime limits separately.
+Passing inventory validation is not capacity or performance acceptance.
+
+The provider-free inventory is not a backend and does not create resources.
+Logical state keys identify separate contour configuration; the one
+existing VPS must be imported exactly once into the approved provider
+state, not once per contour. Do not mix provider state with guest service
+state or duplicate ownership across workspaces. Do not treat Docker
+isolation as separate host failure domains.
+
+Before an actual provider import, obtain owner-authorized read-only
+provider account/project and resource identity evidence; check exact
+resource addresses, import IDs and provider-observed state IDs, including
+the existing host, disk, network and applicable DNS resources. Pin
+the provider and commit its dependency lock file. Confirm backend
+encryption in transit and at rest, separate read/write authorization,
+versioning, locking and isolated recovery. Keep backend config and
+credential material outside the repository. No actual provider or
+remote backend is selected by this implementation.
+
+The read-only `infra/terraform/check_import_plan.py` admission guard
+requires Terraform 1.13.5 and its plan JSON format 1.2. It inspects a saved
+plan with the actual Terraform CLI, without printing JSON or applying it.
+A separately reviewed private manifest has this schema (synthetic example;
+not a cloud resource configuration):
+
+```json
+{
+  "schema": 1,
+  "resources": [
+    {
+      "address": "terraform_data.existing",
+      "provider": "terraform.io/builtin/terraform",
+      "import_id": "synthetic-existing-id",
+      "state_id": "synthetic-existing-id"
+    }
+  ]
+}
+```
+
+The initial import phase permits only exact approved managed resources
+whose before/after values and provider-observed ID agree, with no-op
+actions and at least one exact approved import ID. Already-imported
+approved resources may be present as no-ops. The verification phase
+requires a complete non-applyable no-op with the same inventory and no
+imports. Both phases reject resource mutations, address moves, deferred
+operations, drift, data sources, unreviewed output changes, unresolved
+checks, unknown values and a mismatched planned resource tree. Structured
+provider import identities require explicit support before use; they are
+not silently accepted. The initial import configuration should be narrow
+and contain no unrelated data sources or outputs.
+
+Generate a full, normally refreshed saved plan under an authorized
+read-only provider identity, using the reviewed config, pinned provider
+and approved initialized backend. Do not use targeted, refresh-only,
+refresh-disabled, lock-disabled or overridden CLI arguments. Use a
+private directory and restrictive umask; Terraform plans and state may
+contain sensitive attributes. For example, from the approved Terraform
+root, with the reviewed manifest already in private custody:
+
+```sh
+umask 077
+terraform plan -input=false -out="$PRIVATE_DIR/baseline.tfplan"
+python3 "$PRODUCT_ROOT/infra/terraform/check_import_plan.py" import \
+  "$PRIVATE_DIR/baseline.tfplan" "$PRIVATE_DIR/baseline.review.json"
+```
+
+The result contains only counts and SHA-256 digests of the saved plan and
+review manifest. It does not prove provider account ownership, backend
+configuration, plan generation options, provider read-only behavior,
+configuration/provisioner safety or actual resource identity beyond the
+reviewed input. It is not a signature, approval or apply authorization.
+The independently authorized operator must verify source/configuration,
+provider/account/backend and actual recovery readiness; review the plan
+digest and manifest digest in private custody, verify the exact saved
+plan bytes again immediately before an authorized import, retain locking
+and never substitute a fresh unreviewed plan. Do not save or publish
+`terraform show -json` output. After authorized import, require a new
+normally refreshed plan and run the guard in `verify` mode. Any proposed
+change or drift requires separate review, not auto-apply or state editing.
+
+CI exercises capacity validation and the admission guard with actual
+Terraform 1.13.5 plans using the built-in terraform_data resource, an
+isolated local backend and synthetic identifiers only. It applies the
+disposable import, verifies the exact state and no-op, rejects actual
+create/update/replace/delete/move/targeted/output changes, wrong IDs
+and insecure review-file permissions, and checks real local state-lock
+contention and stale saved-plan rejection. This does not test remote
+backend locking, provider operations, real VPS import or recovery. Never
+run Terraform apply on production or from an untrusted PR; the only
+apply in this CI lab targets its own temporary built-in fixture.

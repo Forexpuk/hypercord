@@ -45,7 +45,12 @@ small VPS until capacity has been assessed.
   three-instance HTTPS regression.
 - `../../infra/terraform/inventory`: provider-free inventory validation,
   not resource provisioning. One host identity is required; logical network,
-  state keys and hostnames must be distinct.
+  state keys and hostnames must be distinct. Explicit measured CPU/RAM/free-disk
+  capacity and budgets for DEV, STAGE, PROD, shared services and headroom
+  are required. The VPS itself is one provider resource, not three imports.
+- `../../infra/terraform/check_import_plan.py`: read-only initial import
+  and post-import no-op plan admission. See the [IaC contract](../../security/infrastructure-as-code.md#prepared-single-vps-inventory-and-import-admission);
+  real provider/backend selection and live capacity remain unconfirmed.
 
 For actual deployment, keep separate root-owned config directories and
 deployment identities. Provision independent setup/TURN/session/provider
@@ -711,11 +716,12 @@ bash deploy/nonproduction/smoke.sh "$(docker image inspect hypercord:ci --format
 bash deploy/nonproduction/vps-smoke.sh "$(docker image inspect hypercord:ci --format '{{.Id}}')"
 python3 -m unittest discover -s deploy/nonproduction/tests -v
 bash deploy/nonproduction/ingress-smoke.sh "$(docker image inspect hypercord:ci --format '{{.Id}}')"
-cd infra/terraform/inventory
-terraform fmt -check -recursive
-terraform init -backend=false -input=false
-terraform validate
-terraform test
+terraform -chdir=infra/terraform/inventory fmt -check -recursive
+terraform -chdir=infra/terraform/inventory init -backend=false -input=false
+terraform -chdir=infra/terraform/inventory validate
+terraform -chdir=infra/terraform/inventory test
+python3 -m unittest discover -s infra/terraform/tests -p 'test_*.py'
+python3 infra/terraform/tests/import-plan-e2e.py
 ```
 
 Both local two-project smoke tests succeeded on a previously built image,

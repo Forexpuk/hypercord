@@ -425,6 +425,14 @@ jobs:
           terraform validate
           terraform test
 
+      - name: Test Terraform import-only admission and local state safety
+        env:
+          CHECKPOINT_DISABLE: "1"
+          TF_IN_AUTOMATION: "1"
+        run: |
+          python3 -m unittest discover -s infra/terraform/tests -p 'test_*.py'
+          python3 infra/terraform/tests/import-plan-e2e.py
+
       - name: Validate nonproduction ingress, media inventory and Compose boundaries
         run: python3 -m unittest discover -s deploy/nonproduction/tests -v
 

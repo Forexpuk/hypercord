@@ -6,3 +6,8 @@
 *.tfplan
 crash.log
 crash.*.log
+*.tfplan.json
+*.tfbackend
+*.tfbackend.json
+*.review.json
+.terraform.tfstate.lock.info
