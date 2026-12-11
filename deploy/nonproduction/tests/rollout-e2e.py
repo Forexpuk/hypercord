@@ -57,9 +57,21 @@ def main():
                     rejected(lambda: rollout(target, image, source, "none", lab=True),
                              "Existing unrecorded")
                     docker("volume", "rm", target.volume)
+                calls = []
+                def revoked():
+                    calls.append(True)
+                    if len(calls) == 2:
+                        raise Refusal("Approval revoked")
+                rejected(lambda: rollout(target, image, source, "none", lab=True,
+                                         authorize=revoked), "Approval revoked")
+                assert not (directory / "deployment.json").exists()
+                assert not target.volume_exists() and target.container(image) is None
                 result = rollout(target, image, source, "none", lab=True)
                 assert result["phase"] == "ready" and result["digest"] == image
                 app = target.container(image)
+                assert result["container_id"] == app["Id"]
+                assert result["started_at"] == app["State"]["StartedAt"]
+                assert len(result["deployment_id"]) == 32
                 docker("exec", app["Id"], "sh", "-ec",
                        f"printf %s {environment} > /data/rollout-marker")
                 assert rollout(target, image, source, image, lab=True) == result
@@ -78,6 +90,12 @@ def main():
             updated, bad = derived
             assert len({image, updated, bad}) == 3
             # Rejected stale predecessor and held lock do not replace the container.
+            original = json.loads((dev.directory / "deployment.json").read_text())
+            docker("restart", dev.container(image)["Id"])
+            dev.compose(image, "up", "-d", "--wait", "--wait-timeout", "90")
+            rejected(lambda: rollout(dev, image, source, image, lab=True),
+                     "Running instance changed")
+            assert json.loads((dev.directory / "deployment.json").read_text()) == original
             old_id = dev.container(image)["Id"]
             rejected(lambda: rollout(dev, updated, candidate_source, "none", lab=True),
                      "Expected predecessor changed")
@@ -119,6 +137,7 @@ def main():
             result = rollout(dev, updated, candidate_source, image, lab=True)
             assert result["phase"] == "ready" and result["digest"] == updated
             assert result["previous"]["digest"] == image
+            assert result["deployment_id"] != original["deployment_id"]
             backup = dev.directory / result["backup"]["file"]
             with backup.open("rb") as stream:
                 assert hashlib.file_digest(stream, "sha256").hexdigest() == result["backup"]["sha256"]
@@ -181,7 +200,7 @@ def main():
             assert docker("exec", restored, "cat", "/data/rollout-marker") == "dev"
             docker("rm", "-fv", restored)
             created.remove(restored)
-            print("PASS: initial deployment, retry, stale/locked/wrong-network/foreign-volume denial, backup failure recovery, exact update, independent data and real isolated backup restore")
+            print("PASS: initial deployment, retry, revoked approval and changed instance denial, stale/locked/wrong-network/foreign-volume denial, backup failure recovery, exact update, independent data and real isolated backup restore")
             # Failed new application must not restart the old binary on migrated data.
             rejected(lambda: rollout(dev, bad, "c" * 40, updated, lab=True, wait=10),
                      "Docker operation failed")

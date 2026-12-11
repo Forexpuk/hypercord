@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import uuid
 from dataclasses import dataclass
 from decimal import Decimal
 from datetime import datetime, timezone
@@ -37,7 +38,7 @@ def require(condition, reason):
 
 def docker(*args, env=None, stdout=subprocess.PIPE, timeout=120):
     # Do not inherit Compose overrides, an alternate Docker endpoint or proxies.
-    clean = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": os.environ.get("HOME", "/root")}
+    clean = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/root" if os.geteuid() == 0 else os.environ.get("HOME", "/root")}
     if env:
         clean.update(env)
     result = subprocess.run(
@@ -90,6 +91,7 @@ class Target:
     network_id: str
     cpu: str
     memory: str
+    registry_config: Path | None = None
 
     def validate(self):
         require(self.environment in ("dev", "stage"), "Nonproduction environment required")
@@ -102,6 +104,10 @@ class Target:
         require(re.fullmatch(r"[1-9][0-9]*[mk]", self.memory), "Invalid memory limit")
         owned(self.directory, directory=True)
         owned(self.directory / "runtime.env")
+        if self.registry_config is not None:
+            require(self.registry_config == self.directory / "registry", "Unexpected registry config path")
+            owned(self.registry_config, directory=True)
+            owned(self.registry_config / "config.json")
         network = inspect("network", self.project + "_edge")
         require(network["Id"] == self.network_id and network["Internal"] is True
                 and network["Driver"] == "bridge", "Unexpected edge network")
@@ -214,7 +220,13 @@ def backup(target):
         raise
 
 
-def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait=90):
+def bind_observed_instance(record, container):
+    record.update(deployment_id=uuid.uuid4().hex, container_id=container["Id"],
+                  started_at=container["State"]["StartedAt"])
+
+
+def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait=90,
+            authorize=None):
     target.validate()
     require(SHA.fullmatch(source_sha), "Invalid source SHA")
     require(expected_previous == "none" or DIGEST.fullmatch(expected_previous),
@@ -236,6 +248,8 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise Refusal("Another deployment holds the target lock") from exc
+        if authorize is not None:
+            authorize()
         previous = None
         if state_path.exists() or state_path.is_symlink():
             owned(state_path)
@@ -256,7 +270,8 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
         else:
             require(current is None and not exists, "Existing unrecorded application or data; reconcile manually")
         if not lab:
-            docker("pull", image_ref, timeout=300)
+            registry_env = {"DOCKER_CONFIG": str(target.registry_config)} if target.registry_config else None
+            docker("pull", image_ref, timeout=300, env=registry_env)
         candidate = inspect("image", image_ref)
         image_id = candidate["Id"]
         require(DIGEST.fullmatch(image_id), "Invalid candidate image ID")
@@ -266,8 +281,16 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
         if previous and previous["digest"] == digest:
             require(previous["image_id"] == image_id and previous["source_sha"] == source_sha,
                     "Recorded candidate identity mismatch")
+            # A restart or recreation invalidates previously issued runtime evidence.
+            require(previous.get("container_id") == current["Id"]
+                    and previous.get("started_at") == current["State"]["StartedAt"],
+                    "Running instance changed; operator reconciliation required")
+            if authorize is not None:
+                authorize()
             return previous
         target.compose(image_ref, "config", "--quiet")
+        if authorize is not None:
+            authorize()
         record = {"phase": "pending", "environment": target.environment, "project": target.project,
                   "network_id": target.network_id, "digest": digest, "image_id": image_id,
                   "source_sha": source_sha, "previous": previous and {
@@ -283,10 +306,14 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
                 require(not stopped["State"]["Running"], "Previous application still running")
                 record["backup"] = backup(target)
                 save(state_path, record)
+                if authorize is not None:
+                    authorize()
             candidate_started = True
             target.compose(image_ref, "up", "-d", "--no-deps", "--pull", "never",
                            "--wait", "--wait-timeout", str(wait), "nonprod-app", timeout=wait + 30)
-            target.verify(target.container(image_ref), image_id, healthy=True)
+            observed = target.container(image_ref)
+            target.verify(observed, image_id, healthy=True)
+            bind_observed_instance(record, observed)
             record["phase"] = "ready"
             save(state_path, record)
             return record
@@ -303,13 +330,36 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
                 try:
                     target.compose(previous["image_id"], "up", "-d", "--no-deps", "--pull", "never",
                                    "--wait", "--wait-timeout", str(wait), "nonprod-app", timeout=wait + 30)
-                    target.verify(target.container(previous["image_id"]), previous["image_id"], healthy=True)
+                    observed = target.container(previous["image_id"])
+                    target.verify(observed, previous["image_id"], healthy=True)
+                    bind_observed_instance(previous, observed)
                     save(state_path, previous)
                 except BaseException:
                     record["phase"] = "recovery-required"
                     save(state_path, record)
                     raise
             raise
+
+
+def load_target(environment, *, restricted=False):
+    require(environment in ("dev", "stage"), "Nonproduction environment required")
+    require(os.geteuid() == 0, "Operator root access required")
+    base = Path("/etc/hypercord/nonproduction")
+    directory = base / environment
+    # Reject writable or symlinked ancestors before accepting trusted config.
+    for path in (Path("/etc"), base.parent):
+        st = path.lstat()
+        require(stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022,
+                "Untrusted configuration ancestor")
+    for path in (base, directory):
+        owned(path, directory=True)
+    config_path = directory / "target.json"
+    owned(config_path)
+    config = json.loads(config_path.read_text())
+    require(set(config) == {"network_id", "cpu", "memory"}, "Unexpected target configuration")
+    return Target(environment, directory, "hypercord-" + environment,
+                  config["network_id"], config["cpu"], config["memory"],
+                  directory / "registry" if restricted else None)
 
 
 def main():
@@ -321,17 +371,7 @@ def main():
     args = parser.parse_args()
     require(os.geteuid() == 0, "Operator root access required; not an unrestricted sudo command")
     require(DIGEST.fullmatch(args.digest), "Invalid candidate digest")
-    base = Path("/etc/hypercord/nonproduction")
-    directory = base / args.environment
-    # All configuration and script installation parents must be trusted by root.
-    for path in (base, directory):
-        owned(path, directory=True)
-    config_path = directory / "target.json"
-    owned(config_path)
-    config = json.loads(config_path.read_text())
-    require(set(config) == {"network_id", "cpu", "memory"}, "Unexpected target configuration")
-    target = Target(args.environment, directory, "hypercord-" + args.environment,
-                    config["network_id"], config["cpu"], config["memory"])
+    target = load_target(args.environment)
     result = rollout(target, IMAGE + "@" + args.digest, args.source_sha, args.expected_previous)
     print(json.dumps({k: result[k] for k in ("phase", "environment", "project", "digest", "image_id", "source_sha")}))
 

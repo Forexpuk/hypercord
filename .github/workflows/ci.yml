@@ -428,6 +428,15 @@ jobs:
       - name: Validate nonproduction ingress, media inventory and Compose boundaries
         run: python3 -m unittest discover -s deploy/nonproduction/tests -v
 
+      - name: Test actual isolated nonproduction SSH and sudo boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --pull -f deploy/nonproduction/tests/Dockerfile.ssh-boundary -t hypercord:ssh-boundary-test deploy/nonproduction/tests
+          docker run --rm --network none --hostname hypercord-ssh-lab \
+            --mount "type=bind,src=$PWD/deploy/nonproduction,dst=/test,readonly" \
+            hypercord:ssh-boundary-test bash /test/tests/ssh-boundary-e2e.sh
+
       - name: Set up Go for the dependency-free Caddy test fixture
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
