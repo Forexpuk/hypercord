@@ -326,9 +326,21 @@ async function liveSignedWidgetFlow(username, encryptionPassword, totpSecret){
     await type(activation+' input:not([type="checkbox"])',pin);
     await clickText("Проверить ключ и права");
     await find(activationReview);
+    const activationButton=activation+' button.primary';
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),true,
+      "activation must remain disabled until required display consent is explicit");
+    // ModuleState.enabled is not signed-widget activation; the managed Shell projection is the security boundary.
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"widget must remain hidden before activation consent");
     await click(activationReview+' input[type="checkbox"]:nth-of-type(1)');
-    // The second checkbox is inside its own label; use the two distinct labels.
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
+      "required display consent enables activation");
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"consent acknowledgement alone must not activate the widget");
+    // Opening the optional action remains an independent, optional permission.
     await click(activationReview+' label.choice:nth-of-type(2) input');
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),false,
+      "optional action permission does not change the required-consent gate");
+    assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,
+      "optional action permission alone must not activate the widget");
     await clickText("Запустить на 5 минут");
     await wait("approved widget in actual Shell",()=>evaluate("return Boolean(document.querySelector(arguments[0]+' svg'))",[widgetButton]));
   };
@@ -502,6 +514,14 @@ try {
   checks.push("distinct same-content sends use distinct wire envelopes");
   await wait("both encrypted messages remain visible",()=>evaluate("return (document.querySelector('#messages')?.innerText || '').split(arguments[0]).length === 3",[text]));
   checks.push("both encrypted messages remain available in the active session");
+  // The merged upstream regression requires both independent sends to survive
+  // a real page reload. Memory-only sessions now require explicit re-login.
+  await command("/refresh","POST",{});
+  await find(".hc-auth-card");
+  await loginWithPassword(primary,"browser-e2e",encryptionPassword,secret);
+  token=(await sessionFor(primary)).token;
+  await wait("both decrypted messages after reload",()=>evaluate("return (document.querySelector('#messages')?.innerText || '').split(arguments[0]).length === 3",[text]));
+  checks.push("reload and re-authentication restore both encrypted messages");
   await liveSignedWidgetFlow("browser-e2e",encryptionPassword,secret);
   token=(await sessionFor(primary)).token;
 
