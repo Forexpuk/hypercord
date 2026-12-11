@@ -110,6 +110,49 @@ host administrators or a compromised shared proxy. Public DNS, actual
 peer-address behavior, certificate issuance, WebSocket and full browser
 flows still require live acceptance before enabling traffic.
 
+## Media inventory and private acceptance lab
+
+`media_plan.py` validates an explicit, non-secret inventory of the three
+contours. It checks distinct TURN hostnames and realms, valid port numbers,
+inclusive TURN relay ranges, collisions with both other contours and
+reserved host services, and rejects duplicate JSON keys. It conservatively
+reserves port numbers across both protocols, except a same-contour SFU TCP
+and UDP mux may intentionally share one port number.
+
+`tests/fixtures/media-plan.json` is a synthetic test inventory, **not an
+approved live port allocation**. The production values in the fixture are
+repository defaults, not observations of the live VPS. Before assigning
+ports, collect actual production configuration and host service reservations
+and review the real firewall, NAT, IPv4/IPv6 behavior and address space.
+
+`compose.media-lab.yml` is an internal-only acceptance overlay, not a
+public deployment. It starts a separate read-only Coturn instance in each
+disposable project, with separate runtime config, TLS files and a private
+media network. The application binds the assigned SFU UDP/TCP sockets
+without enabling external NAT discovery. No host ports, production
+certificate volumes or host network mode are used. The smoke test generates
+synthetic secrets and self-signed certificates, verifies health and actual
+socket bindings, sends five packets through each TURN UDP/TCP/TLS transport,
+checks that allocated relay ports are within their respective ranges, and
+verifies the cross-contour media network cannot reach the other app.
+No public listeners are enabled.
+
+Run locally on a trusted disposable Docker test host with the pinned
+Coturn image already available:
+
+```sh
+python3 deploy/nonproduction/media_plan.py deploy/nonproduction/tests/fixtures/media-plan.json
+python3 -m unittest discover -s deploy/nonproduction/tests -v
+bash deploy/nonproduction/media-lab-smoke.sh "$(docker image inspect hypercord:ci --format '{{.Id}}')"
+```
+
+Local acceptance used the previous application image
+`sha256:112a1c10a525ae49e51fd01741d2ef6d070841f7606514b6eda023e9751afab8`
+and the pinned Coturn image. Both contour UDP/TCP/TLS relays passed 5/5
+packets without loss. Real browser calls, cross-contour credential rejection,
+public TLS/NAT, egress isolation and VPS resource acceptance remain open.
+The CI job must rerun the lab with the candidate image.
+
 TURN/SFU are **not configured for external media** in this foundation.
 Plan distinct listener and relay port allocations on the shared IP and
 verify the existing production listeners/firewall first. Use separate
