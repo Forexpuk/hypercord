@@ -7,6 +7,7 @@ import React, {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   LocalizationCatalogClient,
@@ -47,9 +48,7 @@ export interface LocalizationRuntimeProviderProps {
   storage?: StorageLike | null;
   sha256Hex?: Sha256HexFn;
   /**
-   * Optional embedded fallback catalogs (e.g. transitional compatibility
-   * catalog when no server pack is active). When omitted, zero-pack default
-   * is English ("en").
+   * Optional embedded fallback catalogs. Zero-pack default is English ("en").
    */
   fallbackCatalogs?: Readonly<Record<string, MessageCatalog>>;
   /**
@@ -79,6 +78,7 @@ export function syncDocumentLocaleAttributes(
 /**
  * Live runtime provider that connects LocalizationCatalogClient to
  * CoreMessageProvider and keeps <html lang dir> synchronized in place.
+ * Only activates a non-English locale once its catalog has been verified.
  */
 export function LocalizationRuntimeProvider({
   client,
@@ -93,12 +93,13 @@ export function LocalizationRuntimeProvider({
     () => new LocalizationCatalogClient({ fetchImpl, storage, sha256Hex }),
   );
   const activeClient = client ?? internalClient;
-  const [state, setState] = useState<LocalizationClientState>(() => activeClient.getState());
 
-  useEffect(() => {
-    setState(activeClient.getState());
-    return activeClient.subscribe((next) => setState(next));
-  }, [activeClient]);
+  const subscribe = useCallback(
+    (notify: () => void) => activeClient.subscribe(notify),
+    [activeClient],
+  );
+  const getSnapshot = useCallback(() => activeClient.getState(), [activeClient]);
+  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
   const setAuthSession = useCallback(
     (session: LocalizationAuthSession | null) => {
@@ -117,8 +118,11 @@ export function LocalizationRuntimeProvider({
     [activeClient],
   );
 
-  const effectiveLocale = state.resolution.effectiveLocale || ENGLISH_LOCALE;
-  const direction = state.direction;
+  // Only expose a non-English locale once the verified catalog is loaded.
+  const effectiveLocale = state.activeCatalog
+    ? state.resolution.effectiveLocale || ENGLISH_LOCALE
+    : ENGLISH_LOCALE;
+  const direction = effectiveLocale === ENGLISH_LOCALE ? "ltr" : state.direction;
 
   useEffect(() => {
     const target =
@@ -127,7 +131,13 @@ export function LocalizationRuntimeProvider({
         : typeof document !== "undefined"
           ? document.documentElement
           : null;
+    if (!target) return;
+    const before = { lang: target.lang, dir: target.dir };
     syncDocumentLocaleAttributes(target, effectiveLocale, direction);
+    return () => {
+      if (target.lang === effectiveLocale) target.lang = before.lang;
+      if (target.dir === direction) target.dir = before.dir;
+    };
   }, [documentElement, effectiveLocale, direction]);
 
   const lookup = useMemo(() => {

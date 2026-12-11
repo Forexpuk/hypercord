@@ -25,7 +25,7 @@ function canonicalPackDigest(rawJson: string): string {
  * 5. Admin two-step pack delete rolls server default back to "en" across Core, modules, and <html lang="en">.
  * 6. Logout resets active locale and clears session-scoped cache back to embedded English immediately.
  */
-export async function runLocalizationRuntimeFlow(): Promise<string[]> {
+export async function runLocalizationSettingsAndModuleFlow(): Promise<string[]> {
   const origFetch = window.fetch.bind(window);
   const origLang = document.documentElement.lang;
   const origDir = document.documentElement.dir;

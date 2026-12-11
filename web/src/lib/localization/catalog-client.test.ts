@@ -212,6 +212,32 @@ describe("LOC-04 LocalizationCatalogClient", () => {
     const state = await client.sync();
     expect(state.activeCatalog).toBeNull();
     expect(state.activeDigest).toBeNull();
+    expect(state.resolution.effectiveLocale).toBe("en");
+    expect(state.resolution.serverDefault).toBe("ja");
+    expect(state.resolution.showSelector).toBe(true);
+    expect(state.direction).toBe("ltr");
+  });
+
+  it("keeps explicit locale intent on a failed download and applies the verified catalog on retry", async () => {
+    const ar = makePack("ar", { "settings.title": "الإعدادات" }, "rtl");
+    let unavailable = true;
+    const client = new LocalizationCatalogClient({ storage: null, sha256Hex, fetchImpl: async (url) => {
+      if (url.endsWith("/inventory")) return new Response(JSON.stringify({ revision: 1, server_default: "en", packs: [ar.meta], user_preference: "ar" }));
+      return unavailable ? new Response("unavailable", { status: 503 }) : new Response(ar.raw);
+    }});
+    client.setSession("https://srv.example", "acc-1", "tok-1");
+    const fallback = await client.sync();
+    expect(fallback.resolution.preference).toBe("ar");
+    expect(fallback.resolution.availableLocales).toContain("ar");
+    expect(fallback.resolution.effectiveLocale).toBe("en");
+    expect(fallback.direction).toBe("ltr");
+    expect(fallback.activeCatalog).toBeNull();
+    unavailable = false;
+    const recovered = await client.sync();
+    expect(recovered.resolution.effectiveLocale).toBe("ar");
+    expect(recovered.direction).toBe("rtl");
+    expect(recovered.activeCatalog?.["settings.title"]).toBe("الإعدادات");
+    expect(recovered.activeDigest).toBe(ar.digest);
   });
 
   it("persists preference changes in invocation order even when the first request is slow", async () => {
