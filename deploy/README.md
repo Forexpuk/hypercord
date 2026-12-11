@@ -123,7 +123,7 @@ Use the reviewed STAGE-gated cutover contract in
    sudo visudo -cf /etc/sudoers.d/hypercord-deploy
    ```
 
-   The sudoers rule must remain exact: no wildcard arguments, shell, editor, Docker binary or general root command. The script and optional /etc/hypercord-deploy.conf must be root-owned and not writable by hypercord-deploy. The config file is optional; defaults are /opt/hypercord, Compose project deploy and 14-day backup retention.
+   The sudoers rule must remain exact: no wildcard arguments, shell, editor, Docker binary or general root command. The script and optional /etc/hypercord-deploy.conf must be root-owned and not writable by hypercord-deploy. The config file is optional; defaults are /opt/hypercord and Compose project deploy.
 
 6. Create a dedicated ED25519 SSH key only for GitHub Actions. Disable password and keyboard-interactive SSH authentication and require public-key authentication. Keep the account password unusable: if the host's PAM/sshd refuses public-key login for a locked shadow entry, set a generated high-entropy password hash that is never retained; never assign a human-known password. Make /home/hypercord-deploy and .ssh root-owned and not writable by the account; keep shell startup files root-owned as well. On hosts where sshd reads authorized_keys with the target account's group permissions, use /home/hypercord-deploy as root:root 0755, .ssh as root:hypercord-deploy 0710, and authorized_keys as root:hypercord-deploy 0640. Verify the account can read the key but cannot write it; root:root 0700/0600 can prevent sshd from opening the file on such hosts. Install exactly one public key in the root-owned authorized_keys file using the restriction in deploy/authorized_keys.example:
 
@@ -177,7 +177,7 @@ The health check currently validates the server and SQLite query path. It does n
 
 For separately provisioned encrypted off-site copies of completed deployment archives, see [Encrypted off-site backups](offsite-backup.md). This is an opt-in procedure; it does not run during deployment or replace a scheduled consistent snapshot policy.
 
-- Backups are stored in `/opt/hypercord/backups` (or the configured app directory) with directory mode `0700` and archive mode `0600`; files older than the configured retention are pruned only after the new server passes its health check. Failed rollouts retain both the previous and current pre-deployment backups.
+- Backups are stored in `/opt/hypercord/backups` (or the configured app directory) with directory mode `0700` and archive mode `0600`. Failed rollouts retain both the previous and current pre-deployment backups. Deployment performs no age-based pruning: no local backup retention window is currently enforced. Monitor free space and do not delete archives until a separately approved retention policy and verified off-site recovery process exist.
 - Do not automatically restore a database backup merely because the previous binary failed to start. First inspect migration compatibility and application logs. Restore the data archive only under an explicit recovery procedure, with the server stopped and a second copy of the current volume preserved.
 - Keep the previous image in GHCR for rollback. Do not run `docker image prune -a` as part of deployment.
 - A change to the Caddyfile, coturn configuration, ports, project name or volume topology is an infrastructure change and requires separate review; this image rollout does not overwrite those server-specific files.

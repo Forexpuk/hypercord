@@ -29,6 +29,7 @@ make_fixture() {
   printf 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n' > "$app/deploy/image.env"
   printf 'stale backup payload\n' > "$app/backups/hypercord-data-stale.tar.gz"
   touch -d '30 days ago' "$app/backups/hypercord-data-stale.tar.gz"
+  chmod 600 "$app/backups/hypercord-data-stale.tar.gz"
   chmod 600 "$app/.env" "$app/firebase-sa.json" "$app/deploy/image.env"
   printf '%s' "$app"
 }
@@ -169,7 +170,6 @@ run_deploy() {
     SSH_ORIGINAL_COMMAND="deploy $actor $digest" \
     HYPERCORD_DEPLOY_DIR="$app" \
     HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" \
-    HYPERCORD_BACKUP_RETENTION_DAYS=14 \
     HYPERCORD_BACKUP_IMAGE="$backup_image" \
     DOCKER_BIN="$docker_bin" \
     FAKE_DOCKER_STATE="$state" \
@@ -199,8 +199,9 @@ state="$TMP/success-state"
 if run_deploy "$app" "$state" healthy; then :; else fail 'successful deployment returned non-zero'; fi
 assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'new immutable image reference was not recorded'
 backup_count="$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' | wc -l)"
-assert_eq "$backup_count" '1' 'data-volume backup was not created or stale backup was not pruned after success'
-backup_mode="$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' -printf '%m')"
+assert_eq "$backup_count" '2' 'data-volume backup was not created or pre-existing backup was removed after success'
+[[ -f "$app/backups/hypercord-data-stale.tar.gz" ]] || fail 'pre-existing stale backup was removed after success'
+backup_mode="$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' -printf '%m\n' | sort -u)"
 assert_eq "$backup_mode" '600' 'backup archive must be owner-readable and writable only'
 config_path="$(cat "$state/docker-config-path")"
 [[ -n "$config_path" && ! -e "$config_path" ]] || fail 'temporary Docker credential directory was not removed'

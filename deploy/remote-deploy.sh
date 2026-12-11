@@ -24,7 +24,6 @@ fi
 
 APP_DIR="${HYPERCORD_DEPLOY_DIR:-/opt/hypercord}"
 COMPOSE_PROJECT="${HYPERCORD_COMPOSE_PROJECT:-deploy}"
-BACKUP_RETENTION_DAYS="${HYPERCORD_BACKUP_RETENTION_DAYS:-14}"
 BACKUP_IMAGE="${HYPERCORD_BACKUP_IMAGE:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}"
 APP_ENV="$APP_DIR/.env"
 IMAGE_ENV="$APP_DIR/deploy/image.env"
@@ -47,7 +46,6 @@ case "$host_arch" in
 esac
 [[ "$APP_DIR" == /* ]] || die 'Deployment directory must be an absolute path.'
 [[ "$COMPOSE_PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die 'Invalid Compose project name.'
-[[ "$BACKUP_RETENTION_DAYS" =~ ^[0-9]+$ ]] || die 'Invalid backup retention value.'
 [[ "$BACKUP_IMAGE" =~ ^[A-Za-z0-9._/-]+:[A-Za-z0-9._-]+@sha256:[a-f0-9]{64}$ ]] || die 'Backup utility image must be pinned by immutable SHA-256 digest.'
 [[ -f "$APP_ENV" ]] || die "Missing application environment file: $APP_ENV"
 [[ -f "$COMPOSE_FILE" ]] || die "Missing Compose file: $COMPOSE_FILE"
@@ -321,8 +319,4 @@ image_env_changed=0
 unset COMPOSE_IMAGE_ENV
 rm -f -- "$RECOVERY_FENCE"
 sync -f "$APP_DIR/deploy"
-# Retain backups throughout the rollout and rollback window; prune only after health passes.
-if ! find "$BACKUP_DIR" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' -mtime "+$BACKUP_RETENTION_DAYS" -delete; then
-  log 'Deployment is healthy, but expired backup pruning failed; manual cleanup may be needed.'
-fi
 log 'Deployment successful; new container is healthy.'
