@@ -242,6 +242,96 @@ PROD path are implemented and verified. The current workflow checks
 deployed app health and identity; it does not execute the full deployed
 browser, media, plugin or migration acceptance matrix.
 
+## STAGE acceptance lease and signed review (prepared, not installed)
+
+The root-only `stage_acceptance.py` operator CLI shares the deployment lock
+with the application rollout. Install it and `candidate_evidence.py` next
+to the existing reviewed root-owned installation, without additional sudo
+privileges for either deployment account. A lease is for one exact STAGE
+deployment ID, running container ID/start timestamp, source, OCI index and
+observed platform config ID. It binds the expected immutable GHCR PROD
+predecessor and requires a fresh healthy observation. A prior deployment
+without the recorded application policy requires reconciliation or a new
+approved rollout; do not fabricate historical metadata.
+
+The private root-owned STAGE directory must contain:
+
+- `candidate.json`: the exact record independently retrieved and verified
+  using the trusted main release-run verifier. The operator is responsible
+  for authenticated import into private custody; the local CLI validates
+  identity/shape, not the GitHub API provenance of the imported file.
+- `stage-policy.json`: schema 1 with exactly `issuer`, `suite_sha`,
+  `configuration_digest`, `dependencies_digest`, `client_artifacts_digest`
+  and `schema`. The suite is an immutable source SHA; the digests are
+  SHA-256 identities of reviewed, sanitized configuration/allowed differences,
+  dependency/plugin and applicable signed-client manifests. Do not include
+  secrets or hashes of low-entropy secret values. These manifests require
+  separate operator measurement/review; the CLI observes app/container
+  policy, not external ingress/media configuration.
+- `reviewer-allowed-signers`: OpenSSH allowed-signers file with the trusted
+  independent reviewer principals and public keys, restricted to the
+  `hypercord-stage-acceptance` namespace. Verify reviewer identity, key
+  separation from issuer/deployment accounts, custody and revocation policy
+  independently. Host root and the approved reviewer trust policy remain
+  trusted; distinct principal strings alone do not prove separate humans.
+
+These files and the lease/evidence records must be owner-only (0600);
+directories must be 0700. Use the root-owned CLI directly, not the deploy
+account sudo rules.
+
+```sh
+python3 stage_acceptance.py acquire <deployment-id> <prod-predecessor-sha256> <hours>
+python3 stage_acceptance.py verify <lease-id> <prod-predecessor-sha256>
+python3 stage_acceptance.py revoke <lease-id>
+```
+
+The lease duration is explicitly chosen between 1 and 48 hours (requires
+a reliable UTC host clock). While active it refuses all normal STAGE
+rollouts, including same-digest retries. DEV remains independent. Revoke
+the exact lease or let it expire before replacement. A new lease has a
+new random ID. Out-of-band root actions and Docker restarts are not blocked
+by this advisory lock; verification rejects changed running identity.
+The application policy binds the Compose file, configured limits, network
+identity and private runtime-file generation without hashing secret
+values. Candidate, reviewed policy and signer files are bound by content
+and file generation; changing and restoring their bytes does not revive
+the old lease.
+
+Store redacted evidence in the private
+`acceptance-evidence/<lease-id>/` directory. The mandatory check IDs are
+`ci`, `security`, `identity`, `core`, `media`, `plugins`,
+`configuration`, `migration`, `recovery` and `clients`. Each has a
+`<check>.report` (nonempty actual report bytes, up to 16 MiB) and
+`<check>.json` (schema 1, exact `check`, `lease_sha256`, `suite_sha`,
+`outcome`, nonempty unique `run_ids` and `report_sha256`). CI and
+security run identities must be exactly `github:<release-run-id>:<attempt>`.
+Reviewers must verify all positive and negative observations in the
+approved acceptance matrix, with no skipped mandatory tests. A signature
+does not make synthetic or false evidence a real test result.
+
+The private `review.json` contains schema 1, `lease_sha256` (SHA-256 of
+the exact lease file), `reviewer`, `reviewed_at` (UTC timestamp) and
+`checks` (exact mandatory IDs, each with `outcome` and
+`evidence_sha256` of its JSON envelope). All outcomes must be pass.
+The independent reviewer signs the exact reviewed bytes in trusted
+custody, using their own key and OpenSSH signature namespace
+`hypercord-stage-acceptance`. Store the detached `review.json.sig`
+privately next to the review. The signing key must not be copied to
+the deployment host for this purpose. Verification checks the signature,
+all evidence subjects and content digests, the current lease, predecessor,
+expiry and current observed STAGE instance both before and after the
+evidence checks. No report or host-specific receipt is published.
+
+This is an acceptance verification primitive, not a production
+authorization or a signed OCI provenance mechanism. The separate
+production transaction must retain the STAGE lock across its own
+fresh preflight, require independent PROD approval and validate actual
+predecessor and rollback compatibility. It must not trust a previously
+printed verification result. The disposable rollout E2E now uses real
+OpenSSH signatures and actual Docker restart/update operations to exercise
+the mechanism with synthetic review reports. A full live acceptance
+matrix and the production integration remain outstanding.
+
 ## Shared ingress (prepared, not activated)
 
 Use one Caddy on the production Compose project and the existing 80/443

@@ -15,6 +15,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rollout import BACKUP_IMAGE, DIGEST, Refusal, Target, docker, inspect, rollout
+from stage_acceptance_lab import exercise as exercise_stage_acceptance
 
 
 def rejected(fn, message):
@@ -213,6 +214,7 @@ def main():
             rejected(lambda: rollout(dev, updated, candidate_source, updated, lab=True),
                      "Unresolved deployment")
             print("PASS: failed application fenced, recovery record and backup retained, other contour unchanged")
+            exercise_stage_acceptance(stage, image, updated, candidate_source)
         finally:
             # Only resources created by this disposable test are removed.
             for target in targets:

@@ -16,15 +16,17 @@ import sys
 import tarfile
 import tempfile
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 IMAGE = "ghcr.io/nexxrt/hypercord"
 BACKUP_IMAGE = "alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 SHA = re.compile(r"[0-9a-f]{40}")
 COMPOSE = Path(__file__).resolve().with_name("compose.vps.yml")
+MAX_STAGE_LEASE_HOURS = 48
 
 
 class Refusal(RuntimeError):
@@ -83,6 +85,64 @@ def save(path, record):
             os.unlink(name)
 
 
+@contextmanager
+def target_lock(target):
+    lock_path = target.directory / ".deploy.lock"
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "r+") as lock:
+        owned(lock_path)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise Refusal("Another deployment holds the target lock") from exc
+        yield
+
+
+def private_record(path):
+    owned(path)
+    with path.open("rb") as stream:
+        raw = stream.read(65537)
+    require(len(raw) <= 65536, "Private record too large")
+
+    def unique(items):
+        result = {}
+        for key, value in items:
+            require(key not in result, "Duplicate private record field")
+            result[key] = value
+        return result
+
+    result = json.loads(raw, object_pairs_hook=unique)
+    require(isinstance(result, dict), "Invalid private record")
+    return result
+
+
+def lease_active(record, now=None):
+    now = now or datetime.now(timezone.utc)
+    require(type(record.get("schema")) is int and record["schema"] == 1
+            and record.get("phase") in ("active", "revoked")
+            and isinstance(record.get("lease_id"), str)
+            and re.fullmatch(r"[0-9a-f]{32}", record["lease_id"]), "Invalid STAGE lease")
+    issued = datetime.fromisoformat(record["issued_at"])
+    expires = datetime.fromisoformat(record["expires_at"])
+    require(issued.tzinfo is not None and expires.tzinfo is not None
+            and issued <= now and issued < expires <= issued + timedelta(hours=MAX_STAGE_LEASE_HOURS),
+            "Invalid STAGE lease timestamps")
+    return record["phase"] == "active" and now < expires
+
+
+def stage_lease(target):
+    path = target.directory / "acceptance-lease.json"
+    if path.exists() or path.is_symlink():
+        return private_record(path)
+    return None
+
+
+def require_stage_unleased(target):
+    if target.environment == "stage":
+        lease = stage_lease(target)
+        require(lease is None or not lease_active(lease), "STAGE acceptance lease is active")
+
+
 @dataclass(frozen=True)
 class Target:
     environment: str
@@ -111,6 +171,19 @@ class Target:
         network = inspect("network", self.project + "_edge")
         require(network["Id"] == self.network_id and network["Internal"] is True
                 and network["Driver"] == "bridge", "Unexpected edge network")
+
+    def application_policy(self):
+        # Private metadata detects replacement/edits without persisting secret
+        # values or unsalted hashes of low-entropy runtime settings.
+        runtime = self.directory / "runtime.env"
+        owned(runtime)
+        st = runtime.lstat()
+        return {
+            "network_id": self.network_id, "project": self.project,
+            "cpu": self.cpu, "memory": self.memory,
+            "compose_sha256": hashlib.sha256(COMPOSE.read_bytes()).hexdigest(),
+            "runtime_file": [st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns],
+        }
 
     @property
     def volume(self):
@@ -159,6 +232,10 @@ class Target:
                 and not container["HostConfig"]["PortBindings"]
                 and not container["HostConfig"]["Privileged"]
                 and container["HostConfig"]["ReadonlyRootfs"]
+                and {str(cap).upper() for cap in container["HostConfig"].get("CapDrop") or []} == {"ALL"}
+                and not container["HostConfig"].get("CapAdd")
+                and any(option in ("no-new-privileges", "no-new-privileges:true")
+                        for option in container["HostConfig"].get("SecurityOpt") or [])
                 and container["Config"]["User"] == "10001:10001"
                 and container["HostConfig"]["PidsLimit"] == 128
                 and container["HostConfig"]["NanoCpus"] == int(Decimal(self.cpu) * 10**9)
@@ -240,20 +317,14 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
         digest = image_ref.split("@", 1)[1]
         require(DIGEST.fullmatch(digest), "Expected immutable registry digest")
     state_path = target.directory / "deployment.json"
-    lock_path = target.directory / ".deploy.lock"
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "r+") as lock:
-        owned(lock_path)
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise Refusal("Another deployment holds the target lock") from exc
+    with target_lock(target):
+        require_stage_unleased(target)
         if authorize is not None:
             authorize()
         previous = None
         if state_path.exists() or state_path.is_symlink():
             owned(state_path)
-            previous = json.loads(state_path.read_text())
+            previous = private_record(state_path)
             require(previous.get("phase") == "ready", "Unresolved deployment; operator recovery required")
             require(previous.get("environment") == target.environment
                     and previous.get("project") == target.project
@@ -285,17 +356,21 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
             require(previous.get("container_id") == current["Id"]
                     and previous.get("started_at") == current["State"]["StartedAt"],
                     "Running instance changed; operator reconciliation required")
+            require(previous.get("application_policy") == target.application_policy(),
+                    "Application policy changed; operator reconciliation required")
             if authorize is not None:
                 authorize()
             return previous
         target.compose(image_ref, "config", "--quiet")
         if authorize is not None:
             authorize()
+        application_policy = target.application_policy()
         record = {"phase": "pending", "environment": target.environment, "project": target.project,
                   "network_id": target.network_id, "digest": digest, "image_id": image_id,
                   "source_sha": source_sha, "previous": previous and {
                       k: previous[k] for k in ("digest", "image_id", "source_sha")},
-                  "backup": None, "created_at": datetime.now(timezone.utc).isoformat()}
+                  "backup": None, "application_policy": application_policy,
+                  "created_at": datetime.now(timezone.utc).isoformat()}
         save(state_path, record)
         candidate_started = False
         try:
@@ -313,6 +388,7 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
                            "--wait", "--wait-timeout", str(wait), "nonprod-app", timeout=wait + 30)
             observed = target.container(image_ref)
             target.verify(observed, image_id, healthy=True)
+            require(target.application_policy() == application_policy, "Application policy changed during deployment")
             bind_observed_instance(record, observed)
             record["phase"] = "ready"
             save(state_path, record)
@@ -332,6 +408,8 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
                                    "--wait", "--wait-timeout", str(wait), "nonprod-app", timeout=wait + 30)
                     observed = target.container(previous["image_id"])
                     target.verify(observed, previous["image_id"], healthy=True)
+                    require(previous.get("application_policy") == target.application_policy(),
+                            "Previous application policy changed; operator reconciliation required")
                     bind_observed_instance(previous, observed)
                     save(state_path, previous)
                 except BaseException:
