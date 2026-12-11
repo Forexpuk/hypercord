@@ -6,11 +6,11 @@ This policy accompanies the proposed HyperCord Community License. It is guidance
 
 The name **HyperCord**, the HyperCord logo, and project branding identify the official project. Copyright permission to use, modify, or redistribute HyperCord code does not automatically grant trademark permission.
 
-nexxrt and Forexpuk are equal project co-authors. Reserved decisions about official project identity and project-wide commercial licensing require written approval from both co-authors, together with any additional rights holder whose permission is required. Neither co-author may imply the other's endorsement or grant rights in another person's marks. Routine official releases under previously approved policies do not need a new joint brand approval; see GOVERNANCE.md. Founder Products under HCL Section 16 must have distinct identities and do not gain official branding rights.
+nexxrt and Forexpuk are equal project co-authors. Under the proposed FOUNDERS_AGREEMENT.md, official HyperCord branding is shared for official-project purposes, with equal non-exclusive use permissions from each Founder to the extent of their actual rights. Neither may claim exclusive ownership against the other based merely on repository or domain administration. Registration, assignment or exclusive licensing affecting shared brand rights requires the agreed reserved-decision process and relevant rights-holder permission. This draft is not proof of registered trademark ownership. Reserved decisions about official project identity and project-wide commercial licensing require written approval from both co-authors, together with any additional rights holder whose permission is required. Neither co-author may imply the other's endorsement or grant rights in another person's marks. Routine official releases under previously approved policies do not need a new joint brand approval; see GOVERNANCE.md. Founder Products under HCL Section 16 must have distinct identities and do not gain official branding rights.
 
 ## Forks and independent distributions
 
-You may create, publish, and maintain a fork. You may give it your own name, logo, domain, and visual identity.
+You may create, publish, and maintain a fork. You may give it your own name, logo, domain, and visual identity. Each Founder may independently establish, register, own, license, sell or change a distinct brand for their own product without the other Founder's consent. Independently created branding does not automatically become common property or grant the other Founder any rights. Neither separation nor a business transfer automatically transfers shared HyperCord branding.
 
 When describing a fork, you may use truthful compatibility or origin statements such as:
 

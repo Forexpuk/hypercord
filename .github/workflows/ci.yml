@@ -53,6 +53,9 @@ jobs:
       - name: Test licensing scope and package metadata
         run: python3 -m unittest discover -s scripts/tests -p 'test_licensing.py' -v
 
+      - name: Test upstream admission evidence tooling
+        run: python3 -m unittest discover -s scripts/tests -p 'test_upstream_admission.py' -v
+
       - name: Test Alpine package source inventory
         run: python3 -m unittest discover -s scripts/tests -p 'test_alpine_source_inventory.py' -v
 

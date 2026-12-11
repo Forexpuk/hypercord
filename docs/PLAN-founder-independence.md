@@ -16,10 +16,12 @@ Acceptance criteria:
 - [x] Verify CI and Security at revision 83b1ff6: CI run 48779410776 and Security run 48779338548 passed.
 - [x] Add advance permission for qualifying product business sales/change of control, including written assumption, product-specific successor rights, anti-circumvention and non-retroactivity.
 - [x] Define unilateral withdrawal, objective notice/cutoff, frozen reciprocal pool, continuing routine governance and preservation of vested grants.
-- [ ] Verify CI at the current revised upstream-admission revision.
+- [x] Record shared official brand rights and freedom to establish a distinct independent brand, subject to actual rights held.
+- [x] Implement and verify exact-scope upstream transfer evidence tooling and regression tests (no automatic legal admission). Local verification: 92 tests passed (27 licensing, 8 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests); HCL copies byte-identical; MIT unchanged. Actual upstream adoption and first real authorised transfer remain deferred.
+- [ ] Verify CI at the current revised admission-tooling revision.
 - [ ] Complete rights schedule, identify parties, choose law/forum, obtain both signatures and affected rights-holder consent, and review legal enforceability before public adoption.
 - [ ] Resolve existing third-party licence audit release blockers independently.
 
 Out of scope: signing for either Founder, changing repository ownership/branch protections, releasing software, altering runtime code, changing pre-existing contracts or user-data rights.
 
-Next action: review the exact revised draft together, complete the rights schedule with immutable scoped snapshots and consent evidence, settle execution details, and independently review enforceability. Do not equate green textual tests with legal effectiveness.
+Owner scope decision: defer existing-IP inventory, separate deployment, and legal execution. Current work is the upstream admission evidence procedure and shared/independent branding only. The unresolved rights schedule, consent and legal review remain adoption prerequisites, not current work. Do not equate green textual tests with legal effectiveness.

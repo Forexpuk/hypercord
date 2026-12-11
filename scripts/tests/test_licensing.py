@@ -305,6 +305,32 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("with the same scope, consent and integration evidence required by Section 2", separation)
         self.assertIn("Neither receives automatic special rights", separation)
 
+    def test_shared_brand_and_independent_brand_permissions_are_distinct(self) -> None:
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        marks = (ROOT / "TRADEMARKS.md").read_text(encoding="utf-8")
+        governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
+        public = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("equal non-exclusive permission to use those official marks", agreement)
+        self.assertIn("to the extent of rights each actually owns or controls", agreement)
+        self.assertIn("Each Founder may independently create, register, own, use, license, change or sell a distinct brand", agreement)
+        self.assertIn("without the other's consent", agreement)
+        self.assertIn("Neither may present a Founder Product as the official HyperCord project", agreement)
+        self.assertIn("Independently created branding does not automatically become common property", marks)
+        self.assertIn("Neither separation nor a business transfer automatically transfers shared HyperCord branding", marks)
+        self.assertIn("is not a reserved decision and requires no other-Founder consent", governance)
+        self.assertIn("This public License grants no additional trademark rights", public)
+
+    def test_automated_upstream_evidence_does_not_activate_grants(self) -> None:
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        guide = (ROOT / "docs" / "UPSTREAM_ADMISSION.md").read_text(encoding="utf-8")
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("A generated candidate, automated comparison or pending evidence record is not a final admission and creates no rights", agreement)
+        self.assertIn("No ordinary fork PR requires this tooling", contributing)
+        self.assertIn("pending_manual_admission", guide)
+        self.assertIn("effective_at", guide)
+        self.assertIn("test_upstream_admission.py", ci)
+
     def test_infrastructure_permission_is_separate_from_independent_ip_grant(self) -> None:
         agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
         governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
