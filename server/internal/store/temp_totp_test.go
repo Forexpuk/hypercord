@@ -1,0 +1,150 @@
+package store
+
+import (
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func seedTempTotpUser(t *testing.T, st *Store, userID, username string, disabled, isBot bool) {
+	t.Helper()
+	err := st.CreateUserByAdmin(10, User{
+		UserID:         userID,
+		Username:       username,
+		Role:           "member",
+		Permissions:    DefaultUserPermissions("member"),
+		KdfSalt:        "salt-" + username,
+		AuthPubkey:     make([]byte, 32),
+		IdentityPubkey: make([]byte, 32),
+		BundleVersion:  2,
+		EncKeyBundle:   "{}",
+		Disabled:       disabled,
+		IsBot:          isBot,
+	}, Device{
+		DeviceID: "dev-" + userID,
+		UserID:   userID,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if disabled {
+		if _, err := st.DB.Exec(`UPDATE users SET disabled = 1 WHERE user_id = ?`, userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if isBot {
+		if _, err := st.DB.Exec(`UPDATE users SET is_bot = 1 WHERE user_id = ?`, userID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestTempTotpCodeAtomicConcurrencyAndReplay(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	seedTempTotpUser(t, st, "u-concurrent", "alice", false, false)
+
+	if err := st.SetTempTotpCode("u-concurrent", "123456"); err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 16
+	start := make(chan struct{})
+	var wins atomic.Int32
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			<-start
+			if st.ConsumeTempTotpCode("u-concurrent", "123456") {
+				wins.Add(1)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if wins.Load() != 1 {
+		t.Fatalf("expected exactly 1 concurrent winner, got %d", wins.Load())
+	}
+	if st.ConsumeTempTotpCode("u-concurrent", "123456") {
+		t.Fatal("consumed temporary TOTP code was accepted a second time")
+	}
+}
+
+func TestTempTotpCodeExpirySupersedeAndTargetValidation(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	seedTempTotpUser(t, st, "u-alice", "alice", false, false)
+	seedTempTotpUser(t, st, "u-disabled", "disabled-user", true, false)
+	seedTempTotpUser(t, st, "u-bot", "bot-user", false, true)
+
+	now := time.Now().Unix()
+	// Expired code rejected fail-closed.
+	if err := st.SetTempTotpCodeWithExpiry("u-alice", "111222", now+60); err != nil {
+		t.Fatal(err)
+	}
+	if st.ConsumeTempTotpCodeAt("u-alice", "111222", now+61) {
+		t.Fatal("expired temporary TOTP code was accepted")
+	}
+
+	// Exact boundary still succeeds once; subsequent retry fails.
+	if !st.ConsumeTempTotpCodeAt("u-alice", "111222", now+60) {
+		t.Fatal("valid non-expired temporary TOTP code was rejected")
+	}
+	if st.ConsumeTempTotpCodeAt("u-alice", "111222", now+60) {
+		t.Fatal("replayed temporary TOTP code was accepted")
+	}
+
+	// Superseded code is invalidated when a newer code is issued.
+	if err := st.SetTempTotpCodeWithExpiry("u-alice", "333444", now+120); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetTempTotpCodeWithExpiry("u-alice", "555666", now+120); err != nil {
+		t.Fatal(err)
+	}
+	if st.ConsumeTempTotpCodeAt("u-alice", "333444", now) {
+		t.Fatal("superseded temporary TOTP code was accepted")
+	}
+	if !st.ConsumeTempTotpCodeAt("u-alice", "555666", now) {
+		t.Fatal("latest temporary TOTP code was rejected")
+	}
+
+	// Legacy row without temp_totp_expires_at (0) fails closed.
+	if _, err := st.DB.Exec(`UPDATE users SET temp_totp_code = '777888', temp_totp_expires_at = 0, totp_reset_required = 1 WHERE user_id = ?`, "u-alice"); err != nil {
+		t.Fatal(err)
+	}
+	if st.ConsumeTempTotpCodeAt("u-alice", "777888", now) {
+		t.Fatal("temporary TOTP code with missing expiry was accepted")
+	}
+
+	// UpdateUserTotpSecret clears temp_totp_code and temp_totp_expires_at.
+	if err := st.SetTempTotpCodeWithExpiry("u-alice", "999000", now+300); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateUserTotpSecret("u-alice", "JBSWY3DPEHPK3PXP"); err != nil {
+		t.Fatal(err)
+	}
+	if st.ConsumeTempTotpCodeAt("u-alice", "999000", now) {
+		t.Fatal("temporary TOTP code survived UpdateUserTotpSecret")
+	}
+
+	// Missing, disabled, and bot accounts fail SetTempTotpCode with ErrNotFound.
+	for _, target := range []string{"u-missing", "u-disabled", "u-bot"} {
+		if err := st.SetTempTotpCode(target, "123123"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("SetTempTotpCode(%s) = %v, want ErrNotFound", target, err)
+		}
+		if st.ConsumeTempTotpCode(target, "123123") {
+			t.Fatalf("ConsumeTempTotpCode(%s) succeeded unexpectedly", target)
+		}
+	}
+}
