@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"hypercord/server/internal/auth"
+	"hypercord/server/internal/e2ee"
 	"hypercord/server/internal/store"
 	"hypercord/server/internal/totp"
 )
@@ -32,19 +33,22 @@ func verifyAndConsumeTOTP(st *store.Store, userID, secret, code string, now time
 }
 
 type registerReq struct {
-	SetupToken       string `json:"setup_token"`
-	InviteCode       string `json:"invite_code"`
-	Username         string `json:"username"`
-	DeviceID         string `json:"device_id"`
-	DeviceName       string `json:"device_name"`
-	KdfSalt          string `json:"kdf_salt"`
-	AuthPubkey       string `json:"auth_pubkey"`
-	IdentityPubkey   string `json:"identity_pubkey"`
-	EncKeyBundle     string `json:"enc_key_bundle"`
-	BundleVersion    int    `json:"bundle_version"`
-	SyncKey          string `json:"sync_key"`
-	EncryptedRoomKey string `json:"encrypted_room_key"`
-	CaptchaGrant     string `json:"captcha_grant"`
+	UserID             string `json:"user_id"`
+	KeyGeneration      int64  `json:"key_generation"`
+	KeyRecordSignature string `json:"key_record_signature"`
+	SetupToken         string `json:"setup_token"`
+	InviteCode         string `json:"invite_code"`
+	Username           string `json:"username"`
+	DeviceID           string `json:"device_id"`
+	DeviceName         string `json:"device_name"`
+	KdfSalt            string `json:"kdf_salt"`
+	AuthPubkey         string `json:"auth_pubkey"`
+	IdentityPubkey     string `json:"identity_pubkey"`
+	EncKeyBundle       string `json:"enc_key_bundle"`
+	BundleVersion      int    `json:"bundle_version"`
+	SyncKey            string `json:"sync_key"`
+	EncryptedRoomKey   string `json:"encrypted_room_key"`
+	CaptchaGrant       string `json:"captcha_grant"`
 }
 
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +71,11 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	u, d, rk, totpSecret, err := s.prepareNewUser(uuid.NewString(), req, "admin", true)
+	newUserID := req.UserID
+	if newUserID == "" {
+		newUserID = uuid.NewString()
+	}
+	u, d, rk, totpSecret, err := s.prepareNewUser(newUserID, req, "admin", true)
 	if err != nil {
 		if errors.Is(err, errInvalidRegistrationFields) {
 			s.auth.RecordFailure(ip, req.Username)
@@ -112,7 +120,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	newUserID := uuid.NewString()
+	newUserID := req.UserID
+	if newUserID == "" {
+		newUserID = uuid.NewString()
+	}
 	u, d, rk, totpSecret, err := s.prepareNewUser(newUserID, req, "", false)
 	if err != nil {
 		if errors.Is(err, errInvalidRegistrationFields) {
@@ -156,11 +167,18 @@ func (s *Server) prepareNewUser(userID string, req registerReq, role string, wit
 		bundleVersion = 1
 	}
 	if bundleVersion == 2 {
-		if req.SyncKey != "" {
+		if req.SyncKey != "" || req.UserID != userID || req.KeyGeneration != 1 {
+			return store.User{}, store.Device{}, nil, "", errInvalidRegistrationFields
+		}
+		parsedUserID, parseErr := uuid.Parse(userID)
+		if parseErr != nil || parsedUserID.String() != userID {
 			return store.User{}, store.Device{}, nil, "", errInvalidRegistrationFields
 		}
 		salt, err := decodeB64(req.KdfSalt)
 		if err != nil || len(salt) != 16 {
+			return store.User{}, store.Device{}, nil, "", errInvalidRegistrationFields
+		}
+		if !store.IsValidEncryptedBundleEnvelope(req.EncKeyBundle) {
 			return store.User{}, store.Device{}, nil, "", errInvalidRegistrationFields
 		}
 	} else if bundleVersion == 1 {
@@ -175,7 +193,19 @@ func (s *Server) prepareNewUser(userID string, req registerReq, role string, wit
 		return store.User{}, store.Device{}, nil, "", errInvalidRegistrationFields
 	}
 	idPub, err := decodeB64(req.IdentityPubkey)
-	if err != nil || len(idPub) != 32 {
+	if err != nil || len(idPub) != 32 || e2ee.ValidateX25519PublicKey(idPub) != nil {
+		return store.User{}, store.Device{}, nil, "", errInvalidRegistrationFields
+	}
+	var keyRecordSignature []byte
+	if bundleVersion == 2 {
+		keyRecordSignature, err = decodeB64(req.KeyRecordSignature)
+		if err != nil || len(keyRecordSignature) != 64 {
+			return store.User{}, store.Device{}, nil, "", errInvalidRegistrationFields
+		}
+		if e2ee.VerifyAccountKeyRecord(userID, uint64(req.KeyGeneration), authPub, idPub, nil, keyRecordSignature) != nil {
+			return store.User{}, store.Device{}, nil, "", errInvalidRegistrationFields
+		}
+	} else if req.UserID != "" || req.KeyGeneration != 0 || req.KeyRecordSignature != "" {
 		return store.User{}, store.Device{}, nil, "", errInvalidRegistrationFields
 	}
 	if req.DeviceID == "" {
@@ -196,19 +226,27 @@ func (s *Server) prepareNewUser(userID string, req registerReq, role string, wit
 	}
 	now := time.Now().Unix()
 	u := store.User{
-		UserID:         userID,
-		Username:       req.Username,
-		Role:           role,
-		KdfSalt:        req.KdfSalt,
-		AuthPubkey:     authPub,
-		IdentityPubkey: idPub,
-		EncKeyBundle:   req.EncKeyBundle,
-		BundleVersion:  bundleVersion,
-		SyncKey:        req.SyncKey,
-		TotpSecret:     totpSecret,
-		TotpVerified:   false,
-		StatusColor:    "#5865F2",
-		CreatedAt:      now,
+		UserID:             userID,
+		Username:           req.Username,
+		Role:               role,
+		KdfSalt:            req.KdfSalt,
+		AuthPubkey:         authPub,
+		IdentityPubkey:     idPub,
+		KeyGeneration:      req.KeyGeneration,
+		KeyRecordSignature: keyRecordSignature,
+		KeyRecordSignerUserID: func() string {
+			if bundleVersion == 2 {
+				return userID
+			}
+			return ""
+		}(),
+		EncKeyBundle:  req.EncKeyBundle,
+		BundleVersion: bundleVersion,
+		SyncKey:       req.SyncKey,
+		TotpSecret:    totpSecret,
+		TotpVerified:  false,
+		StatusColor:   "#5865F2",
+		CreatedAt:     now,
 	}
 	d := store.Device{
 		DeviceID:     req.DeviceID,
@@ -219,6 +257,14 @@ func (s *Server) prepareNewUser(userID string, req registerReq, role string, wit
 		LastSeenAt:   now,
 	}
 	var rk *store.RoomKey
+	if withInitialRoomKey && bundleVersion == 2 {
+		context := e2ee.RoomKeyContext{
+			RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: userID,
+		}
+		if req.EncryptedRoomKey == "" || e2ee.ValidateRoomKeyEnvelopeV3ForRecipient(req.EncryptedRoomKey, context, false) != nil {
+			return store.User{}, store.Device{}, nil, "", errInvalidRegistrationFields
+		}
+	}
 	if withInitialRoomKey && req.EncryptedRoomKey != "" {
 		rk = &store.RoomKey{
 			Epoch:            1,
@@ -721,6 +767,7 @@ func (s *Server) handleUpdateBundle(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		EncKeyBundle  string `json:"enc_key_bundle"`
 		BundleVersion int    `json:"bundle_version"`
+		KdfSalt       string `json:"kdf_salt"`
 	}
 	if err := decodeJSONBody(w, r, &req, 1<<20); err != nil || req.EncKeyBundle == "" {
 		if err != nil {
@@ -737,7 +784,18 @@ func (s *Server) handleUpdateBundle(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "unsupported bundle version")
 		return
 	}
-	if err := s.store.UpdateUserBundleVersion(userID, req.EncKeyBundle, req.BundleVersion); err != nil {
+	if req.BundleVersion == 2 && !store.IsValidEncryptedBundleEnvelope(req.EncKeyBundle) {
+		writeErr(w, http.StatusBadRequest, "enc_key_bundle must be a valid XChaCha20-Poly1305 envelope")
+		return
+	}
+	if req.BundleVersion == 2 && req.KdfSalt != "" {
+		salt, err := base64.RawURLEncoding.DecodeString(req.KdfSalt)
+		if err != nil || len(salt) != 16 {
+			writeErr(w, http.StatusBadRequest, "kdf_salt must be a 16-byte base64url value for bundle migration")
+			return
+		}
+	}
+	if err := s.store.UpdateUserBundleVersion(userID, req.EncKeyBundle, req.BundleVersion, req.KdfSalt); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, http.StatusConflict, "bundle version cannot be downgraded or account is missing")
 		} else {

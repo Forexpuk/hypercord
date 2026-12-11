@@ -13,6 +13,7 @@ import (
 	"hypercord/server/internal/auth"
 	"hypercord/server/internal/store"
 	"hypercord/server/internal/totp"
+	"hypercord/server/pkg/moduleapi/v2/keyvalidation"
 )
 
 func publicUserSummary(u store.User, online bool, platforms []string, presence string) map[string]any {
@@ -220,22 +221,21 @@ func (s *Server) registerUserTools() {
 
 	s.registerTool(ToolDef{
 		Name:          "users_create",
-		Description:   "Create a Zero-Knowledge v2 user account directly with client-supplied keys and bundle (admin only)",
+		Description:   "Create a Zero-Knowledge v2 user account with client-supplied keys and encrypted bundle (admin only). No room key is granted at creation; the user must log in once to enroll a signed account key record before room-key distribution.",
 		RequiredScope: ScopeUsersWrite,
 		AdminOnly:     true,
 		InputSchema: map[string]any{
 			"type":     "object",
 			"required": []string{"username", "kdf_salt", "auth_pubkey", "identity_pubkey", "enc_key_bundle"},
 			"properties": map[string]any{
-				"username":           map[string]any{"type": "string", "minLength": 2, "maxLength": 32},
-				"role":               map[string]any{"type": "string", "enum": []string{"member", "admin"}},
-				"kdf_salt":           map[string]any{"type": "string"},
-				"auth_pubkey":        map[string]any{"type": "string"},
-				"identity_pubkey":    map[string]any{"type": "string"},
-				"enc_key_bundle":     map[string]any{"type": "string"},
-				"device_id":          map[string]any{"type": "string"},
-				"device_name":        map[string]any{"type": "string"},
-				"encrypted_room_key": map[string]any{"type": "string"},
+				"username":        map[string]any{"type": "string", "minLength": 2, "maxLength": 32},
+				"role":            map[string]any{"type": "string", "enum": []string{"member", "admin"}},
+				"kdf_salt":        map[string]any{"type": "string"},
+				"auth_pubkey":     map[string]any{"type": "string"},
+				"identity_pubkey": map[string]any{"type": "string"},
+				"enc_key_bundle":  map[string]any{"type": "string"},
+				"device_id":       map[string]any{"type": "string"},
+				"device_name":     map[string]any{"type": "string"},
 			},
 		},
 		Handler: func(ctx context.Context, actor *Actor, args map[string]any) (any, error) {
@@ -276,12 +276,15 @@ func (s *Server) registerUserTools() {
 				return nil, err
 			}
 			idPub, err := decodeB64Any(idPubStr)
-			if err != nil || len(idPub) != 32 {
-				return nil, fmt.Errorf("%w: identity_pubkey must decode to 32 bytes", errInvalidParams)
+			if err != nil || len(idPub) != 32 || !keyvalidation.ValidX25519PublicKey(idPub) {
+				return nil, fmt.Errorf("%w: identity_pubkey must be a valid X25519 public key", errInvalidParams)
 			}
 			encBundle, err := reqString(args, "enc_key_bundle")
 			if err != nil {
 				return nil, err
+			}
+			if !store.IsValidEncryptedBundleEnvelope(encBundle) {
+				return nil, fmt.Errorf("%w: enc_key_bundle must be a valid XChaCha20-Poly1305 envelope", errInvalidParams)
 			}
 			devID, _, err := optString(args, "device_id")
 			if err != nil {
@@ -297,11 +300,6 @@ func (s *Server) registerUserTools() {
 			if devName == "" {
 				devName = "MCP Provisioned Device"
 			}
-			encRoomKey, _, err := optString(args, "encrypted_room_key")
-			if err != nil {
-				return nil, err
-			}
-
 			totpSecret, err := totp.GenerateSecret()
 			if err != nil {
 				return nil, err
@@ -329,27 +327,18 @@ func (s *Server) registerUserTools() {
 				CreatedAt:    now,
 				LastSeenAt:   now,
 			}
-			var rk *store.RoomKey
-			if encRoomKey != "" {
-				rk = &store.RoomKey{
-					Epoch:            1,
-					UserID:           userID,
-					EncryptedRoomKey: encRoomKey,
-					GrantedBy:        actor.UserID,
-					CreatedAt:        now,
-				}
-			}
-			if err := s.store.CreateUserByAdmin(s.cfg.MaxUsers, u, d, rk); err != nil {
+			if err := s.store.CreateUserByAdmin(s.cfg.MaxUsers, u, d, nil); err != nil {
 				return nil, err
 			}
 			return map[string]any{
-				"user_id":        u.UserID,
-				"username":       u.Username,
-				"role":           u.Role,
-				"device_id":      d.DeviceID,
-				"bundle_version": 2,
-				"totp_secret":    totpSecret,
-				"otpauth_uri":    totp.OtpauthURI("HyperCord", u.Username, totpSecret),
+				"user_id":               u.UserID,
+				"username":              u.Username,
+				"role":                  u.Role,
+				"device_id":             d.DeviceID,
+				"bundle_version":        2,
+				"key_record_enrollment": "pending_first_login",
+				"totp_secret":           totpSecret,
+				"otpauth_uri":           totp.OtpauthURI("HyperCord", u.Username, totpSecret),
 			}, nil
 		},
 	})

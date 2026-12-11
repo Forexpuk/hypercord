@@ -3,8 +3,6 @@ package e2e
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -230,20 +228,22 @@ func TestWebFullProtocolE2E(t *testing.T) {
 	}
 
 	// 2. Setup Alice (admin) + TOTP verify
-	pubA, _, _ := ed25519.GenerateKey(rand.Reader)
-	idA := make([]byte, 32)
-	_, _ = rand.Read(idA)
+	userIDA, pubA, idA, keyRecordA, _ := newE2EAccountKeyMaterial(t)
+	sealedInitialA := sealE2EInitialRoomKey(t, userIDA, idA, make([]byte, 32))
 	code, setupRes := httpJSON(t, "POST", ts.URL+"/api/setup", "", map[string]any{
-		"setup_token":        "e2e-setup-token",
-		"username":           "alice",
-		"device_id":          "web-alice-1",
-		"device_name":        "Edge Alice",
-		"kdf_salt":           base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
-		"bundle_version":     2,
-		"auth_pubkey":        base64.RawURLEncoding.EncodeToString(pubA),
-		"identity_pubkey":    base64.RawURLEncoding.EncodeToString(idA),
-		"enc_key_bundle":     "alice-bundle",
-		"encrypted_room_key": "sealed-room-1",
+		"user_id":              userIDA,
+		"key_generation":       1,
+		"key_record_signature": keyRecordA,
+		"setup_token":          "e2e-setup-token",
+		"username":             "alice",
+		"device_id":            "web-alice-1",
+		"device_name":          "Edge Alice",
+		"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
+		"bundle_version":       2,
+		"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pubA),
+		"identity_pubkey":      base64.RawURLEncoding.EncodeToString(idA),
+		"enc_key_bundle":       e2eEncryptedBundleEnvelope,
+		"encrypted_room_key":   sealedInitialA,
 	})
 	if code != 201 {
 		t.Fatalf("setup status=%d %v", code, setupRes)
@@ -264,19 +264,20 @@ func TestWebFullProtocolE2E(t *testing.T) {
 	}
 	inviteCode := invRes["invite_code"].(string)
 
-	pubB, _, _ := ed25519.GenerateKey(rand.Reader)
-	idB := make([]byte, 32)
-	_, _ = rand.Read(idB)
+	userIDB, pubB, idB, keyRecordB, _ := newE2EAccountKeyMaterial(t)
 	code, regB := httpJSON(t, "POST", ts.URL+"/api/register", "", map[string]any{
-		"invite_code":     inviteCode,
-		"username":        "bob",
-		"device_id":       "web-bob-1",
-		"device_name":     "Edge Bob",
-		"kdf_salt":        base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
-		"bundle_version":  2,
-		"auth_pubkey":     base64.RawURLEncoding.EncodeToString(pubB),
-		"identity_pubkey": base64.RawURLEncoding.EncodeToString(idB),
-		"enc_key_bundle":  "bob-bundle",
+		"user_id":              userIDB,
+		"key_generation":       1,
+		"key_record_signature": keyRecordB,
+		"invite_code":          inviteCode,
+		"username":             "bob",
+		"device_id":            "web-bob-1",
+		"device_name":          "Edge Bob",
+		"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
+		"bundle_version":       2,
+		"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pubB),
+		"identity_pubkey":      base64.RawURLEncoding.EncodeToString(idB),
+		"enc_key_bundle":       e2eEncryptedBundleEnvelope,
 	})
 	if code != 201 {
 		t.Fatalf("register bob failed: %d %v", code, regB)
@@ -295,19 +296,20 @@ func TestWebFullProtocolE2E(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("Charlie invite failed: %d", code)
 	}
-	pubC, _, _ := ed25519.GenerateKey(rand.Reader)
-	idC := make([]byte, 32)
-	_, _ = rand.Read(idC)
+	userIDC, pubC, idC, keyRecordC, _ := newE2EAccountKeyMaterial(t)
 	code, regC := httpJSON(t, "POST", ts.URL+"/api/register", "", map[string]any{
-		"invite_code":     invC["invite_code"],
-		"username":        "charlie",
-		"device_id":       "web-charlie-1",
-		"device_name":     "Edge Charlie",
-		"kdf_salt":        base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
-		"bundle_version":  2,
-		"auth_pubkey":     base64.RawURLEncoding.EncodeToString(pubC),
-		"identity_pubkey": base64.RawURLEncoding.EncodeToString(idC),
-		"enc_key_bundle":  "charlie-bundle",
+		"user_id":              userIDC,
+		"key_generation":       1,
+		"key_record_signature": keyRecordC,
+		"invite_code":          invC["invite_code"],
+		"username":             "charlie",
+		"device_id":            "web-charlie-1",
+		"device_name":          "Edge Charlie",
+		"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
+		"bundle_version":       2,
+		"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pubC),
+		"identity_pubkey":      base64.RawURLEncoding.EncodeToString(idC),
+		"enc_key_bundle":       e2eEncryptedBundleEnvelope,
 	})
 	if code != 201 {
 		t.Fatalf("register Charlie failed: %d %v", code, regC)
@@ -766,21 +768,23 @@ func TestTypingIndicatorChannelScopedE2E(t *testing.T) {
 	ts, _ := startE2EServer(t)
 
 	setupUser := func(username, deviceID string, isAdmin bool, inviteCode string) (string, string) {
-		pub, _, _ := ed25519.GenerateKey(rand.Reader)
-		idPub := make([]byte, 32)
-		_, _ = rand.Read(idPub)
+		userID, pub, idPub, keyRecordSignature, _ := newE2EAccountKeyMaterial(t)
 		var secret string
 		if isAdmin {
+			initialRoomKey := sealE2EInitialRoomKey(t, userID, idPub, make([]byte, 32))
 			code, res := httpJSON(t, "POST", ts.URL+"/api/setup", "", map[string]any{
-				"setup_token":        "e2e-setup-token",
-				"username":           username,
-				"device_id":          deviceID,
-				"kdf_salt":           base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
-				"bundle_version":     2,
-				"auth_pubkey":        base64.RawURLEncoding.EncodeToString(pub),
-				"identity_pubkey":    base64.RawURLEncoding.EncodeToString(idPub),
-				"enc_key_bundle":     username + "-bundle",
-				"encrypted_room_key": "sealed-room-1",
+				"user_id":              userID,
+				"key_generation":       1,
+				"key_record_signature": keyRecordSignature,
+				"setup_token":          "e2e-setup-token",
+				"username":             username,
+				"device_id":            deviceID,
+				"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
+				"bundle_version":       2,
+				"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pub),
+				"identity_pubkey":      base64.RawURLEncoding.EncodeToString(idPub),
+				"enc_key_bundle":       e2eEncryptedBundleEnvelope,
+				"encrypted_room_key":   initialRoomKey,
 			})
 			if code != 201 {
 				t.Fatalf("setup %s failed: %d %v", username, code, res)
@@ -788,14 +792,17 @@ func TestTypingIndicatorChannelScopedE2E(t *testing.T) {
 			secret = res["totp_secret"].(string)
 		} else {
 			code, res := httpJSON(t, "POST", ts.URL+"/api/register", "", map[string]any{
-				"invite_code":     inviteCode,
-				"username":        username,
-				"device_id":       deviceID,
-				"kdf_salt":        base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
-				"bundle_version":  2,
-				"auth_pubkey":     base64.RawURLEncoding.EncodeToString(pub),
-				"identity_pubkey": base64.RawURLEncoding.EncodeToString(idPub),
-				"enc_key_bundle":  username + "-bundle",
+				"user_id":              userID,
+				"key_generation":       1,
+				"key_record_signature": keyRecordSignature,
+				"invite_code":          inviteCode,
+				"username":             username,
+				"device_id":            deviceID,
+				"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
+				"bundle_version":       2,
+				"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pub),
+				"identity_pubkey":      base64.RawURLEncoding.EncodeToString(idPub),
+				"enc_key_bundle":       e2eEncryptedBundleEnvelope,
 			})
 			if code != 201 {
 				t.Fatalf("register %s failed: %d %v", username, code, res)

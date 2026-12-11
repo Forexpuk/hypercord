@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"strings"
@@ -289,7 +290,7 @@ func (s *Server) registerChatTools() {
 
 	s.registerTool(ToolDef{
 		Name:          "room_keys_list",
-		Description:   "Fetch sealed E2EE room keys granted to the authenticated MCP key, bot, or user",
+		Description:   "Fetch sealed E2EE room keys and their client-verifiable grant_batches proofs for the authenticated MCP key, bot, or user. Each signed batch is scoped to one recipient and may cover multiple epochs; verify its Ed25519 signature against the actor's trusted account key record and match batch_id, epoch, recipient type/ID, and envelope hash before unsealing. An empty keys[].grant_batch_id identifies a legacy unbatched grant. For hc-seal-v3 unsealing, use room_scope=global and each key's epoch and recipient ID; recipient_type is mcp when key_scope=mcp_key, otherwise user. v3 envelopes require this exact context; legacy v1/v2 envelopes do not.",
 		RequiredScope: ScopeChatRead,
 		InputSchema: map[string]any{
 			"type":       "object",
@@ -309,12 +310,37 @@ func (s *Server) registerChatTools() {
 					latestEpoch = rk.Epoch
 				}
 			}
+			grantRecipientType, grantRecipientID := "user", actor.UserID
+			if keyScope == "mcp_key" {
+				grantRecipientType, grantRecipientID = "mcp", actor.KeyID
+			}
+			grantBatches, err := s.store.ListRoomKeyGrantBatchProofsForRecipient(grantRecipientType, grantRecipientID)
+			if err != nil {
+				return nil, err
+			}
+			grantBatchDTOs := make([]map[string]any, 0, len(grantBatches))
+			for _, proof := range grantBatches {
+				recipients := make([]map[string]any, 0, len(proof.Recipients))
+				for _, recipient := range proof.Recipients {
+					recipients = append(recipients, map[string]any{
+						"epoch": recipient.Epoch, "recipient_type": recipient.RecipientType,
+						"recipient_id": recipient.RecipientID, "envelope_hash": recipient.EnvelopeHash,
+					})
+				}
+				grantBatchDTOs = append(grantBatchDTOs, map[string]any{
+					"batch_id": proof.BatchID, "actor_user_id": proof.ActorUserID, "grant_hash": proof.GrantHash,
+					"signature":         base64.RawURLEncoding.EncodeToString(proof.Signature),
+					"actor_auth_pubkey": base64.RawURLEncoding.EncodeToString(proof.ActorAuthPubkey),
+					"created_at":        proof.CreatedAt, "recipients": recipients,
+				})
+			}
 			return map[string]any{
-				"user_id":      actor.UserID,
-				"device_id":    actor.DeviceID,
-				"key_scope":    keyScope,
-				"latest_epoch": latestEpoch,
-				"keys":         keys,
+				"user_id":       actor.UserID,
+				"device_id":     actor.DeviceID,
+				"key_scope":     keyScope,
+				"latest_epoch":  latestEpoch,
+				"keys":          keys,
+				"grant_batches": grantBatchDTOs,
 			}, nil
 		},
 	})

@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { b64uDecode, b64uEncode, decryptMessage, encryptBundle, randomBytes, sealRoomKey, type UserKeyBundle } from "@/lib/crypto";
+import { b64uDecode, b64uEncode, decryptMessage, encryptBundle, randomBytes, safeUUID, sealRoomKey, signRoomKeyEpochTransition, type UserKeyBundle } from "@/lib/crypto";
+import { sealRoomKeyV3ForRecipient } from "@/lib/pqc-crypto";
+import { verifyAndPinMemberKeyRecords } from "@/lib/account-key-records";
 import { getAndroidBridge, requestNotifyPermission, showBrowserNotification, soundManager } from "@/lib/sound";
 import { upsertOrderedChatMessage } from "@/lib/chat-message-order";
 import { MAX_CHAT_MESSAGES_PER_CHANNEL } from "@/lib/chat-message-window";
@@ -45,6 +47,7 @@ export interface ServerMetricsState {
   active_bots?: number;
   active_mcp_keys?: number;
   fips140_enabled?: boolean;
+  fips140_enforced?: boolean;
   sfu_rooms?: number;
   sfu_peers?: number;
   tamagotchi_enabled?: boolean;
@@ -934,54 +937,148 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
               break;
             }
             case "room.member_joined":
-              if (sess.role === "admin" && p.user_id && p.identity_pubkey) {
+              if (sess.role === "admin" && p.user_id) {
                 void (async () => {
-                  try {
-                    const pub = b64uDecode(String(p.identity_pubkey));
-                    const existingEpochs = Object.keys(sess.bundle.room_keys).map(Number);
-                    const maxEpoch = existingEpochs.length > 0 ? Math.max(...existingEpochs) : 0;
-                    const nextEpoch = maxEpoch + 1;
-                    const newKey = randomBytes(32);
-                    const newKeyB64 = b64uEncode(newKey);
-                    const updatedBundle: UserKeyBundle = {
-                      ...sess.bundle,
-                      room_keys: { ...sess.bundle.room_keys, [String(nextEpoch)]: newKeyB64 },
-                    };
+                  const targetUserID = String(p.user_id);
+                  const initialSession = sessionRef.current;
+                  if (!initialSession || initialSession.token !== sess.token) return;
 
-                    const keys: Array<{ epoch: number; user_id: unknown; encrypted_room_key: string }> = Object.entries(
-                      sess.bundle.room_keys,
-                    ).map(([ep, rkB64]) => ({
-                      epoch: Number(ep),
-                      user_id: p.user_id,
-                      encrypted_room_key: sealRoomKey(b64uDecode(rkB64), pub),
-                    }));
-                    keys.push({ epoch: nextEpoch, user_id: p.user_id, encrypted_room_key: sealRoomKey(newKey, pub) });
-                    for (const m of membersRef.current) {
-                      if (m.user_id !== p.user_id && m.identity_pubkey) {
-                        keys.push({
-                          epoch: nextEpoch,
-                          user_id: m.user_id,
-                          encrypted_room_key: sealRoomKey(newKey, b64uDecode(m.identity_pubkey)),
-                        });
-                      }
+                  const currentEpochOf = (current: SessionData): number => {
+                    const epochs = Object.keys(current.bundle.room_keys).map(Number).filter((epoch) => Number.isSafeInteger(epoch) && epoch > 0);
+                    return epochs.length ? Math.max(...epochs) : 0;
+                  };
+                  const getMembers = async (token: string) => {
+                    const response = await wsHandlersRef.current.apiFetch("/api/room/members", {}, token);
+                    const members = Array.isArray(response.members)
+                      ? (response.members as Array<{
+                          user_id?: string; identity_pubkey?: string; pqc_kem_pubkey?: string;
+                          room_key_epochs?: number[]; is_bot?: boolean; auth_pubkey?: string;
+                          key_generation?: number; key_record_signature?: string; key_record_signer_user_id?: string;
+                        }>)
+                      : [];
+                    const mcpKeys = Array.isArray(response.e2ee_mcp_keys)
+                      ? (response.e2ee_mcp_keys as Array<{ key_id?: string; e2ee_pubkey?: string }>)
+                      : [];
+                    return { members, mcpKeys };
+                  };
+                  const sealForMember = async (
+                    roomKey: Uint8Array,
+                    epoch: number,
+                    member: { user_id?: string; identity_pubkey?: string; pqc_kem_pubkey?: string },
+                  ): Promise<string> => {
+                    if (!member.user_id || !member.identity_pubkey) throw new Error("Room-key recipient is missing an X25519 identity key or user ID");
+                    const identityPub = b64uDecode(member.identity_pubkey);
+                    if (identityPub.length !== 32) throw new Error("Room-key recipient has an invalid X25519 identity key");
+                    if (member.pqc_kem_pubkey) {
+                      const kemPub = b64uDecode(member.pqc_kem_pubkey);
+                      if (kemPub.length !== 1568) throw new Error("Room-key recipient has an invalid ML-KEM-1024 public key");
+                      return sealRoomKeyV3ForRecipient(roomKey, identityPub, {
+                        roomScope: "global", epoch, recipientType: "user", recipientId: member.user_id,
+                      }, kemPub);
                     }
+                    return sealRoomKeyV3ForRecipient(roomKey, identityPub, {
+                      roomScope: "global", epoch, recipientType: "user", recipientId: member.user_id,
+                    });
+                  };
+                  const commitNextEpoch = async (
+                    current: SessionData,
+                    members: Array<{
+                      user_id?: string; identity_pubkey?: string; pqc_kem_pubkey?: string;
+                      room_key_epochs?: number[]; is_bot?: boolean; auth_pubkey?: string;
+                      key_generation?: number; key_record_signature?: string; key_record_signer_user_id?: string;
+                    }>,
+                    mcpKeys: Array<{ key_id?: string; e2ee_pubkey?: string }>,
+                  ) => {
+                    const previousEpoch = currentEpochOf(current);
+                    if (previousEpoch < 1) throw new Error("Current room-key epoch is unavailable");
+                    const activeMembers = members.filter((member) => member.is_bot !== true || Boolean(member.identity_pubkey));
+                    if (activeMembers.length === 0) throw new Error("Active room-key recipient snapshot is empty");
+                    await verifyAndPinMemberKeyRecords(activeMembers);
+                    const selfMember = activeMembers.find((member) => member.user_id === current.userId);
+                    if (selfMember?.pqc_kem_pubkey) {
+                      const mlkemSeed = current.bundle.mlkem_seed ? b64uDecode(current.bundle.mlkem_seed) : new Uint8Array();
+                      if (mlkemSeed.length !== 64) throw new Error("Administrator has a registered ML-KEM key but no matching private seed in the encrypted bundle");
+                    }
+                    const target = activeMembers.find((member) => member.user_id === targetUserID);
+                    if (!target || !target.identity_pubkey) throw new Error("New room member is not in the active recipient snapshot");
+                    const granted = new Set(Array.isArray(target.room_key_epochs) ? target.room_key_epochs : []);
+                    const history = await Promise.all(Object.entries(current.bundle.room_keys)
+                      .filter(([epoch]) => !granted.has(Number(epoch)))
+                      .map(async ([epoch, key]) => ({
+                        epoch: Number(epoch),
+                        user_id: targetUserID,
+                        encrypted_room_key: await sealForMember(b64uDecode(key), Number(epoch), target),
+                      })));
+                    const newKey = randomBytes(32);
+                    const newEpoch = previousEpoch + 1;
+                    const newEpochGrants = await Promise.all(activeMembers.map(async (member) => {
+                      if (!member.user_id || !member.identity_pubkey) throw new Error("Active member is missing an E2EE identity key");
+                      return {
+                        epoch: newEpoch,
+                        user_id: member.user_id,
+                        encrypted_room_key: await sealForMember(newKey, newEpoch, member),
+                      };
+                    }));
+                    const mcpGrants = await Promise.all(mcpKeys.map(async (key) => {
+                      if (!key.key_id || !key.e2ee_pubkey) throw new Error("Active MCP recipient is missing an E2EE key");
+                      const pub = b64uDecode(key.e2ee_pubkey);
+                      if (pub.length !== 32) throw new Error("Active MCP recipient has an invalid E2EE key");
+                      return {
+                        key_id: key.key_id,
+                        encrypted_room_key: await sealRoomKeyV3ForRecipient(newKey, pub, {
+                          roomScope: "global", epoch: newEpoch, recipientType: "mcp", recipientId: key.key_id,
+                        }),
+                      };
+                    }));
+                    const transitionId = safeUUID();
+                    const transitionKeys = [...history, ...newEpochGrants];
+                    const transitionSignature = signRoomKeyEpochTransition(
+                      current.bundle,
+                      current.userId,
+                      transitionId,
+                      previousEpoch,
+                      [
+                        ...transitionKeys.map((key) => ({ epoch: key.epoch, recipientType: "user" as const, recipientId: key.user_id, encryptedRoomKey: key.encrypted_room_key })),
+                        ...mcpGrants.map((key) => ({ epoch: previousEpoch + 1, recipientType: "mcp" as const, recipientId: key.key_id, encryptedRoomKey: key.encrypted_room_key })),
+                      ],
+                    );
                     await wsHandlersRef.current.apiFetch(
                       "/api/room/keys",
-                      { method: "POST", body: JSON.stringify({ keys }) },
-                      sess.token,
-                    );
-                    // Persist updated admin bundle only AFTER server accepts POST /api/room/keys.
-                    wsHandlersRef.current.persistSession({ ...sess, bundle: updatedBundle });
-                    const encB = encryptBundle(updatedBundle, b64uDecode(sess.kekB64));
-                    await wsHandlersRef.current.apiFetch(
-                      "/api/users/me/bundle",
                       {
-                        method: "PUT",
-                        body: JSON.stringify({ enc_key_bundle: encB, bundle_version: sess.bundleVersion || 1 }),
+                        method: "POST",
+                        body: JSON.stringify({
+                          keys: transitionKeys,
+                          transition: { id: transitionId, previous_epoch: previousEpoch, mcp_keys: mcpGrants, signature: transitionSignature },
+                        }),
                       },
-                      sess.token,
+                      current.token,
                     );
-                  } catch {}
+                    await wsHandlersRef.current.syncRoomKeys(current);
+                  };
+
+                  try {
+                    await wsHandlersRef.current.syncRoomKeys(initialSession);
+                    let current = sessionRef.current;
+                    if (!current || current.token !== initialSession.token) return;
+                    const snapshot = await getMembers(current.token);
+                    try {
+                      await commitNextEpoch(current, snapshot.members, snapshot.mcpKeys);
+                    } catch (error) {
+                      const status = (error as Error & { status?: number }).status;
+                      if (status !== 409) throw error;
+                      // Another admin may have committed an epoch after this
+                      // event or the recipient snapshot may have changed.
+                      // Reconcile and retry once with a fresh signed snapshot;
+                      // never fall back to unsigned historical grants.
+                      await wsHandlersRef.current.syncRoomKeys(current);
+                      current = sessionRef.current;
+                      if (!current || current.token !== initialSession.token) return;
+                      const refreshed = await getMembers(current.token);
+                      await commitNextEpoch(current, refreshed.members, refreshed.mcpKeys);
+                    }
+                  } catch (error) {
+                    console.error("[E2EE] Room-key transition after member join failed", error);
+                  }
                 })();
               }
               wsHandlersRef.current.refreshMembers(sess.token).catch(() => {});

@@ -7,13 +7,17 @@ import { Minimize2, ZoomIn, ZoomOut } from "lucide-react";
 import {
   b64uDecode,
   b64uEncode,
-  encryptBundle,
   encryptMessage,
   randomBytes,
+  safeUUID,
   safetyCode,
   sealRoomKey,
-  type UserKeyBundle,
+  signRoomKeyEpochTransition,
+  signRoomKeyGrantBatch,
+  signBotAccountKeyRecord,
 } from "@/lib/crypto";
+import { sealRoomKeyV3ForRecipient } from "@/lib/pqc-crypto";
+import { verifyAndPinMemberKeyRecord, verifyAndPinMemberKeyRecords } from "@/lib/account-key-records";
 import { getAndroidBridge } from "@/lib/sound";
 import { stripProfileSettings } from "@/lib/profile-settings";
 import type { SharedMediaState } from "@/lib/shared-media-types";
@@ -193,6 +197,7 @@ export default function HyperCordPage() {
     wsRef,
     forceReconnectRef,
     setMessages: chat.setMessages,
+    sessionRef: auth.sessionRef,
   });
   reconcileRef.current = outbox.reconcileDeliveredMessages;
 
@@ -738,78 +743,209 @@ export default function HyperCordPage() {
           if (entries.length === 0) {
             throw new Error("Локальные ключи комнаты отсутствуют");
           }
-          const keysPayload = entries.map(({ epoch, rkB64 }) => ({
+          const keysPayload = await Promise.all(entries.map(async ({ epoch, rkB64 }) => ({
             epoch,
-            encrypted_room_key: sealRoomKey(b64uDecode(rkB64), pubBytes),
-          }));
+            encrypted_room_key: await sealRoomKeyV3ForRecipient(b64uDecode(rkB64), pubBytes, {
+              roomScope: "global", epoch, recipientType: "mcp", recipientId: keyId,
+            }),
+          })));
+          const grantBatchId = safeUUID();
+          const grantBatchSignature = signRoomKeyGrantBatch(
+            session.bundle,
+            session.userId,
+            grantBatchId,
+            keysPayload.map((key) => ({
+              epoch: key.epoch,
+              recipientType: "mcp" as const,
+              recipientId: keyId,
+              encryptedRoomKey: key.encrypted_room_key,
+            })),
+          );
           await auth.apiFetch(`/api/admin/mcp-keys/${encodeURIComponent(keyId)}/room-keys`, {
             method: "POST",
-            body: JSON.stringify({ keys: keysPayload }),
+            body: JSON.stringify({
+              keys: keysPayload,
+              grant_batch: { id: grantBatchId, signature: grantBatchSignature },
+            }),
           });
           return keysPayload.length;
         }}
         onGrantBotRoomKeys={async (botUserId, identityPubkeyB64) => {
-          const pubBytes = b64uDecode(identityPubkeyB64);
-          if (pubBytes.length !== 32) {
-            throw new Error("Некорректный X25519 identity_pubkey бота");
+          const [membersRes, botsRes] = await Promise.all([
+            auth.apiFetch("/api/room/members", {}, session.token),
+            auth.apiFetch("/api/bots", {}, session.token),
+          ]);
+          const members = (Array.isArray(membersRes?.members) ? membersRes.members : []) as Array<{
+            user_id?: string; is_bot?: boolean; auth_pubkey?: string; identity_pubkey?: string;
+            pqc_kem_pubkey?: string; key_generation?: number; key_record_signature?: string;
+            key_record_signer_user_id?: string;
+          }>;
+          const bot = members.find((member) => member.user_id === botUserId && member.is_bot === true);
+          const botRecord = (Array.isArray(botsRes?.bots) ? botsRes.bots : []).find(
+            (item: { user_id?: string }) => item.user_id === botUserId,
+          ) as { bot_id?: string; user_id?: string; owner_user_id?: string; identity_pubkey?: string; has_client_e2ee_key?: boolean } | undefined;
+          if (!bot?.identity_pubkey || bot.identity_pubkey !== identityPubkeyB64 ||
+              !botRecord?.bot_id || botRecord.owner_user_id !== session.userId ||
+              botRecord.identity_pubkey !== identityPubkeyB64 || botRecord.has_client_e2ee_key !== true) {
+            throw new Error("Не удалось подтвердить актуальный E2EE identity key или владельца бота.");
           }
+          const owner = members.find((member) => member.user_id === session.userId && member.is_bot !== true);
+          if (!owner) throw new Error("Не найдена учётная запись владельца бота.");
+          await verifyAndPinMemberKeyRecord(owner);
+          const pubBytes = b64uDecode(bot.identity_pubkey);
+          if (pubBytes.length !== 32) throw new Error("Некорректный X25519 identity_pubkey бота");
+          const botSignature = signBotAccountKeyRecord(session.bundle, botUserId, session.userId, 1, pubBytes);
+          await auth.apiFetch(`/api/bots/${encodeURIComponent(botRecord.bot_id)}/key-record`, {
+            method: "PUT",
+            body: JSON.stringify({ key_generation: 1, key_record_signature: botSignature }),
+          }, session.token);
+          const verifiedMembers = await auth.apiFetch("/api/room/members", {}, session.token);
+          const refreshedMembers = (Array.isArray(verifiedMembers?.members) ? verifiedMembers.members : []) as Array<{
+            user_id?: string; is_bot?: boolean; auth_pubkey?: string; identity_pubkey?: string;
+            pqc_kem_pubkey?: string; key_generation?: number; key_record_signature?: string;
+            key_record_signer_user_id?: string;
+          }>;
+          const refreshedBot = refreshedMembers.find((member) => member.user_id === botUserId);
+          if (!refreshedBot) throw new Error("Не удалось получить подтверждённую запись бота после регистрации подписи владельца.");
+          await verifyAndPinMemberKeyRecord(refreshedBot, undefined, new Map(refreshedMembers.filter((member) => member.user_id).map((member) => [member.user_id!, member])));
           const entries = Object.entries(session.bundle.room_keys)
             .map(([epochStr, rkB64]) => ({ epoch: Number(epochStr), rkB64 }))
             .filter((item) => Number.isInteger(item.epoch) && item.epoch > 0 && Boolean(item.rkB64));
-          if (entries.length === 0) {
-            throw new Error("Локальные ключи комнаты отсутствуют");
-          }
-          const keysPayload = entries.map(({ epoch, rkB64 }) => ({
+          if (entries.length === 0) throw new Error("Локальные ключи комнаты отсутствуют");
+          const keysPayload = await Promise.all(entries.map(async ({ epoch, rkB64 }) => ({
             epoch,
             user_id: botUserId,
-            encrypted_room_key: sealRoomKey(b64uDecode(rkB64), pubBytes),
-          }));
+            encrypted_room_key: await sealRoomKeyV3ForRecipient(b64uDecode(rkB64), pubBytes, {
+              roomScope: "global", epoch, recipientType: "user", recipientId: botUserId,
+            }),
+          })));
+          const grantBatchId = safeUUID();
+          const grantBatchSignature = signRoomKeyGrantBatch(
+            session.bundle,
+            session.userId,
+            grantBatchId,
+            keysPayload.map((key) => ({
+              epoch: key.epoch,
+              recipientType: "user" as const,
+              recipientId: key.user_id,
+              encryptedRoomKey: key.encrypted_room_key,
+            })),
+          );
           await auth.apiFetch("/api/room/keys", {
             method: "POST",
-            body: JSON.stringify({ keys: keysPayload }),
-          });
+            body: JSON.stringify({
+              keys: keysPayload,
+              grant_batch: { id: grantBatchId, signature: grantBatchSignature },
+            }),
+          }, session.token);
           return keysPayload.length;
         }}
         onReissueRoomKey={async () => {
-          const nextEpoch = (auth.currentRoomKey?.epoch || 0) + 1;
+          const currentSession = auth.sessionRef.current;
+          if (!currentSession) throw new Error("Нет активной сессии администратора.");
+          await auth.syncRoomKeys(currentSession);
+          const syncedSession = auth.sessionRef.current;
+          if (!syncedSession || syncedSession.token !== currentSession.token) {
+            throw new Error("Сессия изменилась во время синхронизации ключей.");
+          }
+          const epochs = Object.keys(syncedSession.bundle.room_keys).map(Number).filter(Number.isSafeInteger);
+          const currentEpoch = epochs.length ? Math.max(...epochs) : 0;
+          if (currentEpoch < 1) throw new Error("Текущая эпоха ключей комнаты не найдена.");
+
+          // The server snapshot is authoritative. It rejects the transition if
+          // membership or active MCP recipients change before the transaction.
+          const membersRes = await auth.apiFetch("/api/room/members", {}, syncedSession.token);
+          const activeMembers = Array.isArray(membersRes?.members)
+            ? (membersRes.members as Array<{
+                user_id?: string; identity_pubkey?: string; pqc_kem_pubkey?: string; is_bot?: boolean;
+                auth_pubkey?: string; key_generation?: number; key_record_signature?: string;
+                key_record_signer_user_id?: string;
+              }>).filter((member) => member.is_bot !== true || Boolean(member.identity_pubkey))
+            : [];
+          if (activeMembers.length === 0) throw new Error("Список получателей ключей пуст.");
+          await verifyAndPinMemberKeyRecords(activeMembers);
+          const selfMember = activeMembers.find((member) => member.user_id === syncedSession.userId);
+          if (selfMember?.pqc_kem_pubkey) {
+            const mlkemSeed = syncedSession.bundle.mlkem_seed ? b64uDecode(syncedSession.bundle.mlkem_seed) : new Uint8Array();
+            if (mlkemSeed.length !== 64) {
+              throw new Error("На сервере зарегистрирован ML-KEM-1024 ключ администратора, но приватный seed отсутствует в локальном bundle.");
+            }
+          }
           const newKey = randomBytes(32);
-          const nextBundle: UserKeyBundle = {
-            ...session.bundle,
-            room_keys: { ...session.bundle.room_keys, [String(nextEpoch)]: b64uEncode(newKey) },
-          };
-          const keysPayload = chat.members.map((m) => ({
-            epoch: nextEpoch,
-            user_id: m.user_id,
-            encrypted_room_key: sealRoomKey(newKey, b64uDecode(m.identity_pubkey)),
-          }));
-          await auth.apiFetch("/api/room/keys", { method: "POST", body: JSON.stringify({ keys: keysPayload }) });
-          try {
-            const membersRes = await auth.apiFetch("/api/room/members");
-            const activeE2EEKeys: Array<{ key_id: string; e2ee_pubkey: string }> = Array.isArray(
-              membersRes?.e2ee_mcp_keys,
-            )
-              ? membersRes.e2ee_mcp_keys
-              : [];
-            for (const mk of activeE2EEKeys) {
-              if (!mk?.key_id || !mk?.e2ee_pubkey) continue;
-              const pub = b64uDecode(mk.e2ee_pubkey);
-              if (pub.length !== 32) continue;
-              await auth.apiFetch(`/api/admin/mcp-keys/${encodeURIComponent(mk.key_id)}/room-keys`, {
-                method: "POST",
-                body: JSON.stringify({
-                  keys: [{ epoch: nextEpoch, encrypted_room_key: sealRoomKey(newKey, pub) }],
-                }),
+          const newEpoch = currentEpoch + 1;
+          const keysPayload = await Promise.all(activeMembers.map(async (member) => {
+            if (!member.user_id || !member.identity_pubkey) {
+              throw new Error("У активного участника отсутствует E2EE identity key.");
+            }
+            const publicKey = b64uDecode(member.identity_pubkey);
+            if (publicKey.length !== 32) throw new Error("Некорректный E2EE identity key участника.");
+            let encryptedRoomKey: string;
+            if (member.pqc_kem_pubkey) {
+              const kemPublicKey = b64uDecode(member.pqc_kem_pubkey);
+              if (kemPublicKey.length !== 1568) throw new Error("Некорректный ML-KEM-1024 public key участника.");
+              encryptedRoomKey = await sealRoomKeyV3ForRecipient(newKey, publicKey, {
+                roomScope: "global", epoch: newEpoch, recipientType: "user", recipientId: member.user_id,
+              }, kemPublicKey);
+            } else {
+              encryptedRoomKey = await sealRoomKeyV3ForRecipient(newKey, publicKey, {
+                roomScope: "global", epoch: newEpoch, recipientType: "user", recipientId: member.user_id,
               });
             }
-          } catch {}
-          const encB = encryptBundle(nextBundle, b64uDecode(session.kekB64));
-          await auth.apiFetch("/api/users/me/bundle", {
-            method: "PUT",
-            body: JSON.stringify({ enc_key_bundle: encB, bundle_version: session.bundleVersion || 1 }),
-          });
-          auth.persistSession({ ...session, bundle: nextBundle });
+            return { epoch: newEpoch, user_id: member.user_id, encrypted_room_key: encryptedRoomKey };
+          }));
+          const activeMcpKeys: Array<{ key_id: string; e2ee_pubkey: string }> = Array.isArray(
+            membersRes?.e2ee_mcp_keys,
+          )
+            ? (membersRes.e2ee_mcp_keys as Array<{ key_id: string; e2ee_pubkey: string }>)
+            : [];
+          const mcpKeysPayload = await Promise.all(activeMcpKeys.map(async (key) => {
+            if (!key.key_id || !key.e2ee_pubkey) throw new Error("Некорректный E2EE recipient MCP key.");
+            const publicKey = b64uDecode(key.e2ee_pubkey);
+            if (publicKey.length !== 32) throw new Error("Некорректный публичный ключ MCP recipient.");
+            return {
+              key_id: key.key_id,
+              encrypted_room_key: await sealRoomKeyV3ForRecipient(newKey, publicKey, {
+                roomScope: "global", epoch: newEpoch, recipientType: "mcp", recipientId: key.key_id,
+              }),
+            };
+          }));
+
+          const transitionId = safeUUID();
+          const transitionSignature = signRoomKeyEpochTransition(
+            syncedSession.bundle,
+            syncedSession.userId,
+            transitionId,
+            currentEpoch,
+            [
+              ...keysPayload.map((key) => ({ epoch: key.epoch, recipientType: "user" as const, recipientId: key.user_id, encryptedRoomKey: key.encrypted_room_key })),
+              ...mcpKeysPayload.map((key) => ({ epoch: newEpoch, recipientType: "mcp" as const, recipientId: key.key_id, encryptedRoomKey: key.encrypted_room_key })),
+            ],
+          );
+          await auth.apiFetch(
+            "/api/room/keys",
+            {
+              method: "POST",
+              body: JSON.stringify({
+                keys: keysPayload,
+                transition: {
+                  id: transitionId,
+                  previous_epoch: currentEpoch,
+                  mcp_keys: mcpKeysPayload,
+                  signature: transitionSignature,
+                },
+              }),
+            },
+            syncedSession.token,
+          );
+          // Fetch the committed self-recipient envelope explicitly; the WebSocket
+          // event remains a notification, not the only persistence mechanism.
+          await auth.syncRoomKeys(syncedSession);
+          const updatedSession = auth.sessionRef.current;
+          if (!updatedSession || !Object.hasOwn(updatedSession.bundle.room_keys, String(currentEpoch + 1))) {
+            throw new Error("Новая эпоха сохранена сервером, но не удалось восстановить локальный ключ.");
+          }
         }}
-        onSavePqcSeed={auth.handleSavePqcSeed}
+        onRegisterPqcKey={auth.handleRegisterPqcKey}
         serverMetrics={wsConn.serverMetrics}
         clientVersion={packageJson.version}
         telemetryHistory={telemetryHistory}

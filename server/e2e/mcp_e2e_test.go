@@ -107,25 +107,24 @@ func TestMCPFullPlatformE2E(t *testing.T) {
 	ts, _ := startE2EServer(t)
 
 	// 1. Setup Alice (admin) and register Bob + Charlie.
-	pubA, _, _ := ed25519.GenerateKey(rand.Reader)
-	idPrivA, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	userIDA, pubA, idPubA, keyRecordA, authPrivateA := newE2EAccountKeyMaterial(t)
 	roomKey := make([]byte, e2ee.KeySize)
 	_, _ = rand.Read(roomKey)
-	sealedA, err := e2ee.SealRoomKey(roomKey, idPrivA.PublicKey().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
+	sealedA := sealE2EInitialRoomKey(t, userIDA, idPubA, roomKey)
 
 	code, setupRes := httpJSON(t, "POST", ts.URL+"/api/setup", "", map[string]any{
-		"setup_token":        "e2e-setup-token",
-		"username":           "alice",
-		"device_id":          "web-alice-1",
-		"kdf_salt":           base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
-		"bundle_version":     2,
-		"auth_pubkey":        base64.RawURLEncoding.EncodeToString(pubA),
-		"identity_pubkey":    base64.RawURLEncoding.EncodeToString(idPrivA.PublicKey().Bytes()),
-		"enc_key_bundle":     "alice-bundle",
-		"encrypted_room_key": sealedA,
+		"user_id":              userIDA,
+		"key_generation":       1,
+		"key_record_signature": keyRecordA,
+		"setup_token":          "e2e-setup-token",
+		"username":             "alice",
+		"device_id":            "web-alice-1",
+		"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
+		"bundle_version":       2,
+		"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pubA),
+		"identity_pubkey":      base64.RawURLEncoding.EncodeToString(idPubA),
+		"enc_key_bundle":       e2eEncryptedBundleEnvelope,
+		"encrypted_room_key":   sealedA,
 	})
 	if code != 201 {
 		t.Fatalf("setup alice: %d %v", code, setupRes)
@@ -144,17 +143,19 @@ func TestMCPFullPlatformE2E(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("invite bob: %d", code)
 	}
-	pubB, _, _ := ed25519.GenerateKey(rand.Reader)
-	idPrivB, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	userIDB, pubB, idPubB, keyRecordB, _ := newE2EAccountKeyMaterial(t)
 	code, regB := httpJSON(t, "POST", ts.URL+"/api/register", "", map[string]any{
-		"invite_code":     invB["invite_code"],
-		"username":        "bob",
-		"device_id":       "web-bob-1",
-		"kdf_salt":        base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
-		"bundle_version":  2,
-		"auth_pubkey":     base64.RawURLEncoding.EncodeToString(pubB),
-		"identity_pubkey": base64.RawURLEncoding.EncodeToString(idPrivB.PublicKey().Bytes()),
-		"enc_key_bundle":  "bob-bundle",
+		"user_id":              userIDB,
+		"key_generation":       1,
+		"key_record_signature": keyRecordB,
+		"invite_code":          invB["invite_code"],
+		"username":             "bob",
+		"device_id":            "web-bob-1",
+		"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
+		"bundle_version":       2,
+		"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pubB),
+		"identity_pubkey":      base64.RawURLEncoding.EncodeToString(idPubB),
+		"enc_key_bundle":       e2eEncryptedBundleEnvelope,
 	})
 	if code != 201 {
 		t.Fatalf("register bob: %d %v", code, regB)
@@ -238,15 +239,14 @@ func TestMCPFullPlatformE2E(t *testing.T) {
 	}
 
 	// 4. Users Management E2E: create user directly + invite + role + reset TOTP + profile/status + disable.
-	pubC, _, _ := ed25519.GenerateKey(rand.Reader)
-	idPrivC, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	_, pubC, idPubC, _, _ := newE2EAccountKeyMaterial(t)
 	charlieCreated := mcpToolCall(t, ts.URL, adminMCPKey, "users_create", map[string]any{
 		"username":        "charlie",
 		"role":            "member",
 		"kdf_salt":        base64.RawURLEncoding.EncodeToString([]byte("charlie-salt-123")),
 		"auth_pubkey":     base64.RawURLEncoding.EncodeToString(pubC),
-		"identity_pubkey": base64.RawURLEncoding.EncodeToString(idPrivC.PublicKey().Bytes()),
-		"enc_key_bundle":  "charlie-bundle",
+		"identity_pubkey": base64.RawURLEncoding.EncodeToString(idPubC),
+		"enc_key_bundle":  e2eEncryptedBundleEnvelope,
 	})
 	charlieID := charlieCreated["user_id"].(string)
 	charlieOTP, _ := totp.CodeAt(charlieCreated["totp_secret"].(string), time.Now())
@@ -378,14 +378,30 @@ func TestMCPFullPlatformE2E(t *testing.T) {
 	botID := botObj["bot_id"].(string)
 	botUserID := botObj["user_id"].(string)
 	botKey := botRes["api_key"].(string)
-
-	sealedForBot, err := e2ee.SealRoomKey(roomKey, botPriv.PublicKey().Bytes())
+	botRecordMessage, err := e2ee.BotAccountKeyRecordMessage(botUserID, userIDA, 1, botPriv.PublicKey().Bytes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	attestCode, attestResult := httpJSON(t, http.MethodPut, ts.URL+"/api/bots/"+botID+"/key-record", aliceTok, map[string]any{
+		"key_generation":       1,
+		"key_record_signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(authPrivateA, botRecordMessage)),
+	})
+	if attestCode != http.StatusOK {
+		t.Fatalf("attest bot key: %d %v", attestCode, attestResult)
+	}
+
+	sealedForBot, err := e2ee.SealRoomKeyV3(roomKey, botPriv.PublicKey().Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: botUserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantBatch := signE2ERoomKeyGrantBatch(t, userIDA, authPrivateA, "user", botUserID, 1, sealedForBot)
 	mcpToolCall(t, ts.URL, adminMCPKey, "bots_grant_room_keys", map[string]any{
-		"bot_id": botID,
-		"keys":   []map[string]any{{"epoch": 1, "encrypted_room_key": sealedForBot}},
+		"bot_id":    botID,
+		"batch_id":  grantBatch["batch_id"],
+		"signature": grantBatch["signature"],
+		"keys":      []map[string]any{{"epoch": 1, "encrypted_room_key": sealedForBot}},
 	})
 	_ = readWSEvent(t, wsB, "room.key_updated")
 
@@ -412,7 +428,13 @@ func TestMCPFullPlatformE2E(t *testing.T) {
 	if len(botKeys) != 1 {
 		t.Fatalf("expected 1 sealed room key for bot, got %v", botKeys)
 	}
-	unsealedForBot, err := e2ee.UnsealRoomKey(botKeys[0].(map[string]any)["encrypted_room_key"].(string), botPriv.Bytes())
+	grantBatches, ok := botRKRes["grant_batches"].([]any)
+	if !ok || len(grantBatches) != 1 || grantBatches[0].(map[string]any)["batch_id"] != botKeys[0].(map[string]any)["grant_batch_id"] {
+		t.Fatalf("bot room_keys_list omitted its signed grant-batch proof: %v", botRKRes)
+	}
+	unsealedForBot, err := e2ee.UnsealRoomKeyAny(botKeys[0].(map[string]any)["encrypted_room_key"].(string), botPriv.Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: botUserID,
+	})
 	if err != nil || !bytes.Equal(unsealedForBot, roomKey) {
 		t.Fatalf("bot failed to unseal room_keys_list entry: err=%v", err)
 	}
@@ -466,25 +488,24 @@ func TestKanbanHistoryBotFullE2E(t *testing.T) {
 	ts, _ := startE2EServer(t)
 
 	// 1. Setup admin Alice with X25519 key + real 32-byte room key, and register member Bob.
-	pubA, _, _ := ed25519.GenerateKey(rand.Reader)
-	idPrivA, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	userIDA, pubA, idPubA, keyRecordA, authPrivateA := newE2EAccountKeyMaterial(t)
 	roomKey := make([]byte, e2ee.KeySize)
 	_, _ = rand.Read(roomKey)
-	sealedA, err := e2ee.SealRoomKey(roomKey, idPrivA.PublicKey().Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
+	sealedA := sealE2EInitialRoomKey(t, userIDA, idPubA, roomKey)
 
 	code, setupRes := httpJSON(t, "POST", ts.URL+"/api/setup", "", map[string]any{
-		"setup_token":        "e2e-setup-token",
-		"username":           "alice",
-		"device_id":          "web-alice-kbn",
-		"kdf_salt":           base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
-		"bundle_version":     2,
-		"auth_pubkey":        base64.RawURLEncoding.EncodeToString(pubA),
-		"identity_pubkey":    base64.RawURLEncoding.EncodeToString(idPrivA.PublicKey().Bytes()),
-		"enc_key_bundle":     "alice-bundle",
-		"encrypted_room_key": sealedA,
+		"user_id":              userIDA,
+		"key_generation":       1,
+		"key_record_signature": keyRecordA,
+		"setup_token":          "e2e-setup-token",
+		"username":             "alice",
+		"device_id":            "web-alice-kbn",
+		"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
+		"bundle_version":       2,
+		"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pubA),
+		"identity_pubkey":      base64.RawURLEncoding.EncodeToString(idPubA),
+		"enc_key_bundle":       e2eEncryptedBundleEnvelope,
+		"encrypted_room_key":   sealedA,
 	})
 	if code != 201 {
 		t.Fatalf("setup alice: %d %v", code, setupRes)
@@ -502,17 +523,19 @@ func TestKanbanHistoryBotFullE2E(t *testing.T) {
 	if code != 201 {
 		t.Fatalf("invite bob: %d", code)
 	}
-	pubB, _, _ := ed25519.GenerateKey(rand.Reader)
-	idPrivB, _ := ecdh.X25519().GenerateKey(rand.Reader)
+	userIDB, pubB, idPubB, keyRecordB, _ := newE2EAccountKeyMaterial(t)
 	code, regB := httpJSON(t, "POST", ts.URL+"/api/register", "", map[string]any{
-		"invite_code":     invB["invite_code"],
-		"username":        "bob",
-		"device_id":       "web-bob-kbn",
-		"kdf_salt":        base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
-		"bundle_version":  2,
-		"auth_pubkey":     base64.RawURLEncoding.EncodeToString(pubB),
-		"identity_pubkey": base64.RawURLEncoding.EncodeToString(idPrivB.PublicKey().Bytes()),
-		"enc_key_bundle":  "bob-bundle",
+		"user_id":              userIDB,
+		"key_generation":       1,
+		"key_record_signature": keyRecordB,
+		"invite_code":          invB["invite_code"],
+		"username":             "bob",
+		"device_id":            "web-bob-kbn",
+		"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("e2e-salt-1234567")),
+		"bundle_version":       2,
+		"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pubB),
+		"identity_pubkey":      base64.RawURLEncoding.EncodeToString(idPubB),
+		"enc_key_bundle":       e2eEncryptedBundleEnvelope,
 	})
 	if code != 201 {
 		t.Fatalf("register bob: %d %v", code, regB)
@@ -555,14 +578,30 @@ func TestKanbanHistoryBotFullE2E(t *testing.T) {
 	botID := botObj["bot_id"].(string)
 	botUserID := botObj["user_id"].(string)
 	botKey := botRes["api_key"].(string)
-
-	sealedForBot, err := e2ee.SealRoomKey(roomKey, botPriv.PublicKey().Bytes())
+	botRecordMessage, err := e2ee.BotAccountKeyRecordMessage(botUserID, userIDA, 1, botPriv.PublicKey().Bytes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	attestCode, attestResult := httpJSON(t, http.MethodPut, ts.URL+"/api/bots/"+botID+"/key-record", aliceTok, map[string]any{
+		"key_generation":       1,
+		"key_record_signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(authPrivateA, botRecordMessage)),
+	})
+	if attestCode != http.StatusOK {
+		t.Fatalf("attest bot key: %d %v", attestCode, attestResult)
+	}
+
+	sealedForBot, err := e2ee.SealRoomKeyV3(roomKey, botPriv.PublicKey().Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: botUserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grantBatch := signE2ERoomKeyGrantBatch(t, userIDA, authPrivateA, "user", botUserID, 1, sealedForBot)
 	mcpToolCall(t, ts.URL, adminMCPKey, "bots_grant_room_keys", map[string]any{
-		"bot_id": botID,
-		"keys":   []map[string]any{{"epoch": 1, "encrypted_room_key": sealedForBot}},
+		"bot_id":    botID,
+		"batch_id":  grantBatch["batch_id"],
+		"signature": grantBatch["signature"],
+		"keys":      []map[string]any{{"epoch": 1, "encrypted_room_key": sealedForBot}},
 	})
 
 	// Negative isolation check: a second bot without granted keys cannot see room keys of alice or kanbanhistbot.

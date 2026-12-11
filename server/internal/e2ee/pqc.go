@@ -13,6 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"hypercord/server/pkg/moduleapi/v2/keyvalidation"
 )
 
 const (
@@ -22,9 +24,28 @@ const (
 	HybridSealAlgV2 = "X25519-MLKEM1024-AES256GCM-SHA384"
 )
 
+// ValidateX25519PublicKey rejects malformed and low-order X25519 public keys.
+// NewPublicKey checks the encoding length; an ECDH probe additionally rejects
+// points that produce the all-zero shared secret.
+func ValidateX25519PublicKey(publicKey []byte) error {
+	if !keyvalidation.ValidX25519PublicKey(publicKey) {
+		return ErrInvalidSealed
+	}
+	return nil
+}
+
 // FIPS140Enabled reports whether the Go cryptographic module is running in FIPS 140-3 mode.
 func FIPS140Enabled() bool {
 	return fips140.Enabled()
+}
+
+// FIPS140Enforced reports whether strict FIPS 140-3-only enforcement is active.
+// This is distinct from Enabled: GODEBUG=fips140=on enables the module mode,
+// while GODEBUG=fips140=only additionally rejects non-approved operations.
+// HyperCord currently requires X25519, which Go rejects in strict FIPS-only
+// mode; this flag is telemetry, not a claim that the full application supports it.
+func FIPS140Enforced() bool {
+	return fips140.Enforced()
 }
 
 type sealedRoomKeyV2JSON struct {
@@ -115,6 +136,91 @@ func SealRoomKeyHybridV2(roomKey32, recipientX25519Pub32, recipientMLKEM1024Pub 
 	return string(b), nil
 }
 
+// ValidateSealedRoomKeyEnvelope validates the canonical wire shape of legacy
+// v1, hybrid v2, or context-bound v3 room-key envelopes. It returns the detected
+// version and never attempts to decrypt the envelope.
+func ValidateSealedRoomKeyEnvelope(sealedJSON string) (int, error) {
+	if len(sealedJSON) == 0 || len(sealedJSON) > 4096 {
+		return 0, ErrInvalidSealed
+	}
+	var header struct {
+		V     json.RawMessage `json:"v"`
+		Alg   string          `json:"alg"`
+		KemCT string          `json:"kem_ct"`
+	}
+	if err := json.Unmarshal([]byte(sealedJSON), &header); err != nil {
+		return 0, ErrInvalidSealed
+	}
+	version := 1
+	if len(header.V) != 0 {
+		if string(header.V) == "null" || json.Unmarshal(header.V, &version) != nil {
+			return 0, ErrInvalidSealed
+		}
+	}
+	switch version {
+	case 1:
+		if header.Alg != "" || header.KemCT != "" {
+			return 0, ErrInvalidSealed
+		}
+		var payload sealedRoomKeyJSON
+		if err := json.Unmarshal([]byte(sealedJSON), &payload); err != nil {
+			return 0, ErrInvalidSealed
+		}
+		epk, err := decodeB64URL(payload.EPK)
+		if err != nil || len(epk) != KeySize {
+			return 0, ErrInvalidSealed
+		}
+		nonce, err := decodeB64URL(payload.N)
+		if err != nil || len(nonce) != NonceSize {
+			return 0, ErrInvalidSealed
+		}
+		ciphertext, err := decodeB64URL(payload.C)
+		if err != nil || len(ciphertext) != KeySize+16 {
+			return 0, ErrInvalidSealed
+		}
+		if err := ValidateX25519PublicKey(epk); err != nil {
+			return 0, ErrInvalidSealed
+		}
+		return 1, nil
+	case 3:
+		var payload sealedRoomKeyV3JSON
+		if err := json.Unmarshal([]byte(sealedJSON), &payload); err != nil || payload.V != 3 {
+			return 0, ErrInvalidSealed
+		}
+		if err := validateRoomKeyEnvelopeV3(payload); err != nil {
+			return 0, ErrInvalidSealed
+		}
+		return 3, nil
+	case 2:
+		var payload sealedRoomKeyV2JSON
+		if err := json.Unmarshal([]byte(sealedJSON), &payload); err != nil || payload.V != 2 || payload.Alg != HybridSealAlgV2 {
+			return 0, ErrInvalidSealed
+		}
+		epk, err := decodeB64URL(payload.EPK)
+		if err != nil || len(epk) != KeySize {
+			return 0, ErrInvalidSealed
+		}
+		kemCT, err := decodeB64URL(payload.KemCT)
+		if err != nil || len(kemCT) != mlkem.CiphertextSize1024 {
+			return 0, ErrInvalidSealed
+		}
+		nonce, err := decodeB64URL(payload.N)
+		if err != nil || len(nonce) != AESGCMNonceSize {
+			return 0, ErrInvalidSealed
+		}
+		ciphertext, err := decodeB64URL(payload.C)
+		if err != nil || len(ciphertext) != KeySize+16 {
+			return 0, ErrInvalidSealed
+		}
+		if err := ValidateX25519PublicKey(epk); err != nil {
+			return 0, ErrInvalidSealed
+		}
+		return 2, nil
+	default:
+		return 0, ErrInvalidSealed
+	}
+}
+
 // UnsealRoomKeyHybridV2 decrypts a hybrid X25519 + ML-KEM-1024 sealed room key payload.
 func UnsealRoomKeyHybridV2(sealedJSON string, identityPriv32, mlkemSeed64 []byte) ([]byte, error) {
 	if len(identityPriv32) != KeySize {
@@ -202,23 +308,38 @@ func ValidateMLKEM1024PublicKey(pub []byte) error {
 	return nil
 }
 
-// UnsealRoomKeyAny unseals either a v1 X25519 envelope or a v2 hybrid X25519+ML-KEM-1024 envelope.
-// Unknown envelope versions fail closed instead of downgrading to v1.
-func UnsealRoomKeyAny(sealedJSON string, identityPriv32, mlkemSeed64 []byte) ([]byte, error) {
+// UnsealRoomKeyAny unseals legacy v1/v2 envelopes or a context-bound v3 envelope.
+// A v3 envelope requires exactly one expected context; unknown versions fail closed.
+func UnsealRoomKeyAny(sealedJSON string, identityPriv32, mlkemSeed64 []byte, expectedContext ...RoomKeyContext) ([]byte, error) {
 	var probe struct {
-		V int `json:"v"`
+		V json.RawMessage `json:"v"`
 	}
 	if err := json.Unmarshal([]byte(sealedJSON), &probe); err != nil {
 		return nil, ErrInvalidSealed
 	}
-	switch probe.V {
-	case 0, 1:
+	if len(probe.V) == 0 {
 		return UnsealRoomKey(sealedJSON, identityPriv32)
-	case 2:
-		return UnsealRoomKeyHybridV2(sealedJSON, identityPriv32, mlkemSeed64)
-	default:
+	}
+	if string(probe.V) == "null" {
 		return nil, ErrInvalidSealed
 	}
+	var version int
+	if err := json.Unmarshal(probe.V, &version); err != nil {
+		return nil, ErrInvalidSealed
+	}
+	if version == 1 {
+		return UnsealRoomKey(sealedJSON, identityPriv32)
+	}
+	if version == 2 {
+		return UnsealRoomKeyHybridV2(sealedJSON, identityPriv32, mlkemSeed64)
+	}
+	if version == 3 {
+		if len(expectedContext) != 1 {
+			return nil, ErrInvalidSealed
+		}
+		return UnsealRoomKeyV3(sealedJSON, identityPriv32, mlkemSeed64, expectedContext[0])
+	}
+	return nil, ErrInvalidSealed
 }
 
 // DeriveSubkeySHA384 derives a 32-byte CNSA 2.0-aligned subkey using HKDF-SHA-384.

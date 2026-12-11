@@ -110,7 +110,9 @@ func TestKanbanBotE2EPollingAndInitialAntiSpam(t *testing.T) {
 	for i := range roomKey {
 		roomKey[i] = byte(i + 1)
 	}
-	sealedRK, err := e2ee.SealRoomKey(roomKey, botPriv.PublicKey().Bytes())
+	sealedRK, err := e2ee.SealRoomKeyV3(roomKey, botPriv.PublicKey().Bytes(), nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 3, RecipientType: "mcp", RecipientID: "kanban-bot-key",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +196,9 @@ func TestKanbanBotE2EPollingAndInitialAntiSpam(t *testing.T) {
 		case "room_keys_list":
 			payload = map[string]any{
 				"device_id": "bot-dev-1",
-				"keys":      []roomKeyRecord{{Epoch: 3, EncryptedRoomKey: sealedRK}},
+				"user_id":   "owner-1",
+				"key_scope": "mcp_key",
+				"keys":      []roomKeyRecord{{Epoch: 3, UserID: "kanban-bot-key", EncryptedRoomKey: sealedRK}},
 			}
 		case "chat_send_message":
 			sentMessages = append(sentMessages, req.Params.Arguments)

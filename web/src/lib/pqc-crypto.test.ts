@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { x25519 } from "@noble/curves/ed25519.js";
 import { hkdf } from "@noble/hashes/hkdf.js";
@@ -8,7 +9,10 @@ import {
   decryptMessageV3,
   encryptMessageV3,
   generateMLKEM1024Keypair,
+  roomKeyContextAAD,
+  sealRoomKeyForRecipient,
   sealRoomKeyHybridV2,
+  sealRoomKeyV3ForRecipient,
   unsealRoomKeyAny,
   unsealRoomKeyHybridV2,
 } from "./pqc-crypto";
@@ -59,7 +63,70 @@ describe("Post-Quantum ML-KEM-1024 + CNSA 2.0 AES-256-GCM crypto", () => {
     ).rejects.toThrow();
   });
 
-  it("auto-dispatches v1 and v2 via bundle.mlkem_seed and fails closed on unknown versions", async () => {
+  it("selects hybrid v2 for PQC-enrolled recipients and v1 only for recipients without ML-KEM", async () => {
+    const bundle = generateBundle();
+    const xPriv = b64uDecode(bundle.identity_seed);
+    const xPub = x25519.getPublicKey(xPriv);
+    const roomKey = randomBytes(32);
+    const kem = generateMLKEM1024Keypair();
+
+    const hybrid = await sealRoomKeyForRecipient(roomKey, xPub, kem.publicKey);
+    expect(JSON.parse(hybrid).v).toBe(2);
+    expect(b64uEncode(await unsealRoomKeyHybridV2(hybrid, xPriv, kem.seed64))).toBe(b64uEncode(roomKey));
+
+    const classic = await sealRoomKeyForRecipient(roomKey, xPub);
+    expect(JSON.parse(classic).v).toBeUndefined();
+    expect(b64uEncode(await unsealRoomKeyAny(classic, bundle))).toBe(b64uEncode(roomKey));
+  });
+
+  it("decrypts Go- and Web-produced hc-seal-v3 wire fixtures", async () => {
+    const fixture = JSON.parse(readFileSync(new URL("../../../server/internal/e2ee/testdata/pqc-wire-interop-v3.json", import.meta.url), "utf8")) as {
+      identity_seed: string; mlkem_seed: string; room_key: string;
+      context: { room_scope: string; epoch: number; recipient_type: "user" | "mcp"; recipient_id: string };
+      envelopes: Record<string, Record<string, unknown>>;
+    };
+    const bundle = { ...generateBundle(), identity_seed: fixture.identity_seed, mlkem_seed: fixture.mlkem_seed };
+    const context = {
+      roomScope: fixture.context.room_scope,
+      epoch: fixture.context.epoch,
+      recipientType: fixture.context.recipient_type,
+      recipientId: fixture.context.recipient_id,
+    };
+    expect(Object.keys(fixture.envelopes).sort()).toEqual(["go", "web"]);
+    for (const [producer, envelope] of Object.entries(fixture.envelopes)) {
+      const actual = await unsealRoomKeyAny(JSON.stringify(envelope), bundle, undefined, context);
+      expect(b64uEncode(actual), `${producer} v3 envelope`).toBe(fixture.room_key);
+    }
+  });
+
+  it("binds v3 room-key envelopes to room scope, epoch and recipient", async () => {
+    const bundle = generateBundle();
+    const identityPriv = b64uDecode(bundle.identity_seed);
+    const identityPub = x25519.getPublicKey(identityPriv);
+    const roomKey = randomBytes(32);
+    const context = { roomScope: "global", epoch: 42, recipientType: "user" as const, recipientId: "user-123" };
+    const aad = roomKeyContextAAD(context, "X25519-MLKEM1024-AES256GCM-SHA384");
+    expect(toHex(aad)).toBe("6879706572636f72643a726f6f6d2d6b65792d656e76656c6f70653a763300000000215832353531392d4d4c4b454d313032342d41455332353647434d2d53484133383400000006676c6f62616c000000000000002a000000047573657200000008757365722d313233");
+
+    const classic = await sealRoomKeyV3ForRecipient(roomKey, identityPub, context);
+    expect(JSON.parse(classic).v).toBe(3);
+    expect(b64uEncode(await unsealRoomKeyAny(classic, bundle, undefined, context))).toBe(b64uEncode(roomKey));
+    await expect(unsealRoomKeyAny(classic, bundle)).rejects.toThrow(/context/i);
+    await expect(unsealRoomKeyAny(classic, bundle, undefined, { ...context, epoch: 43 })).rejects.toThrow();
+    await expect(unsealRoomKeyAny(classic, bundle, undefined, { ...context, recipientId: "other-user" })).rejects.toThrow();
+
+    const kem = generateMLKEM1024Keypair();
+    bundle.mlkem_seed = b64uEncode(kem.seed64);
+    const hybrid = await sealRoomKeyV3ForRecipient(roomKey, identityPub, context, kem.publicKey);
+    expect(JSON.parse(hybrid).alg).toBe("X25519-MLKEM1024-AES256GCM-SHA384");
+    expect(b64uEncode(await unsealRoomKeyAny(hybrid, bundle, undefined, context))).toBe(b64uEncode(roomKey));
+    const tampered = JSON.parse(hybrid) as Record<string, unknown>;
+    tampered.recipient_id = "other-user";
+    await expect(unsealRoomKeyAny(JSON.stringify(tampered), bundle, undefined, context)).rejects.toThrow();
+    await expect(unsealRoomKeyAny(hybrid, { ...bundle, mlkem_seed: undefined }, undefined, context)).rejects.toThrow();
+  });
+
+  it("auto-dispatches v1, v2 and context-bound v3, and fails closed on unknown versions", async () => {
     const bundle = generateBundle();
     const kem = generateMLKEM1024Keypair();
     bundle.mlkem_seed = b64uEncode(kem.seed64);
@@ -81,8 +148,10 @@ describe("Post-Quantum ML-KEM-1024 + CNSA 2.0 AES-256-GCM crypto", () => {
     const bundleNoPqc = { ...bundle, mlkem_seed: undefined };
     await expect(unsealRoomKeyAny(sealedV2, bundleNoPqc)).rejects.toThrow();
 
-    // Unknown future version v=3 must fail closed (never downgrade to v1)
-    await expect(unsealRoomKeyAny(JSON.stringify({ v: 3, epk: "aa", n: "bb", c: "cc" }), bundle)).rejects.toThrow();
+    // Unknown future version and explicit v=0 must fail closed (never downgrade to v1)
+    await expect(unsealRoomKeyAny(JSON.stringify({ v: 4, epk: "aa", n: "bb", c: "cc" }), bundle)).rejects.toThrow();
+    await expect(unsealRoomKeyAny(JSON.stringify({ v: 0, epk: "aa", n: "bb", c: "cc" }), bundle)).rejects.toThrow();
+    await expect(unsealRoomKeyAny(JSON.stringify({ v: null, epk: "aa", n: "bb", c: "cc" }), bundle)).rejects.toThrow();
   });
 
   it("encrypts/decrypts CNSA 2.0 v3 AES-256-GCM and remains backwards compatible with v1", async () => {

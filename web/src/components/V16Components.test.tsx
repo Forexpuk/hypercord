@@ -181,6 +181,8 @@ describe("v1.6.0 UI components & Kanban/Tamagotchi/Monitor/SecurityV2 contracts"
       />,
     );
     expect(onboardingHtml).toContain('data-testid="passkey-login-btn"');
+    expect(onboardingHtml).toContain("Пароль шифрования");
+    expect(onboardingHtml).toContain("не отправляется на сервер");
   });
 
   it("CallStage renders active PTT pill & ChatComposer exposes message-input, send btn, and dismissible error bar", () => {
