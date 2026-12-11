@@ -278,8 +278,11 @@ func (s *Server) requireActorPermission(actor *Actor, check func(store.UserPermi
 	if actor == nil || actor.UserID == "" {
 		return fmt.Errorf("%w: missing actor", errForbidden)
 	}
-	if actor.IsBootstrap || s.store == nil {
+	if actor.IsBootstrap {
 		return nil
+	}
+	if s.store == nil {
+		return fmt.Errorf("%w: permission store unavailable", errForbidden)
 	}
 	u, err := s.store.GetUserByID(actor.UserID)
 	if err != nil || u.Disabled {
