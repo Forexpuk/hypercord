@@ -165,6 +165,8 @@ def validate_environment(environment, info, policies):
             and info["deployment_branch_policy"] == {
                 "protected_branches": False, "custom_branch_policies": True},
             "Required environment branch policy is missing")
+    require(info.get("can_admins_bypass") is False,
+            "Environment administrator bypass must be disabled")
     rules = [rule for rule in info["protection_rules"] if rule["type"] == "required_reviewers"]
     require(len(rules) == 1 and rules[0]["prevent_self_review"] is True
             and bool(rules[0]["reviewers"]), "Independent environment review is missing")

@@ -151,6 +151,7 @@ class CandidateEvidenceTests(unittest.TestCase):
     def test_environment_branch_and_reviewer_policy(self):
         info = {"name": "development", "deployment_branch_policy": {
             "protected_branches": False, "custom_branch_policies": True},
+            "can_admins_bypass": False,
             "protection_rules": [{"type": "required_reviewers", "prevent_self_review": True,
                                   "reviewers": [{"type": "User", "reviewer": {"id": 10}}]}]}
         policies = {"total_count": 1, "branch_policies": [{"name": "main", "type": "branch"}]}
@@ -166,6 +167,29 @@ class CandidateEvidenceTests(unittest.TestCase):
             evidence.validate_environment("development", info, policies)
         info["protection_rules"][0]["prevent_self_review"] = True
         info["protection_rules"][0]["reviewers"] = []
+        with self.assertRaises(evidence.Invalid):
+            evidence.validate_environment("development", info, policies)
+
+    def test_environment_admin_bypass_enforcement(self):
+        # Base valid environment info
+        base_info = {"name": "development", "deployment_branch_policy": {
+            "protected_branches": False, "custom_branch_policies": True},
+            "protection_rules": [{"type": "required_reviewers", "prevent_self_review": True,
+                                  "reviewers": [{"type": "User", "reviewer": {"id": 10}}]}]}
+        policies = {"total_count": 1, "branch_policies": [{"name": "main", "type": "branch"}]}
+
+        # Explicit false should pass
+        info = dict(base_info, can_admins_bypass=False)
+        evidence.validate_environment("development", info, policies)
+
+        # True must reject
+        info = dict(base_info, can_admins_bypass=True)
+        with self.assertRaises(evidence.Invalid):
+            evidence.validate_environment("development", info, policies)
+
+        # Missing field must reject (fail-closed)
+        info = dict(base_info)
+        info.pop("can_admins_bypass", None)
         with self.assertRaises(evidence.Invalid):
             evidence.validate_environment("development", info, policies)
 
