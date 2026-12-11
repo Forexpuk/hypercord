@@ -1192,6 +1192,8 @@ export const CORE_ENGLISH = Object.freeze({
   "settings.language.admin.replaceExisting": "Replace existing pack for this locale",
   "settings.language.admin.working": "Working...",
   "settings.language.admin.installAction": "Install pack",
+  "settings.language.admin.previewAction": "Preview pack",
+  "settings.language.admin.previewWarning": "Approve only this exact local-origin pack after reviewing its contents and SHA-256 digest. Publisher identity is not verified.",
 });
 
 export type CoreMessageKey = keyof typeof CORE_ENGLISH;
@@ -2390,6 +2392,8 @@ export const LEGACY_RUSSIAN = Object.freeze({
   "settings.language.admin.replaceExisting": "Заменить существующий пакет для этой локали",
   "settings.language.admin.working": "Выполнение...",
   "settings.language.admin.installAction": "Установить пакет",
+  "settings.language.admin.previewAction": "Проверить пакет",
+  "settings.language.admin.previewWarning": "Подтверждайте только этот локальный пакет после проверки его содержимого и SHA-256. Личность издателя не подтверждена.",
 } satisfies Record<CoreMessageKey, string>);
 
 // Only trusted host composition can supply verified catalogs. This lookup

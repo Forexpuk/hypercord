@@ -32,7 +32,7 @@ A language pack is a single UTF-8 JSON file (no BOM, maximum 512 KiB) with the f
 - `locale`: Restricted BCP 47 tag (`language[-Script][-Region]`, e.g. `ja`, `de`, `zh-Hans`, `pt-BR`). Cannot be `en`.
 - `display_name`: Autonym shown in the language selector (1–64 Unicode code points, no control or bidi override characters).
 - `direction`: Either `"ltr"` or `"rtl"`.
-- `local_origin` / `publisher`: Either set `"local_origin": true` (with no `publisher`) for locally authored packs, or provide a non-empty `publisher` string (with `local_origin` omitted or `false`).
+- `local_origin` / `publisher`: Either set `"local_origin": true` (with no `publisher`) for locally authored packs, or declare a publisher for offline authoring validation. Server admission currently supports only explicitly approved local-origin packs; publisher-signed admission requires integration with a verified signing mechanism.
 - `messages`: Non-empty map of stable message keys to translated strings (at most 5,000 keys; each value up to 2,048 code points).
   - Duplicate JSON keys and unknown top-level fields are rejected.
   - Placeholders (`{name}`, `{count}`, etc.) must match the exact multiset of placeholders in the English reference message.
@@ -61,7 +61,7 @@ Optional flags:
 
 > **Acceptance boundary:** a successful local CLI run validates the package against the checked-in Core reference and computes its canonical digest. It does not prove that a target server accepted the upload, that the pack became the selected server default, or that a real client rendered it. Treat server admission and client install/activation as separate integration and release gates.
 
-1. Until the Settings → Language panel is wired into the settings dialog, use `POST /api/admin/localization/packs` as a server administrator.
-2. Upload the validated JSON file. For locally authored packs (`"local_origin": true`), explicitly set `approve_local_origin: true` in the API request.
+1. Until the Settings → Language panel is wired into the settings dialog, use the administrator API. Preview the JSON with `POST /api/admin/localization/packs/preview`. Review the returned metadata, full canonical digest and inventory revision. Preview does not install a pack.
+2. Submit the same local-origin pack to `POST /api/admin/localization/packs` with explicit `approve_local_origin: true`, the reviewed `expected_digest` and `expected_revision`. Unverified publisher claims are not accepted.
 3. To update an installed locale, check **Replace existing pack** (`replace: true`) and supply the current `expected_revision` to prevent stale overwrites.
 4. To roll back or remove a pack, call `DELETE /api/admin/localization/packs/{locale}?expected_revision=<rev>`. If the removed pack was the server default, the server atomically resets the default to `en`, and users whose preference pointed to the removed locale fall back cleanly while retaining their dormant preference if the pack is later reinstalled.

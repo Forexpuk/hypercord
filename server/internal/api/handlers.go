@@ -213,6 +213,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/localization/packs/{locale}", s.requireAuth(s.handleGetLanguagePack))
 	mux.HandleFunc("PUT /api/localization/preference", s.requireAuth(s.handleSetUserLocalePreference))
 	mux.HandleFunc("POST /api/admin/localization/packs", s.requireAuth(s.handleAdminInstallLanguagePack))
+	mux.HandleFunc("POST /api/admin/localization/packs/preview", s.requireAuth(s.handleAdminPreviewLanguagePack))
 	mux.HandleFunc("DELETE /api/admin/localization/packs/{locale}", s.requireAuth(s.handleAdminDeleteLanguagePack))
 	mux.HandleFunc("PUT /api/admin/localization/default", s.requireAuth(s.handleAdminSetDefaultLocale))
 	mux.HandleFunc("POST /api/modules/{id}/events", s.requireAuth(s.handleEmitModuleEvent))

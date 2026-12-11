@@ -178,11 +178,35 @@ export async function adminSetServerDefaultLocale(params: {
  * Send POST /api/admin/localization/packs with raw JSON text, revision fencing,
  * and explicit local_origin / replace flags.
  */
+export type LanguagePackPreview = { revision: number; pack: ServerLanguagePackMeta };
+
+export async function adminPreviewLanguagePack(params: {
+  origin: string;
+  token: string;
+  rawPackJson: string;
+  fetchImpl?: FetchLike;
+}): Promise<LanguagePackPreview> {
+  const parsed: unknown = JSON.parse(params.rawPackJson);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid language pack JSON");
+  const response = await (params.fetchImpl ?? defaultFetch)(`${params.origin}/api/admin/localization/packs/preview`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${params.token}`, "Content-Type": "application/json" },
+    body: `{"pack":${params.rawPackJson}}`,
+  });
+  if (!response.ok) throw new Error("Language pack preview failed");
+  const result = await response.json() as LanguagePackPreview;
+  if (!Number.isSafeInteger(result.revision) || result.revision < 0 || !result.pack?.local_origin || result.pack.publisher || !/^[0-9a-f]{64}$/.test(result.pack.content_digest)) {
+    throw new Error("Invalid language pack preview");
+  }
+  return result;
+}
+
 export async function adminInstallLanguagePack(params: {
   origin: string;
   token: string;
   rawPackJson: string;
   expectedRevision: number;
+  expectedDigest: string;
   replace: boolean;
   approveLocalOrigin: boolean;
   fetchImpl?: FetchLike;
@@ -217,7 +241,7 @@ export async function adminInstallLanguagePack(params: {
     // Preserve the original pack JSON bytes inside the envelope. Re-parsing and
     // re-stringifying here would collapse duplicate object keys before the server's
     // strict JSON validator can reject them.
-    body: `{"pack":${params.rawPackJson},"expected_revision":${JSON.stringify(params.expectedRevision)},"replace":${JSON.stringify(params.replace)},"approve_local_origin":${JSON.stringify(params.approveLocalOrigin)}}`,
+    body: `{"pack":${params.rawPackJson},"expected_revision":${JSON.stringify(params.expectedRevision)},"expected_digest":${JSON.stringify(params.expectedDigest)},"replace":${JSON.stringify(params.replace)},"approve_local_origin":${JSON.stringify(params.approveLocalOrigin)}}`,
   });
   if (!resp.ok) {
     return readFailureResult(resp);
@@ -383,6 +407,8 @@ export function LanguageSettingsPanel({
   const [rawPackJson, setRawPackJson] = useState("");
   const [replaceExisting, setReplaceExisting] = useState(false);
   const [approveLocalOrigin, setApproveLocalOrigin] = useState(false);
+  const [preview, setPreview] = useState<(LanguagePackPreview & { raw: string; origin: string; token: string }) | null>(null);
+
 
   useEffect(() => {
     setLocState(client.getState());
@@ -392,6 +418,12 @@ export function LanguageSettingsPanel({
   const effectiveOrigin = serverOrigin ?? locState.instanceOrigin;
   const { resolution, packs, revision, offlineFallback, activeDigest } = locState;
   const inventoryReady = revision >= 0;
+  const currentPreview = preview && preview.raw === rawPackJson && preview.revision === revision && preview.origin === effectiveOrigin && preview.token === token ? preview : null;
+  useEffect(() => {
+    setPreview(null);
+    setApproveLocalOrigin(false);
+  }, [rawPackJson, revision, effectiveOrigin, token]);
+
 
   useEffect(() => {
     if (confirmDeleteLocale && !packs.some((p) => p.locale === confirmDeleteLocale)) {
@@ -498,6 +530,27 @@ export function LanguageSettingsPanel({
     }
   }, []);
 
+  const handlePreviewPack = useCallback(async () => {
+    setPreview(null);
+    setApproveLocalOrigin(false);
+    setErrorState(null);
+    setStatusState(null);
+    setBusy(true);
+    try {
+      const result = await adminPreviewLanguagePack({ origin: effectiveOrigin, token, rawPackJson, fetchImpl });
+      if (result.revision !== revision) {
+        await client.sync();
+        setErrorState({ kind: "inventoryNotReady" });
+        return;
+      }
+      setPreview({ ...result, raw: rawPackJson, origin: effectiveOrigin, token });
+    } catch {
+      setErrorState({ kind: "packInstall" });
+    } finally {
+      setBusy(false);
+    }
+  }, [client, effectiveOrigin, fetchImpl, rawPackJson, revision, token]);
+
   const handleInstallPack = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
@@ -509,6 +562,10 @@ export function LanguageSettingsPanel({
         setErrorState({ kind: "emptyPackJson" });
         return;
       }
+      if (!currentPreview || !approveLocalOrigin) {
+        setErrorState({ kind: "packInstall" });
+        return;
+      }
       setBusy(true);
       setErrorState(null);
       setStatusState(null);
@@ -517,7 +574,8 @@ export function LanguageSettingsPanel({
           origin: effectiveOrigin,
           token,
           rawPackJson,
-          expectedRevision: revision,
+          expectedRevision: currentPreview.revision,
+          expectedDigest: currentPreview.pack.content_digest,
           replace: replaceExisting,
           approveLocalOrigin,
           fetchImpl,
@@ -537,7 +595,7 @@ export function LanguageSettingsPanel({
         setBusy(false);
       }
     },
-    [approveLocalOrigin, client, effectiveOrigin, fetchImpl, rawPackJson, replaceExisting, revision, token],
+    [approveLocalOrigin, currentPreview, client, effectiveOrigin, fetchImpl, rawPackJson, replaceExisting, revision, token],
   );
 
   const offlineSuffix = offlineFallback
@@ -791,11 +849,23 @@ export function LanguageSettingsPanel({
                 fontSize: "11.5px",
               }}
             />
+            <div>
+              <button type="button" className="secondary" data-testid="preview-language-pack" disabled={busy || !inventoryReady || !rawPackJson.trim()} onClick={() => void handlePreviewPack()}>
+                {t("settings.language.admin.previewAction")}
+              </button>
+            </div>
+            {currentPreview && (
+              <div data-testid="language-pack-preview" style={{ overflowWrap: "anywhere", fontSize: "12px" }}>
+                <strong>{currentPreview.pack.display_name} ({currentPreview.pack.locale}) · {currentPreview.pack.package_id} · v{currentPreview.pack.version}</strong>
+                <div>{formatCoreMessage(t, "settings.language.admin.packMeta", { provenance: "local_origin", translated: currentPreview.pack.translated_keys, reference: currentPreview.pack.reference_keys, digest: currentPreview.pack.content_digest })}</div>
+                <p>{ENGLISH_REFERENCE_LOOKUP("settings.language.admin.previewWarning")}</p>
+              </div>
+            )}
             <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "12px", color: "var(--ink)" }}>
               <input
                 type="checkbox"
-                checked={approveLocalOrigin}
-                disabled={busy || !inventoryReady}
+                checked={Boolean(currentPreview && approveLocalOrigin)}
+                disabled={busy || !inventoryReady || !currentPreview}
                 onChange={(e) => setApproveLocalOrigin(e.target.checked)}
               />
               {t("settings.language.admin.approveLocalOrigin")}
@@ -812,7 +882,7 @@ export function LanguageSettingsPanel({
             <div>
               <button
                 type="submit"
-                disabled={busy || !inventoryReady || !rawPackJson.trim()}
+                disabled={busy || !inventoryReady || !currentPreview || !approveLocalOrigin}
                 style={{
                   padding: "6px 14px",
                   borderRadius: "6px",

@@ -109,6 +109,48 @@ func (s *Server) handleSetUserLocalePreference(w http.ResponseWriter, r *http.Re
 	})
 }
 
+// Preview validates the same canonical bytes as install without changing inventory.
+func (s *Server) handleAdminPreviewLanguagePack(w http.ResponseWriter, r *http.Request) {
+	userID, _ := r.Context().Value(ctxUserID).(string)
+	role, _ := r.Context().Value(ctxRole).(string)
+	if role != "admin" {
+		s.auditLog(r, userID, role, "localization.pack.preview", "", "deny", "admin_only")
+		writeErr(w, http.StatusForbidden, "admin only")
+		return
+	}
+	var req struct {
+		Pack json.RawMessage `json:"pack"`
+	}
+	if err := decodeJSONBody(w, r, &req, maxLocalizationRequestBytes); err != nil {
+		writeJSONDecodeError(w, err)
+		return
+	}
+	validated, err := localization.ParseAndValidatePack(req.Pack, localization.CoreEnglishReference(), coreLocalizationSchemaVersion)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !validated.Metadata().LocalOrigin {
+		writeErr(w, http.StatusBadRequest, "publisher verification is not available; only explicitly approved local-origin packs are supported")
+		return
+	}
+	inv, err := s.store.GetLocalizationInventory(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to load localization inventory")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"revision": inv.Revision,
+		"pack": struct {
+			localization.PackMetadata
+			ContentDigest  string `json:"content_digest"`
+			TranslatedKeys int    `json:"translated_keys"`
+			ReferenceKeys  int    `json:"reference_keys"`
+		}{validated.Metadata(), validated.ContentDigest(), validated.TranslatedKeys(), validated.ReferenceKeys()},
+	})
+}
+
 func (s *Server) handleAdminInstallLanguagePack(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	role, _ := r.Context().Value(ctxRole).(string)
@@ -141,21 +183,29 @@ func (s *Server) handleAdminInstallLanguagePack(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	if validated.Metadata().LocalOrigin && !req.ApproveLocalOrigin {
+	// Until a publisher verification mechanism is integrated, do not treat a
+	// publisher label as proof of authenticity.
+	if !validated.Metadata().LocalOrigin {
+		s.auditLog(r, userID, role, "localization.pack.install", validated.Metadata().Locale, "deny", "publisher_unverified")
+		writeErr(w, http.StatusBadRequest, "publisher verification is not available; only explicitly approved local-origin packs are supported")
+		return
+	}
+	if !req.ApproveLocalOrigin {
 		s.auditLog(r, userID, role, "localization.pack.install", validated.Metadata().Locale, "deny", "local_origin_unapproved")
 		writeErr(w, http.StatusBadRequest, "local_origin pack requires explicit approve_local_origin confirmation")
 		return
 	}
-	if expected := strings.ToLower(strings.TrimSpace(req.ExpectedDigest)); expected != "" && expected != validated.ContentDigest() {
+	if expected := strings.ToLower(strings.TrimSpace(req.ExpectedDigest)); expected != validated.ContentDigest() {
 		s.auditLog(r, userID, role, "localization.pack.install", validated.Metadata().Locale, "deny", "digest_mismatch")
 		writeErr(w, http.StatusBadRequest, "expected_digest does not match canonical pack content digest")
 		return
 	}
 
-	expectedRev := int64(-1)
-	if req.ExpectedRevision != nil {
-		expectedRev = *req.ExpectedRevision
+	if req.ExpectedRevision == nil || *req.ExpectedRevision < 0 {
+		writeErr(w, http.StatusBadRequest, "expected_revision is required")
+		return
 	}
+	expectedRev := *req.ExpectedRevision
 
 	rec, nextRev, err := s.store.UpsertLanguagePack(r.Context(), validated, userID, expectedRev, req.Replace)
 	if errors.Is(err, store.ErrConflict) {

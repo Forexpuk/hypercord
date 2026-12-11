@@ -14,6 +14,7 @@ import {
   LanguageSettingsPanel,
   adminDeleteLanguagePack,
   adminInstallLanguagePack,
+  adminPreviewLanguagePack,
   adminSetServerDefaultLocale,
   renderLanguagePanelError,
   renderLanguagePanelStatus,
@@ -360,11 +361,29 @@ describe("LanguageSettingsPanel (LOC-05)", () => {
     expect(conflictRes.errorCode).toBe("remote_error");
   });
 
+  it("previews the original pack and receives the canonical digest and revision", async () => {
+    const result = await adminPreviewLanguagePack({
+      origin: "https://chat.example", token: "tok-admin", rawPackJson: FAKE_JA_PACK_JSON,
+      fetchImpl: async (url, init) => {
+        expect(url).toBe("https://chat.example/api/admin/localization/packs/preview");
+        expect(init?.body).toBe(`{"pack":${FAKE_JA_PACK_JSON}}`);
+        return new Response(JSON.stringify({ revision: 2, pack: JA_META }));
+      },
+    });
+    expect(result.revision).toBe(2);
+    expect(result.pack.content_digest).toBe(FAKE_JA_DIGEST);
+    await expect(adminPreviewLanguagePack({
+      origin: "https://chat.example", token: "tok-admin", rawPackJson: FAKE_JA_PACK_JSON,
+      fetchImpl: async () => new Response(JSON.stringify({ revision: 2, pack: { ...JA_META, local_origin: false } })),
+    })).rejects.toThrow();
+  });
+
   it("adminInstallLanguagePack validates JSON client-side and forwards flags", async () => {
     const badJson = await adminInstallLanguagePack({
       origin: "https://chat.example",
       token: "tok-admin",
       rawPackJson: "{not-json",
+      expectedDigest: FAKE_JA_DIGEST,
       expectedRevision: 1,
       replace: false,
       approveLocalOrigin: false,
@@ -378,6 +397,7 @@ describe("LanguageSettingsPanel (LOC-05)", () => {
       origin: "https://chat.example",
       token: "tok-admin",
       rawPackJson: FAKE_JA_PACK_JSON,
+      expectedDigest: FAKE_JA_DIGEST,
       expectedRevision: 2,
       replace: true,
       approveLocalOrigin: true,
@@ -390,6 +410,7 @@ describe("LanguageSettingsPanel (LOC-05)", () => {
     });
     expect(okRes.ok).toBe(true);
     expect(sentPayload.expected_revision).toBe(2);
+    expect(sentPayload.expected_digest).toBe(FAKE_JA_DIGEST);
     expect(sentPayload.replace).toBe(true);
     expect(sentPayload.approve_local_origin).toBe(true);
 
@@ -404,6 +425,7 @@ describe("LanguageSettingsPanel (LOC-05)", () => {
       origin: "https://chat.example",
       token: "tok-admin",
       rawPackJson: duplicatePack,
+      expectedDigest: FAKE_JA_DIGEST,
       expectedRevision: 3,
       replace: false,
       approveLocalOrigin: true,

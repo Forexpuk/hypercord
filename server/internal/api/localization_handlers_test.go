@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"hypercord/server/internal/localization"
@@ -104,12 +105,60 @@ func TestLocalizationHTTPAuthorizationAndLifecycle(t *testing.T) {
 		t.Fatalf("expected 400 on placeholder mismatch, got %d: %s", rr.Code, rr.Body.String())
 	}
 
+	// Preview is admin-only and read-only; activation uses its exact canonical digest.
+	previewPath := "/api/admin/localization/packs/preview"
+	if rr := doJSON(t, h, http.MethodPost, previewPath, memberTok, map[string]any{"pack": jaPack}); rr.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for member preview, got %d", rr.Code)
+	}
+	previewRR := doJSON(t, h, http.MethodPost, previewPath, adminTok, map[string]any{"pack": jaPack})
+	if previewRR.Code != http.StatusOK {
+		t.Fatalf("expected successful preview, got %d", previewRR.Code)
+	}
+	var preview struct {
+		Revision int64 `json:"revision"`
+		Pack     struct {
+			ContentDigest string `json:"content_digest"`
+			LocalOrigin   bool   `json:"local_origin"`
+		} `json:"pack"`
+	}
+	if err := json.Unmarshal(previewRR.Body.Bytes(), &preview); err != nil {
+		t.Fatal(err)
+	}
+	if preview.Revision != 0 || !preview.Pack.LocalOrigin || len(preview.Pack.ContentDigest) != 64 {
+		t.Fatalf("unexpected preview: %+v", preview)
+	}
+	if rr := doJSON(t, h, http.MethodPost, "/api/admin/localization/packs", adminTok, map[string]any{
+		"pack": jaPack, "approve_local_origin": true, "expected_revision": int64(0),
+	}); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected digest requirement, got %d", rr.Code)
+	}
+	if rr := doJSON(t, h, http.MethodPost, "/api/admin/localization/packs", adminTok, map[string]any{
+		"pack": jaPack, "approve_local_origin": true, "expected_digest": preview.Pack.ContentDigest,
+	}); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected revision requirement, got %d", rr.Code)
+	}
+
+	// A publisher label is not authenticated provenance. Both preview and
+	// installation must refuse it until signed publisher admission exists.
+	publisherPack := json.RawMessage(strings.Replace(string(jaPack), `"local_origin": true`, `"publisher": "Example publisher"`, 1))
+	publisherValidated, err := localization.ParseAndValidatePack(publisherPack, localization.CoreEnglishReference(), coreLocalizationSchemaVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rr := doJSON(t, h, http.MethodPost, previewPath, adminTok, map[string]any{"pack": publisherPack}); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected unverified publisher preview rejection, got %d", rr.Code)
+	}
+	if rr := doJSON(t, h, http.MethodPost, "/api/admin/localization/packs", adminTok, map[string]any{"pack": publisherPack, "expected_digest": publisherValidated.ContentDigest(), "expected_revision": int64(0)}); rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected unverified publisher install rejection, got %d", rr.Code)
+	}
+
 	// 5. Admin installs valid Japanese pack at revision 0 -> 201 Created, revision 1.
 	rev0 := int64(0)
 	rr := doJSON(t, h, http.MethodPost, "/api/admin/localization/packs", adminTok, map[string]any{
 		"pack":                 jaPack,
 		"approve_local_origin": true,
 		"expected_revision":    rev0,
+		"expected_digest":      preview.Pack.ContentDigest,
 	})
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("expected 201 Created, got %d: %s", rr.Code, rr.Body.String())
@@ -139,6 +188,7 @@ func TestLocalizationHTTPAuthorizationAndLifecycle(t *testing.T) {
 		"pack":                 jaPack,
 		"approve_local_origin": true,
 		"expected_revision":    int64(1),
+		"expected_digest":      preview.Pack.ContentDigest,
 	}); rr.Code != http.StatusConflict {
 		t.Fatalf("expected 409 without replace=true, got %d", rr.Code)
 	}

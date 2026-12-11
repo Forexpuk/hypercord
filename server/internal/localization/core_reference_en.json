@@ -840,6 +840,8 @@
     "settings.language.admin.loadingHint": "Load the server localization inventory before changing the default locale or packs.",
     "settings.language.admin.noInstalledPacks": "No optional language packs installed.",
     "settings.language.admin.packMeta": "{provenance} · {translated}/{reference} keys · sha256:{digest}",
+    "settings.language.admin.previewAction": "Preview pack",
+    "settings.language.admin.previewWarning": "Approve only this exact local-origin pack after reviewing its contents and SHA-256 digest. Publisher identity is not verified.",
     "settings.language.admin.provenanceVerified": "verified",
     "settings.language.admin.removeAction": "Remove",
     "settings.language.admin.replaceExisting": "Replace existing pack for this locale",
