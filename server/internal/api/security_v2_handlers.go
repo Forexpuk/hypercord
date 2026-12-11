@@ -598,15 +598,16 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 	}
 	s.auditLog(r, u.UserID, u.Role, "passkey.login", cred.CredID, "ok", "device="+devID)
 	response := map[string]any{
-		"user_id":        u.UserID,
-		"username":       u.Username,
-		"role":           u.Role,
-		"device_id":      devID,
-		"session_token":  rawTok,
-		"expires_at":     exp,
-		"enc_key_bundle": u.EncKeyBundle,
-		"kdf_salt":       u.KdfSalt,
-		"bundle_version": u.BundleVersion,
+		"user_id":         u.UserID,
+		"username":        u.Username,
+		"role":            u.Role,
+		"device_id":       devID,
+		"session_token":   rawTok,
+		"expires_at":      exp,
+		"enc_key_bundle":  u.EncKeyBundle,
+		"kdf_salt":        u.KdfSalt,
+		"bundle_version":  u.BundleVersion,
+		"bundle_revision": u.BundleRevision,
 	}
 	if u.BundleVersion < 2 {
 		response["sync_key"] = u.SyncKey

@@ -58,6 +58,7 @@ type User struct {
 	KeyRecordSignerUserID string          `json:"-"`
 	EncKeyBundle          string          `json:"enc_key_bundle"`
 	BundleVersion         int             `json:"bundle_version"`
+	BundleRevision        int64           `json:"bundle_revision"`
 	SyncKey               string          `json:"-"`
 	TotpSecret            string          `json:"-"`
 	TotpVerified          bool            `json:"totp_verified"`
@@ -198,6 +199,7 @@ CREATE TABLE IF NOT EXISTS users (
   key_record_signer_user_id TEXT NOT NULL DEFAULT '',
   enc_key_bundle   TEXT NOT NULL,
   bundle_version  INTEGER NOT NULL DEFAULT 1,
+  bundle_revision INTEGER NOT NULL DEFAULT 1,
   sync_key         TEXT NOT NULL DEFAULT '',
   totp_secret      TEXT NOT NULL DEFAULT '',
   totp_verified    INTEGER NOT NULL DEFAULT 0,
@@ -602,6 +604,7 @@ CREATE TABLE IF NOT EXISTS module_secrets (
 		{"users", "avatar_url", "TEXT NOT NULL DEFAULT ''"},
 		{"users", "kdf_salt", "TEXT NOT NULL DEFAULT ''"},
 		{"users", "bundle_version", "INTEGER NOT NULL DEFAULT 1"},
+		{"users", "bundle_revision", "INTEGER NOT NULL DEFAULT 1"},
 		{"users", "temp_totp_code", "TEXT NOT NULL DEFAULT ''"},
 		{"users", "totp_reset_required", "INTEGER NOT NULL DEFAULT 0"},
 		{"users", "presence_status", "TEXT NOT NULL DEFAULT 'online'"},
@@ -912,9 +915,9 @@ func (s *Store) GetUserByUsername(username string) (User, error) {
 	var u User
 	var disabled, verified, isBot int
 	err := s.DB.QueryRow(
-		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
+		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users WHERE username = ?`, username,
-	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
+	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.BundleRevision, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -935,9 +938,9 @@ func getUserByID(q interface {
 	var u User
 	var disabled, verified, isBot int
 	err := q.QueryRow(
-		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
+		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users WHERE user_id = ?`, userID,
-	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
+	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.BundleRevision, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -953,10 +956,10 @@ func (s *Store) ListActiveUsers() ([]User, error) {
 }
 
 func (s *Store) ListUsers(includeDisabled bool) ([]User, error) {
-	query := `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, status_text, status_color, created_at, disabled, is_bot, permissions_json
+	query := `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users WHERE disabled = 0 ORDER BY created_at ASC`
 	if includeDisabled {
-		query = `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, status_text, status_color, created_at, disabled, is_bot, permissions_json
+		query = `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users ORDER BY created_at ASC`
 	}
 	rows, err := s.DB.Query(query)
@@ -968,7 +971,7 @@ func (s *Store) ListUsers(includeDisabled bool) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var disabled, isBot int
-		if err := rows.Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON); err != nil {
+		if err := rows.Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.BundleRevision, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON); err != nil {
 			return nil, err
 		}
 		u.Disabled = disabled != 0
@@ -980,33 +983,82 @@ func (s *Store) ListUsers(includeDisabled bool) ([]User, error) {
 }
 
 func (s *Store) UpdateUserBundleVersion(userID, encKeyBundle string, bundleVersion int, kdfSalt string) error {
+	_, err := s.UpdateUserBundleVersionWithRevision(userID, encKeyBundle, bundleVersion, kdfSalt, nil)
+	return err
+}
+
+// UpdateUserBundleVersionWithRevision atomically validates the bundle format transition and,
+// when expectedRevision is supplied, performs compare-and-set against the monotonic bundle_revision.
+func (s *Store) UpdateUserBundleVersionWithRevision(userID, encKeyBundle string, bundleVersion int, kdfSalt string, expectedRevision *int64) (int64, error) {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var currentVersion int
+	var currentRevision int64
+	if err := tx.QueryRow(
+		`SELECT COALESCE(bundle_version, 1), COALESCE(bundle_revision, 1) FROM users WHERE user_id = ?`,
+		userID,
+	).Scan(&currentVersion, &currentRevision); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, ErrNotFound
+		}
+		return 0, err
+	}
+
+	if expectedRevision != nil && (*expectedRevision < 1 || *expectedRevision != currentRevision) {
+		return currentRevision, ErrConflict
+	}
+
 	var res sql.Result
-	var err error
 	switch bundleVersion {
 	case 1:
-		res, err = s.DB.Exec(`UPDATE users SET enc_key_bundle = ? WHERE user_id = ? AND bundle_version = 1`, encKeyBundle, userID)
+		if currentVersion != 1 {
+			return currentRevision, ErrConflict
+		}
+		res, err = tx.Exec(
+			`UPDATE users SET enc_key_bundle = ?, bundle_revision = bundle_revision + 1 WHERE user_id = ? AND bundle_version = 1 AND COALESCE(bundle_revision, 1) = ?`,
+			encKeyBundle, userID, currentRevision,
+		)
 	case 2:
 		if kdfSalt != "" {
 			// A salt is supplied only for the one-way v1 -> v2 migration. Existing
 			// v2 bundle updates must retain their original password-derived KEK salt.
-			res, err = s.DB.Exec(`UPDATE users SET enc_key_bundle = ?, bundle_version = 2, kdf_salt = ?, sync_key = '' WHERE user_id = ? AND bundle_version = 1`, encKeyBundle, kdfSalt, userID)
+			if currentVersion != 1 {
+				return currentRevision, ErrConflict
+			}
+			res, err = tx.Exec(
+				`UPDATE users SET enc_key_bundle = ?, bundle_version = 2, kdf_salt = ?, sync_key = '', bundle_revision = bundle_revision + 1 WHERE user_id = ? AND bundle_version = 1 AND COALESCE(bundle_revision, 1) = ?`,
+				encKeyBundle, kdfSalt, userID, currentRevision,
+			)
 		} else {
-			res, err = s.DB.Exec(`UPDATE users SET enc_key_bundle = ? WHERE user_id = ? AND bundle_version = 2`, encKeyBundle, userID)
+			if currentVersion != 2 {
+				return currentRevision, ErrConflict
+			}
+			res, err = tx.Exec(
+				`UPDATE users SET enc_key_bundle = ?, bundle_revision = bundle_revision + 1 WHERE user_id = ? AND bundle_version = 2 AND COALESCE(bundle_revision, 1) = ?`,
+				encKeyBundle, userID, currentRevision,
+			)
 		}
 	default:
-		return ErrConflict
+		return currentRevision, ErrConflict
 	}
 	if err != nil {
-		return err
+		return currentRevision, err
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return err
+		return currentRevision, err
 	}
 	if n != 1 {
-		return ErrNotFound
+		return currentRevision, ErrConflict
 	}
-	return nil
+	if err := tx.Commit(); err != nil {
+		return currentRevision, err
+	}
+	return currentRevision + 1, nil
 }
 
 func (s *Store) DisableUser(userID string) error {
