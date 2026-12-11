@@ -15,6 +15,8 @@ concurrency:
 
 jobs:
   manage-release:
+    # The workflow is intentionally inert until its scoped credential is provisioned.
+    if: ${{ vars.RELEASE_MANAGEMENT_ENABLED == 'true' }}
     name: Release / SemVer automation
     runs-on: ubuntu-latest
     timeout-minutes: 180

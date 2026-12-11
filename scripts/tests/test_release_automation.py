@@ -79,6 +79,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         for required in (
             'branches: [main]',
             'workflow_dispatch:',
+            "if: ${{ vars.RELEASE_MANAGEMENT_ENABLED == 'true' }}",
             'actions: write',
             'contents: write',
             'pull-requests: write',
