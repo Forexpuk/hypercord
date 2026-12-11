@@ -52,6 +52,8 @@ CI and signed Android release builds collect original notice files from resolved
 
 Windows self-contained publish builds record the actual SDK-selected .NET runtime and host packs and the locked WebView2 SDK. Original notice files and the candidate inventory are distributed alongside the unchanged executable in `HyperCord-windows-notices.zip`; the bundle is not legal clearance or a complete link map. The separately installed WebView2 Runtime is not assumed to be bundled.
 
+The static web client build records the third-party packages referenced by the production webpack browser compilation. CI and the container image include the generated web/out/licenses/CLIENT_LICENSE_INVENTORY.json and web/out/licenses/THIRD_PARTY_NOTICES.txt; the existing Geist OFL notice remains at web/out/fonts/OFL.txt. The generated package list is a conservative browser-bundle candidate inventory, not legal clearance.
+
 See [the dependency and packaging audit](docs/THIRD_PARTY_LICENSE_AUDIT.md) for the recorded evidence and unresolved release obligations. This record is not a complete third-party notice set.
 
 ## Plugins
