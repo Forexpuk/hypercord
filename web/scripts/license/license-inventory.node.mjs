@@ -25,7 +25,6 @@ function fixture() {
     "/workspace/web/node_modules/@scope/crypto/index.js",
     "/workspace/web/node_modules/next/dist/client/index.js",
     "/workspace/web/node_modules/next/node_modules/postcss/lib/postcss.js",
-    "/workspace/web/node_modules/next/dist/client/index.js",
   ]};
   return { root, lock, modules };
 }
