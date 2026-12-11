@@ -2,16 +2,50 @@
 
 import { useCallback, useRef } from "react";
 import type { ChatMessage } from "@/lib/chat-types";
-import type { OutboxItem } from "@/lib/app-types";
+import type { OutboxItem, SessionData } from "@/lib/app-types";
+import { b64uDecode, decryptMessage } from "@/lib/crypto";
 import { upsertOrderedChatMessage } from "@/lib/chat-message-order";
 import { filterOutboxForUser } from "@/lib/session-cleanup";
 
 const OUTBOX_ACK_TIMEOUT_MS = 15000;
 
+function sanitizeOutboxItems(value: unknown): OutboxItem[] {
+  if (!Array.isArray(value)) return [];
+  const safe: OutboxItem[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    if (
+      typeof item.message_id !== "string" || !item.message_id ||
+      typeof item.channel_id !== "string" || !item.channel_id ||
+      !Number.isSafeInteger(item.key_epoch) || Number(item.key_epoch) < 1 ||
+      typeof item.ciphertext !== "string" || !item.ciphertext ||
+      typeof item.nonce !== "string" || !item.nonce ||
+      typeof item.silent !== "boolean" ||
+      typeof item.created_at !== "number" || !Number.isFinite(item.created_at) ||
+      typeof item.sender_user_id !== "string" || !item.sender_user_id ||
+      typeof item.sender_device_id !== "string"
+    ) continue;
+    safe.push({
+      message_id: item.message_id,
+      channel_id: item.channel_id,
+      key_epoch: Number(item.key_epoch),
+      ciphertext: item.ciphertext,
+      nonce: item.nonce,
+      silent: item.silent,
+      created_at: item.created_at,
+      sender_user_id: item.sender_user_id,
+      sender_device_id: item.sender_device_id,
+    });
+  }
+  return safe;
+}
+
 export interface UseOutboxAndSyncParams {
   wsRef: React.MutableRefObject<WebSocket | null>;
   forceReconnectRef: React.MutableRefObject<(() => void) | null>;
   setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
+  sessionRef: React.MutableRefObject<SessionData | null>;
 }
 
 /**
@@ -28,15 +62,17 @@ export function useOutboxAndSync({
   wsRef,
   forceReconnectRef,
   setMessages,
+  sessionRef,
 }: UseOutboxAndSyncParams) {
   const outboxRef = useRef<OutboxItem[]>([]);
   const ackTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const deliveredIdsRef = useRef<Set<string>>(new Set());
 
   const persistOutbox = useCallback((items: OutboxItem[]) => {
-    outboxRef.current = items;
+    const safeItems = sanitizeOutboxItems(items);
+    outboxRef.current = safeItems;
     try {
-      localStorage.setItem("hc_outbox_v1", JSON.stringify(items));
+      localStorage.setItem("hc_outbox_v1", JSON.stringify(safeItems));
     } catch {}
   }, []);
 
@@ -238,14 +274,36 @@ export function useOutboxAndSync({
         const raw = localStorage.getItem("hc_outbox_v1");
         if (!raw) return;
         const parsed = JSON.parse(raw);
-        const filtered = filterOutboxForUser(Array.isArray(parsed) ? parsed : [], userId);
+        const filtered = filterOutboxForUser(sanitizeOutboxItems(parsed), userId);
         persistOutbox(filtered);
         if (filtered.length > 0) {
+          const activeSession = sessionRef.current;
           setMessages((prev) => {
             const existing = new Set(prev.map((m) => m.message_id));
             const restored: ChatMessage[] = [];
             for (const item of filtered) {
               if (existing.has(item.message_id) || deliveredIdsRef.current.has(item.message_id)) continue;
+              let text = "[Encrypted pending message]";
+              let replyTo: string | undefined;
+              const roomKeyB64 = activeSession?.userId === userId
+                ? activeSession.bundle.room_keys[String(item.key_epoch)]
+                : undefined;
+              if (roomKeyB64) {
+                try {
+                  const body = decryptMessage(
+                    b64uDecode(roomKeyB64),
+                    item.message_id,
+                    item.sender_device_id,
+                    item.key_epoch,
+                    item.ciphertext,
+                    item.nonce,
+                  );
+                  text = String(body.text || "");
+                  if (typeof body.reply_to === "string") replyTo = body.reply_to;
+                } catch {
+                  // Keep the ciphertext queued; never fall back to persisted plaintext.
+                }
+              }
               restored.push({
                 seq: 0,
                 message_id: item.message_id,
@@ -254,8 +312,8 @@ export function useOutboxAndSync({
                 sender_device_id: item.sender_device_id || "",
                 key_epoch: item.key_epoch,
                 created_at: item.created_at,
-                text: item.text,
-                reply_to: item.reply_to,
+                text,
+                reply_to: replyTo,
                 delivery_status: "failed",
               });
             }
@@ -266,7 +324,7 @@ export function useOutboxAndSync({
         persistOutbox([]);
       }
     },
-    [persistOutbox, setMessages],
+    [persistOutbox, setMessages, sessionRef],
   );
 
   return {

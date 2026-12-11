@@ -2353,9 +2353,10 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			SealedKey     string `json:"sealed_key"`
 			Nonce         string `json:"nonce"`
 			RevokeOldKeys bool   `json:"revoke_old_keys"`
+			Signature     string `json:"signature"`
 		}
 		if err := json.Unmarshal(env.Payload, &p); err == nil {
-			h.handleVoiceKeyDist(c, p.ChannelID, p.ToDeviceID, p.Epoch, p.SealedKey, p.Nonce, p.RevokeOldKeys)
+			h.handleVoiceKeyDist(c, p.ChannelID, p.ToDeviceID, p.Epoch, p.SealedKey, p.Nonce, p.RevokeOldKeys, p.Signature)
 		}
 
 	case "voice.key_request":

@@ -1,9 +1,14 @@
 package store
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"time"
+
+	"hypercord/server/internal/e2ee"
 )
 
 // AuditLogEntry records security-relevant auth, admin, and key-rotation events (never plaintext/secrets).
@@ -226,10 +231,104 @@ func (s *Store) DeleteWebAuthnCredential(userID, credID string) error {
 	return nil
 }
 
-// SetUserPQCKEMPubkey stores a user's FIPS 203 ML-KEM-1024 encapsulation public key (1568 bytes).
-func (s *Store) SetUserPQCKEMPubkey(userID string, pub []byte) error {
-	_, err := s.DB.Exec(`UPDATE users SET pqc_kem_pubkey = ? WHERE user_id = ?`, pub, userID)
-	return err
+// IsValidEncryptedBundleEnvelope checks the structural XChaCha20-Poly1305
+// bundle envelope produced by the web client. It cannot authenticate or
+// decrypt the bundle; it only rejects malformed nonce/ciphertext framing.
+func IsValidEncryptedBundleEnvelope(encoded string) bool {
+	if encoded == "" || len(encoded) > 1<<20 {
+		return false
+	}
+	var envelope struct {
+		Nonce      string `json:"n"`
+		Ciphertext string `json:"c"`
+	}
+	if err := json.Unmarshal([]byte(encoded), &envelope); err != nil || envelope.Nonce == "" || envelope.Ciphertext == "" {
+		return false
+	}
+	nonce, err := base64.RawURLEncoding.DecodeString(envelope.Nonce)
+	if err != nil || len(nonce) != 24 {
+		return false
+	}
+	ciphertext, err := base64.RawURLEncoding.DecodeString(envelope.Ciphertext)
+	return err == nil && len(ciphertext) >= 16
+}
+
+// RegisterUserPQCKeyAndBundle atomically stores the immutable ML-KEM public
+// key and the encrypted bundle containing its matching private seed. A failed
+// registration can never leave only one half committed.
+func (s *Store) RegisterUserPQCKeyAndBundle(userID string, pub []byte, encBundle string, bundleVersion int, keyRecordSignature []byte) error {
+	if userID == "" || len(pub) != 1568 || e2ee.ValidateMLKEM1024PublicKey(pub) != nil || !IsValidEncryptedBundleEnvelope(encBundle) || bundleVersion != 2 || len(keyRecordSignature) != 64 {
+		return ErrConflict
+	}
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var existingPub, existingKeyRecordSignature, authPub, identityPub []byte
+	var existingBundle, existingSignerUserID string
+	var currentBundleVersion int
+	var currentKeyGeneration int64
+	var isBot int
+	if err := tx.QueryRow(`SELECT pqc_kem_pubkey, enc_key_bundle, bundle_version, key_generation, key_record_signature, is_bot, auth_pubkey, identity_pubkey, key_record_signer_user_id FROM users WHERE user_id = ?`, userID).Scan(&existingPub, &existingBundle, &currentBundleVersion, &currentKeyGeneration, &existingKeyRecordSignature, &isBot, &authPub, &identityPub, &existingSignerUserID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if isBot != 0 {
+		return ErrConflict
+	}
+	if len(existingPub) > 0 {
+		if existingSignerUserID != userID || !bytes.Equal(existingPub, pub) || existingBundle != encBundle || currentBundleVersion != bundleVersion || currentKeyGeneration != 2 || !bytes.Equal(existingKeyRecordSignature, keyRecordSignature) ||
+			e2ee.VerifyAccountKeyRecord(userID, 2, authPub, identityPub, existingPub, existingKeyRecordSignature) != nil {
+			return ErrConflict
+		}
+		return tx.Commit()
+	}
+	if existingSignerUserID != userID || currentBundleVersion != 2 || currentKeyGeneration != 1 || len(existingKeyRecordSignature) != 64 ||
+		e2ee.VerifyAccountKeyRecord(userID, 1, authPub, identityPub, nil, existingKeyRecordSignature) != nil ||
+		e2ee.VerifyAccountKeyRecord(userID, 2, authPub, identityPub, pub, keyRecordSignature) != nil {
+		return ErrConflict
+	}
+	res, err := tx.Exec(
+		`UPDATE users SET pqc_kem_pubkey = ?, enc_key_bundle = ?, bundle_version = ?, sync_key = '', key_generation = 2, key_record_signature = ? WHERE user_id = ? AND is_bot = 0 AND key_generation = 1 AND key_record_signature = ? AND key_record_signer_user_id = ? AND COALESCE(length(pqc_kem_pubkey), 0) = 0`,
+		pub, encBundle, bundleVersion, keyRecordSignature, userID, existingKeyRecordSignature, existingSignerUserID,
+	)
+	if err != nil {
+		return err
+	}
+	updated, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if updated != 1 {
+		return ErrConflict
+	}
+	return tx.Commit()
+}
+
+// UserPQCRegistrationState is one consistent snapshot used to reconcile a
+// possibly lost atomic PQC-registration response.
+type UserPQCRegistrationState struct {
+	PublicKey          []byte
+	EncryptedBundle    string
+	BundleVersion      int
+	KeyGeneration      int64
+	KeyRecordSignature []byte
+}
+
+// GetUserPQCRegistrationState reads the public key and encrypted bundle from
+// one SQLite statement so their digest/version cannot describe different commits.
+func (s *Store) GetUserPQCRegistrationState(userID string) (UserPQCRegistrationState, error) {
+	var state UserPQCRegistrationState
+	err := s.DB.QueryRow(
+		`SELECT pqc_kem_pubkey, enc_key_bundle, bundle_version, key_generation, key_record_signature FROM users WHERE user_id = ?`, userID,
+	).Scan(&state.PublicKey, &state.EncryptedBundle, &state.BundleVersion, &state.KeyGeneration, &state.KeyRecordSignature)
+	if errors.Is(err, sql.ErrNoRows) {
+		return UserPQCRegistrationState{}, ErrNotFound
+	}
+	return state, err
 }
 
 // GetUserPQCKEMPubkey returns the stored ML-KEM-1024 public key for a user, if any.

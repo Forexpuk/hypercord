@@ -9,10 +9,10 @@ import type { CoreMessageKey } from "@/lib/localization/core-messages";
 interface OnboardingProps {
   error: string | null;
   pendingTotp: { username: string; secret: string; uri: string } | null;
-  onLogin: (username: string, code: string, captchaGrant?: string) => Promise<void>;
-  onPasskeyLogin?: (username: string) => Promise<void>;
-  onStartRegister: (inviteCode: string, username: string, captchaGrant?: string) => Promise<void>;
-  onStartSetup: (setupToken: string, username: string, captchaGrant?: string) => Promise<void>;
+  onLogin: (username: string, code: string, encryptionPassword: string, confirmEncryptionPassword: string, captchaGrant?: string) => Promise<void>;
+  onPasskeyLogin?: (username: string, encryptionPassword: string, confirmEncryptionPassword: string) => Promise<void>;
+  onStartRegister: (inviteCode: string, username: string, encryptionPassword: string, captchaGrant?: string) => Promise<void>;
+  onStartSetup: (setupToken: string, username: string, encryptionPassword: string, captchaGrant?: string) => Promise<void>;
   onVerifyTotp: (code: string, captchaGrant?: string) => Promise<void>;
   onCompleteCaptcha: (challengeId: string) => Promise<string>;
   onCancelTotp: () => void;
@@ -104,12 +104,22 @@ export function OnboardingView({
         await onVerifyTotp(code.trim(), captchaGrant ?? undefined);
       } else {
         if (tab === "login") {
-          await onLogin(username.trim(), code.trim(), captchaGrant ?? undefined);
+          await onLogin(username.trim(), code.trim(), password, confirmPassword, captchaGrant ?? undefined);
+          setPassword("");
+          setConfirmPassword("");
         } else if (tab === "invite") {
-          await onStartRegister(token.trim(), username.trim(), captchaGrant ?? undefined);
+          if (Array.from(password).length < 12 || Array.from(password).length > 128) {
+            throw new Error("Пароль шифрования должен содержать 12–128 символов.");
+          }
+          if (password !== confirmPassword) throw new Error("Пароли шифрования не совпадают.");
+          await onStartRegister(token.trim(), username.trim(), password, captchaGrant ?? undefined);
           setCaptchaGrant(null);
         } else {
-          await onStartSetup(token.trim(), username.trim(), captchaGrant ?? undefined);
+          if (Array.from(password).length < 12 || Array.from(password).length > 128) {
+            throw new Error("Пароль шифрования должен содержать 12–128 символов.");
+          }
+          if (password !== confirmPassword) throw new Error("Пароли шифрования не совпадают.");
+          await onStartSetup(token.trim(), username.trim(), password, captchaGrant ?? undefined);
           setCaptchaGrant(null);
         }
       }
@@ -310,6 +320,51 @@ export function OnboardingView({
                 />
               </label>
 
+              <label className="hc-auth-field">
+                {t(tab === "login" ? "auth.password.loginLabel" : "auth.password.setupLabel")}
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete={tab === "login" ? "current-password" : "new-password"}
+                  minLength={tab === "login" ? undefined : 12}
+                  maxLength={256}
+                  required
+                />
+              </label>
+
+              {tab === "login" && (
+                <label className="hc-auth-field">
+                  {t("auth.password.confirmLoginLabel")}
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="off"
+                    maxLength={256}
+                  />
+                </label>
+              )}
+
+              {tab !== "login" && (
+                <label className="hc-auth-field">
+                  {t("auth.password.confirmSetupLabel")}
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                    minLength={12}
+                    maxLength={256}
+                    required
+                  />
+                </label>
+              )}
+
+              <p className="hc-auth-info" role="note">
+                {t("auth.password.infoNote")}
+              </p>
+
               {tab === "login" && (
                 <label className="hc-auth-field">
                   {t("auth.login.codeLabel")}
@@ -348,20 +403,24 @@ export function OnboardingView({
                   <button
                     type="button"
                     data-testid="passkey-login-btn"
-                    disabled={busy || !username.trim() || passkeySupported === false}
+                    disabled={busy || !username.trim() || !password || passkeySupported === false}
                     title={
                       passkeySupported === false
                         ? t("auth.passkey.unsupportedTitle")
                         : !username.trim()
                           ? t("auth.passkey.enterUsernameTitle")
-                          : t("auth.passkey.title")
+                          : !password
+                            ? t("auth.passkey.enterPasswordTitle")
+                            : t("auth.passkey.title")
                     }
                     onClick={async () => {
                       if (busy) return;
                       setBusy(true);
                       setLocalError(null);
                       try {
-                        await onPasskeyLogin(username.trim());
+                        await onPasskeyLogin(username.trim(), password, confirmPassword);
+                        setPassword("");
+                        setConfirmPassword("");
                       } catch (e) {
                         setLocalError({ kind: "raw", text: (e as Error).message });
                       } finally {

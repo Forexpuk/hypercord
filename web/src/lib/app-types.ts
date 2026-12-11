@@ -31,8 +31,6 @@ export interface OutboxItem {
   ciphertext: string;
   nonce: string;
   silent: boolean;
-  text: string;
-  reply_to?: string;
   created_at: number;
   sender_user_id: string;
   sender_device_id: string;

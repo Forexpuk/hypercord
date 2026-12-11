@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"hypercord/server/pkg/moduleapi/v2/keyvalidation"
 )
 
 // CreateUserByAdmin creates a Zero-Knowledge v2 user account and its initial device
@@ -295,6 +297,9 @@ func decodeStringSliceJSON(raw string) ([]string, error) {
 }
 
 func insertMCPAPIKeyWith(tx messageQueryExecutor, k MCPAPIKey) error {
+	if len(k.E2EEPubkey) != 0 && !keyvalidation.ValidX25519PublicKey(k.E2EEPubkey) {
+		return ErrConflict
+	}
 	scopesJSON, err := encodeStringSliceJSON(k.Scopes)
 	if err != nil {
 		return err
@@ -312,11 +317,26 @@ func insertMCPAPIKeyWith(tx messageQueryExecutor, k MCPAPIKey) error {
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		k.KeyID, k.Name, k.KeyPrefix, k.KeyHash, k.OwnerUserID, k.BotID, scopesJSON, chansJSON, e2eePub, k.CreatedBy, k.CreatedAt, k.ExpiresAt, k.LastUsedAt, k.RevokedAt,
 	)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(
+		`INSERT INTO room_key_recipient_sequence (recipient_type, recipient_id, created_at) VALUES ('mcp', ?, ?)`,
+		k.KeyID, k.CreatedAt,
+	)
 	return err
 }
 
 func (s *Store) CreateMCPAPIKey(k MCPAPIKey) error {
-	return insertMCPAPIKeyWith(s.DB, k)
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := insertMCPAPIKeyWith(tx, k); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func scanMCPAPIKey(row interface{ Scan(...any) error }) (MCPAPIKey, error) {
@@ -480,7 +500,8 @@ func (s *Store) ListMCPAPIKeys(ownerUserID string, includeAll bool) ([]MCPAPIKey
 	return out, rows.Err()
 }
 
-// ListActiveE2EEMCPKeys returns active non-revoked, non-expired MCP keys that have a 32-byte E2EE pubkey.
+// ListActiveE2EEMCPKeys returns active non-revoked, non-expired MCP keys with E2EE metadata.
+// Any non-empty malformed key is returned as an error instead of being silently omitted.
 func (s *Store) ListActiveE2EEMCPKeys(now int64) ([]MCPAPIKey, error) {
 	rows, err := s.DB.Query(
 		`SELECT key_id, name, key_prefix, key_hash, owner_user_id, bot_id, scopes_json, allowed_channels_json, e2ee_pubkey, created_by, created_at, expires_at, last_used_at, revoked_at
@@ -488,7 +509,7 @@ func (s *Store) ListActiveE2EEMCPKeys(now int64) ([]MCPAPIKey, error) {
 		 WHERE revoked_at IS NULL
 		   AND (expires_at IS NULL OR expires_at > ?)
 		   AND e2ee_pubkey IS NOT NULL
-		   AND length(e2ee_pubkey) = 32
+		   AND length(e2ee_pubkey) > 0
 		 ORDER BY created_at DESC`, now,
 	)
 	if err != nil {
@@ -501,43 +522,12 @@ func (s *Store) ListActiveE2EEMCPKeys(now int64) ([]MCPAPIKey, error) {
 		if err != nil {
 			return nil, err
 		}
+		if !keyvalidation.ValidX25519PublicKey(k.E2EEPubkey) {
+			return nil, ErrConflict
+		}
 		out = append(out, k)
 	}
 	return out, rows.Err()
-}
-
-func (s *Store) SaveMCPKeyRoomKeys(keyID string, keys []RoomKey) error {
-	tx, err := s.DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var revoked sql.NullInt64
-	var e2eePub []byte
-	if err := tx.QueryRow(`SELECT revoked_at, e2ee_pubkey FROM mcp_api_keys WHERE key_id = ?`, keyID).Scan(&revoked, &e2eePub); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		}
-		return err
-	}
-	if revoked.Valid {
-		return ErrConflict
-	}
-	if len(e2eePub) != 32 {
-		return ErrConflict
-	}
-	for _, rk := range keys {
-		if _, err := tx.Exec(
-			`INSERT INTO mcp_key_room_keys (key_id, epoch, encrypted_room_key, granted_by, created_at)
-			 VALUES (?, ?, ?, ?, ?)
-			 ON CONFLICT(key_id, epoch) DO NOTHING`,
-			keyID, rk.Epoch, rk.EncryptedRoomKey, rk.GrantedBy, rk.CreatedAt,
-		); err != nil {
-			return err
-		}
-	}
-	return tx.Commit()
 }
 
 func (s *Store) GetMCPKeyRoomKeys(keyID string) ([]RoomKey, error) {
@@ -546,7 +536,7 @@ func (s *Store) GetMCPKeyRoomKeys(keyID string) ([]RoomKey, error) {
 
 func getMCPKeyRoomKeysWith(q messageQueryExecutor, keyID string) ([]RoomKey, error) {
 	rows, err := q.Query(
-		`SELECT epoch, encrypted_room_key, granted_by, created_at
+		`SELECT epoch, encrypted_room_key, granted_by, created_at, grant_batch_id
 		 FROM mcp_key_room_keys WHERE key_id = ? ORDER BY epoch ASC`, keyID,
 	)
 	if err != nil {
@@ -556,7 +546,7 @@ func getMCPKeyRoomKeysWith(q messageQueryExecutor, keyID string) ([]RoomKey, err
 	out := make([]RoomKey, 0)
 	for rows.Next() {
 		var rk RoomKey
-		if err := rows.Scan(&rk.Epoch, &rk.EncryptedRoomKey, &rk.GrantedBy, &rk.CreatedAt); err != nil {
+		if err := rows.Scan(&rk.Epoch, &rk.EncryptedRoomKey, &rk.GrantedBy, &rk.CreatedAt, &rk.GrantBatchID); err != nil {
 			return nil, err
 		}
 		rk.UserID = keyID
@@ -765,6 +755,14 @@ func (s *Store) CreateBotAtomic(maxBots int, u User, d Device, b Bot, initialKey
 	if !u.IsBot || u.Role != "bot" {
 		return ErrConflict
 	}
+	if b.HasClientE2EEKey {
+		if len(u.IdentityPubkey) != 32 || !keyvalidation.ValidX25519PublicKey(u.IdentityPubkey) {
+			return ErrConflict
+		}
+	} else {
+		// A bot without chat E2EE must not retain an unused or placeholder key.
+		u.IdentityPubkey = []byte{}
+	}
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -906,7 +904,17 @@ func (s *Store) UpdateBot(botID string, patch BotPatch, now int64) (Bot, error) 
 		cur.Scopes = *patch.Scopes
 	}
 	if patch.IdentityPubkey != nil {
+		if len(*patch.IdentityPubkey) != 0 && !keyvalidation.ValidX25519PublicKey(*patch.IdentityPubkey) {
+			return Bot{}, ErrConflict
+		}
 		if string(cur.IdentityPubkey) != string(*patch.IdentityPubkey) {
+			var keyGeneration int64
+			if err := tx.QueryRow(`SELECT key_generation FROM users WHERE user_id = ? AND is_bot = 1`, cur.UserID).Scan(&keyGeneration); err != nil {
+				return Bot{}, err
+			}
+			if keyGeneration > 0 {
+				return Bot{}, ErrConflict
+			}
 			if _, err := tx.Exec(`DELETE FROM room_keys WHERE user_id = ?`, cur.UserID); err != nil {
 				return Bot{}, err
 			}

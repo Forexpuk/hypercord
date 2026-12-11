@@ -10,10 +10,12 @@ import {
   encryptSignal,
   randomBytes,
   safeUUID,
-  sealRoomKey,
-  unsealRoomKey,
+  signVoiceMediaKeyDistribution,
+  verifyVoiceMediaKeyDistribution,
 } from "@/lib/crypto";
 import { getAndroidBridge, showBrowserNotification, soundManager } from "@/lib/sound";
+import { sealRoomKeyV3ForRecipient, unsealRoomKeyV3 } from "@/lib/pqc-crypto";
+import { verifyAndPinMemberKeyRecord } from "@/lib/account-key-records";
 import { logger } from "@/lib/logger";
 import {
   MAX_SCREEN_BITRATE_KBPS,
@@ -3345,9 +3347,11 @@ export function useCallManager({
         if (recipients.length === 0) return;
 
         let membersList: Member[] = membersRef?.current || [];
-        const missingAnyKey = recipients.some(
-          (p) => !membersList.find((m) => m.user_id === p.user_id)?.identity_pubkey,
-        );
+        const missingAnyKey = recipients.some((peer) => {
+          const member = membersList.find((candidate) => candidate.user_id === peer.user_id);
+          return !member?.identity_pubkey || !member.auth_pubkey || !member.key_record_signature ||
+            !member.key_record_signer_user_id || !member.key_generation;
+        });
         if (missingAnyKey) {
           try {
             const res = (await apiFetch("/api/room/members")) as { members?: Member[] };
@@ -3357,12 +3361,36 @@ export function useCallManager({
           } catch {}
         }
         if (activeVoiceChannelIdRef.current !== cid) return;
+        const membersById = new Map(membersList.map((member) => [member.user_id, member]));
 
         for (const p of recipients) {
           const peerMember = membersList.find((m) => m.user_id === p.user_id);
           if (!peerMember?.identity_pubkey) continue;
           try {
-            const sealed = sealRoomKey(keyToSend, b64uDecode(peerMember.identity_pubkey));
+            await verifyAndPinMemberKeyRecord(peerMember, undefined, membersById);
+            if (peerMember.user_id !== p.user_id || !p.user_id || !p.device_id) {
+              throw new Error("Voice key recipient identity does not match the verified member directory.");
+            }
+            const recipientPQC = peerMember.pqc_kem_pubkey ? b64uDecode(peerMember.pqc_kem_pubkey) : undefined;
+            if (recipientPQC && recipientPQC.length !== 1568) {
+              throw new Error("Recipient ML-KEM-1024 public key has an invalid length.");
+            }
+            const sealed = await sealRoomKeyV3ForRecipient(
+              keyToSend,
+              b64uDecode(peerMember.identity_pubkey),
+              { roomScope: `voice:${cid}`, epoch: epochToSend, recipientType: "user", recipientId: p.user_id },
+              recipientPQC,
+            );
+            const signature = signVoiceMediaKeyDistribution(sess.bundle, {
+              channelId: cid,
+              senderUserId: sess.userId,
+              senderDeviceId: sess.deviceId,
+              recipientUserId: p.user_id,
+              recipientDeviceId: p.device_id,
+              epoch: epochToSend,
+              sealedKey: sealed,
+              revokeOldKeys: revokeOld,
+            });
             sendWsEvent(wsRef.current, "voice.key_dist", {
               channel_id: cid,
               to_device_id: p.device_id,
@@ -3370,8 +3398,11 @@ export function useCallManager({
               sealed_key: sealed,
               nonce: "",
               revoke_old_keys: revokeOld,
+              signature,
             });
-          } catch {}
+          } catch (error) {
+            console.warn("[E2EE] Refused voice media-key distribution to an unverified recipient", p.user_id, error);
+          }
         }
       } finally {
         keyToSend.fill(0);
@@ -3657,24 +3688,81 @@ export function useCallManager({
         const sealedKey = String(payload.sealed_key || "");
         const epoch = Number(payload.epoch || 0);
         const revokeOld = Boolean(payload.revoke_old_keys);
+        const signature = String(payload.signature || "");
+        const fromUserId = String(payload.from_user_id || "");
+        const fromDeviceId = String(payload.from_device_id || "");
+        const toUserId = String(payload.to_user_id || "");
+        const toDeviceId = String(payload.to_device_id || "");
         const sess = sessionRef.current;
-        if (!sess || cid !== activeVoiceChannelIdRef.current || !sealedKey || epoch <= 0) {
+        if (!sess || cid !== activeVoiceChannelIdRef.current || !sealedKey || !signature ||
+            !Number.isSafeInteger(epoch) || epoch <= 0 || toUserId !== sess.userId || toDeviceId !== sess.deviceId ||
+            !fromUserId || !fromDeviceId) {
           return;
         }
-        if (epoch < voiceKeyEpochRef.current) {
+        if (epoch < voiceKeyEpochRef.current ||
+            (epoch === voiceKeyEpochRef.current && activeVoiceMediaKeyRef.current)) {
           return;
         }
-        if (epoch === voiceKeyEpochRef.current && activeVoiceMediaKeyRef.current) {
-          return;
-        }
-        try {
-          const unsealed = unsealRoomKey(sealedKey, sess.bundle);
+        void (async () => {
+          let membersList = membersRef?.current || [];
+          let senderMember = membersList.find((member) => member.user_id === fromUserId);
+          if (!senderMember?.auth_pubkey || !senderMember.key_record_signature || !senderMember.key_record_signer_user_id || !senderMember.key_generation) {
+            try {
+              const response = await apiFetch("/api/room/members");
+              if (Array.isArray(response.members)) {
+                membersList = response.members as Member[];
+                if (membersRef) membersRef.current = membersList;
+                senderMember = membersList.find((member) => member.user_id === fromUserId);
+              }
+            } catch {
+              throw new Error("Unable to retrieve the voice key sender's authenticated account record.");
+            }
+          }
+          if (!senderMember || senderMember.is_bot) {
+            throw new Error("Voice key sender is missing from the authenticated member directory.");
+          }
+          const senderMemberById = new Map(membersList.map((member) => [member.user_id, member]));
+          await verifyAndPinMemberKeyRecord(senderMember, undefined, senderMemberById);
+          const senderAuthPub = b64uDecode(senderMember.auth_pubkey || "");
+          const distribution = {
+            channelId: cid,
+            senderUserId: fromUserId,
+            senderDeviceId: fromDeviceId,
+            recipientUserId: toUserId,
+            recipientDeviceId: toDeviceId,
+            epoch,
+            sealedKey,
+            revokeOldKeys: revokeOld,
+          };
+          if (!verifyVoiceMediaKeyDistribution(senderAuthPub, distribution, signature)) {
+            throw new Error("Voice media-key distribution signature is invalid.");
+          }
+          const participants = voiceRoomsRef.current[cid] || [];
+          const senderParticipant = participants.find((participant) => participant.device_id === fromDeviceId && participant.user_id === fromUserId);
+          const electedLeader = participants
+            .filter((participant) => participant.media_e2ee === true)
+            .map((participant) => participant.device_id)
+            .sort()[0];
+          if (!senderParticipant || senderParticipant.media_e2ee !== true || electedLeader !== fromDeviceId) {
+            throw new Error("Voice media-key distribution did not originate from the elected E2EE key leader.");
+          }
+          const unsealed = await unsealRoomKeyV3(
+            sealedKey,
+            b64uDecode(sess.bundle.identity_seed),
+            sess.bundle.mlkem_seed ? b64uDecode(sess.bundle.mlkem_seed) : undefined,
+            { roomScope: `voice:${cid}`, epoch, recipientType: "user", recipientId: sess.userId },
+          );
+          if (cid !== activeVoiceChannelIdRef.current || epoch < voiceKeyEpochRef.current ||
+              (epoch === voiceKeyEpochRef.current && activeVoiceMediaKeyRef.current)) {
+            unsealed.fill(0);
+            return;
+          }
           voiceKeyEpochRef.current = epoch;
           applyDynamicVoiceMediaKey(unsealed, revokeOld, epoch);
           unsealed.fill(0);
-        } catch (err) {
-          logger.warn("RTC", "Failed to unseal dynamic voice E2EE media key", String(err));
-        }
+        })().catch((err) => {
+          logger.warn("RTC", "Rejected unauthenticated or invalid dynamic voice E2EE media key", String(err));
+        });
         return;
       }
 
@@ -3701,12 +3789,14 @@ export function useCallManager({
       }
     },
     [
+      apiFetch,
       applyDynamicVoiceMediaKey,
       cleanupCall,
       closeGroupP2PFileChannel,
       distributeVoiceKeyToPeers,
       requestVoiceKeySync,
       sessionRef,
+      membersRef,
       setCallError,
       showVoiceNotice,
     ],

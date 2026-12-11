@@ -296,3 +296,17 @@ Architecture maintenance: [Stage 0 boundary specification and import guard](chan
 - Changed the /deploy Dependabot entry from docker to docker-compose after the first real Dependabot run confirmed it only searched for a Dockerfile; root and server Dockerfile updates remain on docker.
 - Feature-branch CI and Security both passed on commit 297981f (CI 10/10; Security 9/9), including ARM64/AMD64 OCI build and all CodeQL gates. PR #28 was later opened manually; its PR-triggered jobs currently fail before runner assignment and have not executed tests.
 - Hardened the reusable OCI verifier against malformed root/index/descriptor/platform structures and oversized index payloads; the combined Python suite now has 16 passing tests.
+
+## [Unreleased] (2026-12-10)
+
+### Security
+
+- Serialize browser account-key TOFU pin updates across tabs using Web Locks; fail closed when atomic cross-tab locking is unavailable.
+- Enforce signed account-key-record validation at the persistence boundary and re-verify both generations inside the atomic ML-KEM-1024 bundle/key update transaction.
+- Reject signer metadata substitution during PQC enrollment and serialize E2EE bot owner attestation against bot identity-key mutation.
+- Add shared Go/TypeScript signature vectors for human account key generations 1 and 2 and owner-attested E2EE bot keys.
+- Update the Firefox live-browser harness for memory-only sessions and explicit re-authentication after top-level reloads; both fresh-install and offline-migrated-monitor flows now verify ML-KEM generation-2 registration and browser TOFU pinning.
+- Verify the previous generation-1 self-signature before allowing the legacy account-key-record migration path to advance to generation 2; only backfill a missing signer after successful verification.
+- Verify the real Go/Firefox hybrid-envelope and v1/v3 message exchange with fresh synthetic keys and ciphertexts in the opt-in browser E2E flow.
+
+See [cryptographic hardening details](changelogs/2026-12-10-crypto-hardening.md) and [the cryptographic audit](security/CRYPTOGRAPHIC_AUDIT.md).

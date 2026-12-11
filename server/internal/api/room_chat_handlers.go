@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -12,10 +11,12 @@ import (
 
 	"github.com/google/uuid"
 
+	"hypercord/server/internal/e2ee"
 	"hypercord/server/internal/store"
 )
 
 func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
+	role, _ := r.Context().Value(ctxRole).(string)
 	users, err := s.store.ListActiveUsers()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db error")
@@ -26,24 +27,29 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
 		onlineSet[did] = true
 	}
 	type memberDTO struct {
-		UserID          string                `json:"user_id"`
-		Username        string                `json:"username"`
-		DisplayName     string                `json:"display_name"`
-		Bio             string                `json:"bio"`
-		AvatarColor     string                `json:"avatar_color"`
-		AvatarURL       string                `json:"avatar_url"`
-		Role            string                `json:"role"`
-		IsBot           bool                  `json:"is_bot"`
-		IdentityPubkey  string                `json:"identity_pubkey"`
-		PQCKEMPubkey    string                `json:"pqc_kem_pubkey,omitempty"`
-		StatusText      string                `json:"status_text"`
-		StatusColor     string                `json:"status_color"`
-		Devices         []store.Device        `json:"devices"`
-		OnlineDeviceIDs []string              `json:"online_device_ids"`
-		Online          bool                  `json:"online"`
-		Platforms       []string              `json:"platforms"`
-		PresenceStatus  string                `json:"presence_status"`
-		Permissions     store.UserPermissions `json:"permissions"`
+		UserID                string                `json:"user_id"`
+		Username              string                `json:"username"`
+		DisplayName           string                `json:"display_name"`
+		Bio                   string                `json:"bio"`
+		AvatarColor           string                `json:"avatar_color"`
+		AvatarURL             string                `json:"avatar_url"`
+		Role                  string                `json:"role"`
+		IsBot                 bool                  `json:"is_bot"`
+		IdentityPubkey        string                `json:"identity_pubkey"`
+		AuthPubkey            string                `json:"auth_pubkey"`
+		PQCKEMPubkey          string                `json:"pqc_kem_pubkey,omitempty"`
+		KeyGeneration         int64                 `json:"key_generation"`
+		KeyRecordSignature    string                `json:"key_record_signature"`
+		KeyRecordSignerUserID string                `json:"key_record_signer_user_id,omitempty"`
+		StatusText            string                `json:"status_text"`
+		StatusColor           string                `json:"status_color"`
+		Devices               []store.Device        `json:"devices"`
+		OnlineDeviceIDs       []string              `json:"online_device_ids"`
+		Online                bool                  `json:"online"`
+		RoomKeyEpochs         []int                 `json:"room_key_epochs,omitempty"`
+		Platforms             []string              `json:"platforms"`
+		PresenceStatus        string                `json:"presence_status"`
+		Permissions           store.UserPermissions `json:"permissions"`
 	}
 	out := make([]memberDTO, 0, len(users))
 	for _, u := range users {
@@ -54,36 +60,66 @@ func (s *Server) handleListMembers(w http.ResponseWriter, r *http.Request) {
 				onlineDevs = append(onlineDevs, d.DeviceID)
 			}
 		}
-		pqcPub, _ := s.store.GetUserPQCKEMPubkey(u.UserID)
+		pqcPub, pqcErr := s.store.GetUserPQCKEMPubkey(u.UserID)
+		if pqcErr != nil {
+			writeErr(w, http.StatusInternalServerError, "PQC recipient metadata unavailable")
+			return
+		}
+		if len(pqcPub) != 0 && (len(pqcPub) != 1568 || e2ee.ValidateMLKEM1024PublicKey(pqcPub) != nil) {
+			writeErr(w, http.StatusInternalServerError, "invalid stored PQC recipient metadata")
+			return
+		}
 		pqcPubB64 := ""
 		if len(pqcPub) == 1568 {
 			pqcPubB64 = base64.RawURLEncoding.EncodeToString(pqcPub)
 		}
+		var roomKeyEpochs []int
+		if role == "admin" {
+			grants, grantErr := s.store.GetRoomKeysForUser(u.UserID)
+			if grantErr != nil {
+				writeErr(w, http.StatusInternalServerError, "room key metadata unavailable")
+				return
+			}
+			roomKeyEpochs = make([]int, 0, len(grants))
+			for _, grant := range grants {
+				roomKeyEpochs = append(roomKeyEpochs, grant.Epoch)
+			}
+		}
+		keyRecordSignerUserID := u.KeyRecordSignerUserID
 		out = append(out, memberDTO{
-			UserID:          u.UserID,
-			Username:        u.Username,
-			DisplayName:     u.DisplayName,
-			Bio:             u.Bio,
-			AvatarColor:     u.AvatarColor,
-			AvatarURL:       u.AvatarURL,
-			Role:            u.Role,
-			IsBot:           u.IsBot,
-			IdentityPubkey:  base64.RawURLEncoding.EncodeToString(u.IdentityPubkey),
-			PQCKEMPubkey:    pqcPubB64,
-			StatusText:      u.StatusText,
-			StatusColor:     u.StatusColor,
-			Devices:         devs,
-			OnlineDeviceIDs: onlineDevs,
-			Online:          len(onlineDevs) > 0,
-			Platforms:       s.hub.UserPlatforms(u.UserID),
-			PresenceStatus:  s.store.GetUserPresenceStatus(u.UserID),
-			Permissions:     u.Permissions,
+			UserID:                u.UserID,
+			Username:              u.Username,
+			DisplayName:           u.DisplayName,
+			Bio:                   u.Bio,
+			AvatarColor:           u.AvatarColor,
+			AvatarURL:             u.AvatarURL,
+			Role:                  u.Role,
+			IsBot:                 u.IsBot,
+			IdentityPubkey:        base64.RawURLEncoding.EncodeToString(u.IdentityPubkey),
+			AuthPubkey:            base64.RawURLEncoding.EncodeToString(u.AuthPubkey),
+			PQCKEMPubkey:          pqcPubB64,
+			KeyGeneration:         u.KeyGeneration,
+			KeyRecordSignature:    base64.RawURLEncoding.EncodeToString(u.KeyRecordSignature),
+			KeyRecordSignerUserID: keyRecordSignerUserID,
+			StatusText:            u.StatusText,
+			StatusColor:           u.StatusColor,
+			Devices:               devs,
+			OnlineDeviceIDs:       onlineDevs,
+			Online:                len(onlineDevs) > 0,
+			RoomKeyEpochs:         roomKeyEpochs,
+			Platforms:             s.hub.UserPlatforms(u.UserID),
+			PresenceStatus:        s.store.GetUserPresenceStatus(u.UserID),
+			Permissions:           u.Permissions,
 		})
 	}
 	resp := map[string]any{"members": out}
-	role, _ := r.Context().Value(ctxRole).(string)
 	if role == "admin" {
-		if e2eeKeys, err := s.store.ListActiveE2EEMCPKeys(time.Now().Unix()); err == nil && len(e2eeKeys) > 0 {
+		e2eeKeys, err := s.store.ListActiveE2EEMCPKeys(time.Now().Unix())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "MCP recipient metadata unavailable")
+			return
+		}
+		if len(e2eeKeys) > 0 {
 			keyDTOs := make([]map[string]any, 0, len(e2eeKeys))
 			for _, k := range e2eeKeys {
 				keyDTOs = append(keyDTOs, map[string]any{
@@ -105,22 +141,59 @@ func (s *Server) handleGetRoomKeys(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db error")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"keys": keys})
+	if keys == nil {
+		keys = []store.RoomKey{}
+	}
+	proofs, err := s.store.ListRoomKeyEpochCommitProofs()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "room key epoch proof unavailable")
+		return
+	}
+	grantBatches, err := s.store.ListRoomKeyGrantBatchProofsForRecipient("user", userID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "room key grant-batch proof unavailable")
+		return
+	}
+	grantBatchDTOs := make([]map[string]any, 0, len(grantBatches))
+	for _, proof := range grantBatches {
+		recipients := make([]map[string]any, 0, len(proof.Recipients))
+		for _, recipient := range proof.Recipients {
+			recipients = append(recipients, map[string]any{
+				"epoch": recipient.Epoch, "recipient_type": recipient.RecipientType,
+				"recipient_id": recipient.RecipientID, "envelope_hash": recipient.EnvelopeHash,
+			})
+		}
+		grantBatchDTOs = append(grantBatchDTOs, map[string]any{
+			"batch_id": proof.BatchID, "actor_user_id": proof.ActorUserID, "grant_hash": proof.GrantHash,
+			"signature":         base64.RawURLEncoding.EncodeToString(proof.Signature),
+			"actor_auth_pubkey": base64.RawURLEncoding.EncodeToString(proof.ActorAuthPubkey),
+			"created_at":        proof.CreatedAt, "recipients": recipients,
+		})
+	}
+	proofDTOs := make([]map[string]any, 0, len(proofs))
+	for _, proof := range proofs {
+		recipients := make([]map[string]any, 0, len(proof.Recipients))
+		for _, recipient := range proof.Recipients {
+			recipients = append(recipients, map[string]any{
+				"epoch": recipient.Epoch, "recipient_type": recipient.RecipientType,
+				"recipient_id": recipient.RecipientID, "envelope_hash": recipient.EnvelopeHash,
+			})
+		}
+		proofDTOs = append(proofDTOs, map[string]any{
+			"epoch": proof.Epoch, "transition_id": proof.TransitionID, "previous_epoch": proof.PreviousEpoch,
+			"actor_user_id": proof.ActorUserID, "request_hash": proof.RequestHash,
+			"transition_hash":   proof.TransitionHash,
+			"signature":         base64.RawURLEncoding.EncodeToString(proof.Signature),
+			"actor_auth_pubkey": base64.RawURLEncoding.EncodeToString(proof.ActorAuthPubkey),
+			"created_at":        proof.CreatedAt, "recipients": recipients,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"keys": keys, "epoch_commits": proofDTOs, "grant_batches": grantBatchDTOs})
 }
 
 func isValidSealedRoomKeyEnvelope(raw string) bool {
-	if len(raw) == 0 || len(raw) > 4096 {
-		return false
-	}
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
-		return false
-	}
-	// Accept classic v1 sealed envelope ({epk,n,c}) or hybrid v2 envelope ({v:2,epk,n,c,...}).
-	epk, _ := obj["epk"].(string)
-	n, _ := obj["n"].(string)
-	c, _ := obj["c"].(string)
-	return epk != "" && n != "" && c != ""
+	_, err := e2ee.ValidateSealedRoomKeyEnvelope(raw)
+	return err == nil
 }
 
 func (s *Server) handleSaveRoomKeys(w http.ResponseWriter, r *http.Request) {
@@ -136,8 +209,21 @@ func (s *Server) handleSaveRoomKeys(w http.ResponseWriter, r *http.Request) {
 			UserID           string `json:"user_id"`
 			EncryptedRoomKey string `json:"encrypted_room_key"`
 		} `json:"keys"`
+		GrantBatch *struct {
+			ID        string `json:"id"`
+			Signature string `json:"signature"`
+		} `json:"grant_batch"`
+		Transition *struct {
+			ID            string `json:"id"`
+			PreviousEpoch int    `json:"previous_epoch"`
+			Signature     string `json:"signature"`
+			MCPKeys       []struct {
+				KeyID            string `json:"key_id"`
+				EncryptedRoomKey string `json:"encrypted_room_key"`
+			} `json:"mcp_keys"`
+		} `json:"transition"`
 	}
-	if err := decodeJSONBody(w, r, &req, 256*1024); err != nil || len(req.Keys) == 0 {
+	if err := decodeJSONBody(w, r, &req, 5*1024*1024); err != nil || len(req.Keys) == 0 {
 		if err != nil {
 			writeJSONDecodeError(w, err)
 		} else {
@@ -145,61 +231,97 @@ func (s *Server) handleSaveRoomKeys(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if len(req.Keys) > 1000 {
-		writeErr(w, http.StatusBadRequest, "too many room keys in batch")
+	if len(req.Keys) > 1000 || (req.Transition != nil && len(req.Keys)+len(req.Transition.MCPKeys) > 1000) {
+		writeErr(w, http.StatusBadRequest, "too many room key recipients")
 		return
-	}
-	currentMaxEpoch, err := s.store.MaxRoomKeyEpoch()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db error")
-		return
-	}
-	// Allow existing epochs 1..currentMaxEpoch plus at most one new rotated epoch
-	// (when room_keys is empty right after initial setup, epoch 1 is in admin bundle so 1..2 are valid).
-	maxAllowedEpoch := currentMaxEpoch + 1
-	if maxAllowedEpoch < 2 {
-		maxAllowedEpoch = 2
-	}
-
-	activeUsers, err := s.store.ListActiveUsers()
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "db error")
-		return
-	}
-	activeUserIDs := make(map[string]bool, len(activeUsers))
-	for _, u := range activeUsers {
-		activeUserIDs[u.UserID] = true
 	}
 
 	now := time.Now().Unix()
 	toSave := make([]store.RoomKey, 0, len(req.Keys))
-	for _, k := range req.Keys {
-		if k.Epoch <= 0 || k.Epoch > maxAllowedEpoch {
-			writeErr(w, http.StatusBadRequest, "invalid room key epoch")
-			return
-		}
-		if k.UserID == "" || !activeUserIDs[k.UserID] {
-			writeErr(w, http.StatusBadRequest, "invalid or inactive target user")
-			return
-		}
-		if !isValidSealedRoomKeyEnvelope(k.EncryptedRoomKey) {
-			writeErr(w, http.StatusBadRequest, "invalid sealed room key envelope")
+	for _, key := range req.Keys {
+		if key.Epoch <= 0 || strings.TrimSpace(key.UserID) == "" || !isValidSealedRoomKeyEnvelope(key.EncryptedRoomKey) {
+			writeErr(w, http.StatusBadRequest, "invalid room key entry")
 			return
 		}
 		toSave = append(toSave, store.RoomKey{
-			Epoch:            k.Epoch,
-			UserID:           k.UserID,
-			EncryptedRoomKey: k.EncryptedRoomKey,
+			Epoch:            key.Epoch,
+			UserID:           key.UserID,
+			EncryptedRoomKey: key.EncryptedRoomKey,
 			GrantedBy:        granterID,
 			CreatedAt:        now,
 		})
 	}
-	if len(toSave) == 0 {
-		writeErr(w, http.StatusBadRequest, "invalid keys")
-		return
+
+	var err error
+	if req.Transition == nil {
+		// Standalone historical grants require a separate administrator signature.
+		if req.GrantBatch == nil {
+			writeErr(w, http.StatusBadRequest, "signed historical grant_batch is required")
+			return
+		}
+		batchID := strings.TrimSpace(req.GrantBatch.ID)
+		if _, parseErr := uuid.Parse(batchID); parseErr != nil {
+			writeErr(w, http.StatusBadRequest, "invalid room key grant-batch id")
+			return
+		}
+		batchSignature, signatureErr := base64.RawURLEncoding.DecodeString(req.GrantBatch.Signature)
+		if signatureErr != nil || len(batchSignature) != 64 {
+			writeErr(w, http.StatusBadRequest, "invalid room key grant-batch signature")
+			return
+		}
+		grants := make([]store.RoomKeyGrant, 0, len(toSave))
+		for _, key := range toSave {
+			grants = append(grants, store.RoomKeyGrant{Epoch: key.Epoch, RecipientType: "user", RecipientID: key.UserID, EncryptedRoomKey: key.EncryptedRoomKey})
+		}
+		var created bool
+		created, err = s.store.SaveHistoricalRoomKeyGrantBatch(granterID, batchID, batchSignature, grants, now)
+		if err == nil {
+			s.auditLog(r, granterID, role, "room.key_historical_batch_granted", "room_keys", "ok", fmt.Sprintf("batch=%s recipients=%d idempotent=%t", batchID, len(grants), !created))
+			s.hub.BroadcastEvent("room.key_updated", map[string]any{"granted_by": granterID, "grant_batch_id": batchID}, "")
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "grant_batch_id": batchID, "idempotent": !created})
+			return
+		}
+	} else {
+		if req.GrantBatch != nil {
+			writeErr(w, http.StatusBadRequest, "grant_batch and transition are mutually exclusive")
+			return
+		}
+		transitionID := strings.TrimSpace(req.Transition.ID)
+		if _, parseErr := uuid.Parse(transitionID); parseErr != nil || req.Transition.PreviousEpoch < 1 {
+			writeErr(w, http.StatusBadRequest, "invalid room key transition")
+			return
+		}
+		mcpKeys := make([]store.MCPRoomKeyGrant, 0, len(req.Transition.MCPKeys))
+		for _, key := range req.Transition.MCPKeys {
+			if strings.TrimSpace(key.KeyID) == "" || !isValidSealedRoomKeyEnvelope(key.EncryptedRoomKey) {
+				writeErr(w, http.StatusBadRequest, "invalid MCP room key entry")
+				return
+			}
+			mcpKeys = append(mcpKeys, store.MCPRoomKeyGrant{KeyID: key.KeyID, EncryptedRoomKey: key.EncryptedRoomKey})
+		}
+		transitionSignature, signatureErr := base64.RawURLEncoding.DecodeString(req.Transition.Signature)
+		if signatureErr != nil || len(transitionSignature) != 64 {
+			writeErr(w, http.StatusBadRequest, "invalid room key transition signature")
+			return
+		}
+		var created bool
+		created, err = s.store.SaveRoomKeyTransition(granterID, transitionID, req.Transition.PreviousEpoch, toSave, mcpKeys, transitionSignature, now)
+		if err == nil {
+			s.auditLog(r, granterID, role, "room.key_epoch_committed", "room_keys", "ok", fmt.Sprintf("epoch=%d users=%d mcp=%d idempotent=%t", req.Transition.PreviousEpoch+1, len(toSave), len(mcpKeys), !created))
+			s.hub.BroadcastEvent("room.key_updated", map[string]any{"granted_by": granterID, "epoch": req.Transition.PreviousEpoch + 1}, "")
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "epoch": req.Transition.PreviousEpoch + 1, "idempotent": !created})
+			return
+		}
 	}
-	if err := s.store.SaveRoomKeys(toSave); err != nil {
-		writeErr(w, http.StatusInternalServerError, "db error")
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrConflict):
+			writeErr(w, http.StatusConflict, "room key epoch or recipient set conflict")
+		case errors.Is(err, store.ErrNotFound):
+			writeErr(w, http.StatusBadRequest, "invalid or inactive room key recipient")
+		default:
+			writeErr(w, http.StatusInternalServerError, "db error")
+		}
 		return
 	}
 	s.auditLog(r, granterID, role, "room.keys_saved", "room_keys", "ok", fmt.Sprintf("count=%d", len(toSave)))

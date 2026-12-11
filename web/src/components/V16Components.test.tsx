@@ -10,6 +10,8 @@ import { KanbanBoardModal, sealKanbanFileKey, unsealKanbanFileKey } from "./Kanb
 import { CallStage } from "./call/CallStage";
 import { ChatComposer } from "./chat/ChatComposer";
 import { DEFAULT_CLIENT_SETTINGS } from "@/lib/app-types";
+import { CoreMessageProvider } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
 
 describe("v1.6.0 UI components & Kanban/Tamagotchi/Monitor/SecurityV2 contracts", () => {
   it("SemVer comparison & Tamagotchi hard-hat states (yellow only when server > client, white when up-to-date or client newer, none without server version)", () => {
@@ -171,19 +173,23 @@ describe("v1.6.0 UI components & Kanban/Tamagotchi/Monitor/SecurityV2 contracts"
     expect(memberHtml).not.toContain('data-testid="toggle-audit-logs-btn"');
 
     const onboardingHtml = renderToStaticMarkup(
-      <OnboardingView
-        error={null}
-        pendingTotp={null}
-        onLogin={async () => {}}
-        onPasskeyLogin={async () => {}}
-        onStartRegister={async () => {}}
-        onStartSetup={async () => {}}
-        onVerifyTotp={async () => {}}
-        onCompleteCaptcha={async () => ""}
-        onCancelTotp={() => {}}
-      />,
+      <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>
+        <OnboardingView
+          error={null}
+          pendingTotp={null}
+          onLogin={async () => {}}
+          onPasskeyLogin={async () => {}}
+          onStartRegister={async () => {}}
+          onStartSetup={async () => {}}
+          onVerifyTotp={async () => {}}
+          onCompleteCaptcha={async () => ""}
+          onCancelTotp={() => {}}
+        />
+      </CoreMessageProvider>,
     );
     expect(onboardingHtml).toContain('data-testid="passkey-login-btn"');
+    expect(onboardingHtml).toContain("Пароль шифрования");
+    expect(onboardingHtml).toContain("не отправляется на сервер");
   });
 
   it("CallStage renders active PTT pill & ChatComposer exposes message-input, send btn, and dismissible error bar", () => {

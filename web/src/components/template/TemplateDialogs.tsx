@@ -234,6 +234,7 @@ export function ProfileDialog({
             <div className="actions">
               <button
                 type="button"
+                data-testid="profile-open-security-btn"
                 className="secondary"
                 onClick={() => {
                   onClose();

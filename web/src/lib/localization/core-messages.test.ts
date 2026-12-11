@@ -6,7 +6,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1221);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1227);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("registry.")).sort()).toEqual([
       "registry.alreadyInstalled",
       "registry.cannotDeleteBuiltin",
@@ -403,11 +403,17 @@ describe("Embedded Core settings catalog", () => {
       "auth.login.codeLabel",
       "auth.login.codePlaceholder",
       "auth.passkey.button",
+      "auth.passkey.enterPasswordTitle",
       "auth.passkey.enterUsernameInfo",
       "auth.passkey.enterUsernameTitle",
       "auth.passkey.title",
       "auth.passkey.unsupportedInfo",
       "auth.passkey.unsupportedTitle",
+      "auth.password.confirmLoginLabel",
+      "auth.password.confirmSetupLabel",
+      "auth.password.infoNote",
+      "auth.password.loginLabel",
+      "auth.password.setupLabel",
       "auth.session.captchaExpired",
       "auth.session.noActiveSessionPqc",
       "auth.session.passkeyCancelled",

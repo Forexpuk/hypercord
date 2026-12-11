@@ -81,16 +81,11 @@ export const ChatComposer = memo(
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
     const sentHistoryRef = useRef<string[]>([]);
-    const historyInitializedRef = useRef(false);
-    if (!historyInitializedRef.current) {
-      historyInitializedRef.current = true;
-      if (typeof window !== "undefined") {
-        try {
-          const raw = localStorage.getItem("hc_sent_history");
-          if (raw) sentHistoryRef.current = JSON.parse(raw) as string[];
-        } catch {}
-      }
-    }
+    const draftsRef = useRef<Map<string, string>>(new Map());
+    const draftChannelRef = useRef(activeChannelId);
+    const skipDraftPersistRef = useRef(false);
+    const inputRef = useRef(input);
+    inputRef.current = input;
     const historyIdxRef = useRef<number>(-1);
     const draftBeforeHistoryRef = useRef<string>("");
     const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -153,7 +148,7 @@ export const ChatComposer = memo(
       el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
     }, [input]);
 
-    // Stop typing on channel change and restore channel draft
+    // Channel drafts and sent-message history stay in tab memory only.
     useEffect(() => {
       if (typingTimeoutRef.current) {
         clearTimeout(typingTimeoutRef.current);
@@ -164,22 +159,27 @@ export const ChatComposer = memo(
         typingActiveChannelRef.current = null;
         lastTypingSentAtRef.current = 0;
       }
-      try {
-        const savedDraft = localStorage.getItem(`hc_draft_${activeChannelId}`) || "";
-        setInput(savedDraft);
-      } catch {}
-    }, [activeChannelId]);
-
-    // Persist channel draft (never overwrite channel draft while editing an existing message)
-    useEffect(() => {
-      if (!activeChannelId || !sessionUserId || editingMsg) return;
-      try {
-        if (input) {
-          localStorage.setItem(`hc_draft_${activeChannelId}`, input);
-        } else {
-          localStorage.removeItem(`hc_draft_${activeChannelId}`);
+      if (draftChannelRef.current !== activeChannelId) {
+        const previousChannel = draftChannelRef.current;
+        if (previousChannel && sessionUserId && !editingMsg) {
+          const previousDraft = inputRef.current;
+          if (previousDraft) draftsRef.current.set(previousChannel, previousDraft);
+          else draftsRef.current.delete(previousChannel);
         }
-      } catch {}
+        draftChannelRef.current = activeChannelId;
+        skipDraftPersistRef.current = true;
+        setInput(draftsRef.current.get(activeChannelId) || "");
+      }
+    }, [activeChannelId, sessionUserId, editingMsg]);
+
+    useEffect(() => {
+      if (skipDraftPersistRef.current) {
+        skipDraftPersistRef.current = false;
+        return;
+      }
+      if (!activeChannelId || !sessionUserId || editingMsg) return;
+      if (input) draftsRef.current.set(activeChannelId, input);
+      else draftsRef.current.delete(activeChannelId);
     }, [input, activeChannelId, sessionUserId, editingMsg]);
 
     // Global clipboard image paste
@@ -211,9 +211,6 @@ export const ChatComposer = memo(
       sentHistoryRef.current = [...current.slice(-49), trimmed];
       historyIdxRef.current = -1;
       draftBeforeHistoryRef.current = "";
-      try {
-        localStorage.setItem("hc_sent_history", JSON.stringify(sentHistoryRef.current));
-      } catch {}
     };
 
     const handleComposerSubmit = async () => {

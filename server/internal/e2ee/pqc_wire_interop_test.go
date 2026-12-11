@@ -2,6 +2,7 @@ package e2ee
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"reflect"
@@ -73,5 +74,58 @@ func TestPQCWireInteropFixtures(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestPQCWireInteropV3GoAndWebEnvelopes(t *testing.T) {
+	raw, err := os.ReadFile("testdata/pqc-wire-interop-v3.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		IdentitySeed string `json:"identity_seed"`
+		MLKEMSeed    string `json:"mlkem_seed"`
+		RoomKey      string `json:"room_key"`
+		Context      struct {
+			RoomScope     string `json:"room_scope"`
+			Epoch         int    `json:"epoch"`
+			RecipientType string `json:"recipient_type"`
+			RecipientID   string `json:"recipient_id"`
+		} `json:"context"`
+		Envelopes map[string]json.RawMessage `json:"envelopes"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	decode := func(value string) []byte {
+		decoded, err := base64.RawURLEncoding.DecodeString(value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decoded
+	}
+	identitySeed, mlkemSeed, expectedRoomKey := decode(fixture.IdentitySeed), decode(fixture.MLKEMSeed), decode(fixture.RoomKey)
+	context := RoomKeyContext{RoomScope: fixture.Context.RoomScope, Epoch: fixture.Context.Epoch, RecipientType: fixture.Context.RecipientType, RecipientID: fixture.Context.RecipientID}
+	if len(fixture.Envelopes) != 2 {
+		t.Fatalf("expected Go and Web v3 envelopes, got %d", len(fixture.Envelopes))
+	}
+	for producer, envelope := range fixture.Envelopes {
+		t.Run(producer, func(t *testing.T) {
+			sealed := string(envelope)
+			version, err := ValidateSealedRoomKeyEnvelope(sealed)
+			if err != nil || version != 3 {
+				t.Fatalf("validate v3 envelope: version=%d err=%v", version, err)
+			}
+			if err := ValidateRoomKeyEnvelopeV3ForContext(sealed, context); err != nil {
+				t.Fatalf("validate v3 context: %v", err)
+			}
+			actual, err := UnsealRoomKeyAny(sealed, identitySeed, mlkemSeed, context)
+			if err != nil {
+				t.Fatalf("unseal %s-produced v3 envelope: %v", producer, err)
+			}
+			if !bytes.Equal(actual, expectedRoomKey) {
+				t.Fatalf("%s-produced v3 envelope yielded wrong room key", producer)
+			}
+		})
 	}
 }
