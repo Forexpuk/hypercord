@@ -14,7 +14,7 @@ REQUIRED_PACKS = {
     "microsoft.windowsdesktop.app.runtime.win-x64",
     "microsoft.netcore.app.host.win-x64",
 }
-PACK_NAME = re.compile(r"^microsoft\.[a-z0-9.]+.(?:runtime|host).win-x64$")
+PACK_NAME = re.compile(r"^microsoft\.[a-z0-9.]+\.(?:runtime|host)\.win-x64$")
 SDK = "Microsoft.Web.WebView2"
 INVENTORY = "WINDOWS_LICENSE_INVENTORY.json"
 
