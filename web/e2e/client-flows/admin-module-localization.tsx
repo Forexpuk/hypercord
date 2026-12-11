@@ -53,7 +53,7 @@ export async function runAdminModuleLocalizationFlow(): Promise<string[]> {
     await wait(()=>contains("Create MCP key"),"module fallback with Japanese Core"); await settle();
     if(requests.keys!==1||key.value!=="synthetic-draft")throw new Error("MCP fallback reloaded data or lost draft");
     Array.from(panel()!.querySelectorAll<HTMLButtonElement>("button")).find(b=>b.textContent?.trim()==="ボット")!.click();
-    await wait(()=>contains("No chat bots have been created yet.")&&requests.bots===1,"bots follow English fallback");
+    await wait(()=>contains("No chat bots have been created yet.")&&requests.bots===1&&Boolean(input('input[placeholder="kanban_assistant"]')),"bots follow English fallback");
     const username=input('input[placeholder="kanban_assistant"]')!;
     if(!username)throw new Error("Bot username input missing");
     edit(username,"synthetic_bot"); await settle();
