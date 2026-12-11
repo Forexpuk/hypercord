@@ -18,7 +18,7 @@ When describing a fork, you may use truthful compatibility or origin statements 
 - "A community fork of HyperCord"
 - "Compatible with HyperCord"
 
-You must not present a fork as the official HyperCord project, imply endorsement, or use project branding in a way likely to confuse users about who operates or supports the fork.
+You must not falsely present a fork as the official HyperCord project, imply endorsement without authority, or use project branding in a way likely to confuse users about who operates or supports the fork. Authorised official-project activities may accurately identify their status; this does not extend to an independent Founder Product.
 
 Fork distributions must also comply with the attribution requirements in Section 5 of LICENSE once HCL is effective.
 

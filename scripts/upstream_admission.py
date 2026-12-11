@@ -148,14 +148,18 @@ def make_record(candidate: dict, consents: list, base: str, head: str, ref: str)
     consents = verify_consents(candidate, consents)
     base, head = map(commit, (base, head))
     tip = upstream_tip(ref)
-    ancestor(head, tip)
+    # Reachability through a merge's other parents is not evidence that
+    # their trees were ever the official main tree (e.g. an ours merge).
+    mainline = git("rev-list", "--first-parent", tip).decode("ascii").splitlines()
+    if head not in mainline or base not in mainline or mainline.index(base) <= mainline.index(head):
+        raise ValueError("Integration base and head must form a forward range on upstream main's first-parent history")
     changes = delta(base, head)
     for path, change in candidate["changes"].items():
         if changes.get(path) != change:
             raise ValueError(f"Upstream delta differs for {path!r}; prepare a new exact candidate")
     return {
         "schema": SCHEMA,
-        "status": "pending_manual_admission",
+        "status": "pending_evidence_review",
         "effective_at": None,
         "candidate": candidate,
         "declared_consent_references": consents,
@@ -168,7 +172,7 @@ def make_record(candidate: dict, consents: list, base: str, head: str, ref: str)
         "limitations": [
             "Local Git evidence only; remote freshness and PR acceptance must be verified by the reviewer.",
             "Consent references and declared holders are not authenticated or legally verified.",
-            "No rights are granted; the executed agreement and final reviewer-confirmed admission are required.",
+            "This record grants no rights and does not determine legal effectiveness; later review does not delay a valid grant under the executed agreement.",
         ],
     }
 

@@ -95,7 +95,7 @@ class UpstreamAdmissionTests(unittest.TestCase):
         self.assertEqual(candidate, self.prepare(("remove.txt", "new.txt", "feature file.txt")))
         self.assertEqual(candidate["changes"]["remove.txt"]["new_mode"], "000000")
         record = self.record(candidate)
-        self.assertEqual(record["status"], "pending_manual_admission")
+        self.assertEqual(record["status"], "pending_evidence_review")
         self.assertIsNone(record["effective_at"])
         self.assertEqual(record["upstream_head"], self.head)
         self.assertEqual(record["other_upstream_changed_paths_not_admitted"], ["upstream-only.txt"])
@@ -138,6 +138,28 @@ class UpstreamAdmissionTests(unittest.TestCase):
         self.prepare(("feature file.txt", "feature file.txt"), ok=False)
         self.prepare(base=self.source, head=self.base, ok=False)
         self.prepare(base="HEAD", ok=False)
+
+    def test_side_branch_commit_is_not_the_main_integration(self):
+        candidate = self.prepare(("feature file.txt",))
+        self.git("merge", "--no-ff", "-s", "ours", "-qm", "record history without importing private work", self.source)
+        tip = self.git("rev-parse", "HEAD")
+        self.git("update-ref", UPSTREAM_REF, tip)
+        self.record(candidate, head=self.source, ok=False)
+        self.record(self.prepare(("fork-only.txt",)), head=self.source, ok=False)
+        # The real integration on main remains valid.
+        self.record(candidate)
+        # A side-branch commit cannot be used as the main baseline either.
+        self.record(candidate, base=self.source, head=tip, ok=False)
+
+    def test_real_two_parent_merge_can_supply_mainline_evidence(self):
+        candidate = self.prepare(("feature file.txt", "fork-only.txt"))
+        self.git("checkout", "-q", "--detach", self.base)
+        self.git("merge", "--no-ff", "-qm", "agreed upstream merge", self.source)
+        merged = self.git("rev-parse", "HEAD")
+        self.git("update-ref", UPSTREAM_REF, merged)
+        record = self.record(candidate, head=merged)
+        self.assertEqual(record["upstream_head"], merged)
+        self.assertIsNone(record["effective_at"])
 
     def test_later_main_commits_do_not_change_integration_evidence(self):
         self.write("unrelated-later.txt", "later\n")

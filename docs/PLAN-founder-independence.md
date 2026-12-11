@@ -18,10 +18,31 @@ Acceptance criteria:
 - [x] Define unilateral withdrawal, objective notice/cutoff, frozen reciprocal pool, continuing routine governance and preservation of vested grants.
 - [x] Record shared official brand rights and freedom to establish a distinct independent brand, subject to actual rights held.
 - [x] Implement and verify exact-scope upstream transfer evidence tooling and regression tests (no automatic legal admission). Local verification: 92 tests passed (27 licensing, 8 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests); HCL copies byte-identical; MIT unchanged. Actual upstream adoption and first real authorised transfer remain deferred.
-- [ ] Verify CI at the current revised admission-tooling revision.
+- [x] Verify CI and Security at d352314: CI 48786286692 and Security 48786203017 succeeded.
+- [x] Final cross-document consistency pass: qualifying integration with advance consent vests rights without a second approval; late records do not move the separation cutoff; ordinary PR evidence is sufficient, CLI optional; independent use of an existing repository, accurate dual-repository attribution and hosted Founder Product notices clarified.
+- [x] Reproduce and correct the Git ancestry false positive: a side-parent commit reachable through an ours merge was accepted by the old CLI. The new first-parent range check rejects it and preserves support for genuine two-parent merges and squash/cherry-pick-equivalent deltas.
+- [x] Local final audit verification: 97 tests passed (30 licensing, 10 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests); HCL copies byte-identical; MIT unchanged.
+- [ ] Verify CI and Security at the final audit revision.
 - [ ] Complete rights schedule, identify parties, choose law/forum, obtain both signatures and affected rights-holder consent, and review legal enforceability before public adoption.
 - [ ] Resolve existing third-party licence audit release blockers independently.
 
 Out of scope: signing for either Founder, changing repository ownership/branch protections, releasing software, altering runtime code, changing pre-existing contracts or user-data rights.
 
 Owner scope decision: defer existing-IP inventory, separate deployment, and legal execution. Current work is the upstream admission evidence procedure and shared/independent branding only. The unresolved rights schedule, consent and legal review remain adoption prerequisites, not current work. Do not equate green textual tests with legal effectiveness.
+
+## Final cross-document scenario review
+
+| Scenario | Intended draft outcome |
+| --- | --- |
+| Valid advance grants, agreed upstream integration, later reviewer refuses acknowledgement | Rights vest at actual integration; either Founder can retain evidence. |
+| Fork-only merge, publication, unauthorised copying, or omitted rights holder | No special founder grant. |
+| Partial integration | Only the authorised integrated scope enters the pool. |
+| Qualifying merge before separation, evidence recorded afterwards | Earlier grant survives; evidence does not move the cutoff. |
+| Integration at or after separation | Ordinary admission closed; a new express grant and both Founders' agreement are necessary. |
+| Repository or host access revoked | Vested IP rights remain; no right to continued access. |
+| Independent product, pricing, hosting, brand or qualifying business transfer | No second-Founder veto within the effective grant and separately owned or cleared rights. |
+| Change of common licence, official designation, shared marks, common assets or new project-wide commercial permission | Reserved consent remains necessary; no change to independent grants. |
+| Ordinary public recipient | HCL commercial limitations remain; MIT plugin boundary unchanged. |
+| Unsigned agreement or uncleared material | No special permission under this draft. |
+
+The intended result is a stable draft pending current-revision CI/Security, not a finding of legal enforceability or completed rights clearance. No live upstream admission or deployment was performed. The owner has deferred existing-IP inventory, separate deployment and execution. Preserve the agreed scope and do not request new reviews from nexxrt or change infrastructure solely for this draft.

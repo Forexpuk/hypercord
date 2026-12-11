@@ -271,10 +271,12 @@ class LicensingMetadataTests(unittest.TestCase):
         template = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
         founder = (ROOT / "LICENSE").read_text(encoding="utf-8").split("16. SEPARATE FOUNDER INDEPENDENCE GRANTS", 1)[1]
         for phrase in (
-            "intentionally integrated into the designated official production upstream's main branch",
-            "each relevant rights holder expressly authorises that integration",
-            "the admission is recorded with its scope, rights holders, exact grant revision, consent evidence and upstream integration revision",
-            "The admission takes effect only when all three conditions are met",
+            "agreed integration into the designated official production upstream's main branch",
+            "each relevant rights holder has already expressly authorised that integration",
+            "The advance permissions must be valid at the time of integration",
+            "The grant takes effect at that agreed integration, without further approval, acknowledgement, signature or record publication",
+            "the record and review are evidentiary, not conditions of effectiveness",
+            "an incorrect record cannot create, expand or backdate a grant",
             "merging a development-fork pull request does not activate that permission",
             "copying or cherry-picking code without the required consent cannot by itself create Covered Common Material",
             "Partial upstream integration admits only the expressly authorised material actually integrated",
@@ -284,7 +286,7 @@ class LicensingMetadataTests(unittest.TestCase):
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, scope)
-        self.assertIn("Record admission only after agreed integration", governance)
+        self.assertIn("Record the evidence after agreed integration", governance)
         self.assertIn("No extra founder grant is required merely to develop or merge a feature", contributing)
         self.assertIn("fork-only development not submitted for common-material admission", template)
         self.assertIn("This separate grant takes effect only upon valid admission", template)
@@ -325,11 +327,52 @@ class LicensingMetadataTests(unittest.TestCase):
         guide = (ROOT / "docs" / "UPSTREAM_ADMISSION.md").read_text(encoding="utf-8")
         contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        self.assertIn("A generated candidate, automated comparison or pending evidence record is not a final admission and creates no rights", agreement)
+        self.assertIn("A generated candidate, automated comparison or pending evidence record is not proof by itself of valid consent or integration and creates no rights", agreement)
         self.assertIn("No ordinary fork PR requires this tooling", contributing)
-        self.assertIn("pending_manual_admission", guide)
+        self.assertIn("pending_evidence_review", guide)
         self.assertIn("effective_at", guide)
         self.assertIn("test_upstream_admission.py", ci)
+
+    def test_late_evidence_does_not_change_vesting_or_separation_cutoff(self) -> None:
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
+        guide = (ROOT / "docs" / "UPSTREAM_ADMISSION.md").read_text(encoding="utf-8")
+        template = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
+        hcl = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("A missing, delayed, disputed or refused record cannot prevent or revoke a grant", agreement)
+        self.assertIn("Either Founder may preserve and document the evidence independently", agreement)
+        self.assertIn("A later evidence record of a qualifying pre-separation integration documents the earlier vested grant", agreement)
+        self.assertIn("integrated at or after the Separation Date", agreement)
+        self.assertIn("cannot be admitted under the ordinary joint-cooperation procedure by later consent or backdating", agreement)
+        self.assertIn("effectiveness is the time the last required new written consent is given", agreement)
+        self.assertIn("Late recording of a valid earlier admission does not alter the cutoff", governance)
+        self.assertIn("no separate JSON files or second approval are required", guide)
+        self.assertIn("evidence is not a second approval", template)
+        self.assertIn("not at subsequent record publication or review", hcl)
+
+    def test_independent_repository_use_and_hosted_product_notices(self) -> None:
+        governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
+        hcl = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        notices = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
+        trademarks = (ROOT / "TRADEMARKS.md").read_text(encoding="utf-8")
+        self.assertIn("including Forexpuk/hypercord", governance)
+        self.assertIn("No new repository is required", governance)
+        self.assertIn("A change to the shared official repository designation remains a reserved decision", governance)
+        self.assertIn("distributed or made available as a hosted application service under a separate founder grant", hcl)
+        self.assertIn("For hosted products, make those notices reasonably accessible", hcl)
+        self.assertIn("No source disclosure is required by these notice obligations", hcl)
+        self.assertIn("including hosted products", notices)
+        self.assertIn("Authorised official-project activities may accurately identify their status", trademarks)
+        self.assertIn("This does not prevent an authorised official-project distribution", hcl)
+
+    def test_attribution_distinguishes_upstream_and_development_fork(self) -> None:
+        hcl = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        notices = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
+        self.assertIn("https://github.com/nexxrt/safkjkgfasgfkdjalkaffa as the official upstream", hcl)
+        self.assertIn("https://github.com/Forexpuk/hypercord as the development fork", hcl)
+        self.assertIn("Official production upstream: https://github.com/nexxrt/safkjkgfasgfkdjalkaffa", notices)
+        self.assertIn("Development fork: https://github.com/Forexpuk/hypercord", notices)
+        self.assertNotIn("original project: https://github.com/Forexpuk/hypercord", hcl + notices)
 
     def test_infrastructure_permission_is_separate_from_independent_ip_grant(self) -> None:
         agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")

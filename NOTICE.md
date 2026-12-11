@@ -2,7 +2,9 @@
 
 **Status: draft.** The proposed HyperCord Community License and plugin MIT notice are not effective until the approval conditions stated in their respective files are met. Do not treat these drafts as effective grants of rights.
 
-Project repository: https://github.com/Forexpuk/hypercord
+Official production upstream: https://github.com/nexxrt/safkjkgfasgfkdjalkaffa
+
+Development fork: https://github.com/Forexpuk/hypercord
 
 ## Project authors
 
@@ -18,19 +20,20 @@ nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant
 
 ## Commercial hosting and resale
 
-If HCL becomes effective, standalone software resale, resale of paid access, and third-party commercial hosted application services require a separate written Project-wide Commercial Licence. Free non-commercial hosting, internal corporate use, ordinary infrastructure rental, and paid support for customer-controlled deployments remain permitted under Sections 3 and 4. Attribution is not a substitute for commercial authorisation. For separately authorised Founder Products, retain historical HCL and copyright notices, identify the operative product terms, material modifications, and independent status, and provide visible HyperCord attribution. The founder exception does not extend to unrelated third parties or uncleared contributions. A qualifying successor may receive only the expressly authorised product-specific rights under the executed agreement, not personal founder privileges.
+If HCL becomes effective, standalone software resale, resale of paid access, and third-party commercial hosted application services require a separate written Project-wide Commercial Licence. Free non-commercial hosting, internal corporate use, ordinary infrastructure rental, and paid support for customer-controlled deployments remain permitted under Sections 3 and 4. Attribution is not a substitute for commercial authorisation. For separately authorised Founder Products, including hosted products, retain historical HCL and copyright notices, identify the operative product terms, material modifications, and independent status, and provide visible HyperCord attribution accessible to users. The founder exception does not extend to unrelated third parties or uncleared contributions. A qualifying successor may receive only the expressly authorised product-specific rights under the executed agreement, not personal founder privileges.
 
 ## Attribution for redistributions
 
-Once HCL is effective, every redistribution of the Software or a Fork must retain applicable copyright and licence notices, include HCL and applicable third-party notices, and provide clear attribution identifying HyperCord as the original project with a link to the repository. A modified Fork must additionally identify material modifications and must not imply official status or endorsement. See Section 5 of LICENSE. Operators of a Managed Hosted Service must provide the same attribution in a reasonably accessible About, Credits, Legal, or Notices page or service documentation; modified hosted Forks must also be identified as independently operated and not official or endorsed.
+Once HCL is effective, every redistribution of the Software or a Fork must retain applicable copyright and licence notices, include HCL and applicable third-party notices, and provide clear attribution identifying HyperCord as the original project with links identifying the official upstream and development fork as required by Section 5. A modified Fork must additionally identify material modifications and must not falsely imply official status or endorsement. See Section 5 of LICENSE. Operators of a Managed Hosted Service must provide the same attribution in a reasonably accessible About, Credits, Legal, or Notices page or service documentation; modified hosted Forks must also be identified as independently operated and not official or endorsed unless actually authorised as official under Section 6 of LICENSE.
 
 Suggested attribution for an unmodified copy:
 
-> HyperCord — original project: https://github.com/Forexpuk/hypercord
+> HyperCord — official upstream: https://github.com/nexxrt/safkjkgfasgfkdjalkaffa; development fork: https://github.com/Forexpuk/hypercord
 
 Suggested attribution for a modified Fork:
 
-> Based on HyperCord — https://github.com/Forexpuk/hypercord  
+> Based on HyperCord — official upstream: https://github.com/nexxrt/safkjkgfasgfkdjalkaffa; development fork: https://github.com/Forexpuk/hypercord
+>
 > This is an independently maintained fork and is not the official HyperCord project.  
 > Modified by: [name or organisation].
 
