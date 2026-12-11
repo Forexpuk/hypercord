@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   Check,
@@ -211,7 +211,11 @@ export function AdminBotsTab({
   onMembersChanged?: () => Promise<void> | void;
   locale?: string;
 }) {
-  const { t, format } = useMemo(() => createScopedModuleTranslator(ADMIN_BOTS_CATALOG, locale), [locale]);
+  const translator = useMemo(() => createScopedModuleTranslator(ADMIN_BOTS_CATALOG, locale), [locale]);
+  const { t, format } = translator;
+  // Language changes affect presentation, not the lifetime of the data request.
+  const translatorRef = useRef(translator);
+  translatorRef.current = translator;
   const presetMeta = useMemo(() => getMcpPresetMeta(locale), [locale]);
   const scopeGroups = useMemo(() => getMcpScopeGroups(locale), [locale]);
   const [bots, setBots] = useState<BotRecord[]>([]);
@@ -279,17 +283,17 @@ export function AdminBotsTab({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error || data?.message || format("bots.err.loadHttp", { status: res.status }));
+        throw new Error(data?.error || data?.message || translatorRef.current.format("bots.err.loadHttp", { status: res.status }));
       }
       const list: BotRecord[] = Array.isArray(data?.bots) ? data.bots : [];
       setBots(list);
       if (list.length === 0) setShowCreateForm(true);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : t("bots.err.loadFallback"));
+      setError(e instanceof Error ? e.message : translatorRef.current.t("bots.err.loadFallback"));
     } finally {
       setLoading(false);
     }
-  }, [token, t, format]);
+  }, [token]);
 
   useEffect(() => {
     if (isOpen && token) {

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -222,7 +222,11 @@ export function AdminMcpKeysTab({
   onGrantMcpKeyRoomKeys?: (keyId: string, e2eePubkeyB64: string) => Promise<number>;
   locale?: string;
 }) {
-  const { t, format } = useMemo(() => createScopedModuleTranslator(ADMIN_MCP_KEYS_CATALOG, locale), [locale]);
+  const translator = useMemo(() => createScopedModuleTranslator(ADMIN_MCP_KEYS_CATALOG, locale), [locale]);
+  const { t, format } = translator;
+  // Language changes affect presentation, not the lifetime of the data request.
+  const translatorRef = useRef(translator);
+  translatorRef.current = translator;
   const presetMeta = useMemo(() => getMcpPresetMeta(locale), [locale]);
   const scopeGroups = useMemo(() => getMcpScopeGroups(locale), [locale]);
   const [keys, setKeys] = useState<MCPAPIKeyRecord[]>([]);
@@ -303,15 +307,15 @@ export function AdminMcpKeysTab({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data?.error || data?.message || format("mcpKeys.err.loadHttp", { status: res.status }));
+        throw new Error(data?.error || data?.message || translatorRef.current.format("mcpKeys.err.loadHttp", { status: res.status }));
       }
       setKeys(Array.isArray(data?.keys) ? data.keys : []);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : t("mcpKeys.err.loadFallback"));
+      setError(e instanceof Error ? e.message : translatorRef.current.t("mcpKeys.err.loadFallback"));
     } finally {
       setLoading(false);
     }
-  }, [token, t, format]);
+  }, [token]);
 
   useEffect(() => {
     if (isOpen && token) {
