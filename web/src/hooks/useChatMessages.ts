@@ -593,8 +593,11 @@ export function useChatMessages({
           {},
           tok,
         );
+        const current = sessionRef.current;
+        if (!current || current.token !== sess.token || current.userId !== sess.userId || current.deviceId !== sess.deviceId) return;
         const arr = (res.messages || []) as Record<string, unknown>[];
-        const decoded = arr.map((r) => decodeWireMessage(r, sess.bundle)).filter(Boolean) as ChatMessage[];
+        // A key reconciliation can complete while the history request is in flight.
+        const decoded = arr.map((r) => decodeWireMessage(r, current.bundle)).filter(Boolean) as ChatMessage[];
         if (decoded.length > 0) {
           onMessagesLoaded?.(decoded);
         }
