@@ -274,6 +274,24 @@ func sortStrings(items []string) {
 	}
 }
 
+func (s *Server) requireActorPermission(actor *Actor, check func(store.UserPermissions) bool, label string) error {
+	if actor == nil || actor.UserID == "" {
+		return fmt.Errorf("%w: missing actor", errForbidden)
+	}
+	if actor.IsBootstrap || s.store == nil {
+		return nil
+	}
+	u, err := s.store.GetUserByID(actor.UserID)
+	if err != nil || u.Disabled {
+		return fmt.Errorf("%w: actor unavailable", errForbidden)
+	}
+	perms := store.ResolveUserPermissions(u.Role, u.PermissionsJSON)
+	if !check(perms) {
+		return fmt.Errorf("%w: %s permission denied", errForbidden, label)
+	}
+	return nil
+}
+
 func (s *Server) registerTool(def ToolDef) {
 	if _, exists := s.tools[def.Name]; !exists {
 		s.toolOrder = append(s.toolOrder, def.Name)
