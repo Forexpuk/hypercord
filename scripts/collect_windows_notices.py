@@ -19,7 +19,7 @@ INVENTORY = "WINDOWS_LICENSE_INVENTORY.json"
 
 
 def safe_notice(root, path):
-    if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+    if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root) or ".." in path.relative_to(root).parts:
         raise ValueError(f"unsafe or missing notice: {path}")
     data = path.read_bytes()
     if not data.strip():
@@ -74,9 +74,15 @@ def resolve_sdk(assets, lock):
         directory = Path(folder) / relative
         if directory.is_dir():
             archive = directory / f"{name.lower()}.{version}.nupkg"
+            # Signed NuGet packages have a content hash distinct from the raw ZIP hash.
+            # Locked restore validates the former; cache metadata must agree with it.
+            metadata = json.loads((directory / ".nupkg.metadata").read_text(encoding="utf-8-sig"))
+            if metadata["contentHash"] != expected:
+                raise ValueError("WebView2 cache content hash differs from lock")
             actual = base64.b64encode(hashlib.sha512(archive.read_bytes()).digest()).decode()
-            if actual != expected:
-                raise ValueError("WebView2 package archive checksum differs from lock")
+            cached = archive.with_suffix(".nupkg.sha512").read_text(encoding="utf-8-sig").strip()
+            if actual != cached:
+                raise ValueError("WebView2 raw archive checksum differs from cache hash")
             return name, version, directory, expected
     raise ValueError("resolved WebView2 package not found")
 
@@ -108,7 +114,7 @@ def collect(assets, lock, runtime_dirs):
             member = f"notices/{name}/{version}/{relative}"
             contents[member] = data
             notices.append({"path": member, "sha256": hashlib.sha256(data).hexdigest()})
-        records.append({"package": name, "version": version, "locked_nupkg_sha512": checksum,
+        records.append({"package": name, "version": version, "locked_nuget_content_hash": checksum,
                         "declarations": declarations, "notices": notices,
                         "missing_notice": not bool(notices), "review_required": True})
     report = {"status": "publish_candidates_not_legal_clearance", "runtime": "win-x64", "packages": records}

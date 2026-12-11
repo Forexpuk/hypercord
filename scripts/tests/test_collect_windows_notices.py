@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -18,8 +19,13 @@ class WindowsNoticesTests(unittest.TestCase):
         self.sdk = self.root / relative
         self.sdk.mkdir(parents=True)
         self.nupkg = self.sdk / f"{SDK.lower()}.{self.version}.nupkg"
-        self.nupkg.write_bytes(b"fixture package")
-        checksum = base64.b64encode(hashlib.sha512(self.nupkg.read_bytes()).digest()).decode()
+        with zipfile.ZipFile(self.nupkg, "w") as archive:
+            archive.writestr(".signature.p7s", b"synthetic signature marker")
+        raw_hash = base64.b64encode(hashlib.sha512(self.nupkg.read_bytes()).digest()).decode()
+        checksum = base64.b64encode(hashlib.sha512(b"fixture unsigned content").digest()).decode()
+        self.assertNotEqual(raw_hash, checksum)
+        self.nupkg.with_suffix(".nupkg.sha512").write_text(raw_hash)
+        (self.sdk / ".nupkg.metadata").write_text(json.dumps({"contentHash": checksum}))
         self.assets = {"targets": {"net10.0-windows/win-x64": {key: {}}},
                        "libraries": {key: {"path": relative, "sha512": checksum}},
                        "packageFolders": {str(self.root): {}}}
@@ -54,6 +60,11 @@ class WindowsNoticesTests(unittest.TestCase):
 
     def test_tampered_package_rejected(self):
         self.nupkg.write_bytes(b"tampered")
+        with self.assertRaises(ValueError):
+            collect(self.assets, self.lock, self.runtime)
+
+    def test_cache_content_hash_mismatch_rejected(self):
+        (self.sdk / ".nupkg.metadata").write_text(json.dumps({"contentHash": "wrong"}))
         with self.assertRaises(ValueError):
             collect(self.assets, self.lock, self.runtime)
 
