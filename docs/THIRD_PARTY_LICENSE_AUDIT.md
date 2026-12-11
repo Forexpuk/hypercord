@@ -65,6 +65,24 @@ The collector reads Go build information from the actual target binaries, unions
 
 The container build runs it on all four target binaries. CLI packaging runs it on all six platform binaries and includes the resulting notice file in the release assets, checksum manifest and attestation subjects. The actual dependency set may vary by target architecture; therefore the collection is generated separately during each container build, rather than reusing a fixed lockfile report. The output must still be reviewed for nonstandard filenames, embedded third-party material, and any additional obligations. CI results for this implementation are pending.
 
+## Alpine source provenance (container)
+
+The historical amd64 image inventory records 18 installed packages from 11 source origins. Eight package records have GPL-2.0-only as their sole reported licence; one more (musl-utils) includes GPL-2.0-or-later together with MIT and BSD-2-Clause. Those nine binary-package records correspond to five source origins:
+
+| Source origin | Version | Binary packages |
+| --- | --- | --- |
+| alpine-baselayout | 3.7.2-r1 | alpine-baselayout, alpine-baselayout-data |
+| apk-tools | 3.0.11-r0 | apk-tools, libapk |
+| busybox | 1.37.0-r32 | busybox, busybox-binsh, ssl_client |
+| pax-utils | 1.3.9-r1 | scanelf |
+| musl | 1.2.6-r3 | musl-utils (mixed licence metadata; inspect file-level scope) |
+
+CA certificates and ca-certificates-bundle also have MPL-2.0 and MIT metadata. The other source origins are alpine-keys, alpine-base, openssl, tzdata and zlib. These are historical package versions, not a pin for future images.
+
+The new inventory step copies the installed APK database from a created but never started container. It matches the database package names, versions and architectures against Trivy, verifies the image config ID, preserves the raw licence expression (rather than treating a flattened list as AND or OR), and records the APK origin and aports repository commit where present. Missing or malformed commit metadata is left unresolved, never invented. CI records the locally built amd64 image; the release workflow records both platforms of the same candidate digest before promotion. Its raw database, Trivy report and source map are uploaded as time-limited audit artifacts. The parser was locally tested against six unit tests and the historical Trivy report with a synthetic matching installed database; extraction from actual amd64/arm64 images has not yet been verified.
+
+The [Alpine aports repository](https://gitlab.alpinelinux.org/alpine/aports) contains packaging recipes and associated patches; [APK package metadata documentation](https://github.com/alpinelinux/apk-tools/blob/master/doc/apk-package.5.scd) describes the repository commit field. These references and the source map are leads, not complete corresponding source. GPLv2 section 3 requires an applicable source distribution mechanism, not merely an SPDX label or link to a moving upstream branch. Before adopting HCL and distributing covered releases, retrieve and review the exact upstream sources, Alpine patches, configs, build/install scripts, licence notices and applicable additional material for the actual packages and architectures. Publish or otherwise provide the required corresponding source in a manner compliant with the applicable terms; retain durable access independent of expiring CI artifacts. Do not make a source offer on behalf of the authors before they have actually arranged fulfilment. Separate OS package redistribution does not, by itself, put independent HyperCord code under GPL.
+
 ## Release blockers
 
 - Retrieve exact upstream licence/notice files from locked packages; confirm the two Android runtime candidates, WebView2 terms and actual included components.

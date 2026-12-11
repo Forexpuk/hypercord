@@ -44,6 +44,8 @@ The two Geist fonts identify version 1.900, copyright 2024 The Geist Project Aut
 
 The Go standard-library licence and patent grant are copied from the actual build toolchain into the server image at `/usr/share/licenses/hypercord/go/` and are distributed alongside the separately published Go CLI binaries as `hypercord-go-LICENSE.txt` and `hypercord-go-PATENTS.txt`. These third-party texts are outside HCL. The linked Go module notices are collected from the exact module cache versions recorded in the built binaries, as `THIRD_PARTY_NOTICES.txt` in the same container directory and `hypercord-go-THIRD_PARTY_NOTICES.txt` alongside CLI release assets. This collection preserves original notice files but is not a legal review or complete notice set for operating-system packages.
 
+Alpine operating-system components are independently licensed. The image build and release checks record actual package versions, source origins and available aports commit metadata for review. These time-limited inventory reports are not corresponding source or a source offer; required source and notice obligations remain a release blocker.
+
 See [the dependency and packaging audit](docs/THIRD_PARTY_LICENSE_AUDIT.md) for the recorded evidence and unresolved release obligations. This record is not a complete third-party notice set.
 
 ## Plugins

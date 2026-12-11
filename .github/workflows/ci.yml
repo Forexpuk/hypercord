@@ -53,6 +53,9 @@ jobs:
       - name: Test licensing scope and package metadata
         run: python3 -m unittest discover -s scripts/tests -p 'test_licensing.py' -v
 
+      - name: Test Alpine package source inventory
+        run: python3 -m unittest discover -s scripts/tests -p 'test_alpine_source_inventory.py' -v
+
       - name: Test one-line client and server installers
         run: python3 -m unittest discover -s scripts/tests -p 'test_installers.py' -v
 
@@ -597,11 +600,17 @@ jobs:
             image --scanners license --pkg-types os,library \
             --format json --output /work/hypercord-container-license-report.json hypercord:ci
 
+      - name: Record Alpine source provenance from the scanned image
+        run: bash scripts/capture-alpine-source-inventory.sh hypercord:ci amd64 hypercord-container-license-report.json alpine-ci-inventory
+
       - name: Upload container image licence report
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hypercord-container-license-inventory
-          path: hypercord-container-license-report.json
+          path: |
+            hypercord-container-license-report.json
+            alpine-ci-inventory/installed.txt
+            alpine-ci-inventory/source-map.json
           if-no-files-found: error
           retention-days: 30
 
