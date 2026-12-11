@@ -6,7 +6,10 @@ const nextConfig: NextConfig = {
   typescript: { tsconfigPath: "tsconfig.build.json" },
   images: { unoptimized: true },
   webpack(config, { dev, isServer }) {
-    if (!dev && !isServer) config.plugins.push(new ClientModuleInventoryPlugin());
+    if (!dev && !isServer) {
+      config.plugins ??= [];
+      config.plugins.push(new ClientModuleInventoryPlugin());
+    }
     return config;
   },
 };
