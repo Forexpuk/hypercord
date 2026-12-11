@@ -113,12 +113,11 @@ func main() {
 
 func runExpiredCleanup(st *store.Store, log *slog.Logger) {
 	now := time.Now().Unix()
-	expired, err := st.CleanupExpired(now)
-	if err != nil {
+	if _, err := st.CleanupExpired(now); err != nil {
 		log.Error("expired data cleanup failed", "err", err)
 		return
 	}
-	cleanupExpiredArtifacts(st.DataDir, expired, log)
+	reconcilePendingBlobDeletions(st, log)
 
 	expiredMedia, err := st.ListExpiredSharedMedia(now)
 	if err != nil {
@@ -159,7 +158,31 @@ func cleanupExpiredSharedMediaArtifacts(dataDir string, ids []string, log *slog.
 	return removed
 }
 
-func cleanupExpiredArtifacts(dataDir string, ids []string, log *slog.Logger) {
+func reconcilePendingBlobDeletions(st *store.Store, log *slog.Logger) {
+	for {
+		pending, err := st.ListPendingBlobDeletions(1000)
+		if err != nil {
+			log.Error("pending blob deletion listing failed", "err", err)
+			return
+		}
+		if len(pending) == 0 {
+			return
+		}
+		removed := cleanupExpiredArtifacts(st.DataDir, pending, log)
+		for _, id := range removed {
+			if err := st.CompletePendingBlobDeletion(id); err != nil {
+				log.Warn("complete pending blob deletion failed", "blob_id", id, "err", err)
+			}
+		}
+		// Avoid spinning forever when remaining entries failed unlink (e.g. directory/locked file).
+		if len(removed) == 0 || len(removed) < len(pending) {
+			return
+		}
+	}
+}
+
+func cleanupExpiredArtifacts(dataDir string, ids []string, log *slog.Logger) []string {
+	removed := make([]string, 0, len(ids))
 	for _, id := range ids {
 		parsed, err := uuid.Parse(id)
 		if err != nil || parsed.String() != strings.ToLower(id) {
@@ -167,15 +190,23 @@ func cleanupExpiredArtifacts(dataDir string, ids []string, log *slog.Logger) {
 			continue
 		}
 		blobPath := filepath.Join(dataDir, "blobs", id[:2], id)
+		blobRemoved := true
 		if err := os.Remove(blobPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Warn("remove expired blob failed", "blob_id", id, "err", err)
+			blobRemoved = false
 		}
 		uploadPath := filepath.Join(dataDir, "uploads", id)
+		uploadsRemoved := true
 		if err := os.RemoveAll(uploadPath); err != nil {
 			log.Warn("remove expired upload chunks failed", "blob_id", id, "err", err)
+			uploadsRemoved = false
 		}
-		_ = os.Remove(filepath.Dir(blobPath))
+		if blobRemoved && uploadsRemoved {
+			_ = os.Remove(filepath.Dir(blobPath))
+			removed = append(removed, id)
+		}
 	}
+	return removed
 }
 
 func loadDotEnv(path string) {

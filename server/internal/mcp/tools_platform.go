@@ -286,7 +286,9 @@ func (s *Server) registerPlatformTools() {
 			if err != nil {
 				return nil, err
 			}
-			removeBlobFiles(s.store.DataDir, blobID, s.log)
+			if removeBlobFiles(s.store.DataDir, blobID, s.log) {
+				_ = s.store.CompletePendingBlobDeletion(blobID)
+			}
 			s.broadcastEvent("file.deleted", map[string]any{"blob_id": blobID})
 			return map[string]any{"ok": true, "blob_id": blobID}, nil
 		},
