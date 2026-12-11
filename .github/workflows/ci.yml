@@ -56,6 +56,9 @@ jobs:
       - name: Test Alpine package source inventory
         run: python3 -m unittest discover -s scripts/tests -p 'test_alpine_source_inventory.py' -v
 
+      - name: Test Cargo notice collector
+        run: python3 -m unittest discover -s scripts/tests -p 'test_collect_cargo_notices.py' -v
+
       - name: Test one-line client and server installers
         run: python3 -m unittest discover -s scripts/tests -p 'test_installers.py' -v
 
@@ -369,11 +372,22 @@ jobs:
         working-directory: linux
         run: cargo build --release --features tauri-gui --locked
 
+      - name: Collect Rust candidate notices and ELF dependency metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo metadata --manifest-path linux/Cargo.toml --locked --format-version 1 --features tauri-gui --filter-platform x86_64-unknown-linux-gnu > "$RUNNER_TEMP/cargo-license-metadata.json"
+          python3 scripts/collect_cargo_notices.py --metadata "$RUNNER_TEMP/cargo-license-metadata.json" --out linux/target/release/licenses
+          readelf -d linux/target/release/hypercord-linux > linux/target/release/licenses/ELF_DYNAMIC.txt
+          test -s linux/target/release/licenses/RUST_THIRD_PARTY_NOTICES.txt
+          test -s linux/target/release/licenses/CARGO_LICENSE_INVENTORY.json
+
       - name: Package Linux desktop artifact
         shell: bash
         run: |
           mkdir -p artifacts/linux
-          tar -C linux/target/release -czf artifacts/linux/HyperCord-linux-x86_64.tar.gz hypercord-linux
+          tar -C linux/target/release -czf artifacts/linux/HyperCord-linux-x86_64.tar.gz hypercord-linux licenses
+          tar -tzf artifacts/linux/HyperCord-linux-x86_64.tar.gz | grep -Fx licenses/RUST_THIRD_PARTY_NOTICES.txt
 
       - name: Upload Linux x86_64 build for testing
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

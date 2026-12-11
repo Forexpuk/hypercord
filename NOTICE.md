@@ -46,6 +46,8 @@ The Go standard-library licence and patent grant are copied from the actual buil
 
 Alpine operating-system components are independently licensed. The image build and release checks record actual package versions, source origins and available aports commit metadata for review. These time-limited inventory reports are not corresponding source or a source offer; required source and notice obligations remain a release blocker.
 
+The Linux desktop archive packaging now collects original Rust crate notice files from the target-filtered Cargo resolution and includes an inventory with unresolved entries explicitly flagged, plus ELF dynamic dependency metadata. This is a conservative candidate set including build/test dependencies, not proof of actual static linking or legal clearance. System libraries required on the host are not claimed to be included in the archive.
+
 See [the dependency and packaging audit](docs/THIRD_PARTY_LICENSE_AUDIT.md) for the recorded evidence and unresolved release obligations. This record is not a complete third-party notice set.
 
 ## Plugins
