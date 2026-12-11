@@ -1,3 +1,6 @@
+import groovy.json.JsonOutput
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+
 plugins {
     id("com.android.application")
     id("com.google.gms.google-services")
@@ -96,6 +99,10 @@ android {
         }
     }
 
+    // CI/release collects these generated assets before the corresponding assemble task.
+    sourceSets.getByName("debug").assets.srcDir(project.layout.buildDirectory.dir("generated/licenseAssets/debug"))
+    sourceSets.getByName("release").assets.srcDir(project.layout.buildDirectory.dir("generated/licenseAssets/release"))
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -111,4 +118,34 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging")
 
     testImplementation("junit:junit:4.13.2")
+}
+
+// Resolve the same locked runtime configurations as the APK build. Export paths only
+// into the build directory; absolute paths are not included in the shipped inventory.
+for (variant in listOf("debug", "release")) {
+    val capitalized = variant.replaceFirstChar { it.uppercase() }
+    tasks.register("export${capitalized}RuntimeNoticeInputs") {
+        notCompatibleWithConfigurationCache("Explicit audit task resolves the runtime graph during execution")
+        val configName = "${variant}RuntimeClasspath"
+        val manifest = layout.buildDirectory.file("license-inputs/$variant.json")
+        outputs.file(manifest)
+        outputs.upToDateWhen { false }
+        doLast {
+            val incoming = configurations.getByName(configName).incoming
+            fun coordinate(id: ModuleComponentIdentifier) = "${id.group}:${id.module}:${id.version}"
+            val components = incoming.resolutionResult.allComponents.mapNotNull {
+                (it.id as? ModuleComponentIdentifier)?.let { id -> coordinate(id) }
+            }.distinct().sorted()
+            val artifacts = incoming.artifacts.artifacts.map { artifact ->
+                val id = artifact.id.componentIdentifier as? ModuleComponentIdentifier
+                    ?: error("Unsupported runtime artifact: ${artifact.id.displayName}")
+                mapOf("coordinate" to coordinate(id), "path" to artifact.file.absolutePath)
+            }.sortedWith(compareBy({ it.getValue("coordinate") }, { it.getValue("path") }))
+            val output = manifest.get().asFile
+            output.parentFile.mkdirs()
+            output.writeText(JsonOutput.prettyPrint(JsonOutput.toJson(mapOf(
+                "configuration" to configName, "components" to components, "artifacts" to artifacts,
+            ))))
+        }
+    }
 }

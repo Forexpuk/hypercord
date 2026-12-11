@@ -121,6 +121,12 @@ jobs:
           dependency-graph: disabled
           cache-disabled: true
 
+      - name: Collect release Android runtime licence candidates
+        shell: bash
+        run: |
+          (cd android && ./gradlew --dependency-verification=strict :app:exportReleaseRuntimeNoticeInputs --no-configuration-cache --no-daemon --stacktrace)
+          python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/release.json --lock android/app/gradle.lockfile --out android/app/build/generated/licenseAssets/release/hypercord-licenses
+
       - name: Validate signing secrets and materialize temporary keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -147,6 +153,9 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew --dependency-verification=strict :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify packaged release Android licence notices
+        run: python3 scripts/collect_android_notices.py verify --apk android/app/build/outputs/apk/release/app-release.apk --out android/app/build/generated/licenseAssets/release/hypercord-licenses
 
       - name: Verify APK signature and prepare release artifact
         shell: bash

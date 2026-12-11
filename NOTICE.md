@@ -48,6 +48,8 @@ Alpine operating-system components are independently licensed. The image build a
 
 The Linux desktop archive packaging now collects original Rust crate notice files from the target-filtered Cargo resolution and includes an inventory with unresolved entries explicitly flagged, plus ELF dynamic dependency metadata. This is a conservative candidate set including build/test dependencies, not proof of actual static linking or legal clearance. System libraries required on the host are not claimed to be included in the archive.
 
+CI and signed Android release builds collect original notice files from resolved, locked runtime AAR/JAR artifacts (including nested JARs), and package the candidate inventory and notice text at `assets/hypercord-licenses/` in the APK. Missing notices and artifact-free components are explicitly flagged for review. These are not a complete notice set or a determination of exact DEX contents.
+
 See [the dependency and packaging audit](docs/THIRD_PARTY_LICENSE_AUDIT.md) for the recorded evidence and unresolved release obligations. This record is not a complete third-party notice set.
 
 ## Plugins
