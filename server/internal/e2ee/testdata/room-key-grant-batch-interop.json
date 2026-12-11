@@ -1,0 +1,32 @@
+{
+  "actor_user_id": "admin-123",
+  "batch_id": "123e4567-e89b-42d3-a456-426614174000",
+  "auth_seed": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "auth_pubkey": "A6EHv_POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg",
+  "grant_hash": "6131e36372a53397e9e50da9333260ad3b85ea4870300fc9460d766cd0e80ce6",
+  "signature": "NDiNElZh6EClh088ZctTiI45Rhg1_72KtBolkei1aCv9gecG0h7-_QWg9BJ1OxpZul8FtgRgMS1wqBzmz7-wBg",
+  "created_at": 1765000000,
+  "recipients": [
+    {
+      "epoch": 1,
+      "recipient_type": "user",
+      "recipient_id": "user-old",
+      "encrypted_room_key": "{\"v\":3,\"c\":\"history-envelope-1\"}",
+      "envelope_hash": "d13c0803cdb2eb1ec8cb1c5f5b83834fccfbc51a9ae2c1fe436cbbb651a0ceac"
+    },
+    {
+      "epoch": 2,
+      "recipient_type": "user",
+      "recipient_id": "user-old",
+      "encrypted_room_key": "{\"v\":3,\"c\":\"history-envelope-2\"}",
+      "envelope_hash": "51ab9bf65a5e7c207911303d7ae7cf2142dc66c52f8ba0b74081a64795a09f56"
+    },
+    {
+      "epoch": 3,
+      "recipient_type": "user",
+      "recipient_id": "user-old",
+      "encrypted_room_key": "{\"v\":3,\"c\":\"history-envelope-3\"}",
+      "envelope_hash": "59a2238296c2c94973efd2739b92b1e153f92bbf6ff730247b13748a6e224a08"
+    }
+  ]
+}

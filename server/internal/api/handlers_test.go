@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/ecdh"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -27,6 +28,7 @@ import (
 
 	"hypercord/server/internal/auth"
 	"hypercord/server/internal/config"
+	"hypercord/server/internal/e2ee"
 	"hypercord/server/internal/store"
 	"hypercord/server/internal/totp"
 	"hypercord/server/internal/ws"
@@ -76,34 +78,34 @@ func doJSON(t *testing.T, h http.Handler, method, path, token string, body any) 
 	return rr
 }
 
-func createTestSession(t *testing.T, srv *Server, username, role string) string {
+const testEncryptedBundleEnvelope = `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`
+
+func createTestSessionWithKeys(t *testing.T, srv *Server, username, role string) (string, string, ed25519.PrivateKey, []byte) {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	pub, privateKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	identityPub := make([]byte, 32)
-	if _, err := rand.Read(identityPub); err != nil {
+	identityPrivateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().Unix()
+	identityPub := identityPrivateKey.PublicKey().Bytes()
 	userID := uuid.NewString()
+	keyRecordMessage, err := e2ee.AccountKeyRecordMessage(userID, 1, identityPub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyRecordSignature := ed25519.Sign(privateKey, keyRecordMessage)
+	now := time.Now().Unix()
 	deviceID := uuid.NewString()
 	if err := srv.store.CreateUserAndDevice(store.User{
-		UserID:         userID,
-		Username:       username,
-		Role:           role,
-		KdfSalt:        "test-salt",
-		AuthPubkey:     pub,
-		IdentityPubkey: identityPub,
-		EncKeyBundle:   "test-encrypted-bundle",
-		CreatedAt:      now,
+		UserID: userID, Username: username, Role: role, KdfSalt: "test-salt",
+		AuthPubkey: pub, IdentityPubkey: identityPub, KeyGeneration: 1,
+		KeyRecordSignature: keyRecordSignature, KeyRecordSignerUserID: userID,
+		EncKeyBundle: "test-encrypted-bundle", CreatedAt: now,
 	}, store.Device{
-		DeviceID:   deviceID,
-		UserID:     userID,
-		DeviceName: "test device",
-		CreatedAt:  now,
-		LastSeenAt: now,
+		DeviceID: deviceID, UserID: userID, DeviceName: "test device", CreatedAt: now, LastSeenAt: now,
 	}, nil); err != nil {
 		t.Fatalf("create test user %q: %v", username, err)
 	}
@@ -114,6 +116,11 @@ func createTestSession(t *testing.T, srv *Server, username, role string) string 
 	if err := srv.store.CreateSession(hash, userID, deviceID, time.Now().Add(auth.SessionTTL).Unix()); err != nil {
 		t.Fatalf("create test session for %q: %v", username, err)
 	}
+	return raw, userID, privateKey, identityPub
+}
+
+func createTestSession(t *testing.T, srv *Server, username, role string) string {
+	raw, _, _, _ := createTestSessionWithKeys(t, srv, username, role)
 	return raw
 }
 
@@ -762,24 +769,40 @@ func TestWebSocketRequiresSingleUseTicketAndRejectsCrossOrigin(t *testing.T) {
 
 func registrationPayload(t *testing.T, inviteCode, username, deviceID string) map[string]any {
 	t.Helper()
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	identityPub := make([]byte, 32)
-	if _, err := rand.Read(identityPub); err != nil {
+	identityPriv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityPub := identityPriv.PublicKey().Bytes()
+	userID := uuid.NewString()
+	message, err := e2ee.AccountKeyRecordMessage(userID, 1, identityPub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialRoomKey, err := e2ee.SealRoomKeyV3(make([]byte, 32), identityPub, nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: userID,
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	return map[string]any{
-		"invite_code":     inviteCode,
-		"username":        username,
-		"device_id":       deviceID,
-		"device_name":     "test device",
-		"kdf_salt":        base64.RawURLEncoding.EncodeToString([]byte("test-salt-123456")),
-		"bundle_version":  2,
-		"auth_pubkey":     base64.RawURLEncoding.EncodeToString(pub),
-		"identity_pubkey": base64.RawURLEncoding.EncodeToString(identityPub),
-		"enc_key_bundle":  "encrypted-bundle",
+		"user_id":              userID,
+		"key_generation":       1,
+		"key_record_signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, message)),
+		"invite_code":          inviteCode,
+		"username":             username,
+		"device_id":            deviceID,
+		"device_name":          "test device",
+		"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("test-salt-123456")),
+		"bundle_version":       2,
+		"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pub),
+		"identity_pubkey":      base64.RawURLEncoding.EncodeToString(identityPub),
+		"enc_key_bundle":       testEncryptedBundleEnvelope,
+		"encrypted_room_key":   initialRoomKey,
 	}
 }
 
@@ -1032,16 +1055,36 @@ func TestLegacyBundleMigrationClearsServerKeyAndStopsReturningIt(t *testing.T) {
 		t.Fatalf("legacy login compatibility response = %v", legacyResponse)
 	}
 
-	migration := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
-		"enc_key_bundle": "argon2id-encrypted-key-bundle",
+	missingSalt := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
+		"enc_key_bundle": testEncryptedBundleEnvelope,
 		"bundle_version": 2,
+	})
+	if missingSalt.Code != http.StatusConflict {
+		t.Fatalf("v1 -> v2 migration without a client-held KDF salt should fail, got %d %s", missingSalt.Code, missingSalt.Body.String())
+	}
+	migratedSalt := base64.RawURLEncoding.EncodeToString([]byte("new-v2-salt-1234"))
+	migration := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
+		"enc_key_bundle": testEncryptedBundleEnvelope,
+		"bundle_version": 2,
+		"kdf_salt":       migratedSalt,
 	})
 	if migration.Code != http.StatusOK {
 		t.Fatalf("legacy account migration failed: %d %s", migration.Code, migration.Body.String())
 	}
 	user, err := srv.store.GetUserByUsername("legacy-member")
-	if err != nil || user.BundleVersion != 2 || user.SyncKey != "" {
-		t.Fatalf("migrated account still has server key: version=%d sync_key=%q err=%v", user.BundleVersion, user.SyncKey, err)
+	if err != nil || user.BundleVersion != 2 || user.SyncKey != "" || user.KdfSalt != migratedSalt {
+		t.Fatalf("migrated account still has server key or lost KEK salt: version=%d sync_key=%q salt=%q err=%v", user.BundleVersion, user.SyncKey, user.KdfSalt, err)
+	}
+	updatedV2 := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
+		"enc_key_bundle": testEncryptedBundleEnvelope,
+		"bundle_version": 2,
+	})
+	if updatedV2.Code != http.StatusOK {
+		t.Fatalf("existing v2 bundle update failed: %d %s", updatedV2.Code, updatedV2.Body.String())
+	}
+	user, err = srv.store.GetUserByUsername("legacy-member")
+	if err != nil || user.BundleVersion != 2 || user.SyncKey != "" || user.KdfSalt != migratedSalt || user.EncKeyBundle != testEncryptedBundleEnvelope {
+		t.Fatalf("v2 update changed its KEK salt or restored sync key: version=%d sync_key=%q salt=%q err=%v", user.BundleVersion, user.SyncKey, user.KdfSalt, err)
 	}
 	downgrade := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
 		"enc_key_bundle": "legacy-downgrade-attempt",
@@ -1084,20 +1127,39 @@ func TestSetupInviteRegisterAndAuth(t *testing.T) {
 
 	// 1. Setup admin
 	pubAdmin, privAdmin, _ := ed25519.GenerateKey(rand.Reader)
-	idPubAdmin := make([]byte, 32)
-	_, _ = rand.Read(idPubAdmin)
+	idPrivAdmin, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idPubAdmin := idPrivAdmin.PublicKey().Bytes()
+	adminUserID := uuid.NewString()
+	adminKeyRecordMessage, err := e2ee.AccountKeyRecordMessage(adminUserID, 1, idPubAdmin, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminKeyRecordSignature := ed25519.Sign(privAdmin, adminKeyRecordMessage)
+	initialRoomKey := make([]byte, 32)
+	sealedInitialRoomKey, err := e2ee.SealRoomKeyV3(initialRoomKey, idPubAdmin, nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: adminUserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	rr := doJSON(t, h, "POST", "/api/setup", "", map[string]any{
-		"setup_token":        "secret-setup-token",
-		"username":           "alice",
-		"device_id":          "dev-alice-1",
-		"device_name":        "Alice Win",
-		"kdf_salt":           base64.RawURLEncoding.EncodeToString([]byte("test-salt-123456")),
-		"bundle_version":     2,
-		"auth_pubkey":        base64.RawURLEncoding.EncodeToString(pubAdmin),
-		"identity_pubkey":    base64.RawURLEncoding.EncodeToString(idPubAdmin),
-		"enc_key_bundle":     "encrypted-bundle-alice",
-		"encrypted_room_key": "sealed-room-key-1",
+		"user_id":              adminUserID,
+		"key_generation":       1,
+		"key_record_signature": base64.RawURLEncoding.EncodeToString(adminKeyRecordSignature),
+		"setup_token":          "secret-setup-token",
+		"username":             "alice",
+		"device_id":            "dev-alice-1",
+		"device_name":          "Alice Win",
+		"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("test-salt-123456")),
+		"bundle_version":       2,
+		"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pubAdmin),
+		"identity_pubkey":      base64.RawURLEncoding.EncodeToString(idPubAdmin),
+		"enc_key_bundle":       testEncryptedBundleEnvelope,
+		"encrypted_room_key":   sealedInitialRoomKey,
 	})
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("setup failed: %d %s", rr.Code, rr.Body.String())
@@ -1135,14 +1197,29 @@ func TestSetupInviteRegisterAndAuth(t *testing.T) {
 	}
 
 	// 2. Second setup must fail
+	secondSetupUserID := uuid.NewString()
+	secondSetupMessage, err := e2ee.AccountKeyRecordMessage(secondSetupUserID, 1, idPubAdmin, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondSetupRoomKey, err := e2ee.SealRoomKeyV3(make([]byte, 32), idPubAdmin, nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: secondSetupUserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	rr2 := doJSON(t, h, "POST", "/api/setup", "", map[string]any{
-		"setup_token":     "secret-setup-token",
-		"username":        "hacker",
-		"kdf_salt":        base64.RawURLEncoding.EncodeToString([]byte("test-salt-123456")),
-		"bundle_version":  2,
-		"auth_pubkey":     base64.RawURLEncoding.EncodeToString(pubAdmin),
-		"identity_pubkey": base64.RawURLEncoding.EncodeToString(idPubAdmin),
-		"enc_key_bundle":  "x",
+		"user_id":              secondSetupUserID,
+		"key_generation":       1,
+		"key_record_signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(privAdmin, secondSetupMessage)),
+		"setup_token":          "secret-setup-token",
+		"username":             "hacker",
+		"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("test-salt-123456")),
+		"bundle_version":       2,
+		"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pubAdmin),
+		"identity_pubkey":      base64.RawURLEncoding.EncodeToString(idPubAdmin),
+		"enc_key_bundle":       testEncryptedBundleEnvelope,
+		"encrypted_room_key":   secondSetupRoomKey,
 	})
 	if rr2.Code != http.StatusConflict {
 		t.Fatalf("expected 409 on second setup, got %d", rr2.Code)
@@ -1158,18 +1235,30 @@ func TestSetupInviteRegisterAndAuth(t *testing.T) {
 	inviteCode := invRes["invite_code"].(string)
 
 	// 4. Register Bob
-	pubBob, _, _ := ed25519.GenerateKey(rand.Reader)
-	idPubBob := make([]byte, 32)
-	_, _ = rand.Read(idPubBob)
+	pubBob, privBob, _ := ed25519.GenerateKey(rand.Reader)
+	idPrivBob, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idPubBob := idPrivBob.PublicKey().Bytes()
+	bobUserID := uuid.NewString()
+	bobKeyRecordMessage, err := e2ee.AccountKeyRecordMessage(bobUserID, 1, idPubBob, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bobKeyRecordSignature := ed25519.Sign(privBob, bobKeyRecordMessage)
 	rrBob := doJSON(t, h, "POST", "/api/register", "", map[string]any{
-		"invite_code":     inviteCode,
-		"username":        "bob",
-		"device_id":       "dev-bob-1",
-		"kdf_salt":        base64.RawURLEncoding.EncodeToString([]byte("bob-salt-1234567")),
-		"bundle_version":  2,
-		"auth_pubkey":     base64.RawURLEncoding.EncodeToString(pubBob),
-		"identity_pubkey": base64.RawURLEncoding.EncodeToString(idPubBob),
-		"enc_key_bundle":  "encrypted-bundle-bob",
+		"user_id":              bobUserID,
+		"key_generation":       1,
+		"key_record_signature": base64.RawURLEncoding.EncodeToString(bobKeyRecordSignature),
+		"invite_code":          inviteCode,
+		"username":             "bob",
+		"device_id":            "dev-bob-1",
+		"kdf_salt":             base64.RawURLEncoding.EncodeToString([]byte("bob-salt-1234567")),
+		"bundle_version":       2,
+		"auth_pubkey":          base64.RawURLEncoding.EncodeToString(pubBob),
+		"identity_pubkey":      base64.RawURLEncoding.EncodeToString(idPubBob),
+		"enc_key_bundle":       testEncryptedBundleEnvelope,
 	})
 	if rrBob.Code != http.StatusCreated {
 		t.Fatalf("bob register failed: %d %s", rrBob.Code, rrBob.Body.String())
@@ -2190,5 +2279,72 @@ func TestAdminMCPKeysAndBotsRESTAndBotLoginRejection(t *testing.T) {
 	}
 	if delKeyRR := doRaw(t, h, http.MethodDelete, "/api/admin/mcp-keys/"+keyID, adminToken, nil); delKeyRR.Code != http.StatusOK {
 		t.Fatalf("DELETE /api/admin/mcp-keys/%s status = %d", keyID, delKeyRR.Code)
+	}
+}
+
+func TestSetupRequiresContextBoundV3BootstrapForBundleV2(t *testing.T) {
+	srv, h := newTestServer(t, 4)
+	authPublicKey, authPrivateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityPrivateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityPublicKey := identityPrivateKey.PublicKey().Bytes()
+	userID := uuid.NewString()
+	keyRecordMessage, err := e2ee.AccountKeyRecordMessage(userID, 1, identityPublicKey, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyRecordSignature := base64.RawURLEncoding.EncodeToString(ed25519.Sign(authPrivateKey, keyRecordMessage))
+	roomKey := make([]byte, 32)
+	legacyEnvelope, err := e2ee.SealRoomKey(roomKey, identityPublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrongContextEnvelope, err := e2ee.SealRoomKeyV3(roomKey, identityPublicKey, nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: uuid.NewString(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	basePayload := map[string]any{
+		"user_id": userID, "key_generation": 1, "key_record_signature": keyRecordSignature,
+		"setup_token": srv.cfg.SetupToken, "username": "v3-bootstrap-admin", "device_id": "v3-bootstrap-device",
+		"kdf_salt":       base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef")),
+		"bundle_version": 2, "auth_pubkey": base64.RawURLEncoding.EncodeToString(authPublicKey),
+		"identity_pubkey": base64.RawURLEncoding.EncodeToString(identityPublicKey), "enc_key_bundle": testEncryptedBundleEnvelope,
+	}
+	legacyPayload := map[string]any{}
+	for key, value := range basePayload {
+		legacyPayload[key] = value
+	}
+	legacyPayload["encrypted_room_key"] = legacyEnvelope
+	if response := doJSON(t, h, http.MethodPost, "/api/setup", "", legacyPayload); response.Code != http.StatusBadRequest {
+		t.Fatalf("bundle-v2 setup accepted a legacy room-key envelope: %d %s", response.Code, response.Body.String())
+	}
+	wrongContextPayload := map[string]any{}
+	for key, value := range basePayload {
+		wrongContextPayload[key] = value
+	}
+	wrongContextPayload["encrypted_room_key"] = wrongContextEnvelope
+	if response := doJSON(t, h, http.MethodPost, "/api/setup", "", wrongContextPayload); response.Code != http.StatusBadRequest {
+		t.Fatalf("bundle-v2 setup accepted an envelope for a different recipient: %d %s", response.Code, response.Body.String())
+	}
+	validEnvelope, err := e2ee.SealRoomKeyV3(roomKey, identityPublicKey, nil, e2ee.RoomKeyContext{
+		RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "user", RecipientID: userID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	validPayload := map[string]any{}
+	for key, value := range basePayload {
+		validPayload[key] = value
+	}
+	validPayload["encrypted_room_key"] = validEnvelope
+	if response := doJSON(t, h, http.MethodPost, "/api/setup", "", validPayload); response.Code != http.StatusCreated {
+		t.Fatalf("valid context-bound bundle-v2 setup failed: %d %s", response.Code, response.Body.String())
 	}
 }

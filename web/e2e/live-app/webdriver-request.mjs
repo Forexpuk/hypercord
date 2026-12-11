@@ -23,7 +23,9 @@ export function createDriverRequest(driverUrl, runSignal) {
       result = await res.json();
     } catch (error) {
       // Do not dump request/response data: commands can carry credentials.
-      throw new Error(label + " failed: " + error.name);
+      const globalTimeout = !cleanup && runSignal.aborted &&
+        signal.reason === runSignal.reason && runSignal.reason?.name === "TimeoutError";
+      throw new Error(label + " failed: " + (globalTimeout ? "global browser run deadline exceeded" : error.name));
     }
     if (allowMissing && result.value?.error === "no such element") return null;
     if (!res.ok || result.value?.error) throw new Error(label + " failed: " + (result.value?.error || res.status));

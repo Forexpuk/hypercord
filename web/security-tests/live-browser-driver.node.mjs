@@ -42,3 +42,30 @@ test("global deadline bounds requests without disabling cleanup or masking error
   await rejected;
   assert.equal(await request("/session/test", "DELETE", undefined, false, true), null);
 });
+
+test("global timeout is distinguished from a single WebDriver command timeout", {timeout: 5000}, async (t) => {
+  const server = createServer((req) => req.resume());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise(resolve => server.close(resolve));
+  });
+  const root = "http://127.0.0.1:" + server.address().port;
+  const request = createDriverRequest(root, AbortSignal.timeout(100));
+  await assert.rejects(request("/session/test/element", "POST", {}),
+    /WebDriver POST \/session\/<id>\/element failed: global browser run deadline exceeded/);
+});
+
+test("individual command timeout retains its own diagnostic", {timeout: 5000}, async (t) => {
+  const server = createServer((req) => req.resume());
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => {
+    server.closeAllConnections();
+    return new Promise(resolve => server.close(resolve));
+  });
+  const root = "http://127.0.0.1:" + server.address().port;
+  const request = createDriverRequest(root, AbortSignal.timeout(4500));
+  await assert.rejects(request("/status"), /WebDriver GET \/status failed: TimeoutError$/);
+});

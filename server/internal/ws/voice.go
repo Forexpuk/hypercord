@@ -1,6 +1,7 @@
 package ws
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/pion/webrtc/v4"
 
+	"hypercord/server/internal/e2ee"
 	"hypercord/server/internal/sfu"
 	"hypercord/server/internal/store"
 )
@@ -539,6 +541,10 @@ type queuedVoiceKey struct {
 // queueVoiceKey binds a key packet to the current source and recipient
 // connections and membership incarnations.
 func (h *Hub) queueVoiceKey(sender *Client, channelID, deviceID, eventType string, payload any) {
+	h.queueVoiceKeyForUser(sender, channelID, deviceID, "", false, eventType, payload)
+}
+
+func (h *Hub) queueVoiceKeyForUser(sender *Client, channelID, deviceID, expectedTargetUserID string, requireLeader bool, eventType string, payload any) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return
@@ -554,8 +560,23 @@ func (h *Hub) queueVoiceKey(sender *Client, channelID, deviceID, eventType strin
 	sourceMember, targetMember := members[sender.DeviceID], members[deviceID]
 	if h.clients[sender.DeviceID] != sender || sourceMember == nil || sourceMember.UserID != sender.UserID ||
 		target == nil || target.isMCPClient() || targetMember == nil || targetMember.UserID != target.UserID ||
-		h.voiceDeviceRoom[sender.DeviceID] != channelID || h.voiceDeviceRoom[deviceID] != channelID {
+		h.voiceDeviceRoom[sender.DeviceID] != channelID || h.voiceDeviceRoom[deviceID] != channelID ||
+		(expectedTargetUserID != "" && targetMember.UserID != expectedTargetUserID) {
 		return
+	}
+	if requireLeader {
+		var leaderDeviceID string
+		for candidateDeviceID, participant := range members {
+			if participant == nil || !participant.MediaE2EE {
+				continue
+			}
+			if leaderDeviceID == "" || candidateDeviceID < leaderDeviceID {
+				leaderDeviceID = candidateDeviceID
+			}
+		}
+		if leaderDeviceID == "" || leaderDeviceID != sender.DeviceID || !sourceMember.MediaE2EE || !targetMember.MediaE2EE {
+			return
+		}
 	}
 	select {
 	case target.Send <- outboundFrame{payload: b, channelID: channelID, voiceKey: &queuedVoiceKey{source: sender, sourceMember: sourceMember, targetMember: targetMember}}:
@@ -589,19 +610,67 @@ func (h *Hub) currentVoiceKeyAudience(c *Client, channelID string, key *queuedVo
 
 // handleVoiceKeyDist relays an E2EE media key distribution packet strictly between two
 // devices currently joined to the exact same voice channel.
-func (h *Hub) handleVoiceKeyDist(c *Client, channelID, toDeviceID string, epoch int64, sealedKey, nonce string, revokeOld bool) {
-	if c == nil || c.isMCPClient() || channelID == "" || toDeviceID == "" || epoch <= 0 || sealedKey == "" || len(sealedKey) > 8192 || len(nonce) > 256 {
+func (h *Hub) handleVoiceKeyDist(c *Client, channelID, toDeviceID string, epoch int64, sealedKey, nonce string, revokeOld bool, signatureB64 string) {
+	if c == nil || c.isMCPClient() || h.store == nil || channelID == "" || len(channelID) > 122 ||
+		toDeviceID == "" || epoch <= 0 || int64(int(epoch)) != epoch || sealedKey == "" || len(sealedKey) > 8192 ||
+		nonce != "" || len(signatureB64) > 128 {
 		return
 	}
-	h.queueVoiceKey(c, channelID, toDeviceID, "voice.key_dist", map[string]any{
-		"channel_id":      channelID,
-		"from_user_id":    c.UserID,
-		"from_device_id":  c.DeviceID,
-		"epoch":           epoch,
-		"sealed_key":      sealedKey,
-		"nonce":           nonce,
-		"revoke_old_keys": revokeOld,
+
+	// Capture the intended recipient identity before querying SQLite. The queue
+	// admission below rechecks this exact identity under the Hub lock to close
+	// the leave/rejoin and device-replacement race.
+	h.mu.RLock()
+	targetMember := h.voiceRooms[channelID][toDeviceID]
+	sourceMember := h.voiceRooms[channelID][c.DeviceID]
+	if targetMember == nil || sourceMember == nil || targetMember.UserID == "" || sourceMember.UserID != c.UserID ||
+		h.voiceDeviceRoom[c.DeviceID] != channelID || h.voiceDeviceRoom[toDeviceID] != channelID {
+		h.mu.RUnlock()
+		return
+	}
+	targetUserID := targetMember.UserID
+	h.mu.RUnlock()
+
+	sender, err := h.store.GetUserByID(c.UserID)
+	if err != nil || sender.Disabled || sender.IsBot || sender.KeyRecordSignerUserID != sender.UserID ||
+		e2ee.VerifyAccountKeyRecord(sender.UserID, uint64(sender.KeyGeneration), sender.AuthPubkey, sender.IdentityPubkey, sender.PQCKEMPubkey, sender.KeyRecordSignature) != nil {
+		return
+	}
+	recipient, err := h.store.GetUserByID(targetUserID)
+	if err != nil || recipient.Disabled || recipient.IsBot || recipient.KeyRecordSignerUserID != recipient.UserID ||
+		e2ee.VerifyAccountKeyRecord(recipient.UserID, uint64(recipient.KeyGeneration), recipient.AuthPubkey, recipient.IdentityPubkey, recipient.PQCKEMPubkey, recipient.KeyRecordSignature) != nil {
+		return
+	}
+	if len(recipient.PQCKEMPubkey) != 0 && (len(recipient.PQCKEMPubkey) != 1568 || e2ee.ValidateMLKEM1024PublicKey(recipient.PQCKEMPubkey) != nil) {
+		return
+	}
+	context := e2ee.RoomKeyContext{
+		RoomScope: "voice:" + channelID, Epoch: int(epoch), RecipientType: "user", RecipientID: targetUserID,
+	}
+	if e2ee.ValidateRoomKeyEnvelopeV3ForRecipient(sealedKey, context, len(recipient.PQCKEMPubkey) == 1568) != nil {
+		return
+	}
+	distribution := e2ee.VoiceMediaKeyDistribution{
+		ChannelID: channelID, SenderUserID: c.UserID, SenderDeviceID: c.DeviceID,
+		RecipientUserID: targetUserID, RecipientDeviceID: toDeviceID,
+		Epoch: uint64(epoch), SealedKey: sealedKey, RevokeOldKeys: revokeOld,
+	}
+	signature, err := decodeVoiceKeySignature(signatureB64)
+	if err != nil || e2ee.VerifyVoiceMediaKeyDistribution(sender.AuthPubkey, distribution, signature) != nil {
+		return
+	}
+	h.queueVoiceKeyForUser(c, channelID, toDeviceID, targetUserID, true, "voice.key_dist", map[string]any{
+		"channel_id": channelID, "from_user_id": c.UserID, "from_device_id": c.DeviceID,
+		"to_user_id": targetUserID, "to_device_id": toDeviceID, "epoch": epoch,
+		"sealed_key": sealedKey, "nonce": "", "revoke_old_keys": revokeOld, "signature": signatureB64,
 	})
+}
+
+func decodeVoiceKeySignature(encoded string) ([]byte, error) {
+	if encoded == "" {
+		return nil, errors.New("missing voice media-key signature")
+	}
+	return base64.RawURLEncoding.DecodeString(encoded)
 }
 
 // handleVoiceKeyRequest relays a pull-sync request for the current dynamic voice E2EE media key

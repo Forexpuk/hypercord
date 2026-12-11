@@ -180,11 +180,11 @@ func TestBridgeCompositeKeyMultiEpochEditAndSchemaRewrite(t *testing.T) {
 	_, _ = rand.Read(rk1)
 	_, _ = rand.Read(rk2)
 
-	sealed1, err := e2ee.SealRoomKey(rk1, pubBytes)
+	sealed1, err := e2ee.SealRoomKeyV3(rk1, pubBytes, nil, e2ee.RoomKeyContext{RoomScope: e2ee.GlobalRoomScope, Epoch: 1, RecipientType: "mcp", RecipientID: "mcp-key-123"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sealed2, err := e2ee.SealRoomKey(rk2, pubBytes)
+	sealed2, err := e2ee.SealRoomKeyV3(rk2, pubBytes, nil, e2ee.RoomKeyContext{RoomScope: e2ee.GlobalRoomScope, Epoch: 2, RecipientType: "mcp", RecipientID: "mcp-key-123"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,9 +262,10 @@ func TestBridgeCompositeKeyMultiEpochEditAndSchemaRewrite(t *testing.T) {
 			encodeText(map[string]any{
 				"user_id":   "u-1",
 				"device_id": "mcp-key-123",
+				"key_scope": "mcp_key",
 				"keys": []map[string]any{
-					{"epoch": 1, "encrypted_room_key": sealed1},
-					{"epoch": 2, "encrypted_room_key": sealed2},
+					{"epoch": 1, "user_id": "mcp-key-123", "encrypted_room_key": sealed1},
+					{"epoch": 2, "user_id": "mcp-key-123", "encrypted_room_key": sealed2},
 				},
 			})
 		case "chat_send_message":

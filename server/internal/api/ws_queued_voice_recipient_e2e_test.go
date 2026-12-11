@@ -2,6 +2,10 @@ package api
 
 import (
 	"context"
+	"crypto/ecdh"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -9,6 +13,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
+	"hypercord/server/internal/auth"
+	"hypercord/server/internal/e2ee"
 	"hypercord/server/internal/store"
 )
 
@@ -29,16 +36,10 @@ func testQueuedVoiceAuthority(t *testing.T, changes []string) {
 			if strings.HasPrefix(change, "source_") {
 				senderRole = "member"
 			}
-			senderToken := createTestSession(t, srv, "voice-sender", senderRole)
-			recipientToken := createTestSession(t, srv, "voice-recipient", "member")
-			senderUser, err := srv.store.GetUserByUsername("voice-sender")
-			if err != nil {
-				t.Fatal(err)
-			}
-			recipientUser, err := srv.store.GetUserByUsername("voice-recipient")
-			if err != nil {
-				t.Fatal(err)
-			}
+			senderDeviceID := "00000000-0000-4000-8000-000000000001"
+			recipientDeviceID := "00000000-0000-4000-8000-000000000002"
+			senderToken, senderUser, senderAuthPrivate := createVoiceAuthorityTestSession(t, srv, "voice-sender", senderRole, senderDeviceID)
+			recipientToken, recipientUser, _ := createVoiceAuthorityTestSession(t, srv, "voice-recipient", "member", recipientDeviceID)
 			const room, second = "voice-fixture", "voice-second"
 			for _, id := range []string{room, second} {
 				if err := srv.store.CreateChannelWithACL(store.Channel{ChannelID: id, Name: id, Kind: "voice", CreatedBy: senderUser.UserID, CreatedAt: 1, AllowedUsers: []string{senderUser.UserID, recipientUser.UserID}}); err != nil {
@@ -101,7 +102,27 @@ func testQueuedVoiceAuthority(t *testing.T, changes []string) {
 			waitRoster(room, senderDevice)
 			join(recipientCtx, recipient, room)
 			waitRoster(room, senderDevice, recipientDevice)
-			write(senderCtx, sender, "voice.key_dist", map[string]any{"channel_id": room, "to_device_id": recipientDevice, "epoch": 1, "sealed_key": "fixture-sealed", "nonce": "fixture-nonce", "revoke_old_keys": true})
+			sealedVoiceKey, err := e2ee.SealRoomKeyV3(make([]byte, 32), recipientUser.IdentityPubkey, nil, e2ee.RoomKeyContext{
+				RoomScope: "voice:" + room, Epoch: 1, RecipientType: "user", RecipientID: recipientUser.UserID,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			voiceDistribution := e2ee.VoiceMediaKeyDistribution{
+				ChannelID: room, SenderUserID: senderUser.UserID, SenderDeviceID: senderDevice,
+				RecipientUserID: recipientUser.UserID, RecipientDeviceID: recipientDevice,
+				Epoch: 1, SealedKey: sealedVoiceKey, RevokeOldKeys: true,
+			}
+			voiceDistributionMessage, err := e2ee.VoiceMediaKeyDistributionMessage(voiceDistribution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			voiceDistributionSignature := ed25519.Sign(senderAuthPrivate, voiceDistributionMessage)
+			write(senderCtx, sender, "voice.key_dist", map[string]any{
+				"channel_id": room, "to_device_id": recipientDevice, "epoch": 1,
+				"sealed_key": sealedVoiceKey, "nonce": "", "revoke_old_keys": true,
+				"signature": base64.RawURLEncoding.EncodeToString(voiceDistributionSignature),
+			})
 			write(senderCtx, sender, "voice.key_request", map[string]any{"channel_id": room, "to_device_id": recipientDevice, "reason": "direct"})
 			write(senderCtx, sender, "voice.key_request", map[string]any{"channel_id": room, "reason": "broadcast"})
 			if err := sender.Write(senderCtx, websocket.MessageText, []byte(`{"t":"ping","id":"keys-enqueued"}`)); err != nil {
@@ -261,7 +282,9 @@ func testQueuedVoiceAuthority(t *testing.T, changes []string) {
 						t.Errorf("incorrect voice audience payload: %+v", ev.Payload)
 					}
 					if ev.Type == "voice.key_dist" {
-						if ev.Payload["epoch"] != float64(1) || ev.Payload["sealed_key"] != "fixture-sealed" || ev.Payload["nonce"] != "fixture-nonce" || ev.Payload["revoke_old_keys"] != true || len(ev.Payload) != 7 {
+						if ev.Payload["epoch"] != float64(1) || ev.Payload["sealed_key"] != sealedVoiceKey || ev.Payload["nonce"] != "" ||
+							ev.Payload["revoke_old_keys"] != true || ev.Payload["to_user_id"] != recipientUser.UserID ||
+							ev.Payload["to_device_id"] != recipientDevice || ev.Payload["signature"] != base64.RawURLEncoding.EncodeToString(voiceDistributionSignature) || len(ev.Payload) != 10 {
 							t.Errorf("incorrect distribution payload: %+v", ev.Payload)
 						}
 						order = append(order, ev.Type)
@@ -295,4 +318,42 @@ func testQueuedVoiceAuthority(t *testing.T, changes []string) {
 			}
 		})
 	}
+}
+
+func createVoiceAuthorityTestSession(t *testing.T, srv *Server, username, role, deviceID string) (string, store.User, ed25519.PrivateKey) {
+	t.Helper()
+	authPub, authPrivateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identityPrivateKey, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userID := uuid.NewString()
+	identityPub := identityPrivateKey.PublicKey().Bytes()
+	keyRecordMessage, err := e2ee.AccountKeyRecordMessage(userID, 1, identityPub, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyRecordSignature := ed25519.Sign(authPrivateKey, keyRecordMessage)
+	now := time.Now().Unix()
+	user := store.User{
+		UserID: userID, Username: username, Role: role, KdfSalt: "voice-fixture-salt",
+		AuthPubkey: authPub, IdentityPubkey: identityPub, KeyGeneration: 1,
+		KeyRecordSignature: keyRecordSignature, KeyRecordSignerUserID: userID,
+		EncKeyBundle: "voice-fixture-bundle", CreatedAt: now,
+	}
+	device := store.Device{DeviceID: deviceID, UserID: userID, DeviceName: "voice-fixture", CreatedAt: now, LastSeenAt: now}
+	if err := srv.store.CreateUserAndDevice(user, device, nil); err != nil {
+		t.Fatal(err)
+	}
+	token, hash, err := auth.NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.store.CreateSession(hash, userID, deviceID, time.Now().Add(auth.SessionTTL).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	return token, user, authPrivateKey
 }
