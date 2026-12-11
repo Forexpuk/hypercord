@@ -1,6 +1,10 @@
 """Guard the narrowly reviewed Gitleaks historical false-positive baseline."""
 
+import base64
+import hashlib
 import json
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -45,6 +49,50 @@ class GitleaksBaselineTests(unittest.TestCase):
                 self.assertTrue(entry["Match"].startswith("[REDACTED:"))
                 for field in ("Description", "StartLine", "EndLine", "StartColumn", "EndColumn", "File", "Commit", "Author", "Email", "Date", "Message", "Entropy", "Fingerprint", "Link"):
                     self.assertIn(field, entry)
+
+
+class GitleaksSourceAllowlistTests(unittest.TestCase):
+    def test_public_crypto_vectors_do_not_exempt_entire_source_files(self):
+        # Deterministic public data, never an actual credential.
+        synthetic = hashlib.sha256(b"HyperCord public scanner regression fixture").hexdigest()
+        fixture_paths = (
+            "server/internal/e2ee/room_key_v3.go",
+            "web/src/lib/pqc-crypto.ts",
+            "server/internal/e2ee/testdata/pqc-wire-interop-v3.json",
+            "server/internal/e2ee/testdata/account-key-record-interop.json",
+            "server/internal/e2ee/testdata/room-key-grant-batch-interop.json",
+            "unrelated.go",
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp) / "source"
+            report = Path(temp) / "findings.json"
+            for name in fixture_paths:
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                public_vector = base64.urlsafe_b64encode(bytes(range(32))).decode().rstrip("=")
+                content = f'apiKey = "{synthetic}"\n'
+                if name.endswith(".json") or name == "unrelated.go":
+                    content += f'auth_seed = "{public_vector}"\n'
+                path.write_text(content, encoding="utf-8")
+            result = subprocess.run(
+                ["gitleaks", "dir", str(root), "--config", str(ROOT / ".gitleaks.toml"),
+                 "--redact=100", "--no-banner", "--report-format", "json", "--report-path", str(report)],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 1, "synthetic control must be detected")
+            findings = json.loads(report.read_text(encoding="utf-8"))
+            for name in fixture_paths:
+                with self.subTest(path=name):
+                    self.assertTrue(any(
+                        f["RuleID"] == "generic-api-key" and f["File"].endswith(name)
+                        and f["StartLine"] == 1
+                        for f in findings
+                    ), "source allowlist suppressed an unrelated synthetic finding")
+                    if name.endswith(".json") or name == "unrelated.go":
+                        self.assertEqual(any(
+                            f["RuleID"] == "generic-api-key" and f["File"].endswith(name)
+                            and f["StartLine"] == 2 for f in findings
+                        ), name == "unrelated.go", "public vector allowance must be path-scoped")
 
 
 if __name__ == "__main__":
