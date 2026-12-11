@@ -13,6 +13,32 @@ import { driverTimeout } from "../live-app/webdriver-request.mjs";
 const here = resolve(fileURLToPath(new URL(".", import.meta.url)));
 const webRoot = resolve(here, "../..");
 const distRoot = resolve(webRoot, ".e2e-client-flows");
+// Normal browser regressions read a frozen Go fixture. The explicit live
+// exchange also invokes the real Go writers/readers against a temporary directory.
+const liveCryptoExchange = process.env.HC_CRYPTO_WIRE_EXCHANGE === "1";
+const cryptoFixturePath = resolve(distRoot, "crypto-wire-go.json");
+const cryptoTemp = liveCryptoExchange ? await mkdtemp(join(homedir(), "hypercord-crypto-wire-")) : null;
+function runCryptoGo(phase, directory) {
+  const result = spawnSync("go", ["test", "-mod=readonly", "./internal/e2ee", "-run", "^TestPQCBrowserWireExchange$", "-count=1"], {
+    cwd: resolve(webRoot, "../server"),
+    env: {...process.env, HC_TEST_CRYPTO_WIRE_DIR: directory, HC_TEST_CRYPTO_WIRE_PHASE: phase},
+    timeout: 120_000, encoding: "utf8", maxBuffer: 128 * 1024,
+  });
+  if (result.error || result.status !== 0) throw new Error(`Go crypto wire ${phase} failed: ${result.stderr || result.stdout || result.error}`);
+}
+try {
+  if (liveCryptoExchange) {
+    runCryptoGo("generate", cryptoTemp);
+    await writeFile(cryptoFixturePath, await readFile(join(cryptoTemp, "go.json")));
+  } else {
+    const frozen = JSON.parse(await readFile(resolve(webRoot, "../server/internal/e2ee/testdata/pqc-wire-interop.json"), "utf8"));
+    await writeFile(cryptoFixturePath, JSON.stringify(frozen.go));
+  }
+} finally {
+  // Only synthetic fixture data is written, and no persistent keys are used.
+  if (cryptoTemp) await rm(cryptoTemp, {recursive: true, force: true});
+}
+
 // The signed installer flow loads the actual graphite template CSS for its
 // geometry checks, without changing unrelated client-flow fixtures.
 await writeFile(resolve(distRoot, "signed-widget-test-theme.css"),
@@ -207,7 +233,19 @@ try {
     body: JSON.stringify({ script: "window.unmountClientFlowsFixture?.();", args: [] }),
   });
 
-  console.log(JSON.stringify({ browser: "Firefox", ...result }));
+  const { cryptoWireResponse, ...publicResult } = result;
+  if (!cryptoWireResponse) throw new Error("Browser crypto response missing");
+  if (liveCryptoExchange) {
+    const verifyDir = await mkdtemp(join(homedir(), "hypercord-crypto-verify-"));
+    try {
+      await writeFile(join(verifyDir, "browser.json"), JSON.stringify(cryptoWireResponse), {mode: 0o600});
+      runCryptoGo("verify", verifyDir);
+      publicResult.checks.push("crypto-wire-browser-go-read");
+    } finally {
+      await rm(verifyDir, {recursive: true, force: true});
+    }
+  }
+  console.log(JSON.stringify({ browser: "Firefox", ...publicResult }));
 } catch (error) {
   if (!sessionId && startupLog.trim()) console.error("Driver startup diagnostics:\n" + startupLog.trim());
   throw error;
