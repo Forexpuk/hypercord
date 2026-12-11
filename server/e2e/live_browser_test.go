@@ -25,7 +25,9 @@ func TestLiveWebBrowser(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(webDir, "index.html")); err != nil {
 				t.Fatalf("build the current web client first: %v", err)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
+			// The browser has a six-minute run deadline; reserve one minute
+			// for bounded driver cleanup and subprocess exit.
+			ctx, cancel := context.WithTimeout(context.Background(), 7*time.Minute)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "node", filepath.Join("..", "..", "web", "e2e", "live-app", "run-firefox.mjs"))
 			monitorID := "builtin.tamagotchi"

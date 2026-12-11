@@ -15,7 +15,10 @@ assert.equal(upstream.protocol, "http:");
 assert.equal(upstream.hostname, "127.0.0.1");
 const setupToken = process.env.HC_TEST_SETUP_TOKEN;
 assert.ok(setupToken, "test setup token required");
-const runSignal = AbortSignal.timeout(240_000);
+// Four additional reload logins each need a fresh 30-second TOTP step.
+// Keep the original four-minute run budget plus those four steps; the Go
+// subprocess deadline leaves another minute for browser/driver cleanup.
+const runSignal = AbortSignal.timeout(360_000);
 const testProxyKey = randomBytes(32).toString("hex");
 const browserSessions = new Map();
 function readCookie(header, name) {

@@ -249,7 +249,8 @@ jobs:
         working-directory: server
         env:
           HC_RUN_BROWSER_E2E: '1'
-        run: go test -race ./e2e
+        # Two sequential seven-minute browser subprocess budgets plus other E2E tests.
+        run: go test -race -timeout=16m ./e2e
 
   android:
     name: Client / Android
