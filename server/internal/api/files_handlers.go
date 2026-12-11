@@ -8,12 +8,39 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"hypercord/server/internal/store"
 )
+
+func (s *Server) acquireUploadLock(uploadID string) (*sync.RWMutex, func()) {
+	s.uploadLocksMu.Lock()
+	if s.uploadLocks == nil {
+		s.uploadLocks = make(map[string]*uploadLockEntry)
+	}
+	entry := s.uploadLocks[uploadID]
+	if entry == nil {
+		entry = &uploadLockEntry{}
+		s.uploadLocks[uploadID] = entry
+	}
+	entry.refs++
+	s.uploadLocksMu.Unlock()
+
+	var once sync.Once
+	return &entry.mu, func() {
+		once.Do(func() {
+			s.uploadLocksMu.Lock()
+			entry.refs--
+			if entry.refs <= 0 {
+				delete(s.uploadLocks, uploadID)
+			}
+			s.uploadLocksMu.Unlock()
+		})
+	}
+}
 
 const maxUploadChunkBytes int64 = 4 << 20
 
@@ -129,12 +156,12 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	uploadDir := filepath.Join(s.store.DataDir, "uploads", uploadID)
-	if err := os.MkdirAll(uploadDir, 0o700); err != nil {
+	uploadsRoot := filepath.Join(s.store.DataDir, "uploads")
+	if err := os.MkdirAll(uploadsRoot, 0o700); err != nil {
 		writeErr(w, http.StatusInternalServerError, "fs error")
 		return
 	}
-	tmp, err := os.CreateTemp(uploadDir, fmt.Sprintf(".%d-*.part", n))
+	tmp, err := os.CreateTemp(uploadsRoot, fmt.Sprintf(".staging-%s-%d-*.part", uploadID, n))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "fs error")
 		return
@@ -159,6 +186,23 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := tmp.Close(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "write error")
+		return
+	}
+	uploadLock, releaseUploadLock := s.acquireUploadLock(uploadID)
+	uploadLock.RLock()
+	defer func() {
+		uploadLock.RUnlock()
+		releaseUploadLock()
+	}()
+	current, curErr := s.store.GetBlob(uploadID)
+	if curErr != nil || current.Status != "uploading" || current.UploaderUserID != userID ||
+		(current.ExpiresAt != nil && *current.ExpiresAt < time.Now().Unix()) {
+		writeErr(w, http.StatusConflict, "upload is no longer accepting chunks")
+		return
+	}
+	uploadDir := filepath.Join(uploadsRoot, uploadID)
+	if err := os.MkdirAll(uploadDir, 0o700); err != nil {
+		writeErr(w, http.StatusInternalServerError, "fs error")
 		return
 	}
 	chunkPath := filepath.Join(uploadDir, fmt.Sprintf("%d.part", n))
@@ -216,6 +260,12 @@ func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid upload_id")
 		return
 	}
+	uploadLock, releaseUploadLock := s.acquireUploadLock(uploadID)
+	uploadLock.Lock()
+	defer func() {
+		uploadLock.Unlock()
+		releaseUploadLock()
+	}()
 	b, err := s.store.GetBlob(uploadID)
 	if err == nil && b.ExpiresAt != nil && *b.ExpiresAt < time.Now().Unix() {
 		writeErr(w, http.StatusNotFound, "blob not found")

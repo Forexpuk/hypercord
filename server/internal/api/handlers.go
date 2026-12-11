@@ -32,6 +32,11 @@ import (
 // BuildVersion is overridden at build time via -ldflags "-X hypercord/server/internal/api.BuildVersion=..."
 var BuildVersion = "2.0.0"
 
+type uploadLockEntry struct {
+	mu   sync.RWMutex
+	refs int
+}
+
 type Server struct {
 	cfg                  config.Config
 	store                *store.Store
@@ -46,6 +51,8 @@ type Server struct {
 	captchaVerifyURL     string
 	sharedMediaUploadSem chan struct{}
 	sshCache             sshMetricsCache
+	uploadLocksMu        sync.Mutex
+	uploadLocks          map[string]*uploadLockEntry
 	versionOnce          sync.Once
 	resolvedVersion      string
 }
