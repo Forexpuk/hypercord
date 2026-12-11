@@ -5,7 +5,7 @@ import {
   getDecryptedImageCacheSize,
   setCachedImageUrl,
 } from "./decrypted-image-cache";
-import { clearSessionClientStorage, filterOutboxForUser } from "./session-cleanup";
+import { clearSessionClientStorage, filterOutboxForSession, filterOutboxForUser } from "./session-cleanup";
 
 function createMemoryStorage(initial: Record<string, string>): Storage {
   const map = new Map(Object.entries(initial));
@@ -84,5 +84,27 @@ describe("session cleanup and decrypted image cache", () => {
     );
     expect(filtered).toEqual([{ message_id: "m1", sender_user_id: "u1" }]);
     expect(filterOutboxForUser([{ message_id: "m1", sender_user_id: "u1" }], "")).toEqual([]);
+  });
+
+  it("binds outbox restoration to active user, device, and available key epoch", () => {
+    const items = [
+      { message_id: "m-match", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 2 },
+      { message_id: "m-sibling-device", sender_user_id: "u1", sender_device_id: "d2", key_epoch: 2 },
+      { message_id: "m-other-user", sender_user_id: "u2", sender_device_id: "d1", key_epoch: 2 },
+      { message_id: "m-missing-device", sender_user_id: "u1", key_epoch: 2 },
+      { message_id: "m-stale-epoch", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 1 },
+    ];
+    expect(filterOutboxForSession(items, "u1", "d1")).toEqual([
+      { message_id: "m-match", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 2 },
+      { message_id: "m-stale-epoch", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 1 },
+    ]);
+    expect(filterOutboxForSession(items, "u1", "d1", { "2": "k2", "3": "" })).toEqual([
+      { message_id: "m-match", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 2 },
+    ]);
+    expect(filterOutboxForSession(items, "u1", "d1", new Set([2]))).toEqual([
+      { message_id: "m-match", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 2 },
+    ]);
+    expect(filterOutboxForSession(items, "", "d1")).toEqual([]);
+    expect(filterOutboxForSession(items, "u1", "")).toEqual([]);
   });
 });
