@@ -315,7 +315,7 @@ jobs:
         shell: bash
         run: |
           (cd android && ./gradlew --dependency-verification=strict :app:exportDebugRuntimeNoticeInputs --no-configuration-cache --no-daemon --stacktrace)
-          python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/debug.json --lock android/app/gradle.lockfile --out android/app/build/generated/licenseAssets/debug/hypercord-licenses
+          python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/debug.json --lock android/app/gradle.lockfile --supplements android/third-party-notices --verification android/gradle/verification-metadata.xml --out android/app/build/generated/licenseAssets/debug/hypercord-licenses
 
       - name: Lint, test, and build Android debug APK
         working-directory: android

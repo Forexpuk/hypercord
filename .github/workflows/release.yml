@@ -125,7 +125,7 @@ jobs:
         shell: bash
         run: |
           (cd android && ./gradlew --dependency-verification=strict :app:exportReleaseRuntimeNoticeInputs --no-configuration-cache --no-daemon --stacktrace)
-          python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/release.json --lock android/app/gradle.lockfile --out android/app/build/generated/licenseAssets/release/hypercord-licenses
+          python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/release.json --lock android/app/gradle.lockfile --supplements android/third-party-notices --verification android/gradle/verification-metadata.xml --out android/app/build/generated/licenseAssets/release/hypercord-licenses
 
       - name: Validate signing secrets and materialize temporary keystore
         env:
