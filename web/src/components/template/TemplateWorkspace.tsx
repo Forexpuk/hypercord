@@ -1754,9 +1754,6 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     callError ||
     (showReconnectingBanner ? t("workspace.notice.reconnecting") : null);
 
-  const peerTitle = isDMChannel
-    ? memberDisplayName(dmPeerMember, "Личные сообщения")
-    : activeChannel?.name || "общий";
   const displayPeerTitle = isDMChannel
     ? memberDisplayName(dmPeerMember, t("workspace.dm.direct"))
     : activeChannel?.name || t("workspace.header.general");
@@ -2847,7 +2844,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                                 type="button"
                                 className="media-open"
                                 aria-label={formatCoreMessage(t, "workspace.message.openImage", {name: m.file_name || t("dialogs.files.preview.image")})}
-                                onClick={() => setMediaViewer({ url: imgUrl, name: m.file_name || "Изображение" })}
+                                onClick={() => setMediaViewer({ url: imgUrl, name: m.file_name || t("dialogs.files.preview.image") })}
                               >
                                 <img src={imgUrl} alt={m.file_name || t("dialogs.files.preview.image")} draggable={false} />
                               </button>
@@ -3494,7 +3491,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     const preview = formatMessagePreview(ctxMenuState.msg, members);
                     const author = memberDisplayName(
                       members.find((u) => u.user_id === ctxMenuState.msg.sender_user_id),
-                      "Участник",
+                      t("dialogs.search.member"),
                     );
                     const msgId = ctxMenuState.msg.message_id;
                     closeCtxMenu(false);
@@ -3502,7 +3499,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       messageId: msgId,
                       previewText: preview,
                       authorName: author,
-                      channelTitle: peerTitle,
+                      channelTitle: displayPeerTitle,
                     });
                   }}
                 >
