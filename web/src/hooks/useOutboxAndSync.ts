@@ -283,23 +283,23 @@ export function useOutboxAndSync({
   );
 
   const restoreOutboxForUser = useCallback(
-    (userId: string, deviceId?: string) => {
+    (userId: string, deviceId: string) => {
+      const activeSession = sessionRef.current;
+      if (
+        !activeSession ||
+        activeSession.userId !== userId ||
+        activeSession.deviceId !== deviceId
+      ) {
+        return;
+      }
       try {
         const raw = localStorage.getItem("hc_outbox_v1");
         if (!raw) return;
         const parsed = JSON.parse(raw);
-        const activeSession = sessionRef.current;
-        const resolvedDeviceId = deviceId || (activeSession?.userId === userId ? activeSession.deviceId : "");
-        const sessionMatches =
-          Boolean(activeSession) &&
-          activeSession?.userId === userId &&
-          activeSession?.deviceId === resolvedDeviceId;
-        const availableEpochs = sessionMatches ? activeSession?.bundle.room_keys : undefined;
         const filtered = filterOutboxForSession(
           sanitizeOutboxItems(parsed),
           userId,
-          resolvedDeviceId,
-          availableEpochs,
+          deviceId,
         );
         persistOutbox(filtered);
         if (filtered.length > 0) {
@@ -310,9 +310,7 @@ export function useOutboxAndSync({
               if (existing.has(item.message_id) || deliveredIdsRef.current.has(item.message_id)) continue;
               let text = "[Encrypted pending message]";
               let replyTo: string | undefined;
-              const roomKeyB64 = sessionMatches
-                ? activeSession?.bundle.room_keys[String(item.key_epoch)]
-                : undefined;
+              const roomKeyB64 = activeSession.bundle.room_keys[String(item.key_epoch)];
               if (roomKeyB64) {
                 try {
                   const body = decryptMessage(

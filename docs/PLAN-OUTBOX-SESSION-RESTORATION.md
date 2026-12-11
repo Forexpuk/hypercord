@@ -1,0 +1,36 @@
+# Outbox session restoration — task ledger
+
+## Owner requirement
+
+Preserve pending encrypted messages across reconnects and delayed room-key synchronization, while preventing an outbox entry from being restored or transmitted under another user or device.
+
+## Scope
+
+- Web outbox persistence and restoration.
+- Active user/device ownership checks.
+- Regression tests for device isolation and delayed key availability.
+
+Out of scope: changing the E2EE message format, key-rotation protocol, server message storage, or other client platforms.
+
+## Verified root cause
+
+The WebSocket effect restores the persisted outbox synchronously before starting its asynchronous initial `syncRoomKeys` reconciliation. The merged PR #180 added a filter that removed entries whose `key_epoch` was not present in the current in-memory bundle. A valid pending ciphertext could therefore be deleted before the subsequent room-key read had an opportunity to restore that historical epoch. The outbox stores ciphertext and delivery metadata, so key absence is not proof that the ciphertext is invalid.
+
+## Acceptance criteria
+
+- Restore only when the current session matches both the requested user ID and device ID.
+- Never send an outbox entry unless its sender user/device match the active session.
+- Do not delete pending ciphertext solely because its room-key epoch is not currently loaded.
+- If the key is available, decrypt the local pending preview; otherwise retain ciphertext and use the existing encrypted-pending placeholder.
+- Add a regression test that retains an entry with an unavailable epoch while excluding other users/devices.
+- Pass Web typecheck, unit/security tests, and production build; review the final diff and CI results.
+
+## Progress
+
+- [x] Reviewed PR #180 and confirmed its device ownership check.
+- [x] Confirmed the ordering: outbox restoration runs before the initial asynchronous room-key reconciliation.
+- [x] Confirmed the destructive filter can discard ciphertext before reconciliation.
+- [x] Remove key-availability filtering and require an exact active user/device match before reading or mutating persisted outbox state.
+- [x] Add regression coverage for unavailable epochs and device isolation.
+- [ ] Run the complete Web verification suite.
+- [ ] Open a follow-up PR against protected `main`; merge only after required CI and Security gates pass.

@@ -86,23 +86,17 @@ describe("session cleanup and decrypted image cache", () => {
     expect(filterOutboxForUser([{ message_id: "m1", sender_user_id: "u1" }], "")).toEqual([]);
   });
 
-  it("binds outbox restoration to active user, device, and available key epoch", () => {
+  it("binds outbox restoration to the active user and device without dropping unavailable key epochs", () => {
     const items = [
       { message_id: "m-match", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 2 },
       { message_id: "m-sibling-device", sender_user_id: "u1", sender_device_id: "d2", key_epoch: 2 },
       { message_id: "m-other-user", sender_user_id: "u2", sender_device_id: "d1", key_epoch: 2 },
       { message_id: "m-missing-device", sender_user_id: "u1", key_epoch: 2 },
-      { message_id: "m-stale-epoch", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 1 },
+      { message_id: "m-unavailable-epoch", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 99 },
     ];
     expect(filterOutboxForSession(items, "u1", "d1")).toEqual([
       { message_id: "m-match", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 2 },
-      { message_id: "m-stale-epoch", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 1 },
-    ]);
-    expect(filterOutboxForSession(items, "u1", "d1", { "2": "k2", "3": "" })).toEqual([
-      { message_id: "m-match", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 2 },
-    ]);
-    expect(filterOutboxForSession(items, "u1", "d1", new Set([2]))).toEqual([
-      { message_id: "m-match", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 2 },
+      { message_id: "m-unavailable-epoch", sender_user_id: "u1", sender_device_id: "d1", key_epoch: 99 },
     ]);
     expect(filterOutboxForSession(items, "", "d1")).toEqual([]);
     expect(filterOutboxForSession(items, "u1", "")).toEqual([]);
