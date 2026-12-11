@@ -339,7 +339,10 @@ See [crash recovery details](changelogs/2026-12-12-stage-lease-stale-temp-recove
 - Nonproduction Python suite: 95 passed, 136 subtests.
 - Deployment regression: success, rollback, volume safety, architecture, no-token preflight, forced-command validation.
 - Shell syntax, `git diff --check`: passed.
-- ShellCheck not available on this host; not claimed as run.
+- ShellCheck v0.10.0 passed in the pinned local image, network disabled and worktree mounted read-only; host binary unavailable.
+- Source compile checks for `stage_acceptance.py`, `tests/test_stage_lease.py`, and `tests/stage_acceptance_lab.py` passed.
+- No real Docker STAGE E2E was run in this session; `tests/stage_acceptance_lab.py` was not executed.
+- Hosted CI/Security on PR #161 at `cf1fef18fcf0b18ec1bcfdf21cc380b7af23145e`: CI run `48888960813` and Security run `48888960989` both success; key gates include Container/Build multi-arch, ShellCheck, Terraform, SSH/sudo, Caddy/Coturn, backup/restore, DEV/STAGE isolation/recovery, production promotion/recovery, media, release immutability, Gitleaks, CodeQL (Go/JS/TS/Java/C#), dependency SBOM, YARA-X, Actions audit, High/Critical gate. Independent review absent; PR remains draft. These checks cover the implementation head, not the current uncommitted doc-only edits.
 
 
 ## 2026-12-12 — Deployment Backup Retention

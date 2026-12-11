@@ -35,21 +35,16 @@ Added to `StageLeaseHistoryTests`:
 - **Crash recovery restored**: Legitimate crash residue (regular 0600 files owned by operator) is automatically removed, allowing lease rotation to proceed without manual intervention.
 
 ## Verification
-Tests executed by owner in isolated worktree:
-```bash
-cd /data/Dev/chatgpt-mcp-worktrees/hypercord-env-promotion-20261211/deploy/nonproduction
-python -m pytest tests/test_stage_lease.py -v
-# Also run full test suite for nonproduction:
-python -m pytest tests/ -v
-```
 
-**Verified results from this session:**
+**Verified results in this session:**
 - `python -m pytest tests/test_stage_lease.py::StageLeaseHistoryTests -v`: 13 passed.
 - `python -m pytest tests/ -v` from deploy/nonproduction: 95 passed, 136 subtests passed.
 - `bash -n deploy/remote-deploy.sh` and `bash -n deploy/tests/remote-deploy.test.sh`: passed.
 - `bash deploy/tests/remote-deploy.test.sh`: passed (success, rollback, volume safety, architecture, no-token preflight and forced-command validation).
 - `git diff --check`: passed.
-- ShellCheck was NOT available on this Remote(Lin) host (`command -v shellcheck` returned unavailable), so do not claim it was run here.
+- Source compile checks for `stage_acceptance.py`, `tests/test_stage_lease.py`, and `tests/stage_acceptance_lab.py` passed.
+- ShellCheck v0.10.0 passed in the pinned local image `koalaman/shellcheck:v0.10.0` (image ID `sha256:825ac2db990b5c2d0f1409920611b7ca0daa17b54044f66f1610453b01aa46ff`), run with `--network none` and the worktree mounted read-only. The host ShellCheck binary is unavailable.
+- `tests/stage_acceptance_lab.py` was not executed in this session; no real Docker STAGE E2E claim is made here.
 
 ## Limitations
 - Automatic backup pruning remains intentionally disabled (see `deploy/README.md`). Backups accumulate; operator must monitor disk capacity and perform manual cleanup only under a separately reviewed recovery/retention procedure.
@@ -68,3 +63,12 @@ python -m pytest tests/ -v
 - ShellCheck was unavailable as a host binary, but the changed deployment shell scripts were checked with the pinned `koalaman/shellcheck:v0.10.0` container using `--network none`: PASS.
 - Full `production-rollout-e2e.py` local run: PASS in the disposable Docker lab using a local immutable image ID and synthetic data. Verified signed STAGE/PROD reviews, invalid approval refusal, backup failure/recovery, isolated archive restore, immutable running image, three-contour isolation and failed-candidate fencing. No VPS was contacted and no GHCR publish occurred.
 - Additional Caddy hardening, Coturn transport, encrypted backup/restore, TURN migration/rotation and Compose rotation E2E, and SSH forced-command/sudo boundary E2E: PASS.
+
+## Hosted CI/Security (implementation head)
+
+- **PR**: #161 (draft)
+- **Head SHA**: `cf1fef18fcf0b18ec1bcfdf21cc380b7af23145e`
+- **CI run**: `48888960813` — success; gates: Container/Build multi-arch, ShellCheck, Terraform inventory/import safety, isolated SSH/sudo, Caddy/Coturn, backup/restore, DEV/STAGE Docker isolation and recovery, production promotion/recovery, media, release image immutability, all client/server jobs.
+- **Security run**: `48888960989` — success; gates: Gitleaks, CodeQL (Go, JS/TS, Java/Kotlin, C#), dependency vulnerability/SBOM, YARA-X, GitHub Actions static audit, High/Critical findings gate.
+- **Independent review**: absent; PR reviews endpoint returned `[]`, PR review comments endpoint returned `[]`.
+- **Note**: These checks apply to the implementation/documentation commit `cf1fef1` and **predate** the current local documentation-only corrections. They do not cover uncommitted doc edits.

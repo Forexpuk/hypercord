@@ -62,7 +62,9 @@ An independent review initially flagged that expired leases retain `phase="activ
 - `test_stale_history_temp_cleanup_on_acquire` — Crash-residue .history-*.tmp file cleaned up during acquire(); archival succeeds with exact bytes
 - `test_stale_history_temp_symlink_fails_closed` — Stale .history-*.tmp symlink fails closed, no lease created
 - `test_stale_history_temp_wrong_mode_fails_closed` — Stale .history-*.tmp with wrong mode (0644) fails closed, no lease created
-    - `test_stale_history_temp_not_owned_fails_closed` — Stale .history-*.tmp not owned by effective user fails closed; test simulates ownership mismatch by patching `os.geteuid`, so it works for both root and non-root
+- `test_stale_history_temp_not_owned_fails_closed` — Stale .history-*.tmp not owned by effective user fails closed; test simulates ownership mismatch by patching `os.geteuid`, so it works for both root and non-root
+
+**Test isolation:** `acquire()` calls `target.validate()` before locking; tests keep this validation real and stub only the expected Docker network-inspect response. They patch `stage_acceptance.observe` to return the synthetic deployment record, bypassing only container-runtime/health/application-policy observation, because these tests cover lease archival/orphan handling rather than full deployment acceptance. The separate `stage_acceptance_lab.py` now asserts exact revoked-lease archival, but it was not run in this session.
 
 **Pre-existing tests (StageLeaseTests):**
 - `test_expiry_boundary_and_revocation` — Lease expiry boundary and revocation phase
@@ -108,7 +110,8 @@ The GitHub Actions artifact inventory and environment settings are recorded in [
 - [x] Changes in isolated worktree on feature branch
 - [x] Test suite executed in isolated worktree (95 passed; 136 subtests)
 - [x] Deployment backup pruning disabled and regression verified
-- [ ] Exact-head hosted CI/Security and independent review
+- [x] Hosted CI and Security passed for PR #161 head cf1fef1 (run IDs above)
+- [ ] Independent review and approval pending
 - [ ] VPS/SSH credentials provisioned and live DEV/STAGE inventory completed
 - [ ] GitHub Actions artifact archival/expiry policy approved
 
@@ -124,6 +127,12 @@ The local owner-verification gate has been executed in the isolated worktree:
 - Full production promotion local E2E: **PASS** in the disposable Docker lab using a local immutable image ID and synthetic data. Exact-head hosted CI/Security still must rerun after the final commit; no live VPS or registry publish was performed.
 
 The read-only GitHub inventory and environment configuration are recorded in [DEPLOYMENT-READINESS-2026-12-12.md](DEPLOYMENT-READINESS-2026-12-12.md). All nine workflow Environments are provisioned with the documented branch/tag and reviewer rules. Repository variables/secrets and all environment secrets remain absent; deployment and publication remain disabled. No live VPS was contacted.
+
+**Hosted CI/Security (PR #161, implementation head cf1fef1):**
+- CI run `48888960813`: success — Container/Build multi-arch, ShellCheck, Terraform inventory/import safety, isolated SSH/sudo, Caddy/Coturn, backup/restore, DEV/STAGE Docker isolation and recovery, production promotion/recovery, media, release image immutability, all client/server jobs.
+- Security run `48888960989`: success — Gitleaks, CodeQL (Go, JS/TS, Java/Kotlin, C#), dependency vulnerability/SBOM, YARA-X, GitHub Actions static audit, High/Critical findings gate.
+- PR reviews: `[]`; PR review comments: `[]`; no independent review submitted; PR remains draft.
+- These checks apply to `cf1fef1`, the implementation/documentation commit before current local docs-only corrections.
 
 **Important retention distinction:** automatic local backup pruning is disabled by this change. GitHub Actions artifact `retention-days` values (2/7/14/30) remain active and GitHub will expire those artifacts automatically. Do not claim that all automated deletion is disabled. GHCR package inventory and remote DEV/STAGE backup/evidence inventory remain pending because the current token lacks `read:packages` and no VPS endpoint/SSH credentials are configured.
 
