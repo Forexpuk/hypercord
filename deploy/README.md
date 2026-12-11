@@ -56,7 +56,7 @@ For multi-user voice channels over the embedded Pion Go-SFU, the server uses `Bu
 
 ### Existing Coturn installations: remove the command-line secret
 
-The production Compose file is intentionally copied once and is not overwritten by normal application deployments. Existing installations must therefore migrate separately after updating to this release. Run the following from a trusted checkout of this repository, or copy both migration scripts into the same directory on the VPS; the renderer is resolved relative to the migration script. First inspect without changing anything:
+The production Compose file is intentionally copied once and is not overwritten by normal application deployments. Existing installations must therefore migrate separately after updating to this release. Run the following from a trusted checkout of this repository, or copy the renderer, migration, and rotation scripts into the same directory on the VPS; each script resolves its companion scripts relative to its own location. First inspect without changing anything:
 
 ```bash
 sudo bash deploy/migrate-turn-secret.sh --check /opt/hypercord
@@ -68,7 +68,14 @@ Then, during a maintenance window, apply the file migration and recreate only Co
 sudo bash deploy/migrate-turn-secret.sh --apply --restart /opt/hypercord
 ```
 
-The script creates a root-only backup of the current Compose and Coturn config, preserves the existing TURN secret, writes it into `turnserver.conf`, normalizes the relay range to the host firewall allowlist (`49160-49200/udp`), removes both the secret and redundant realm from Compose arguments, validates the resolved Compose config, and optionally recreates Coturn. Recreating Coturn interrupts active TURN relay sessions. The migration does **not** rotate the existing secret; because the previous process arguments exposed it through `ps` and `docker inspect`, schedule a separate TURN-secret rotation and restart the HyperCord server and Coturn together. Do not paste the secret into a shell command or ticket.
+The script creates a root-only backup of the current Compose and Coturn config, preserves the existing TURN secret, writes it into `turnserver.conf`, normalizes the relay range to the host firewall allowlist (`49160-49200/udp`), removes both the secret and redundant realm from Compose arguments, validates the resolved Compose config, and optionally recreates Coturn. Recreating Coturn interrupts active TURN relay sessions. The migration does **not** rotate the existing secret. After migration succeeds, run the separate rotation preflight and schedule a maintenance window:
+
+```bash
+sudo bash deploy/rotate-turn-secret.sh --check /opt/hypercord
+sudo bash deploy/rotate-turn-secret.sh --apply --restart /opt/hypercord
+```
+
+The rotation script generates a fresh 256-bit secret internally, updates `.env` and `turnserver.conf` without putting the value in argv or logs, creates a root-only rollback backup, and recreates only the HyperCord server and Coturn containers without pulling a new image. Both scripts read the same optional root-owned `/etc/hypercord-deploy.conf` as `remote-deploy.sh`, including `HYPERCORD_DEPLOY_DIR` and `HYPERCORD_COMPOSE_PROJECT`; an explicit `INSTALL_DIR` argument overrides the configured directory. They acquire the production `.deploy.lock` before the shared `.turn-secret-operation.lock`, serializing credential changes against image deployments and against each other. Before changing files, rotation resolves both configured Compose image references and refuses to proceed unless they still resolve to the exact image IDs of the running server and Coturn containers. It verifies server health, the new server environment, Coturn's running state, and the absence of TURN credentials from Coturn argv/environment. If the replacement server fails its health check, it restores the previous files, recreates Coturn before HyperCord, and verifies the original image IDs, Coturn runtime, server environment, and server health. Failures before service restart do not bounce the still-running production containers. If rollback verification itself fails, the script emits an explicit warning requiring manual inspection. Rotation invalidates existing TURN credentials and interrupts active TURN relay sessions. Do not paste secrets into shell commands or tickets.
 
 The relay allocation range is `49160-49200/udp`, matching the host firewall allowlist. Coturn must not allocate ports outside that range. The `max-port` setting is tested against this documented firewall range.
 
@@ -87,7 +94,7 @@ Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_
 ## One-time server setup
 
 1. Install Docker Engine, the Docker Compose v2 plugin and `flock` (provided by `util-linux`). Confirm `docker compose version` and `flock --version` work.
-2. Create the deployment directory and copy the production Compose/Caddy/coturn files plus `render-coturn-config.sh` and `migrate-turn-secret.sh` from the approved release. Preserve the current `.env`, `firebase-sa.json`, Docker Compose project name and named volumes. Before starting the updated server, enforce the runtime-file ownership contract (the container runs as UID/GID 10001):
+2. Create the deployment directory and copy the production Compose/Caddy/coturn files plus `render-coturn-config.sh`, `migrate-turn-secret.sh`, and `rotate-turn-secret.sh` from the approved release. Preserve the current `.env`, `firebase-sa.json`, Docker Compose project name and named volumes. Before starting the updated server, enforce the runtime-file ownership contract (the container runs as UID/GID 10001):
 
    ```bash
    sudo chown root:root /opt/hypercord/.env
