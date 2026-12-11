@@ -475,6 +475,16 @@ jobs:
             --tag hypercord:ci \
             .
 
+      - name: Verify packaged Go and Geist notices in the built container
+        shell: bash
+        run: |
+          docker run --rm --entrypoint /bin/sh hypercord:ci -ec '
+            cd /usr/share/licenses/hypercord/go
+            test -s LICENSE && test -s PATENTS
+            sha256sum -c SHA256SUMS
+            test -s /app/web/out/fonts/OFL.txt
+          '
+
       - name: Smoke-test the built production container
         shell: bash
         run: |

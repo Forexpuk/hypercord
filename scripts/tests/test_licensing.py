@@ -121,6 +121,30 @@ class LicensingMetadataTests(unittest.TestCase):
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("cmp web/public/fonts/OFL.txt web/out/fonts/OFL.txt", ci)
 
+    def test_go_notices_are_copied_from_build_toolchain_and_distributed(self) -> None:
+        docker = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+        ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        release = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn('goroot="$(go env GOROOT)"', docker)
+        self.assertIn('cp "$goroot/LICENSE" "$goroot/PATENTS" /out/licenses/go/', docker)
+        self.assertIn("COPY --from=server-builder /out/licenses/go/ /usr/share/licenses/hypercord/go/", docker)
+        self.assertIn("sha256sum LICENSE PATENTS > SHA256SUMS", docker)
+        self.assertIn("cd /usr/share/licenses/hypercord/go", ci)
+        self.assertIn("sha256sum -c SHA256SUMS", ci)
+        self.assertIn('cp "$goroot/LICENSE" ../release/hypercord-go-LICENSE.txt', release)
+        self.assertIn('cp "$goroot/PATENTS" ../release/hypercord-go-PATENTS.txt', release)
+        for section in (
+            "Upload MCP and monitor migration CLI binaries",
+            "Attest release artifacts",
+            "Publish immutable versioned release",
+        ):
+            block = release.split(f"      - name: {section}\n", 1)[1].split("\n      - name:", 1)[0].split("\n  container-publish:", 1)[0]
+            for filename in ("hypercord-go-LICENSE.txt", "hypercord-go-PATENTS.txt"):
+                self.assertIn(f"release/{filename}", block)
+        checksums = release.split("      - name: Generate artifact checksums\n", 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn("hypercord-go-LICENSE.txt", checksums)
+        self.assertIn("hypercord-go-PATENTS.txt", checksums)
+
     def test_equal_authors_and_draft_approval_are_recorded(self) -> None:
         authors = (ROOT / "AUTHORS.md").read_text(encoding="utf-8")
         license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")

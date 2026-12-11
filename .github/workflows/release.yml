@@ -307,6 +307,16 @@ jobs:
           CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../release/hypercord-monitor-migrate-linux-amd64 ./cmd/monitor-migrate
           CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../release/hypercord-monitor-migrate-linux-arm64 ./cmd/monitor-migrate
 
+      - name: Preserve Go toolchain notices for the CLI release
+        working-directory: server
+        shell: bash
+        run: |
+          goroot="$(go env GOROOT)"
+          cp "$goroot/LICENSE" ../release/hypercord-go-LICENSE.txt
+          cp "$goroot/PATENTS" ../release/hypercord-go-PATENTS.txt
+          test -s ../release/hypercord-go-LICENSE.txt
+          test -s ../release/hypercord-go-PATENTS.txt
+
       - name: Upload MCP and monitor migration CLI binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -318,6 +328,8 @@ jobs:
             release/hypercord-mcp-darwin-arm64
             release/hypercord-monitor-migrate-linux-amd64
             release/hypercord-monitor-migrate-linux-arm64
+            release/hypercord-go-LICENSE.txt
+            release/hypercord-go-PATENTS.txt
           if-no-files-found: error
           retention-days: 14
 
@@ -410,6 +422,8 @@ jobs:
             hypercord-mcp-darwin-arm64 \
             hypercord-monitor-migrate-linux-amd64 \
             hypercord-monitor-migrate-linux-arm64 \
+            hypercord-go-LICENSE.txt \
+            hypercord-go-PATENTS.txt \
             hypercord-sbom.cdx.json > SHA256SUMS
 
       - name: Scan release binaries and packaged files with YARA-X
@@ -486,6 +500,8 @@ jobs:
             release/hypercord-mcp-darwin-arm64
             release/hypercord-monitor-migrate-linux-amd64
             release/hypercord-monitor-migrate-linux-arm64
+            release/hypercord-go-LICENSE.txt
+            release/hypercord-go-PATENTS.txt
             release/HyperCord-android.apk.sha256
             release/HyperCord-win-x64.exe.sha256
             release/HyperCord-linux-x86_64.tar.gz.sha256
@@ -568,6 +584,8 @@ jobs:
             release/hypercord-mcp-darwin-arm64
             release/hypercord-monitor-migrate-linux-amd64
             release/hypercord-monitor-migrate-linux-arm64
+            release/hypercord-go-LICENSE.txt
+            release/hypercord-go-PATENTS.txt
             release/HyperCord-android.apk.sha256
             release/HyperCord-win-x64.exe.sha256
             release/HyperCord-linux-x86_64.tar.gz.sha256

@@ -51,6 +51,14 @@ The upstream [v1.9.0 OFL.txt](https://github.com/vercel/geist-font/blob/v1.9.0/O
 
 The previous container inventory identifies 18 Alpine packages, including GPL-2.0-only BusyBox, apk-tools, libapk, scanelf and related packages. It also enumerates modules for four Go binaries, but those binary package records lack licence fields. Review the matching Alpine package source and licence obligations (including applicable corresponding-source requirements), reconcile Go binary modules against the source inventory, and verify all target architectures. Merely redistributing separate GPL-covered OS packages in the container does not establish that HyperCord application code must be GPL-licensed.
 
+## Go binary inventory reconciliation and notice preservation
+
+Reconciliation of the previous container inventory against the source inventory matched all 29 distinct third-party module/version pairs reported in the four Go binaries. Of those 29, the scanner reports MIT for 17, BSD-3-Clause for 11, and ISC for one. The server and MCP binaries each report 29 modules, monitor migration reports eight, and Kanban bot reports four, excluding the first-party module and standard library. The source inventory contains three further modules not reported in those binaries. This is evidence for the earlier image only; verify the final image and collect the actual module notices, including any supplementary component notices.
+
+The previous container reports standard library go1.27.4. The separately released CLI workflow specifies Go 1.26.11. The upstream [go1.27.4 LICENSE](https://github.com/golang/go/blob/go1.27.4/LICENSE) and [go1.26.11 LICENSE](https://github.com/golang/go/blob/go1.26.11/LICENSE) have the identical Git blob ID `2a7cf70da6e498df9c11ab6a5eaa2ddd7af34da4`; their PATENTS files also match (`733099041f84fa1e58611ab2e11af51c1f26d1d2`). The binary redistribution condition requires preservation of the copyright notice, conditions and disclaimer in accompanying materials.
+
+The build now copies both notices from the effective GOROOT in the same module directory used to build the binaries. The runtime image carries them at /usr/share/licenses/hypercord/go/, with a checksum manifest validated in the container CI smoke path. The CLI release workflow uploads the two notice files alongside the existing binaries, includes them in SHA256SUMS and attestation subjects, and publishes them as separate release assets. Existing binary filenames and installer contracts are unchanged. These changes do not clear third-party Go module notices, other embedded third-party material, Alpine obligations, or the remaining platform packaging gaps.
+
 ## Release blockers
 
 - Retrieve exact upstream licence/notice files from locked packages; confirm the two Android runtime candidates, WebView2 terms and actual included components.
