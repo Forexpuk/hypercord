@@ -241,7 +241,7 @@ export class LocalizationCatalogClient {
       }
 
       const compatiblePacks = (Array.isArray(inv.packs) ? inv.packs : []).filter(isCompatiblePack);
-      const resolution = resolveLocale(
+      let resolution = resolveLocale(
         compatiblePacks.map((p) => p.locale),
         inv.server_default,
         inv.user_preference || null,
@@ -264,6 +264,12 @@ export class LocalizationCatalogClient {
             direction = meta.direction;
           }
         }
+      }
+
+      // A selected locale is not active until its catalog has been verified.
+      // Preserve the saved preference/default and inventory for a later retry.
+      if (resolution.effectiveLocale !== ENGLISH_LOCALE && !activeCatalog) {
+        resolution = Object.freeze({ ...resolution, effectiveLocale: ENGLISH_LOCALE });
       }
 
       const next: LocalizationClientState = Object.freeze({
