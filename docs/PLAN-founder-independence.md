@@ -8,7 +8,7 @@ Acceptance criteria:
 - [x] Separate reciprocal copyright and limited patent permissions, independent products and finances, survival of grants, scope-limited product sublicensing.
 - [x] Distinguish the existing production upstream administered by nexxrt from Forexpuk's feature-development fork; preserve the current deployment and repository ownership.
 - [x] Record that domain and VPS administration stays with the respective owners, with actual oral permission for Forexpuk; no guaranteed access or infrastructure obligations. Independent hosting does not require the other Founder's consent.
-- [ ] Agree whether acceptance in the development fork is sufficient for common-material admission before upstream integration, subject to express rights-holder grants; record the precise rule before execution.
+- [x] Record Forexpuk's selected option B in the unsigned draft: development-fork changes remain with their respective rights holders; only agreed official upstream integration and recorded scoped consent admit them to the reciprocal pool. Initial fork-only changes are excluded. Both Founders must approve the exact final text before execution.
 - [x] Explicit initial rights inventory and future admissions; separate consent from third-party contributors; no automatic transfer of private developments.
 - [x] Reconcile HCL Sections 2–5, 6, 8, 10, 12–14 and new Section 16, retain all existing public restrictions and MIT plugin scope.
 - [x] Separate founder grant effectiveness from later public HCL publication, while keeping public adoption contingent on execution.
@@ -16,7 +16,7 @@ Acceptance criteria:
 - [x] Verify CI and Security at revision 83b1ff6: CI run 48779410776 and Security run 48779338548 passed.
 - [x] Add advance permission for qualifying product business sales/change of control, including written assumption, product-specific successor rights, anti-circumvention and non-retroactivity.
 - [x] Define unilateral withdrawal, objective notice/cutoff, frozen reciprocal pool, continuing routine governance and preservation of vested grants.
-- [ ] Verify CI at the revised transfer/withdrawal revision.
+- [ ] Verify CI at the current revised upstream-admission revision.
 - [ ] Complete rights schedule, identify parties, choose law/forum, obtain both signatures and affected rights-holder consent, and review legal enforceability before public adoption.
 - [ ] Resolve existing third-party licence audit release blockers independently.
 

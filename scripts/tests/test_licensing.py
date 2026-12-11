@@ -255,13 +255,55 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("The existing official production upstream is https://github.com/nexxrt/safkjkgfasgfkdjalkaffa", governance)
         self.assertIn("https://github.com/Forexpuk/hypercord, the existing development fork", governance)
         self.assertIn("it does not designate the development fork as the official production repository", governance)
-        self.assertIn("before upstream integration must be expressly agreed by both Founders", governance)
+        self.assertIn("A development-fork merge does not create special founder permissions", governance)
         self.assertIn("No transfer, detachment, deletion, archive, forced sync or migration is required", governance)
         self.assertIn("No special second-Founder approval is required for each ordinary change or release beyond those existing rules", governance)
         self.assertIn("Both Founders must approve in writing", governance)
         self.assertIn("keep the last approved terms", governance)
         self.assertIn("must have distinct identities", marks)
         self.assertIn("A routine official release within existing authority does not require fresh approval", marks)
+
+    def test_fork_only_work_requires_agreed_upstream_integration_before_founder_grant(self) -> None:
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        scope = agreement.split("## 2. Covered Common Material", 1)[1].split("## 3.", 1)[0]
+        governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        template = (ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
+        founder = (ROOT / "LICENSE").read_text(encoding="utf-8").split("16. SEPARATE FOUNDER INDEPENDENCE GRANTS", 1)[1]
+        for phrase in (
+            "intentionally integrated into the designated official production upstream's main branch",
+            "each relevant rights holder expressly authorises that integration",
+            "the admission is recorded with its scope, rights holders, exact grant revision, consent evidence and upstream integration revision",
+            "The admission takes effect only when all three conditions are met",
+            "merging a development-fork pull request does not activate that permission",
+            "copying or cherry-picking code without the required consent cannot by itself create Covered Common Material",
+            "Partial upstream integration admits only the expressly authorised material actually integrated",
+            "not a new requirement for unanimous approval of every routine change",
+            "An existing grant covering previously admitted material is unaffected",
+            "licensed under ordinary HCL or another applicable licence without granting the additional founder permissions",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, scope)
+        self.assertIn("Record admission only after agreed integration", governance)
+        self.assertIn("No extra founder grant is required merely to develop or merge a feature", contributing)
+        self.assertIn("fork-only development not submitted for common-material admission", template)
+        self.assertIn("This separate grant takes effect only upon valid admission", template)
+        self.assertIn("a development-fork merge is not admission", template)
+        self.assertIn("partial integration does not admit unintegrated changes", founder)
+        self.assertIn("Public licence rights and previously vested grants remain unaffected", founder)
+
+    def test_initial_and_post_separation_admission_cannot_bypass_upstream_scope(self) -> None:
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        initial = agreement.split("## Schedule A", 1)[1]
+        separation = agreement.split("## 9. Unilateral withdrawal and separation", 1)[1].split("## Schedule A", 1)[0]
+        self.assertIn("it does not admit fork-only work", initial)
+        self.assertIn("only expressly cleared material already integrated by agreement", initial)
+        self.assertIn("Fork-only additions or modifications are excluded until agreed upstream integration and express admission", initial)
+        self.assertIn("previously admitted underlying material is not removed", initial)
+        self.assertIn("Additional material may enter the pool only upon agreed integration into the designated official upstream", separation)
+        self.assertIn("accepted into the pool by both Founders", separation)
+        self.assertIn("with the same scope, consent and integration evidence required by Section 2", separation)
+        self.assertIn("Neither receives automatic special rights", separation)
 
     def test_infrastructure_permission_is_separate_from_independent_ip_grant(self) -> None:
         agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
