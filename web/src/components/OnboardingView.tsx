@@ -18,6 +18,16 @@ interface OnboardingProps {
   onCancelTotp: () => void;
 }
 
+export function validateOnboardingEncryptionPassword(
+  password: string,
+  confirmPassword: string,
+): "auth.password.lengthInvalid" | "auth.password.mismatch" | null {
+  const length = Array.from(password).length;
+  if (length < 12 || length > 128) return "auth.password.lengthInvalid";
+  if (password !== confirmPassword) return "auth.password.mismatch";
+  return null;
+}
+
 export function OnboardingView({
   error,
   pendingTotp,
@@ -107,19 +117,17 @@ export function OnboardingView({
           await onLogin(username.trim(), code.trim(), password, confirmPassword, captchaGrant ?? undefined);
           setPassword("");
           setConfirmPassword("");
-        } else if (tab === "invite") {
-          if (Array.from(password).length < 12 || Array.from(password).length > 128) {
-            throw new Error("Пароль шифрования должен содержать 12–128 символов.");
-          }
-          if (password !== confirmPassword) throw new Error("Пароли шифрования не совпадают.");
-          await onStartRegister(token.trim(), username.trim(), password, captchaGrant ?? undefined);
-          setCaptchaGrant(null);
         } else {
-          if (Array.from(password).length < 12 || Array.from(password).length > 128) {
-            throw new Error("Пароль шифрования должен содержать 12–128 символов.");
+          const passwordErrorKey = validateOnboardingEncryptionPassword(password, confirmPassword);
+          if (passwordErrorKey) {
+            setLocalError({ kind: "key", key: passwordErrorKey });
+            return;
           }
-          if (password !== confirmPassword) throw new Error("Пароли шифрования не совпадают.");
-          await onStartSetup(token.trim(), username.trim(), password, captchaGrant ?? undefined);
+          if (tab === "invite") {
+            await onStartRegister(token.trim(), username.trim(), password, captchaGrant ?? undefined);
+          } else {
+            await onStartSetup(token.trim(), username.trim(), password, captchaGrant ?? undefined);
+          }
           setCaptchaGrant(null);
         }
       }

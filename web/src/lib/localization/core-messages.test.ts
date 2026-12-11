@@ -6,7 +6,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1227);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1244);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("registry.")).sort()).toEqual([
       "registry.alreadyInstalled",
       "registry.cannotDeleteBuiltin",
@@ -109,9 +109,23 @@ describe("Embedded Core settings catalog", () => {
       "app.fullscreen.resetZoom",
       "app.fullscreen.zoomIn",
       "app.fullscreen.zoomOut",
+      "app.keys.botOwnerNotFound",
+      "app.keys.botSignatureRefreshFailed",
+      "app.keys.botVerifyFailed",
+      "app.keys.currentEpochNotFound",
+      "app.keys.emptyRecipients",
       "app.keys.invalidBotPubkey",
       "app.keys.invalidMcpPubkey",
+      "app.keys.invalidMcpRecipient",
+      "app.keys.invalidMcpRecipientPubkey",
+      "app.keys.memberInvalidIdentityKey",
+      "app.keys.memberInvalidMlkemKey",
+      "app.keys.memberMissingIdentityKey",
+      "app.keys.missingAdminMlkemSeed",
       "app.keys.missingLocalRoomKeys",
+      "app.keys.noAdminSession",
+      "app.keys.reissueSelfRecoveryFailed",
+      "app.keys.sessionChangedDuringSync",
       "widget.requiresAttention",
     ]);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("settings.admin.")).sort()).toEqual([
@@ -412,9 +426,12 @@ describe("Embedded Core settings catalog", () => {
       "auth.password.confirmLoginLabel",
       "auth.password.confirmSetupLabel",
       "auth.password.infoNote",
+      "auth.password.lengthInvalid",
       "auth.password.loginLabel",
+      "auth.password.mismatch",
       "auth.password.setupLabel",
       "auth.session.captchaExpired",
+      "auth.session.legacyMigrationConfirmRequired",
       "auth.session.noActiveSessionPqc",
       "auth.session.passkeyCancelled",
       "auth.session.passkeyEnterUsername",

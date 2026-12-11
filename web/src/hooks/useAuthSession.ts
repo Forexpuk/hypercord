@@ -532,7 +532,7 @@ export function useAuthSession({
       try {
         const prelogin = await apiFetch(`/api/auth/prelogin?username=${encodeURIComponent(username)}`, {}, "");
         if (Number(prelogin.bundle_version || 1) === 1 && encryptionPassword !== confirmEncryptionPassword) {
-          throw new Error("Для миграции старого аккаунта повторите тот же пароль шифрования во втором поле.");
+          throw new Error(tRef.current("auth.session.legacyMigrationConfirmRequired"));
         }
         let deviceId = getTabDeviceId();
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -668,7 +668,7 @@ export function useAuthSession({
         if (!cleanUser) throw new Error(tRef.current("auth.session.passkeyEnterUsername"));
         const prelogin = await apiFetch(`/api/auth/prelogin?username=${encodeURIComponent(cleanUser)}`, {}, "");
         if (Number(prelogin.bundle_version || 1) === 1 && encryptionPassword !== confirmEncryptionPassword) {
-          throw new Error("Для миграции старого аккаунта повторите тот же пароль шифрования во втором поле.");
+          throw new Error(tRef.current("auth.session.legacyMigrationConfirmRequired"));
         }
         const begin = await apiFetch(
           "/api/auth/passkeys/login/begin",
