@@ -22,7 +22,7 @@ The WebSocket effect restores the persisted outbox synchronously before starting
 - Never send an outbox entry unless its sender user/device match the active session.
 - Do not delete pending ciphertext solely because its room-key epoch is not currently loaded.
 - If the key is available, decrypt the local pending preview; otherwise retain ciphertext and use the existing encrypted-pending placeholder.
-- Add a regression test that retains an entry with an unavailable epoch while excluding other users/devices.
+- Add regression tests for unavailable epochs, stale session requests, and cross-device sends.
 - Pass Web typecheck, unit/security tests, and production build; review the final diff and CI results.
 
 ## Progress
@@ -31,6 +31,8 @@ The WebSocket effect restores the persisted outbox synchronously before starting
 - [x] Confirmed the ordering: outbox restoration runs before the initial asynchronous room-key reconciliation.
 - [x] Confirmed the destructive filter can discard ciphertext before reconciliation.
 - [x] Remove key-availability filtering and require an exact active user/device match before reading or mutating persisted outbox state.
-- [x] Add regression coverage for unavailable epochs and device isolation.
-- [ ] Run the complete Web verification suite.
-- [ ] Open a follow-up PR against protected `main`; merge only after required CI and Security gates pass.
+- [x] Add helper-level and hook-level regression coverage for unavailable epochs, stale session requests, and cross-device sends.
+- [x] Run `npm run typecheck`, `npm test` (82 Vitest files / 601 tests and 57 Node security tests), and `npm run build`.
+- [x] Open follow-up PR #184 against protected `main`.
+- [ ] Confirm required remote CI and Security gates pass on the final PR head.
+- [ ] Merge with the repository's required squash method; verify the merged commit and close the task ledger.
