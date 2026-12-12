@@ -3,7 +3,8 @@
 **Updated:** 2026-12-12  
 **Status:** active; product PR #182 remains open  
 **Product branch:** fix/windows-dpapi-origin-binding-and-atomic-io  
-**Current candidate:** 7ce5f6dbdb36b8172dc074335f282c1d6772a23a  
+**Last code-bearing test subject:** 7ce5f6dbdb36b8172dc074335f282c1d6772a23a  
+**Live PR head:** resolve from PR #182 at the time of each verification; do not treat a SHA recorded here as current.
 **Base:** a82cda3b70b7dac5baa4a84c6d18cb41eb7f60ee
 
 ## Objective
@@ -35,12 +36,12 @@ Harden the Windows DPAPI cache against cross-origin blob substitution and interr
 
 ## Verification record
 
-- Current live PR head 139794d5f146c6f68b118161f238730c1e153929 is a documentation-only descendant of code-bearing head 7ce5f6dbdb36b8172dc074335f282c1d6772a23a; the Windows source and tests are unchanged.
-- On the exact current PR head, Windows job 150445954263 restored both locked projects, passed the Release test assembly 42/42 (0 failed, 0 skipped), and completed self-contained Windows x64 publish. Artifact upload was still in progress at the last readback.
-- Security workflow 48916833720 and full CI workflow 48916851301 are still in progress on the exact current PR head. No exact-head Security or overall CI pass is claimed. The previous Security run 48916069409 passed all jobs on code-bearing head 7ce5f6d.
+- Historical code-bearing test subject 7ce5f6dbdb36b8172dc074335f282c1d6772a23a: GitHub Windows runner job 150443665766 passed the Release test assembly 42/42 (0 failed, 0 skipped) and self-contained Windows x64 publish; Security run 48916069409 passed all jobs on that exact SHA.
+- Historical docs-only successor 139794d5f146c6f68b118161f238730c1e153929 reran Windows job 150445954263, again passing 42/42 and publish. Its CI run 48916851301 and Security run 48916833720 were superseded/cancelled before overall workflow acceptance; do not treat them as full passes.
+- Live-head acceptance: fetch PR #182 and resolve its current head SHA before checking workflows. A CI or Security result is applicable only when its head SHA exactly equals that live PR head. Do not reuse workflow run IDs from this historical record for a later revision.
 - No real Windows WebView2 application E2E or installed-client rollback drill has been performed.
 - The Kilo 7.8.1 binary is present on the authorized Linux host, but kilo auth list reports zero credentials. Further product-source edits are blocked until the Kilo provider is authenticated; do not substitute a different editor.
 
 ## Next action
 
-Read the live PR #182 head again before every verification update; never label a prior code-bearing SHA as the current head. Finish CI 48916851301 and Security 48916833720 on the exact current head, inspect fresh review findings, and update this ledger/changelog with their exact results. The latest HeyDeer review reported no issues and one handoff nitpick; this ledger now distinguishes the live PR head from the code-bearing test subject. Do not merge while a required job is failed, skipped, cancelled, or pending.
+Read the live PR #182 head from GitHub, then query CI and Security runs for that exact SHA. Never reuse historical run IDs or label a prior code-bearing SHA as the live head. Inspect fresh review findings and update this ledger/changelog with the actual current-head results. Do not merge while a required job is failed, skipped, cancelled, or pending.

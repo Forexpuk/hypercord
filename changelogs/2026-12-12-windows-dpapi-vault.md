@@ -29,8 +29,9 @@ Full account/device/generation binding, separate process custody, retirement of 
 ## Verification
 
 - On the preceding candidate head dde77b0f239b8de142db9bd8a5b9e52d45765f5c, GitHub Windows Desktop CI restored both locked projects, ran the Release test project with 40/40 tests passing, and published the self-contained Windows x64 client. The overall CI run was later cancelled while unrelated jobs were running; this is not a full CI pass.
-- Current live PR head 139794d5f146c6f68b118161f238730c1e153929 is a documentation-only descendant of code-bearing head 7ce5f6dbdb36b8172dc074335f282c1d6772a23a; Windows source and tests are unchanged. On the exact current head, Windows job 150445954263 passed 42/42 Release tests (0 failed, 0 skipped) and self-contained Windows x64 publish; artifact upload was still in progress at the last readback.
-- Security workflow 48916833720 and full CI workflow 48916851301 remain in progress on the exact current head. Earlier Security run 48916069409 passed on code-bearing head 7ce5f6d; no exact-current-head Security or overall CI pass is claimed.
+- Historical code-bearing test subject 7ce5f6dbdb36b8172dc074335f282c1d6772a23a passed the Windows Release test assembly 42/42 (0 failed, 0 skipped), self-contained Windows x64 publish, and Security workflow 48916069409.
+- Historical docs-only successor 139794d5f146c6f68b118161f238730c1e153929 reran Windows 42/42 and publish; its overall CI/Security runs were superseded/cancelled before complete workflow acceptance. No full CI pass is claimed from those runs.
+- For acceptance, resolve the live PR #182 head from GitHub and query CI/Security for that exact SHA. This dated record deliberately does not assert that a historical test subject is the current PR head.
 - Real Windows WebView2 application E2E and rollback against an installed previous desktop build have not been run.
 
 ## Manual action
