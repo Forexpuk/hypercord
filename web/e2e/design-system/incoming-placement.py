@@ -91,8 +91,24 @@ try:
             page.locator("#call-hidden-bar-expand").click()
             pip=page.locator("#demo-call-dialog")
             pip.wait_for(state="visible")
-            page.wait_for_function("""()=>{const r=document.querySelector('.call-incoming-overlay')?.getBoundingClientRect(),a=document.querySelector('#demo-call-dialog[open]')?.getBoundingClientRect();return r&&a&&(r.right+7.5<=a.left||r.left>=a.right+7.5||r.bottom+7.5<=a.top||r.top>=a.bottom+7.5)}""")
+            try:
+                page.wait_for_function("""()=>{const r=document.querySelector('.call-incoming-overlay')?.getBoundingClientRect(),a=document.querySelector('#demo-call-dialog[open]')?.getBoundingClientRect();return r&&a&&(r.right+7.5<=a.left||r.left>=a.right+7.5||r.bottom+7.5<=a.top||r.top>=a.bottom+7.5)}""",timeout=5000)
+            except Exception:
+                print("Collision diagnostic",w,h,page.evaluate("""()=>{const rect=s=>document.querySelector(s)?.getBoundingClientRect().toJSON();return{incoming:rect('.call-incoming-overlay'),pip:rect('#demo-call-dialog'),foot:rect('.stage .foot'),stage:rect('.stage'),feed:rect('.stage .scroll'),styles:document.querySelector('#demo-call-dialog')?.style.cssText,saved:localStorage.getItem('hypercord.layout-sizes.v1')}}"""),flush=True)
+                raise
             assert stored()==committed and no_actions()
+            if w==390:
+                # Translate is a visual-only transition: ResizeObserver
+                # does not fire. Returning to the original position must
+                # reconcile the final obstacle rect, not the initial frame.
+                pip.evaluate("el=>el.style.translate='0px 12px'")
+                page.wait_for_function("getComputedStyle(document.querySelector('#demo-call-dialog')).translate==='0px 12px'")
+                pip.evaluate("""el=>new Promise(resolve=>{
+                    const end=e=>{if(e.target===el&&e.propertyName==='translate'){el.removeEventListener('transitionend',end);resolve();}};
+                    el.addEventListener('transitionend',end);el.style.translate='0px 0px';
+                })""")
+                page.wait_for_function("""()=>{const r=document.querySelector('.call-incoming-overlay').getBoundingClientRect(),a=document.querySelector('#demo-call-dialog').getBoundingClientRect();return r.bottom+7.5<=a.top||r.top>=a.bottom+7.5}""",timeout=5000)
+                assert stored()==committed and no_actions()
             for button in incoming.locator("button").all():
                 assert button.evaluate("el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))}")
             incoming.locator(".call-incoming-reject").click()

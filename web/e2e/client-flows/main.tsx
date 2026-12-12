@@ -52,6 +52,7 @@ import { runNavigationLocalizationFlow } from "./navigation-localization";
 import { runHeaderLocalizationFlow } from "./header-localization";
 import { runRailLocalizationFlow } from "./rail-localization";
 import { runTransientLocalizationFlow } from "./transient-localization";
+import { runRC9PresentationFlow } from "./rc9-presentation";
 import { runRC9StudioLayoutFlow, mountRC9StudioResizeFixture } from "./rc9-studio-layout";
 import { runRC9ComposerLayoutFlow } from "./rc9-composer-layout";
 import { runRC9IncomingCallFlow, mountRC9IncomingDragFixture } from "./rc9-incoming-call";
@@ -84,6 +85,7 @@ declare global {
     runRC9IncomingCallE2E?: () => Promise<string[]>;
     mountRC9IncomingDragFixture?: (accountId?: string) => Promise<void>;
     runRC9ComposerLayoutE2E?: (fallback?: boolean) => Promise<string[]>;
+    runRC9PresentationE2E?: (pointerFixture?: boolean) => Promise<string[]>;
     runRC9StudioLayoutE2E?: (savedHeight?: boolean) => Promise<string[]>;
     mountRC9StudioResizeFixture?: () => Promise<void>;
     mountRC9IslandDragFixture?: (accountId?: string, team?: boolean) => Promise<void>;
@@ -146,6 +148,7 @@ function App() {
     window.runRC9IncomingCallE2E = runRC9IncomingCallFlow;
     window.mountRC9IncomingDragFixture = mountRC9IncomingDragFixture;
     window.runRC9ComposerLayoutE2E = runRC9ComposerLayoutFlow;
+    window.runRC9PresentationE2E = runRC9PresentationFlow;
     window.runRC9StudioLayoutE2E = runRC9StudioLayoutFlow;
     window.mountRC9StudioResizeFixture = mountRC9StudioResizeFixture;
     window.mountRC9IslandDragFixture = mountRC9IslandDragFixture;
@@ -207,6 +210,7 @@ function App() {
       checks.push(...await runRC9IncomingCallFlow());
       checks.push(...await runRC9ComposerLayoutFlow());
       checks.push(...await runRC9StudioLayoutFlow());
+      checks.push(...await runRC9PresentationFlow());
 
       // 1. Typing indicator bar renders active typers and hides when cleared
       stateRef.current.setTypingNames(["alice"]);

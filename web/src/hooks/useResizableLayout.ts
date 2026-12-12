@@ -132,6 +132,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       call: shell.querySelector<HTMLElement>("#call-inline"),
       files: document.querySelector<HTMLElement>("#files-dialog .files-split"),
       settings: document.querySelector<HTMLElement>("#settings-dialog .settings-layout"),
+      presentation: document.querySelector<HTMLElement>("#call-media"),
     });
 
     const getDialogs = () => Array.from(document.querySelectorAll<HTMLDialogElement>("dialog.studio-window"));
@@ -140,13 +141,15 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
 
     const apply = () => {
       const panes = getPanes();
-      for (const name of ["rail", "nav", "nav-mobile", "roster", "dm", "call", "files", "settings"]) {
+      for (const name of ["rail", "nav", "nav-mobile", "roster", "dm", "call", "files", "settings", "presentation"]) {
         const host =
           name === "files"
             ? panes.files
             : name === "settings"
               ? panes.settings
-              : shell;
+              : name === "presentation"
+                ? panes.presentation
+                : shell;
         if (!host) continue;
         if (sizes[name] != null) {
           host.style.setProperty(`--size-${name}`, `${sizes[name]}${name === "files" ? "%" : "px"}`);
@@ -482,6 +485,20 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
         }));
       }
 
+      const presentation = getPanes().presentation;
+      if (presentation && !attachedSplitters.has(presentation)) {
+        attachedSplitters.add(presentation);
+        addGrip(presentation, "presentation", "x", "layout.grip.presentation", "call-presentation-participants", () => ({
+          id: "presentation",
+          read: () => presentation.querySelector<HTMLElement>("#call-presentation-participants")?.offsetWidth || 80,
+          factor: -1,
+          bounds: () => {
+            const width = presentation.clientWidth;
+            return [Math.min(window.matchMedia("(max-width:520px)").matches ? 76 : 80, width * .35), width * .45];
+          },
+        }));
+      }
+
       for (const d of getDialogs()) {
         if (!d.id || attachedDialogs.has(d)) continue;
         attachedDialogs.add(d);
@@ -561,10 +578,14 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
     // Watch for newly mounted dialogs / internal splitters when modals open
     const mutObserver = new MutationObserver(() => {
       const dialog = drag?.dimensions[0].spec.dialog;
-      if (dialog && (!dialog.isConnected || !dialog.open)) finishDrag(true);
+      if (drag && (!drag.handle.el.isConnected || !drag.handle.el.getClientRects().length ||
+        (dialog && (!dialog.isConnected || !dialog.open)))) finishDrag(true);
+      for (let i=handles.length-1;i>=0;i--) {
+        if (!handles[i].el.isConnected) { handles[i].cleanup(); handles.splice(i,1); }
+      }
       attachDialogsAndSplitters();
     });
-    mutObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+    mutObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "data-presentation-side"] });
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined") {

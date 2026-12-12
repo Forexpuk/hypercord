@@ -1,0 +1,6 @@
+# RC9 screen presentation geometry
+
+- Show confirmed local screen video in the primary area with a compact, scrollable participant column; retain existing remote video and camera streams, fullscreen callbacks, speaker indicators and PiP. Generic remote P2P video is not mislabeled as screen sharing because transport metadata cannot reliably distinguish remote camera and screen.
+- Reuse shared layout sizing for participant column width and the full-width docked call splitter. Preserve bounded persisted sizes, keyboard and pointer cancellation/reset, and the established delayed grip cue.
+- Fix intermittent incoming-notification placement after the PiP opening translation finishes. Reconcile visual transition completion and fractional geometry without modifying saved coordinates.
+- Verification: TypeScript, 651 Vitest tests, 57 Node security tests, production build, npm audit (0 findings); Firefox 216 client flows with real Go/browser exchange. Chromium real canvas media at three viewport sizes, group/PiP, trusted resizing/cancellation/viewport restore and all targeted existing regression suites passed. No physical capture, live server-mediated screen-sharing or native runtime acceptance; remote classification and full visual acceptance remain open. See [integration ledger](../docs/PLAN-DESIGN-SYSTEM-RC9.md).

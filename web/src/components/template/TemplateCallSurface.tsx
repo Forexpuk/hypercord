@@ -614,6 +614,15 @@ export function TemplateCallSurface({
   const remoteVideoStreams = remoteStreams.filter((r) => r.stream.getVideoTracks().some((t) => t.readyState === "live"));
   const hasRemoteVideo = remoteVideoStreams.length > 0;
   const hasAnyVideo = camOn || screenOn || hasRemoteVideo;
+  const localPresentation = screenOn && screenStream?.getVideoTracks().some(track => track.readyState === "live") ? screenStream : null;
+  // The current transport does not reliably distinguish remote camera and
+  // screen video. Keep the existing first remote P2P video as generic
+  // primary media, without labeling it as a screen share.
+  const primaryRemote = !localPresentation && !isVoiceRoom ? remoteVideoStreams[0] : undefined;
+  const presentation = Boolean(localPresentation || primaryRemote);
+  const localCameraVisible = Boolean(camOn && localStream?.getVideoTracks().length);
+  const presentationSide = presentation && Boolean(isVoiceRoom || !primaryRemote || remoteVideoStreams.length > 1 || localCameraVisible);
+
   const showTelemetryHud = callStatus === "connected" && (telemetryOpen || hasAnyVideo);
   const remoteActivity = isVoiceRoom
     ? voiceParticipants.some(p => p.user_id !== selfMember?.user_id && p.speaking)
@@ -719,6 +728,24 @@ export function TemplateCallSurface({
     }
     return null;
   })();
+
+  const renderRemoteVideo = (rs: typeof remoteVideoStreams[number], idx: number) => (
+    <div
+      key={`p2p-vid-${rs.id}`}
+      className={`call-tile${primaryRemote?.id === rs.id ? " call-screen-tile" : ""}${remoteSpeaking ? " is-speaking" : ""}`}
+      id={idx === 0 ? "call-person-tile" : undefined}
+      {...(peerMember && participantContextProps?.(peerMember.user_id))}
+    >
+      <div className="call-video-frame">
+        <StreamVideo stream={rs.stream} onClick={() => onFullscreenStream(rs.stream)} />
+      </div>
+      <strong className="call-label" id={idx === 0 ? "demo-call-person" : undefined}>
+        {memberDisplayName(peerMember, t("call.peer.fallback"))}
+        {remoteVideoStreams.length > 1 ? ` · ${formatCoreMessage(t, "call.stream.number", { number: idx + 1 })}` : ""}
+        {remoteSpeaking ? ` · ${t("call.participant.speakingLower")}` : ""}
+      </strong>
+    </div>
+  );
 
   const surfaceContent = (
     <section id="call-surface" className="modal">
@@ -856,131 +883,119 @@ export function TemplateCallSurface({
           className="call-media"
           id="call-media"
           data-video={String(hasAnyVideo)}
-          data-screen={String(screenOn || hasRemoteVideo)}
+          data-screen={String(Boolean(localPresentation))}
+          data-presentation={String(presentation)}
+          data-presentation-side={String(presentationSide)}
           data-group={String(isVoiceRoom)}
         >
-          {/* Direct 1-on-1 P2P tiles (supports multiple simultaneous remote video streams + speaking rings) */}
-          {!isVoiceRoom && remoteVideoStreams.length > 0 &&
-            remoteVideoStreams.map((rs, idx) => (
-              <div
-                key={`p2p-vid-${rs.id}`}
-                className={`call-tile${idx === 0 ? " call-screen-tile" : ""}${remoteSpeaking ? " is-speaking" : ""}`}
-                id={idx === 0 ? "call-person-tile" : undefined}
-                {...(peerMember && participantContextProps?.(peerMember.user_id))}
-              >
-                <div className="call-video-frame">
-                  <StreamVideo stream={rs.stream} onClick={() => onFullscreenStream(rs.stream)} />
+          {primaryRemote && renderRemoteVideo(primaryRemote, 0)}
+          <div className="call-presentation-participants" id="call-presentation-participants">
+            {!isVoiceRoom && remoteVideoStreams.map((rs, idx) =>
+              rs.id === primaryRemote?.id ? null : renderRemoteVideo(rs, idx))}
+            {!isVoiceRoom && remoteVideoStreams.length === 0 && (
+              <div className={`call-tile${remoteSpeaking ? " is-speaking" : ""}`} id="call-person-tile" {...(peerMember && participantContextProps?.(peerMember.user_id))}>
+                <div className="call-portrait" id="demo-call-avatar">
+                  <TemplateAvatar member={peerMember} className="dm-avatar" speaking={remoteSpeaking} />
                 </div>
-                <strong className="call-label" id={idx === 0 ? "demo-call-person" : undefined}>
+                <strong className="call-label" id="demo-call-person">
                   {memberDisplayName(peerMember, t("call.peer.fallback"))}
-                  {remoteVideoStreams.length > 1 ? ` · ${formatCoreMessage(t, "call.stream.number", { number: idx + 1 })}` : ""}
-                  {remoteSpeaking ? ` · ${t("call.participant.speakingLower")}` : ""}
                 </strong>
-              </div>
-            ))}
-          {!isVoiceRoom && remoteVideoStreams.length === 0 && (
-            <div className={`call-tile${remoteSpeaking ? " is-speaking" : ""}`} id="call-person-tile" {...(peerMember && participantContextProps?.(peerMember.user_id))}>
-              <div className="call-portrait" id="demo-call-avatar">
-                <TemplateAvatar member={peerMember} className="dm-avatar" speaking={remoteSpeaking} />
-              </div>
-              <strong className="call-label" id="demo-call-person">
-                {memberDisplayName(peerMember, t("call.peer.fallback"))}
-              </strong>
-              <small id="call-peer-caption">
-                {remoteSpeaking
-                  ? t("call.participant.speaking")
-                  : callTopology === "sfu"
-                    ? "SFU"
-                    : t("call.peer.directP2p")}
-              </small>
-              <div
-                id="call-p2p-self-indicator"
-                className={`call-self-chip${localSpeaking ? " is-speaking" : ""}`}
-                data-speaking={String(localSpeaking)}
-              >
-                <TemplateAvatar member={selfMember} className="voice-avatar" speaking={localSpeaking} />
-                <span>
-                  {!micOn ? t("call.self.micOff") : localSpeaking ? t("call.self.speaking") : t("call.self.micOn")}
-                </span>
-              </div>
-            </div>
-          )}
-
-          {/* Group SFU Voice Room tiles */}
-          {isVoiceRoom && (
-            <div className="call-group-tiles" id="call-group-tiles">
-              {voiceParticipants.map((p) => {
-                const mem = members.find((m) => m.user_id === p.user_id);
-                const isSelf = selfMember && p.user_id === selfMember.user_id;
-                const matchingVideo = !isSelf
-                  ? remoteStreams.find((r) => {
-                      const meta = remoteStreamMeta[r.id];
-                      const matchesUser = meta?.userId === p.user_id || r.id === p.user_id;
-                      return matchesUser && r.stream.getVideoTracks().some((t) => t.readyState === "live");
-                    })
-                  : null;
-                const participantSpeaking = isSelf ? localSpeaking || p.speaking : p.speaking;
-                return (
-                  <div
-                    key={p.device_id}
-                    {...participantContextProps?.(p.user_id)}
-                    className={`call-group-member${matchingVideo ? " has-video" : ""}`}
-                    style={
-                      participantSpeaking
-                        ? { boxShadow: "inset 0 0 0 1.5px #4cc38a" }
-                        : undefined
-                    }
-                  >
-                    {matchingVideo ? (
-                      <div className="call-group-video">
-                        <StreamVideo
-                          stream={matchingVideo.stream}
-                          onClick={() => onFullscreenStream(matchingVideo.stream)}
-                        />
-                      </div>
-                    ) : (
-                      <TemplateAvatar member={mem} className="voice-avatar" speaking={participantSpeaking} />
-                    )}
-                    <span>
-                      {isSelf
-                        ? formatCoreMessage(t, "dialogs.voiceRoom.self", { name: memberDisplayName(mem, p.user_id.slice(0, 8)) })
-                        : memberDisplayName(mem, p.user_id.slice(0, 8))}
-                    </span>
-                    <span style={{ marginLeft: "auto", fontSize: "10px", opacity: 0.72, display: "flex", gap: "4px" }}>
-                      {p.muted && <span title={t("workspace.nav.microphoneOff")}>🔇</span>}
-                      {p.deafened && <span title={t("workspace.nav.soundOff")}>🔕</span>}
-                      {p.screen_on && <span title={t("workspace.nav.screenSharing")}>🖥️</span>}
-                    </span>
-                  </div>
-                );
-              })}
-              {voiceParticipants.length === 0 && (
+                <small id="call-peer-caption">
+                  {remoteSpeaking
+                    ? t("call.participant.speaking")
+                    : callTopology === "sfu"
+                      ? "SFU"
+                      : t("call.peer.directP2p")}
+                </small>
                 <div
-                  className="call-group-member"
-                  style={localSpeaking ? { boxShadow: "inset 0 0 0 1.5px #4cc38a" } : undefined}
+                  id="call-p2p-self-indicator"
+                  className={`call-self-chip${localSpeaking ? " is-speaking" : ""}`}
+                  data-speaking={String(localSpeaking)}
                 >
                   <TemplateAvatar member={selfMember} className="voice-avatar" speaking={localSpeaking} />
-                  <span>{formatCoreMessage(t, "dialogs.voiceRoom.self", { name: memberDisplayName(selfMember, t("call.self.label")) })}</span>
+                  <span>
+                    {!micOn ? t("call.self.micOff") : localSpeaking ? t("call.self.speaking") : t("call.self.micOn")}
+                  </span>
                 </div>
-              )}
-            </div>
-          )}
-
-          {/* Local Camera Tile (kept visible alongside remote video / screenshare) */}
-          {camOn && localStream && localStream.getVideoTracks().length > 0 && (
-            <div className={`call-tile${localSpeaking ? " is-speaking" : ""}`} id="call-local">
-              <div className="call-video-frame">
-                <StreamVideo stream={localStream} muted mirror onClick={() => onFullscreenStream(localStream)} />
               </div>
-              <strong className="call-label">{localSpeaking ? t("call.self.speaking") : t("call.self.label")}</strong>
-            </div>
-          )}
+            )}
 
+            {/* Group SFU Voice Room tiles */}
+            {isVoiceRoom && (
+              <div className="call-group-tiles" id="call-group-tiles">
+                {voiceParticipants.map((p) => {
+                  const mem = members.find((m) => m.user_id === p.user_id);
+                  const isSelf = selfMember && p.user_id === selfMember.user_id;
+                  const matchingVideo = !isSelf
+                    ? remoteStreams.find((r) => {
+                        const meta = remoteStreamMeta[r.id];
+                        const matchesUser = meta?.userId === p.user_id || r.id === p.user_id;
+                        return matchesUser && r.stream.getVideoTracks().some((t) => t.readyState === "live");
+                      })
+                    : null;
+                  const participantSpeaking = isSelf ? localSpeaking || p.speaking : p.speaking;
+                  return (
+                    <div
+                      key={p.device_id}
+                      {...participantContextProps?.(p.user_id)}
+                      className={`call-group-member${matchingVideo ? " has-video" : ""}`}
+                      style={
+                        participantSpeaking
+                          ? { boxShadow: "inset 0 0 0 1.5px #4cc38a" }
+                          : undefined
+                      }
+                    >
+                      {matchingVideo ? (
+                        <div className="call-group-video">
+                          <StreamVideo
+                            stream={matchingVideo.stream}
+                            onClick={() => onFullscreenStream(matchingVideo.stream)}
+                          />
+                        </div>
+                      ) : (
+                        <TemplateAvatar member={mem} className="voice-avatar" speaking={participantSpeaking} />
+                      )}
+                      <span>
+                        {isSelf
+                          ? formatCoreMessage(t, "dialogs.voiceRoom.self", { name: memberDisplayName(mem, p.user_id.slice(0, 8)) })
+                          : memberDisplayName(mem, p.user_id.slice(0, 8))}
+                      </span>
+                      <span style={{ marginLeft: "auto", fontSize: "10px", opacity: 0.72, display: "flex", gap: "4px" }}>
+                        {p.muted && <span title={t("workspace.nav.microphoneOff")}>🔇</span>}
+                        {p.deafened && <span title={t("workspace.nav.soundOff")}>🔕</span>}
+                        {p.screen_on && <span title={t("workspace.nav.screenSharing")}>🖥️</span>}
+                      </span>
+                    </div>
+                  );
+                })}
+                {voiceParticipants.length === 0 && (
+                  <div
+                    className="call-group-member"
+                    style={localSpeaking ? { boxShadow: "inset 0 0 0 1.5px #4cc38a" } : undefined}
+                  >
+                    <TemplateAvatar member={selfMember} className="voice-avatar" speaking={localSpeaking} />
+                    <span>{formatCoreMessage(t, "dialogs.voiceRoom.self", { name: memberDisplayName(selfMember, t("call.self.label")) })}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Local Camera Tile (kept visible alongside remote video / screenshare) */}
+            {camOn && localStream && localStream.getVideoTracks().length > 0 && (
+              <div className={`call-tile${localSpeaking ? " is-speaking" : ""}`} id="call-local">
+                <div className="call-video-frame">
+                  <StreamVideo stream={localStream} muted mirror onClick={() => onFullscreenStream(localStream)} />
+                </div>
+                <strong className="call-label">{localSpeaking ? t("call.self.speaking") : t("call.self.label")}</strong>
+              </div>
+            )}
+
+          </div>
           {/* Screen Share Tile */}
-          {screenOn && screenStream && (
+          {localPresentation && (
             <div className="call-tile call-screen-tile" id="call-screen">
               <div className="call-video-frame">
-                <StreamVideo stream={screenStream} muted onClick={() => onFullscreenStream(screenStream)} />
+                <StreamVideo stream={localPresentation} muted onClick={() => onFullscreenStream(localPresentation)} />
               </div>
               <strong className="call-label">{t("call.screen.title")}</strong>
               <small>{t("call.screen.fullscreenHint")}</small>

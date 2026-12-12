@@ -50,7 +50,7 @@ export function TemplateIncomingCall({call, member, inVoiceRoom, active, placeme
     el.style.maxWidth = Math.max(0, maxX - minX) + "px";
     el.style.maxHeight = Math.max(0, bottom - top - 16) + "px";
     const header = Math.max(top, r?.top ?? top, ...Array.from(stage?.querySelectorAll(".top .peer,.top .tools,.top .open-nav") ?? [], node => node.getBoundingClientRect().bottom));
-    const height = el.offsetHeight, width = el.offsetWidth;
+    const {height,width} = el.getBoundingClientRect();
     const footer = stage?.querySelector(".foot")?.getBoundingClientRect();
     const low = Math.max(top + 8, Math.min(bottom - height - 8, header + 5));
     const high = Math.max(low, Math.min(bottom - height - 8, (footer?.top ?? bottom) - height - 8));
@@ -96,15 +96,28 @@ export function TemplateIncomingCall({call, member, inVoiceRoom, active, placeme
     }
     let observed: Element[] = [];
     const mutation = new MutationObserver(reposition);
+    // Opening PiP translates its painted rectangle without resizing it.
+    // Reconcile on completion/cancellation as well as attribute/size changes.
+    const transition = (event: Event) => {
+      const e = event as TransitionEvent;
+      if (e.target === e.currentTarget && (e.propertyName === "translate" || e.propertyName === "transform")) reposition();
+    };
+    const detach = (node: Element) => {
+      observer?.unobserve(node);
+      node.removeEventListener("transitionend",transition);
+      node.removeEventListener("transitioncancel",transition);
+    };
     const observeSurfaces = () => {
       const current = Array.from(document.querySelectorAll("#call-hidden-bar,#demo-call-dialog"));
       if (current.length === observed.length && current.every((node,i)=>node===observed[i])) return;
       mutation.disconnect();
-      for(const node of observed) observer?.unobserve(node);
+      for(const node of observed) detach(node);
       observed = current;
       for(const node of current) {
         mutation.observe(node,{attributes:true,attributeFilter:["style","open","hidden","data-pip-placed"]});
         observer?.observe(node);
+        node.addEventListener("transitionend",transition);
+        node.addEventListener("transitioncancel",transition);
       }
       reposition();
     };
@@ -116,6 +129,7 @@ export function TemplateIncomingCall({call, member, inVoiceRoom, active, placeme
     window.visualViewport?.addEventListener("resize", reposition);
     window.visualViewport?.addEventListener("scroll", reposition);
     return () => {
+      for(const node of observed) detach(node);
       observer?.disconnect();
       mutation.disconnect();
       tree.disconnect();
