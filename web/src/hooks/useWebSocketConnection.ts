@@ -93,7 +93,7 @@ export interface UseWebSocketConnectionParams {
   ) => Promise<void>;
   sendChannelRead: (channelId: string, upToSeq: number) => void;
   syncVisibleReadReceipts: () => void;
-  restoreOutboxForUser: (userId: string) => void;
+  restoreOutboxForUser: (userId: string, deviceId?: string) => void;
   flushOutbox: (ws: WebSocket | null) => void;
   markMessageDelivered: (msgId: string, seq?: number) => void;
   reconcileDeliveredMessages?: (persisted: Array<{ message_id: string; seq?: number }>) => void;
@@ -427,7 +427,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     requestNotifyPermission();
     wsHandlersRef.current.refreshMembers(session.token).catch(() => {});
     wsHandlersRef.current.refreshChannels(session.token).catch(() => {});
-    wsHandlersRef.current.restoreOutboxForUser(session.userId);
+    wsHandlersRef.current.restoreOutboxForUser(session.userId, session.deviceId);
 
     let closed = false;
     // Coalesce overlapping requests but always perform a fresh read after a
