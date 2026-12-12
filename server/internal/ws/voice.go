@@ -16,6 +16,9 @@ import (
 	"hypercord/server/internal/store"
 )
 
+// Browser epochs are represented as exact JavaScript integers.
+const maxVoiceMediaKeyEpoch int64 = 1<<53 - 1
+
 // VoiceParticipant describes one live connected device inside a multi-user voice channel.
 type VoiceParticipant struct {
 	UserID    string `json:"user_id"`
@@ -33,8 +36,9 @@ type VoiceParticipant struct {
 
 // VoiceRoomSnapshot summarizes active participants for a single voice channel.
 type VoiceRoomSnapshot struct {
-	ChannelID    string             `json:"channel_id"`
-	Participants []VoiceParticipant `json:"participants"`
+	ChannelID          string             `json:"channel_id"`
+	Participants       []VoiceParticipant `json:"participants"`
+	MediaKeyEpochFloor int64              `json:"media_key_epoch_floor,omitempty"`
 }
 
 func (h *Hub) SetModuleEnabledChecker(fn func(string) bool) {
@@ -85,6 +89,12 @@ func (h *Hub) CloseSFU() {
 	}
 }
 
+// Caller holds h.mu. Empty rooms carry no epoch state into a new incarnation.
+func (h *Hub) deleteVoiceRoomLocked(channelID string) {
+	delete(h.voiceRooms, channelID)
+	delete(h.voiceMediaEpochFloor, channelID)
+}
+
 func (h *Hub) snapshotVoiceParticipantsLocked(channelID string) []VoiceParticipant {
 	members := h.voiceRooms[channelID]
 	if len(members) == 0 {
@@ -127,11 +137,13 @@ func (h *Hub) VoiceRoomsSnapshotForUser(userID, role string) []VoiceRoomSnapshot
 		}
 		h.mu.RLock()
 		parts := h.snapshotVoiceParticipantsLocked(cid)
+		epochFloor := h.voiceMediaEpochFloor[cid]
 		h.mu.RUnlock()
 		if len(parts) > 0 {
 			out = append(out, VoiceRoomSnapshot{
-				ChannelID:    cid,
-				Participants: parts,
+				ChannelID:          cid,
+				Participants:       parts,
+				MediaKeyEpochFloor: epochFloor,
 			})
 		}
 	}
@@ -226,10 +238,12 @@ func (h *Hub) EvictVoiceUser(userID string) {
 func (h *Hub) broadcastVoiceRoomUpdate(channelID string) {
 	h.mu.RLock()
 	parts := h.snapshotVoiceParticipantsLocked(channelID)
+	epochFloor := h.voiceMediaEpochFloor[channelID]
 	h.mu.RUnlock()
 	h.BroadcastChannelEvent(channelID, "voice.room_update", map[string]any{
-		"channel_id":   channelID,
-		"participants": parts,
+		"channel_id":            channelID,
+		"participants":          parts,
+		"media_key_epoch_floor": epochFloor,
 	}, "")
 }
 
@@ -310,7 +324,7 @@ func (h *Hub) handleVoiceJoin(c *Client, channelID string, muted, deafened, camO
 			}
 		}
 		if len(members) == 0 {
-			delete(h.voiceRooms, cid)
+			h.deleteVoiceRoomLocked(cid)
 		}
 	}
 	if prev, ok := h.voiceDeviceRoom[c.DeviceID]; ok && prev != "" && prev != channelID {
@@ -321,7 +335,7 @@ func (h *Hub) handleVoiceJoin(c *Client, channelID string, muted, deafened, camO
 		if pm := h.voiceRooms[prev]; pm != nil {
 			delete(pm, c.DeviceID)
 			if len(pm) == 0 {
-				delete(h.voiceRooms, prev)
+				h.deleteVoiceRoomLocked(prev)
 			}
 		}
 		delete(h.voiceDeviceRoom, c.DeviceID)
@@ -461,7 +475,7 @@ func (h *Hub) handleVoiceLeave(c *Client, channelID string) {
 	if members := h.voiceRooms[cur]; members != nil {
 		delete(members, c.DeviceID)
 		if len(members) == 0 {
-			delete(h.voiceRooms, cur)
+			h.deleteVoiceRoomLocked(cur)
 		}
 	}
 	h.mu.Unlock()
@@ -481,7 +495,7 @@ func (h *Hub) removeDeviceFromVoiceLocked(deviceID string) string {
 		if members := h.voiceRooms[cur]; members != nil {
 			delete(members, deviceID)
 			if len(members) == 0 {
-				delete(h.voiceRooms, cur)
+				h.deleteVoiceRoomLocked(cur)
 			}
 		}
 	}
@@ -541,10 +555,10 @@ type queuedVoiceKey struct {
 // queueVoiceKey binds a key packet to the current source and recipient
 // connections and membership incarnations.
 func (h *Hub) queueVoiceKey(sender *Client, channelID, deviceID, eventType string, payload any) {
-	h.queueVoiceKeyForUser(sender, channelID, deviceID, "", false, eventType, payload)
+	h.queueVoiceKeyForUser(sender, channelID, deviceID, "", false, 0, eventType, payload)
 }
 
-func (h *Hub) queueVoiceKeyForUser(sender *Client, channelID, deviceID, expectedTargetUserID string, requireLeader bool, eventType string, payload any) {
+func (h *Hub) queueVoiceKeyForUser(sender *Client, channelID, deviceID, expectedTargetUserID string, requireLeader bool, verifiedEpoch int64, eventType string, payload any) {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return
@@ -553,8 +567,8 @@ func (h *Hub) queueVoiceKeyForUser(sender *Client, channelID, deviceID, expected
 	if err != nil {
 		return
 	}
-	h.mu.RLock()
-	defer h.mu.RUnlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	target := h.clients[deviceID]
 	members := h.voiceRooms[channelID]
 	sourceMember, targetMember := members[sender.DeviceID], members[deviceID]
@@ -565,6 +579,9 @@ func (h *Hub) queueVoiceKeyForUser(sender *Client, channelID, deviceID, expected
 		return
 	}
 	if requireLeader {
+		if verifiedEpoch <= 0 || verifiedEpoch > maxVoiceMediaKeyEpoch {
+			return
+		}
 		var leaderDeviceID string
 		for candidateDeviceID, participant := range members {
 			if participant == nil || !participant.MediaE2EE {
@@ -580,6 +597,15 @@ func (h *Hub) queueVoiceKeyForUser(sender *Client, channelID, deviceID, expected
 	}
 	select {
 	case target.Send <- outboundFrame{payload: b, channelID: channelID, voiceKey: &queuedVoiceKey{source: sender, sourceMember: sourceMember, targetMember: targetMember}}:
+		// Record only a verified distribution admitted from the current
+		// elected leader to a live member. The lock also serializes this
+		// watermark with subsequent membership snapshots.
+		if requireLeader && verifiedEpoch > h.voiceMediaEpochFloor[channelID] {
+			if h.voiceMediaEpochFloor == nil {
+				h.voiceMediaEpochFloor = make(map[string]int64)
+			}
+			h.voiceMediaEpochFloor[channelID] = verifiedEpoch
+		}
 	default:
 	}
 }
@@ -612,7 +638,7 @@ func (h *Hub) currentVoiceKeyAudience(c *Client, channelID string, key *queuedVo
 // devices currently joined to the exact same voice channel.
 func (h *Hub) handleVoiceKeyDist(c *Client, channelID, toDeviceID string, epoch int64, sealedKey, nonce string, revokeOld bool, signatureB64 string) {
 	if c == nil || c.isMCPClient() || h.store == nil || channelID == "" || len(channelID) > 122 ||
-		toDeviceID == "" || epoch <= 0 || int64(int(epoch)) != epoch || sealedKey == "" || len(sealedKey) > 8192 ||
+		toDeviceID == "" || epoch <= 0 || epoch > maxVoiceMediaKeyEpoch || int64(int(epoch)) != epoch || sealedKey == "" || len(sealedKey) > 8192 ||
 		nonce != "" || len(signatureB64) > 128 {
 		return
 	}
@@ -659,7 +685,7 @@ func (h *Hub) handleVoiceKeyDist(c *Client, channelID, toDeviceID string, epoch 
 	if err != nil || e2ee.VerifyVoiceMediaKeyDistribution(sender.AuthPubkey, distribution, signature) != nil {
 		return
 	}
-	h.queueVoiceKeyForUser(c, channelID, toDeviceID, targetUserID, true, "voice.key_dist", map[string]any{
+	h.queueVoiceKeyForUser(c, channelID, toDeviceID, targetUserID, true, epoch, "voice.key_dist", map[string]any{
 		"channel_id": channelID, "from_user_id": c.UserID, "from_device_id": c.DeviceID,
 		"to_user_id": targetUserID, "to_device_id": toDeviceID, "epoch": epoch,
 		"sealed_key": sealedKey, "nonce": "", "revoke_old_keys": revokeOld, "signature": signatureB64,
@@ -766,7 +792,7 @@ func (h *Hub) EvictVoiceChannel(channelID string) {
 			delete(h.voiceDeviceRoom, devID)
 		}
 	}
-	delete(h.voiceRooms, channelID)
+	h.deleteVoiceRoomLocked(channelID)
 	var peers []sfu.PeerRef
 	if h.sfu != nil {
 		peers = h.sfu.CaptureRoomPeers("room_"+channelID, "")

@@ -64,7 +64,7 @@ import {
   type CallTopology,
 } from "@/lib/sfu-client";
 import { sendWsEvent } from "@/lib/ws-send";
-import { VOICE_MEDIA_KEY_BYTES, canAcceptDynamicVoiceKey } from "@/lib/voice-key-guard";
+import { VOICE_MEDIA_KEY_BYTES, canAcceptDynamicVoiceKey, nextVoiceMediaKeyEpoch } from "@/lib/voice-key-guard";
 import { formatDuration, type SessionData, type VoiceParticipant, type VoiceRoomsMap } from "@/lib/app-types";
 import type { Member } from "@/lib/chat-types";
 import type { ClientSettings } from "@/components/SettingsModal";
@@ -262,6 +262,7 @@ export function useCallManager({
   const deafenedRef = useRef(false);
   const localSpeakingRef = useRef(false);
   const voiceKeyEpochRef = useRef(0);
+  const voiceKeyEpochFloorRef = useRef(0);
   const activeVoiceMediaKeyRef = useRef<{ epoch: number; key: Uint8Array } | null>(null);
   const activeP2PMediaKeyEpochRef = useRef<number | null>(null);
   const workerKeyInitializedRef = useRef(false);
@@ -712,6 +713,7 @@ export function useCallManager({
       setActiveVoiceChannelId(null);
       voiceMemberDevicesRef.current = new Set();
       voiceKeyEpochRef.current = 0;
+      voiceKeyEpochFloorRef.current = 0;
       if (activeVoiceMediaKeyRef.current) {
         activeVoiceMediaKeyRef.current.key.fill(0);
         activeVoiceMediaKeyRef.current = null;
@@ -3330,9 +3332,14 @@ export function useCallManager({
       let keyToSend: Uint8Array;
       let epochToSend: number;
       if (rotateFresh || !activeVoiceMediaKeyRef.current) {
-        // Strictly monotonic epoch (unix seconds floor, bumped if already >= now) prevents
-        // leader-change epoch rollback (e.g., newcomer starting at epoch 1 being dropped by peers at epoch >= 1).
-        const nextEpoch = Math.max(voiceKeyEpochRef.current + 1, Math.floor(Date.now() / 1000));
+        // A newly elected leader may not have installed the preceding
+        // leader's key. Allocate above the server's published room floor too.
+        const nextEpoch = nextVoiceMediaKeyEpoch(voiceKeyEpochRef.current, voiceKeyEpochFloorRef.current, Date.now());
+        if (nextEpoch === null) {
+          cleanupCall(true);
+          setCallError("Не удалось выделить новую эпоху ключа голосовой комнаты.");
+          return;
+        }
         keyToSend = randomBytes(VOICE_MEDIA_KEY_BYTES);
         epochToSend = nextEpoch;
         if (!applyDynamicVoiceMediaKey(keyToSend, revokeOld, nextEpoch)) {
@@ -3411,7 +3418,7 @@ export function useCallManager({
         keyToSend.fill(0);
       }
     },
-    [apiFetch, applyDynamicVoiceMediaKey, membersRef, sessionRef, wsRef],
+    [apiFetch, applyDynamicVoiceMediaKey, cleanupCall, membersRef, sessionRef, setCallError, wsRef],
   );
 
   const joinSfuRoom = useCallback(
@@ -3560,12 +3567,17 @@ export function useCallManager({
     (eventType: string, payload: Record<string, unknown>) => {
       if (eventType === "voice.snapshot") {
         const rooms = Array.isArray(payload.rooms)
-          ? (payload.rooms as Array<{ channel_id: string; participants: VoiceParticipant[] }>)
+          ? (payload.rooms as Array<{ channel_id: string; participants: VoiceParticipant[]; media_key_epoch_floor?: number }>)
           : [];
         const next: VoiceRoomsMap = {};
         for (const r of rooms) {
           if (r.channel_id && Array.isArray(r.participants) && r.participants.length > 0) {
             next[r.channel_id] = r.participants;
+            const floor = r.media_key_epoch_floor;
+            if (r.channel_id === activeVoiceChannelIdRef.current &&
+                typeof floor === "number" && Number.isSafeInteger(floor) && floor >= 0) {
+              voiceKeyEpochFloorRef.current = Math.max(voiceKeyEpochFloorRef.current, floor);
+            }
           }
         }
         setVoiceRooms(next);
@@ -3610,6 +3622,10 @@ export function useCallManager({
 
         // Dynamic Media E2EE v4 key rotation whenever membership changes in our active voice room.
         if (cid === activeVoiceChannelIdRef.current && mediaE2EEForCallRef.current) {
+          const floor = payload.media_key_epoch_floor;
+          if (typeof floor === "number" && Number.isSafeInteger(floor) && floor >= 0) {
+            voiceKeyEpochFloorRef.current = Math.max(voiceKeyEpochFloorRef.current, floor);
+          }
           const sess = sessionRef.current;
           const e2eeParts = parts.filter((p) => p.media_e2ee !== false);
           const nextDevs = new Set(e2eeParts.map((p) => p.device_id));
@@ -3627,7 +3643,12 @@ export function useCallManager({
           if (sess) {
             if (removedAny && e2eeParts.length === 1 && e2eeParts[0].device_id === sess.deviceId) {
               // Immediately revoke the old session key when all other peers have left.
-              const nextEpoch = Math.max(voiceKeyEpochRef.current + 1, Math.floor(Date.now() / 1000));
+              const nextEpoch = nextVoiceMediaKeyEpoch(voiceKeyEpochRef.current, voiceKeyEpochFloorRef.current, Date.now());
+              if (nextEpoch === null) {
+                cleanupCall(true);
+                setCallError("Не удалось выделить новую эпоху ключа голосовой комнаты.");
+                return;
+              }
               const freshKey = randomBytes(VOICE_MEDIA_KEY_BYTES);
               if (applyDynamicVoiceMediaKey(freshKey, true, nextEpoch)) {
                 voiceKeyEpochRef.current = nextEpoch;

@@ -29,6 +29,9 @@ func TestLiveWebSFU(t *testing.T) {
 	t.Run("new-leader", func(t *testing.T) {
 		runLiveMediaBrowser(t, "--rc9-sfu-new-leader", true)
 	})
+	t.Run("clock-skew", func(t *testing.T) {
+		runLiveMediaBrowser(t, "--rc9-sfu-clock-skew", true)
+	})
 }
 
 func runLiveMediaBrowser(t *testing.T, mode string, localSFU bool) {

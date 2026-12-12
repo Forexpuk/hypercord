@@ -15,9 +15,9 @@ assert.equal(upstream.protocol, "http:");
 assert.equal(upstream.hostname, "127.0.0.1");
 const setupToken = process.env.HC_TEST_SETUP_TOKEN;
 // Only an explicit test-runner argument selects the focused call scenario.
-assert.ok(process.argv.length === 2 || (process.argv.length === 3 && ["--rc9-call","--rc9-sfu","--rc9-sfu-new-leader"].includes(process.argv[2])), "unknown live browser test mode");
+assert.ok(process.argv.length === 2 || (process.argv.length === 3 && ["--rc9-call","--rc9-sfu","--rc9-sfu-new-leader","--rc9-sfu-clock-skew"].includes(process.argv[2])), "unknown live browser test mode");
 const callOnly = process.argv[2] === "--rc9-call";
-const sfuOnly = ["--rc9-sfu","--rc9-sfu-new-leader"].includes(process.argv[2]);
+const sfuOnly = ["--rc9-sfu","--rc9-sfu-new-leader","--rc9-sfu-clock-skew"].includes(process.argv[2]);
 assert.ok(setupToken, "test setup token required");
 // Four additional reload logins each need a fresh 30-second TOTP step.
 // Keep the original four-minute run budget plus those four steps; the Go
@@ -190,6 +190,44 @@ async function createBrowser() {
     await cmd("/window/rect","POST",{width:1440,height:1000});
     await cmd("/url","POST",{url:base.href});
     await cmd("/execute/sync","POST",{script:"document.cookie = 'hc_e2e_browser=' + arguments[0] + '; Path=/; SameSite=Strict'; return true;",args:[browser.browserId]});
+    if (sfuOnly) await cmd("/execute/sync","POST",{script:`
+      // Diagnostic metadata only, in the isolated local browser. Do not retain
+      // any payload, account/device identifiers, signatures or sealed keys.
+      const Native = window.WebSocket;
+      const events = window.__rc9VoiceControl = [];
+      function observe(direction, raw) {
+        if(typeof raw !== "string") return;
+        try {
+          const {t, payload:p} = JSON.parse(raw);
+          if(!p) return;
+          let event;
+          if(t==="voice.key_dist" && Number.isSafeInteger(p.epoch)) {
+            event={direction,kind:t,epoch:p.epoch,revoke:p.revoke_old_keys===true,
+              clockEpoch:Math.floor(window.Date.now()/1000)};
+          } else if(t==="voice.room_update" && Array.isArray(p.participants)) {
+            event={direction,kind:t,count:p.participants.length,
+              floor:Number.isSafeInteger(p.media_key_epoch_floor)?p.media_key_epoch_floor:null};
+          } else if(t==="voice.key_request" || t==="voice.join" || t==="voice.leave") {
+            event={direction,kind:t};
+          }
+          if(event) {
+            events.push({...event,time:Math.round(performance.now())});
+            if(events.length>120) events.shift();
+          }
+        } catch { /* Never change native delivery. */ }
+      }
+      window.WebSocket=class extends Native {
+        constructor(...args) {
+          super(...args);
+          this.addEventListener("message",e=>observe("in",e.data));
+        }
+        send(data) {
+          super.send(data);
+          observe("out",data);
+        }
+      };
+      return true;
+    `,args:[]});
     return browser;
   } catch(error) {
     if(!browser.session&&startupLog.trim()) console.error("Driver startup diagnostics:\n"+startupLog.trim());
@@ -690,7 +728,8 @@ async function liveSFUFlow(primary, peer, token, peerToken, encryptionPassword) 
   })));
   ordered.sort((a,b)=>a.device<b.device?-1:a.device>b.device?1:0);
   assert.equal(new Set(ordered.map(entry=>entry.device)).size,3);
-  const newcomerLeader=process.argv[2]==="--rc9-sfu-new-leader";
+  const clockSkew=process.argv[2]==="--rc9-sfu-clock-skew";
+  const newcomerLeader=process.argv[2]==="--rc9-sfu-new-leader" || clockSkew;
   const [first,second,late]=(newcomerLeader?[ordered[1],ordered[2],ordered[0]]:ordered).map(entry=>entry.browser);
   console.log("SFU membership order: "+(newcomerLeader?"late client becomes leader":"late client preserves leader"));
   await wait("all three accounts have the same room key epoch", async()=>{
@@ -742,7 +781,7 @@ async function liveSFUFlow(primary, peer, token, peerToken, encryptionPassword) 
       console.log(JSON.stringify({last}));
       for(const [index,client] of participants.entries()) {
         activeBrowser=client;
-        console.log(JSON.stringify({participant:index,stats:await nativeMediaStats(),ui:await evaluate("return {notice:document.querySelector('#notice')?.textContent,call:document.querySelector('#call-inline')?.textContent?.slice(0,600),peers:window.__rc9CallPeers.map(p=>({state:p.connectionState,ice:p.iceConnectionState,signaling:p.signalingState})),audio:[...document.querySelectorAll('audio[data-remote-audio]')].map(a=>({muted:a.muted,paused:a.paused,tracks:a.srcObject?.getAudioTracks().length}))}")}));
+        console.log(JSON.stringify({participant:index,role:client===late?"late":client===first?"first":"second",voiceControl:await evaluate("return window.__rc9VoiceControl"),stats:await nativeMediaStats(),ui:await evaluate("return {notice:document.querySelector('#notice')?.textContent,call:document.querySelector('#call-inline')?.textContent?.slice(0,600),peers:window.__rc9CallPeers.map(p=>({state:p.connectionState,ice:p.iceConnectionState,signaling:p.signalingState})),audio:[...document.querySelectorAll('audio[data-remote-audio]')].map(a=>({muted:a.muted,paused:a.paused,tracks:a.srcObject?.getAudioTracks().length}))}")}));
       }
       activeBrowser=browser;
       throw error;
@@ -753,6 +792,14 @@ async function liveSFUFlow(primary, peer, token, peerToken, encryptionPassword) 
   const two=[];
   for(const browser of [first,second]) two.push(await roomMedia(browser,2));
   checks.push("two authenticated clients join actual encrypted SFU voice room and play forwarded RTP");
+  if(clockSkew) {
+    // Model an ordinary local clock discrepancy in the isolated browser only.
+    // Preserve native monotonic timers, OS clocks, and real server signaling.
+    activeBrowser=late;
+    await evaluate("const nativeNow=window.Date.now.bind(window.Date); window.Date.now=()=>nativeNow()-3000; return true");
+    const delta=await evaluate("return new window.Date().getTime()-window.Date.now()");
+    assert.ok(delta>=2900&&delta<=3100,"fixture must observe the requested page-realm clock discrepancy");
+  }
   await joinRoom(late);
   const three=[];
   for(const browser of participants) three.push(await roomMedia(browser,3));
@@ -807,6 +854,24 @@ async function liveSFUFlow(primary, peer, token, peerToken, encryptionPassword) 
     keyReady:state.worker.keyReady,encodeOK:state.worker.encodeOK,decodeOK:state.worker.decodeOK,
     ringSize:state.worker.ringSize,fatal:state.worker.fatal
   }));
+  const control=[];
+  for(const [role,browser] of [["first",first],["second",second],["late",late]]) {
+    activeBrowser=browser;
+    control.push({role,events:await evaluate("return window.__rc9VoiceControl")});
+  }
+  console.log(JSON.stringify({voiceControlEvidence:control}));
+  if(newcomerLeader) {
+    const firstEvents=control[0].events, lateEvents=control[2].events;
+    const firstPublished=firstEvents.find(e=>e.direction==="out"&&e.kind==="voice.key_dist");
+    const handoff=lateEvents.find(e=>e.direction==="in"&&e.kind==="voice.room_update"&&e.count===3);
+    const latePublished=lateEvents.find(e=>e.direction==="out"&&e.kind==="voice.key_dist");
+    assert.ok(firstPublished&&handoff&&latePublished,"missing actual SFU epoch transition metadata");
+    assert.ok(handoff.floor>=firstPublished.epoch,"new leader did not observe the admitted epoch floor");
+    assert.ok(latePublished.epoch>firstPublished.epoch&&latePublished.epoch>handoff.floor,
+      "new leader did not allocate a strictly newer epoch");
+    if(clockSkew) assert.ok(latePublished.clockEpoch<=firstPublished.epoch,
+      "clock-skew fixture did not exercise a lagging clock during key distribution");
+  }
   console.log(JSON.stringify({sfuEvidence:{two:summarize(two),three:summarize(three),remaining:summarize(remaining)}}));
 }
 async function runLiveApp() {

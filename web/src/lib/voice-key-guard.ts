@@ -1,5 +1,17 @@
 export const VOICE_MEDIA_KEY_BYTES = 32;
 
+/** Allocation only: an authenticated server roster supplies the highest
+ * admitted room epoch, not a key or permission to accept a stale key.
+ * Retain the legacy clock floor for interoperability with older clients.
+ */
+export function nextVoiceMediaKeyEpoch(localEpoch: number, roomEpochFloor: number, nowMs: number): number | null {
+  if (!Number.isSafeInteger(localEpoch) || localEpoch < 0 ||
+      !Number.isSafeInteger(roomEpochFloor) || roomEpochFloor < 0 ||
+      !Number.isFinite(nowMs)) return null;
+  const epoch = Math.max(localEpoch + 1, roomEpochFloor + 1, Math.floor(nowMs / 1000));
+  return Number.isSafeInteger(epoch) && epoch > 0 ? epoch : null;
+}
+
 export interface DynamicVoiceKeyAcceptanceInput {
   channelId: string;
   activeChannelId: string | null;

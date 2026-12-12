@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   VOICE_MEDIA_KEY_BYTES,
   canAcceptDynamicVoiceKey,
+  nextVoiceMediaKeyEpoch,
   type DynamicVoiceKeyAcceptanceInput,
 } from "./voice-key-guard";
 
@@ -96,5 +97,31 @@ describe("canAcceptDynamicVoiceKey", () => {
       false,
     );
     expect(canAcceptDynamicVoiceKey(makeBaseInput({ epoch: 1.5 })).ok).toBe(false);
+  });
+});
+
+
+describe("nextVoiceMediaKeyEpoch", () => {
+  it("allocates a strictly higher epoch for a newly elected leader with a lagging clock", () => {
+    const publishedEpoch = 100;
+    const next = nextVoiceMediaKeyEpoch(0, publishedEpoch, 99_000);
+    expect(next).toBe(101);
+    expect(canAcceptDynamicVoiceKey(makeBaseInput({ epoch: next!, currentEpoch: publishedEpoch }))).toEqual({ ok: true });
+  });
+  it("never lowers a local epoch or the room floor and keeps legacy wall-clock compatibility", () => {
+    expect(nextVoiceMediaKeyEpoch(100, 50, 80_000)).toBe(101);
+    expect(nextVoiceMediaKeyEpoch(50, 100, 80_000)).toBe(101);
+    expect(nextVoiceMediaKeyEpoch(50, 0, 100_000)).toBe(100);
+    expect(nextVoiceMediaKeyEpoch(0, 0, 0)).toBe(1);
+  });
+  it.each([-1, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER])(
+    "does not allocate from an invalid or exhausted epoch %s", (invalid) => {
+      expect(nextVoiceMediaKeyEpoch(invalid, 0, 1000)).toBeNull();
+      expect(nextVoiceMediaKeyEpoch(0, invalid, 1000)).toBeNull();
+    },
+  );
+  it("rejects a clock outside safe numeric range", () => {
+    expect(nextVoiceMediaKeyEpoch(0, 0, Infinity)).toBeNull();
+    expect(nextVoiceMediaKeyEpoch(0, 0, Number.MAX_SAFE_INTEGER * 2000)).toBeNull();
   });
 });

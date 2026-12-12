@@ -122,6 +122,13 @@ func assertVoiceKeyDistribution(t *testing.T, recipientHybrid bool, envelopeScop
 	if got := len(target.Send); (got == 1) != wantQueued {
 		t.Fatalf("queued frames=%d, want queued=%v", got, wantQueued)
 	}
+	expectedFloor := int64(0)
+	if wantQueued {
+		expectedFloor = 7
+	}
+	if got := hub.voiceMediaEpochFloor["voice-test"]; got != expectedFloor {
+		t.Fatalf("epoch floor=%d, want %d", got, expectedFloor)
+	}
 	if wantQueued {
 		frame := <-target.Send
 		var envelope Envelope
@@ -132,5 +139,77 @@ func assertVoiceKeyDistribution(t *testing.T, recipientHybrid bool, envelopeScop
 		if err := json.Unmarshal(envelope.Payload, &payload); err != nil || payload["to_user_id"] != targetUser.UserID || payload["to_device_id"] != targetDeviceID || payload["signature"] == "" {
 			t.Fatalf("recipient binding/signature missing from queued payload: %s (%v)", envelope.Payload, err)
 		}
+	}
+}
+
+// Test that only admitted metadata is published and scoped to the live room.
+func TestVoiceMediaEpochFloorMembershipLifecycle(t *testing.T) {
+	hub, st := openVoiceTestHub(t)
+	t.Cleanup(hub.CloseSFU)
+	for _, id := range []string{"a", "b", "c"} {
+		seedWSTestPrincipal(t, st, id, id, "member", "dev-"+id)
+	}
+	a := &Client{UserID: "a", DeviceID: "dev-a", Role: "member", Send: make(chan outboundFrame, 32)}
+	b := &Client{UserID: "b", DeviceID: "dev-b", Role: "member", Send: make(chan outboundFrame, 32)}
+	c := &Client{UserID: "c", DeviceID: "dev-c", Role: "member", Send: make(chan outboundFrame, 32)}
+	for _, client := range []*Client{a, b, c} {
+		hub.clients[client.DeviceID] = client
+	}
+	hub.handleVoiceJoin(a, "voice-1", false, false, false, false, true)
+	hub.handleVoiceJoin(b, "voice-1", false, false, false, false, true)
+	for _, client := range []*Client{a, b, c} {
+		drainClientEvents(client)
+	}
+	// Crypto verification is exercised by TestVoiceKeyDistributionRequiresSignedV3ContextAndHybridRecipientMode.
+	// Here exercise the already-verified queue admission and metadata lifecycle.
+	hub.queueVoiceKeyForUser(a, "voice-1", b.DeviceID, b.UserID, true, 101, "voice.key_dist", nil)
+	hub.queueVoiceKeyForUser(a, "voice-1", b.DeviceID, b.UserID, true, 100, "voice.key_dist", nil)
+	hub.queueVoiceKeyForUser(b, "voice-1", a.DeviceID, a.UserID, true, 102, "voice.key_dist", nil)
+	hub.queueVoiceKeyForUser(a, "voice-1", c.DeviceID, c.UserID, true, 103, "voice.key_dist", nil)
+	for _, client := range []*Client{a, b, c} {
+		drainClientEvents(client)
+	}
+	// A full outbound queue is not an admitted distribution.
+	for len(b.Send) < cap(b.Send) {
+		b.Send <- outboundFrame{}
+	}
+	hub.queueVoiceKeyForUser(a, "voice-1", b.DeviceID, b.UserID, true, 104, "voice.key_dist", nil)
+	drainClientEvents(b)
+	if got := hub.voiceMediaEpochFloor["voice-1"]; got != 101 {
+		t.Fatalf("epoch floor after valid and rejected queue admissions = %d, want 101", got)
+	}
+	hub.handleVoiceJoin(c, "voice-1", false, false, false, false, true)
+	found := false
+	for _, event := range drainClientEvents(c) {
+		if event.Type != "voice.room_update" {
+			continue
+		}
+		var room VoiceRoomSnapshot
+		if err := json.Unmarshal(event.Payload, &room); err != nil {
+			t.Fatal(err)
+		}
+		if room.ChannelID == "voice-1" && room.MediaKeyEpochFloor == 101 && len(room.Participants) == 3 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("new member did not receive published epoch floor with roster")
+	}
+	rooms := hub.VoiceRoomsSnapshotForUser(c.UserID, c.Role)
+	if len(rooms) != 1 || rooms[0].MediaKeyEpochFloor != 101 {
+		t.Fatalf("snapshot did not preserve floor: %+v", rooms)
+	}
+	hub.handleVoiceLeave(a, "voice-1")
+	if got := hub.voiceMediaEpochFloor["voice-1"]; got != 101 {
+		t.Fatalf("leader departure lost epoch floor: %d", got)
+	}
+	hub.handleVoiceLeave(b, "voice-1")
+	hub.handleVoiceLeave(c, "voice-1")
+	if _, ok := hub.voiceMediaEpochFloor["voice-1"]; ok {
+		t.Fatal("empty room retained epoch floor")
+	}
+	hub.handleVoiceJoin(c, "voice-1", false, false, false, false, true)
+	if got := hub.voiceMediaEpochFloor["voice-1"]; got != 0 {
+		t.Fatalf("new room incarnation retained epoch floor: %d", got)
 	}
 }

@@ -344,6 +344,7 @@ type Hub struct {
 	modWSHandlers         map[string]moduleWSBinding
 	voiceRooms            map[string]map[string]*VoiceParticipant // channel_id -> device_id -> participant
 	voiceDeviceRoom       map[string]string                       // device_id -> channel_id
+	voiceMediaEpochFloor  map[string]int64                        // highest admitted media epoch in the live room
 }
 
 func NewHub(st *store.Store, log *slog.Logger) *Hub {
@@ -359,6 +360,7 @@ func NewHub(st *store.Store, log *slog.Logger) *Hub {
 		modWSHandlers:        make(map[string]moduleWSBinding),
 		voiceRooms:           make(map[string]map[string]*VoiceParticipant),
 		voiceDeviceRoom:      make(map[string]string),
+		voiceMediaEpochFloor: make(map[string]int64),
 	}
 	h.sfu = sfu.NewManagerWithPeerSignaling(func(deviceID, eventType string, payload map[string]any) {
 		h.SendToDevice(deviceID, eventType, payload)
