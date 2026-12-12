@@ -707,19 +707,17 @@ func (h *Hub) notifyOfflineMessage(ctx context.Context, senderUserID, channelID 
 	if h.store == nil {
 		return
 	}
-	allowed, err := h.store.GetChannelAllowedUsers(channelID)
+	ch, err := h.store.GetChannel(channelID)
 	if err != nil {
-		// Never turn a failed or malformed ACL lookup into a room-wide push.
-		h.log.Warn("offline message push suppressed because channel ACL could not be loaded", "channel_id", channelID, "err", err)
+		// Never turn a failed or missing channel lookup into a room-wide push.
+		h.log.Warn("offline message push suppressed because channel could not be loaded", "channel_id", channelID, "err", err)
 		return
 	}
-	allowedSet := make(map[string]struct{}, len(allowed))
-	for _, uid := range allowed {
-		allowedSet[uid] = struct{}{}
-	}
 	senderName := senderUserID
-	if u, err := h.store.GetUserByID(senderUserID); err == nil && u.Username != "" {
-		senderName = u.Username
+	if ch.Kind != "dm" {
+		if u, err := h.store.GetUserByID(senderUserID); err == nil && u.Username != "" {
+			senderName = u.Username
+		}
 	}
 	tokens, err := h.store.ListPushTokens()
 	if err != nil {
@@ -734,13 +732,13 @@ func (h *Hub) notifyOfflineMessage(ctx context.Context, senderUserID, channelID 
 		if pt.UserID == senderUserID || h.IsUserActive(pt.UserID) {
 			continue
 		}
-		if len(allowedSet) > 0 {
-			if _, ok := allowedSet[pt.UserID]; !ok {
-				user, userErr := h.store.GetUserByID(pt.UserID)
-				if userErr != nil || user.Role != "admin" {
-					continue
-				}
-			}
+		user, userErr := h.store.GetUserByID(pt.UserID)
+		if userErr != nil || user.Disabled || user.IsBot {
+			continue
+		}
+		allowed, accessErr := h.store.CanUserAccessChannel(channelID, pt.UserID, user.Role)
+		if accessErr != nil || !allowed {
+			continue
 		}
 		if h.store.GetUserPresenceStatus(pt.UserID) == "dnd" {
 			continue
@@ -749,7 +747,13 @@ func (h *Hub) notifyOfflineMessage(ctx context.Context, senderUserID, channelID 
 			continue
 		}
 		seenTokens[pt.FCMToken] = true
-		if !h.enqueueFCMSend(ps, pt.FCMToken, "HyperCord — Новое сообщение", "От "+senderName+" (#"+channelID+")", "message") {
+		title := "HyperCord — Новое сообщение"
+		body := "От " + senderName + " (#" + channelID + ")"
+		if ch.Kind == "dm" {
+			title = "HyperCord"
+			body = "New message"
+		}
+		if !h.enqueueFCMSend(ps, pt.FCMToken, title, body, "message") {
 			dropped++
 		}
 	}

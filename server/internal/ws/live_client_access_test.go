@@ -132,3 +132,38 @@ func TestLiveClientAccessFailsClosedOnMissingStoreUserOrRevokedDevice(t *testing
 		}
 	})
 }
+
+// A valid persisted principal is the positive control. Invalid input and an
+// unavailable store must never return residual authority.
+func TestLiveClientAccessInputAndStoreFailure(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	seedWSTestPrincipal(t, st, "live-access-user", "live-access-user", "member", "live-access-device")
+	hub := NewHub(st, log)
+	valid := &Client{UserID: "live-access-user", DeviceID: "live-access-device", Role: "member", Active: true}
+	if role, _, active := hub.liveClientAccess(valid); !active || role != "member" {
+		t.Fatalf("positive control rejected: role=%q active=%t", role, active)
+	}
+	assertDenied := func(t *testing.T, c *Client) {
+		t.Helper()
+		role, perms, active := hub.liveClientAccess(c)
+		if active || role != "" || perms != (store.UserPermissions{}) {
+			t.Fatal("invalid or unavailable principal returned authority")
+		}
+	}
+	t.Run("nil client", func(t *testing.T) { assertDenied(t, nil) })
+	t.Run("empty principal", func(t *testing.T) { assertDenied(t, &Client{DeviceID: valid.DeviceID, Role: "member", Active: true}) })
+	t.Run("missing persisted device", func(t *testing.T) {
+		assertDenied(t, &Client{UserID: valid.UserID, DeviceID: "missing-device", Role: "member", Active: true})
+	})
+	t.Run("closed database", func(t *testing.T) {
+		if err := st.Close(); err != nil {
+			t.Fatal(err)
+		}
+		assertDenied(t, valid)
+	})
+}
