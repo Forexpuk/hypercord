@@ -1806,7 +1806,7 @@ func (r *Registry) InvokeAction(ctx context.Context, moduleID, action string, pa
 			r.mu.RUnlock()
 			return nil, err
 		}
-		if cur.generation != expectedGen {
+		if cur != entry || cur.generation != expectedGen {
 			r.mu.RUnlock()
 			return nil, fmt.Errorf("%w: module %q state changed before webhook dispatch", ErrModuleDisabled, moduleID)
 		}

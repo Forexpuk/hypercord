@@ -52,3 +52,9 @@ Verification on `7fa7c8d9a02b5f95e4fad5a7f5b454d2462cd087`, pre-documentation tr
 Ensure registry resources are released on the existing storage-error return path. Preserve the existing failure handling and normal dispatch contract. Extend the existing local fixture to check that ordinary module lifecycle operations and normal action execution resume after storage recovery.
 
 Verification on `466b576b9f411d73ae681606fd1081c51c19e8fd`, pre-documentation tree `5619808e93d6543d618904f84c4f1bc8b9711b6e`: the extended test passed 100/100 repetitions under the Go race detector, the complete modules package race tests passed, and Go vet, formatting and diff checks passed. The fixture uses a memory store and local callback. No pre-fix failure execution, external webhook delivery, full server E2E or hosted gate pass is claimed. This limited correction was implemented directly.
+
+## Installation identity consistency
+
+Retain installation identity as part of the existing webhook admission consistency check. The normal action interface, existing permissions, generation checks and storage error handling are unchanged.
+
+Verification on `1756a3909b5cf61ff56c4b14bd76b7d7840f15a5`, pre-documentation tree `42495c1508bdedbe947c6be5d97042f0e6ff0d5d`: 100/100 repetitions of the existing normal dispatch fixture passed with the Go race detector, as did full modules package race tests, Go vet, formatting and diff checks. The change is verified by source inspection and normal regression coverage; no targeted vulnerability reproduction, external delivery, full runtime E2E or hosted gate pass is claimed. This limited defensive correction was implemented directly.
