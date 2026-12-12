@@ -1,80 +1,34 @@
-name: Nonrelease provenance fixture
+name: Nonrelease reusable checkout fixture
 
 on:
   push:
     branches: [test/provenance-fixture-20261212]
     paths: [.github/workflows/provenance-fixture.yml]
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
-  verify:
-    if: ${{ github.repository == 'Forexpuk/hypercord' && github.ref == 'refs/heads/test/provenance-fixture-20261212' }}
+  admit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      attestations: write
-      id-token: write
-    env:
-      SOURCE_SHA: c8feb46943b6612e21afc57002b5b4ac1d276b42
-      SOURCE_TREE: 88198414ba448981d92ef4df667cdd850d307c6d
+    outputs:
+      sha: ${{ steps.identity.outputs.sha }}
+      tree: ${{ steps.identity.outputs.tree }}
     steps:
-      - name: Checkout trusted fixture workflow implementation
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
-      - name: Checkout historical source without executing it
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: c8feb46943b6612e21afc57002b5b4ac1d276b42
-          path: historical-fixture
-          persist-credentials: false
-      - name: Bind synthetic subject to checked historical source
+      - id: identity
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" && "$SOURCE_SHA" != "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
-          [[ "$(git -C historical-fixture rev-parse HEAD)" == "$SOURCE_SHA" && "$(git -C historical-fixture rev-parse 'HEAD^{tree}')" == "$SOURCE_TREE" ]]
-          [[ -z "$(git -C historical-fixture status --porcelain --untracked-files=all --ignore-submodules=none)" ]]
-          git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
-          invocation="https://github.com/Forexpuk/hypercord/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          jq -n --arg source "$SOURCE_SHA" --arg workflow "$GITHUB_WORKFLOW_SHA" --arg invocation "$invocation" '{schema:1,source_sha:$source,workflow_sha:$workflow,run_invocation:$invocation,artifact_kind:"client-manifest"}' > "$RUNNER_TEMP/split-binding.json"
-          printf 'NONRELEASE HISTORICAL SOURCE FIXTURE ONLY\nsource=%s\nworkflow=%s\ninvocation=%s\n' "$SOURCE_SHA" "$GITHUB_WORKFLOW_SHA" "$invocation" > "$RUNNER_TEMP/split.txt"
-      - name: Attest only synthetic file with ordinary provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/split.txt
-          push-to-registry: false
-      - name: Attest explicit historical source binding
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/split.txt
-          predicate-type: https://hypercord.invalid/attestations/nonrelease-split-binding-fixture/v1
-          predicate-path: ${{ runner.temp }}/split-binding.json
-          push-to-registry: false
-          create-storage-record: false
-      - name: Verify actual online certificates with distinct source and workflow SHA
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh --version | head -1
-          verifier=scripts/tests/nonrelease-source-binding-fixture/verify-release-provenance.sh
-          subject="$RUNNER_TEMP/split.txt"
-          bash "$verifier" "$subject" "$SOURCE_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
-          if bash "$verifier" "$subject" "$GITHUB_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"; then
-            echo 'Wrong selected source accepted'; exit 1
-          fi
-          if bash "$verifier" "$subject" "$SOURCE_SHA" "$SOURCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"; then
-            echo 'Wrong signer workflow accepted'; exit 1
-          fi
-          if bash "$verifier" "$subject" "$SOURCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"; then
-            echo 'Legacy implicit workflow accepted'; exit 1
-          fi
-          if bash "$verifier" "$subject" "$SOURCE_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$((GITHUB_RUN_ATTEMPT+1))"; then
-            echo 'Wrong invocation accepted'; exit 1
-          fi
-          echo 'PASS: actual online split-SHA verifier accepted exact selected source and workflow, rejected wrong source, signer, implicit workflow and attempt'
+          [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" && "$GITHUB_SHA" == "$(git rev-parse HEAD)" ]]
+          printf 'sha=%s\ntree=%s\n' "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
+  checks:
+    needs: [admit]
+    uses: ./.github/workflows/checkout-roles-fixture.yml
+    with:
+      release_sha: ${{ needs.admit.outputs.sha }}
+      release_tree: ${{ needs.admit.outputs.tree }}
+      workflow_sha: ${{ needs.admit.outputs.sha }}
+      workflow_tree: ${{ needs.admit.outputs.tree }}
