@@ -14,6 +14,9 @@ const upstream = new URL(process.env.HC_TEST_URL);
 assert.equal(upstream.protocol, "http:");
 assert.equal(upstream.hostname, "127.0.0.1");
 const setupToken = process.env.HC_TEST_SETUP_TOKEN;
+// Only an explicit test-runner argument selects the focused call scenario.
+assert.ok(process.argv.length === 2 || (process.argv.length === 3 && process.argv[2] === "--rc9-call"), "unknown live browser test mode");
+const callOnly = process.argv[2] === "--rc9-call";
 assert.ok(setupToken, "test setup token required");
 // Four additional reload logins each need a fresh 30-second TOTP step.
 // Keep the original four-minute run budget plus those four steps; the Go
@@ -169,7 +172,16 @@ async function createBrowser() {
       if(spawnError||driver.exitCode!==null||driver.signalCode!==null) throw new Error("geckodriver failed to start");
       try{return (await request("/status"))?.ready===true;}catch{return false;}
     });
-    const result=await request("/session","POST",{capabilities:{alwaysMatch:{browserName:"firefox","moz:firefoxOptions":{args:["-headless"]}}}});
+    const options = {args:["-headless"]};
+    // Only the isolated call test uses synthetic media devices. Normal
+    // authentication/history coverage keeps its existing browser settings.
+    if (callOnly) options.prefs = {
+      "media.navigator.permission.disabled": true,
+      "media.navigator.streams.fake": true,
+      "media.peerconnection.enabled": true,
+      "media.autoplay.default": 0,
+    };
+    const result=await request("/session","POST",{capabilities:{alwaysMatch:{browserName:"firefox","moz:firefoxOptions":options}}});
     browser.session=result.sessionId;
     assert.ok(browser.session,"missing browser session");
     const cmd=(path,method,data)=>request("/session/"+browser.session+path,method,data);
@@ -466,7 +478,163 @@ async function liveSignedWidgetFlow(username, encryptionPassword, totpSecret){
   assert.deepEqual(after,before,"static web export changed during independent package install");
   checks.push("all "+before.length+" static export files unchanged by signed package installation");
 }
-try {
+async function enrollPeer(token, encryptionPassword) {
+  const inviteResponse=await fetch(new URL("/api/invites",base),{
+    method:"POST",headers:{authorization:"Bearer "+token},signal:AbortSignal.timeout(5000),
+  });
+  assert.equal(inviteResponse.status,201,"synthetic invite creation failed");
+  const invite=(await inviteResponse.json()).invite_code;
+  assert.ok(typeof invite==="string"&&invite.length>0,"missing synthetic invite");
+  const peer=await createBrowser();
+  activeBrowser=peer;
+  assert.equal(await sessionFor(peer),null,"peer profile inherited primary session");
+  await clickText("Инвайт");
+  await type('input[placeholder="HC-XXXX-XXXX"]',invite);
+  await type('input[autocomplete="username"]',"browser-e2e-peer");
+  await type('input[autocomplete="new-password"]',encryptionPassword);
+  await type('label.hc-auth-field:nth-of-type(4) input',encryptionPassword);
+  await click(".hc-auth-primary");
+  const peerSecret=await wait("peer TOTP enrollment",()=>evaluate("return document.querySelector('.hc-auth-body code')?.textContent?.trim() || null"));
+  const enrollmentCode=await freshTotp(peerSecret);
+  await type(codeSelector,enrollmentCode);
+  await click(".hc-auth-primary");
+  await waitWorkspace();
+  const peerToken=await wait("peer authenticated session",async()=>(await sessionFor(peer))?.token||null);
+  assert.ok(peerToken!==token,"peer token equals primary token");
+  assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"peer session not accepted");
+  checks.push("independent invited Firefox account enrolled and authenticated");
+  return {peer, peerSecret, peerToken};
+}
+// Real built application, two independent authenticated clients, real WS
+// signaling and real browser RTP. Restrict ICE to local host candidates so
+// the synthetic test never relies on public STUN/TURN infrastructure.
+async function liveCallFlow(primary, peer, token, peerToken) {
+  const identities = await Promise.all([sessionFor(primary), sessionFor(peer)]);
+  const epochs = async bearer => {
+    const response = await api("/api/room/keys", bearer);
+    if (!response.ok) return [];
+    return (await response.json()).keys.map(key => Number(key.epoch));
+  };
+  await wait("both call accounts have the same room key epoch", async () => {
+    const [a,b] = await Promise.all([epochs(token), epochs(peerToken)]);
+    return a.length && b.length && Math.max(...a) === Math.max(...b);
+  });
+  for (const [index,browser] of [primary,peer].entries()) {
+    activeBrowser = browser;
+    // Keep actual peer connections and all native methods. Only configuration
+    // of ICE servers is constrained; the observer records actual RTP stats.
+    await evaluate(`
+      const Native = window.RTCPeerConnection;
+      window.__rc9CallPeers = [];
+      window.__rc9CallTracks = new Set();
+      window.RTCPeerConnection = class extends Native {
+        constructor(options) {
+          super({...options,iceServers:[],iceCandidatePoolSize:0});
+          window.__rc9CallPeers.push(this);
+        }
+      };
+      return true;
+    `);
+    const dm = '[data-view="dm:' + identities[1-index].userId + '"]';
+    await click(dm);
+    await wait("DM selected", () => evaluate("return document.querySelector(arguments[0])?.getAttribute('aria-current')==='true' && Boolean(document.querySelector('.dm-call-actions button'))",[dm]));
+  }
+  activeBrowser = primary;
+  await openAccountSettings();
+  await click("#settings-tab-media");
+  // This is the first checkbox in the media panel, the explicit E2EE option.
+  const e2eeSelector = '#settings-panel-media label.pref:first-of-type input[type="checkbox"]';
+  assert.equal(await evaluate("return document.querySelector(arguments[0])?.checked",[e2eeSelector]),false);
+  await click(e2eeSelector);
+  await wait("caller enables media E2EE",()=>evaluate("return document.querySelector(arguments[0])?.checked",[e2eeSelector]));
+  await click('[data-testid="settings-dialog-close-btn"]');
+  await click(".dm-call-actions button:nth-child(2)");
+  activeBrowser = peer;
+  const incoming = '[data-testid="incoming-call-island"]';
+  await wait("actual incoming encrypted video call",()=>evaluate("return document.querySelector(arguments[0])?.dataset.expanded==='true' && document.querySelector('#call-incoming-protection')?.textContent.includes('Media E2EE v4') && document.querySelectorAll(arguments[0]+' .call-incoming-accept').length===2",[incoming]),30000);
+  assert.equal(await evaluate("return document.querySelectorAll('audio[data-remote-audio]').length"),0,"callee receives media before acceptance");
+  assert.equal(await evaluate("return window.__rc9CallPeers.length"),0,"callee opens peer connection before accepting");
+  assert.equal(await evaluate("return document.querySelector(arguments[0]+' .call-incoming-accept:last-child').getAttribute('aria-label')",[incoming]),"С видео (E2EE)","callee must explicitly consent to encrypted video");
+  await click(incoming+" .call-incoming-accept:last-child");
+  const statsScript = `
+    const done = arguments[arguments.length-1];
+    (async()=>{
+      const pcs = window.__rc9CallPeers.filter(pc=>pc.connectionState!=="closed");
+      const counts={inAudio:0,outAudio:0,inVideo:0,outVideo:0,connected:false,
+        video: false,audio:false,enabledAudio: false,localTracks:0,
+        activePeers:pcs.length,transformedSenders:0,transformedReceivers:0};
+      for(const pc of pcs) {
+        counts.connected ||= pc.connectionState==="connected";
+        for(const report of (await pc.getStats()).values()){
+          const kind=report.kind||report.mediaType;
+          if(report.type==="inbound-rtp"&&kind==="audio") counts.inAudio+=report.packetsReceived||0;
+          if(report.type==="outbound-rtp"&&kind==="audio") counts.outAudio+=report.packetsSent||0;
+          if(report.type==="inbound-rtp"&&kind==="video") counts.inVideo+=report.framesDecoded||0;
+          if(report.type==="outbound-rtp"&&kind==="video") counts.outVideo+=report.framesEncoded||0;
+        }
+        for(const sender of pc.getSenders()){
+          if(sender.track?.readyState==="live") {
+            counts.localTracks++;
+            window.__rc9CallTracks.add(sender.track);
+            if(sender.transform instanceof RTCRtpScriptTransform) counts.transformedSenders++;
+          }
+          if(sender.track?.kind==="audio"&&sender.track.enabled) counts.enabledAudio=true;
+        }
+        const inbound=new Set(pc.getReceivers().map(receiver=>receiver.track));
+        for(const receiver of pc.getReceivers()) {
+          if(receiver.track?.readyState==="live" && receiver.transform instanceof RTCRtpScriptTransform)
+            counts.transformedReceivers++;
+        }
+        counts.video ||= Array.from(document.querySelectorAll("video")).some(el=>
+          el.videoWidth>0&&el.videoHeight>0&&!el.paused&&el.srcObject?.getVideoTracks().some(track=>inbound.has(track)));
+        counts.audio ||= Array.from(document.querySelectorAll("audio[data-remote-audio]")).some(el=>
+          !el.paused&&!el.muted&&el.srcObject?.getAudioTracks().some(track=>inbound.has(track)));
+      }
+      done(counts);
+    })().catch(error=>done({error:String(error)}));
+  `;
+  const stats = () => command("/execute/async","POST",{script:statsScript,args:[]});
+  const evidence=[];
+  for(const browser of [primary,peer]) {
+    activeBrowser=browser;
+    let last;
+    const state=await wait("connected UI with bidirectional audio and decoded video",async()=>{
+      last=await stats();
+      const shown=await evaluate("return document.querySelector('#call-inline')?.dataset.callState==='connected' && !document.querySelector('#call-inline').hidden && document.querySelector('#call-inline')?.textContent.includes('Media E2EE v4')");
+      return shown&&last.connected&&last.activePeers===1&&last.localTracks===2&&
+        last.transformedSenders===2&&last.transformedReceivers===2&&
+        last.inAudio>10&&last.outAudio>10&&last.inVideo>=30&&last.outVideo>=30&&last.audio&&last.video?last:false;
+    },45000).catch(async error=>{
+      console.log(JSON.stringify({last,ui:await evaluate("return {notice:document.querySelector('#notice')?.textContent,call:document.querySelector('#call-inline')?.textContent?.slice(0,500),island:document.querySelector('#call-hidden-bar')?.textContent,peers:window.__rc9CallPeers.map(p=>({state:p.connectionState,ice:p.iceConnectionState,signaling:p.signalingState}))}")}));
+      throw error;
+    });
+    evidence.push(state);
+  }
+  checks.push("two authenticated clients negotiate Media E2EE v4 with bidirectional real RTP and decoded remote video in the actual RC9 surface");
+  activeBrowser=primary;
+  const before=await stats();
+  await click('[data-view="general"]');
+  await wait("connected compact island without automatic PiP",()=>evaluate("return document.querySelector('#call-hidden-bar')?.dataset.connected==='true' && !document.querySelector('#demo-call-dialog')?.open && document.querySelector('#call-inline')?.hidden"));
+  await wait("live media continues while island is visible",async()=>{
+    const now=await stats();
+    return now.connected&&now.audio&&now.inAudio>before.inAudio&&now.inVideo>before.inVideo;
+  });
+  await click("#call-hidden-bar .call-island-mic");
+  await wait("island mutes the live microphone track",async()=>!(await stats()).enabledAudio&&await evaluate("return document.querySelector('#call-hidden-bar .call-island-mic')?.getAttribute('aria-pressed')==='true'"));
+  await click("#call-hidden-bar .call-island-mic");
+  await wait("island unmutes the live microphone track",async()=>(await stats()).enabledAudio);
+  await click("#call-hidden-bar-jump");
+  await wait("return to connected inline call",()=>evaluate("return !document.querySelector('#call-inline')?.hidden && !document.querySelector('#call-hidden-bar')"));
+  checks.push("navigation preserves real media; compact island controls actual sender microphone and returns to call");
+  await click("#call-finish");
+  for(const browser of [primary,peer]) {
+    activeBrowser=browser;
+    await wait("call UI and peer connection cleaned up",()=>evaluate("return document.querySelector('#call-inline')?.hidden && !document.querySelector('#call-hidden-bar') && !document.querySelector('[data-testid=incoming-call-island]') && !document.querySelector('audio[data-remote-audio]') && window.__rc9CallPeers.length>0 && window.__rc9CallPeers.every(pc=>pc.connectionState==='closed') && window.__rc9CallTracks.size===2 && [...window.__rc9CallTracks].every(track=>track.readyState==='ended')"));
+  }
+  checks.push("actual hangup closes peer connections, stops capture tracks and clears both RC9 surfaces");
+  console.log(JSON.stringify({mediaEvidence:evidence}));
+}
+async function runLiveApp() {
   const encryptionPassword = "browser-e2e-encryption-password";
   const primary=await createBrowser();
   activeBrowser=primary;
@@ -496,6 +664,12 @@ try {
   assert.equal((await api("/api/users/me/permissions",token)).status,200,"authenticated API denied");
   assert.equal(await evaluate("return localStorage.getItem('hc_web_session')===null && sessionStorage.getItem('hc_web_session')===null"),true,"browser persisted a bearer session token");
   checks.push("real setup and TOTP login with memory-only bearer session");
+  if (callOnly) {
+    const {peer, peerToken}=await enrollPeer(token,encryptionPassword);
+    await liveCallFlow(primary, peer, token, peerToken);
+    console.log(JSON.stringify({browser:"Firefox",checks,ok:true}));
+    return;
+  }
   const text="browser-e2e-message";
   await find("#draft");
   await type("#draft",text);
@@ -592,30 +766,8 @@ try {
   assert.equal(await evaluate("return document.querySelector('[data-testid=\"security-v2-panel\"]')?.innerText.includes('зарегистрирован')===true"),true,"PQC registration UI did not report success");
   await click('[data-testid="settings-dialog-close-btn"]');
   checks.push("Firefox client atomically registers ML-KEM-1024 generation 2 and pins the signed record");
-  const inviteResponse=await fetch(new URL("/api/invites",base),{
-    method:"POST",headers:{authorization:"Bearer "+token},signal:AbortSignal.timeout(5000),
-  });
-  assert.equal(inviteResponse.status,201,"synthetic invite creation failed");
-  const invite=(await inviteResponse.json()).invite_code;
-  assert.ok(typeof invite==="string"&&invite.length>0,"missing synthetic invite");
-  const peer=await createBrowser();
-  activeBrowser=peer;
-  assert.equal(await sessionFor(peer),null,"peer profile inherited primary session");
-  await clickText("Инвайт");
-  await type('input[placeholder="HC-XXXX-XXXX"]',invite);
-  await type('input[autocomplete="username"]',"browser-e2e-peer");
-  await type('input[autocomplete="new-password"]',encryptionPassword);
-  await type('label.hc-auth-field:nth-of-type(4) input',encryptionPassword);
-  await click(".hc-auth-primary");
-  const peerSecret=await wait("peer TOTP enrollment",()=>evaluate("return document.querySelector('.hc-auth-body code')?.textContent?.trim() || null"));
-  const enrollmentCode=await freshTotp(peerSecret);
-  await type(codeSelector,enrollmentCode);
-  await click(".hc-auth-primary");
-  await waitWorkspace();
-  let peerToken=await wait("peer authenticated session",async()=>(await sessionFor(peer))?.token||null);
-  assert.ok(peerToken!==token,"peer token equals primary token");
-  assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"peer session not accepted");
-  checks.push("independent invited Firefox account enrolled and authenticated");
+  const {peer, peerSecret, peerToken: initialPeerToken}=await enrollPeer(token,encryptionPassword);
+  let peerToken=initialPeerToken;
   const latestEpoch=async()=>{
     const session=await sessionFor(activeBrowser);
     if(!session) return 0;
@@ -825,6 +977,9 @@ try {
   await wait("revoked peer session",async()=>(await api("/api/users/me/permissions",peerToken)).status===401);
   checks.push("independent account sessions revoke separately");
   console.log(JSON.stringify({browser:"Firefox",checks,ok:true}));
+}
+try {
+  await runLiveApp();
 } finally {
   const cleanup=await Promise.allSettled(browsers.map(closeBrowser));
   try {
