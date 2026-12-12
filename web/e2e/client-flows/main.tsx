@@ -17,7 +17,7 @@ import { runPasskeyRegistrationFlow } from "./passkey-registration";
 import { runMonitorLocalizationFlow } from "./monitor-localization";
 import { runLayoutGripLocalizationFlow } from "./layout-grip-localization";
 import { runShortcutsLocalizationFlow } from "./shortcuts-localization";
-import { runProfileLocalizationFlow } from "./profile-localization";
+import { runProfileLocalizationFlow, runUnifiedProfileFlow } from "./profile-localization";
 import { runSearchLocalizationFlow } from "./search-localization";
 import { runPaletteLocalizationFlow } from "./palette-localization";
 import { runWorkspacePaletteLocalizationFlow } from "./workspace-palette-localization";
@@ -176,6 +176,7 @@ function App() {
       checks.push(...await runLayoutGripLocalizationFlow());
       checks.push(...await runShortcutsLocalizationFlow());
       checks.push(...await runProfileLocalizationFlow());
+      checks.push(...await runUnifiedProfileFlow());
       checks.push(...await runSearchLocalizationFlow());
       checks.push(...await runPaletteLocalizationFlow());
       checks.push(...await runWorkspacePaletteLocalizationFlow());

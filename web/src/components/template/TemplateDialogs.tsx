@@ -132,18 +132,7 @@ export function StudioDialog({
 }
 
 /* ---------------- 1. PROFILE DIALOG ---------------- */
-export function ProfileDialog({
-  open,
-  onClose,
-  session,
-  selfMember,
-  presenceStatus,
-  onSaveProfile,
-  onLogout,
-  onOpenSecurity,
-}: {
-  open: boolean;
-  onClose: () => void;
+export interface ProfileFormProps {
   session: SessionData;
   selfMember?: Member | null;
   presenceStatus: string;
@@ -157,28 +146,163 @@ export function ProfileDialog({
   }) => Promise<void>;
   onLogout: () => void;
   onOpenSecurity: () => void;
-}) {
-  const t = useCoreMessages();
-  const [displayName, setDisplayName] = useState("");
-  const [bio, setBio] = useState("");
-  const [statusText, setStatusText] = useState("");
-  const [avatarColor, setAvatarColor] = useState("#6986a8");
-  const [avatarUrl, setAvatarUrl] = useState("");
-  const [saving, setSaving] = useState(false);
+  onClose: () => void;
+}
 
+export function ProfileForm({
+  session, selfMember, presenceStatus, onSaveProfile, onLogout, onOpenSecurity, onClose, embedded = false,
+}: ProfileFormProps & { embedded?: boolean }) {
+  const t = useCoreMessages();
+  const [displayName, setDisplayName] = useState(selfMember?.display_name || session.username);
+  const [bio, setBio] = useState(selfMember?.bio || "");
+  const [statusText, setStatusText] = useState(selfMember?.status_text || "");
+  // These fields are not editable here. Preserve the latest server values
+  // instead of overwriting an unrelated avatar update with a stale draft.
+  const avatarColor = selfMember?.avatar_color || "#6986a8";
+  const avatarUrl = selfMember?.avatar_url || "";
+  const [saving, setSaving] = useState(false);
+  const [result, setResult] = useState<"saved" | "error" | null>(null);
+  const dirtyRef = useRef(false);
+  const savingRef = useRef(false);
+  const mountedRef = useRef(true);
   useEffect(() => {
-    if (!open) return;
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  useEffect(() => {
+    if (dirtyRef.current || savingRef.current) return;
     setDisplayName(selfMember?.display_name || session.username);
     setBio(selfMember?.bio || "");
     setStatusText(selfMember?.status_text || "");
-    setAvatarColor(selfMember?.avatar_color || "#6986a8");
-    setAvatarUrl(selfMember?.avatar_url || "");
-  }, [open, selfMember, session.username]);
-
+  }, [selfMember, session.username]);
   const statusLabel = t(presenceStatus === "dnd" ? "dialogs.profile.presence.dnd" : presenceStatus === "idle" ? "dialogs.profile.presence.idle" : "dialogs.profile.presence.online");
-
   return (
-    <StudioDialog id="profile-dialog" open={open} onClose={onClose} labelledBy="profile-title">
+    <form
+      id="profile-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (savingRef.current) return;
+        savingRef.current = true;
+        setSaving(true);
+        setResult(null);
+        const patch = {
+          display_name: displayName.trim() || session.username,
+          bio: bio.trim(),
+          avatar_color: avatarColor,
+          avatar_url: avatarUrl,
+          status_text: statusText.trim(),
+          status_color: selfMember?.status_color || "#6986a8",
+        };
+        try {
+          await onSaveProfile(patch);
+          if (!mountedRef.current) return;
+          dirtyRef.current = false;
+          setDisplayName(patch.display_name);
+          setBio(patch.bio);
+          setStatusText(patch.status_text);
+          if (embedded) setResult("saved");
+          else onClose();
+        } catch {
+          if (mountedRef.current) setResult("error");
+        } finally {
+          savingRef.current = false;
+          if (mountedRef.current) setSaving(false);
+        }
+      }}
+    >
+      <div className={embedded ? "profile-form-body" : "modal-body"}>
+        <div className="profile-identity">
+          <TemplateAvatar
+            member={{
+              display_name: displayName || session.username,
+              username: session.username,
+              avatar_color: avatarColor,
+              avatar_url: avatarUrl,
+            }}
+            className="identity-icon"
+          />
+          <div>
+            <b id="profile-name">{displayName || session.username}</b>
+            <small>@{session.username} · {t(session.role === "admin" ? "dialogs.profile.role.admin" : "dialogs.profile.role.member")}</small>
+          </div>
+          <span className={embedded ? "profile-status" : "soft-badge"} id="profile-badge">
+            {statusLabel}
+          </span>
+        </div>
+        <div className="account-profile-fields">
+          {!embedded && <p className="group-caption">{t("dialogs.profile.group")}</p>}
+          <label className="field">
+            {t("dialogs.profile.name")}
+            <input
+              id="display-name"
+              maxLength={32}
+              autoComplete="off"
+              value={displayName}
+              readOnly={saving}
+              onChange={(e) => { dirtyRef.current = true; setResult(null); setDisplayName(e.target.value); }}
+            />
+          </label>
+          <label className="field">
+            {t("dialogs.profile.bio")}
+            <textarea
+              id="profile-bio"
+              maxLength={200}
+              rows={3}
+              placeholder={t("dialogs.profile.bio.placeholder")}
+              value={bio}
+              readOnly={saving}
+              onChange={(e) => { dirtyRef.current = true; setResult(null); setBio(e.target.value); }}
+            />
+          </label>
+          <label className="field">
+            {t("dialogs.profile.status")}
+            <input
+              maxLength={40}
+              placeholder={t("dialogs.profile.status.placeholder")}
+              value={statusText}
+              readOnly={saving}
+              onChange={(e) => { dirtyRef.current = true; setResult(null); setStatusText(e.target.value); }}
+            />
+          </label>
+        </div>
+      </div>
+      {result && <p className="profile-save-result" role={result === "error" ? "alert" : "status"}>
+        {t(result === "error" ? "dialogs.profile.saveError" : "dialogs.profile.saved")}
+      </p>}
+      <footer className={embedded ? "profile-form-actions" : "modal-foot"}>
+        <div className="actions">
+          <button
+            type="button"
+            data-testid="profile-open-security-btn"
+            className="secondary"
+            onClick={() => {
+              if (!embedded) onClose();
+              onOpenSecurity();
+            }}
+          >
+            {t("dialogs.profile.security")}
+          </button>
+          <button type="button" className="secondary" onClick={onLogout}>
+            {t("settings.security.logout")}
+          </button>
+        </div>
+        <div className="actions">
+          <button type="button" className="secondary" id="profile-cancel" onClick={onClose}>
+            {t("dialogs.profile.cancel")}
+          </button>
+          <button type="submit" className="primary" disabled={saving}>
+            {t(saving ? "dialogs.profile.saving" : "dialogs.profile.save")}
+          </button>
+        </div>
+      </footer>
+    </form>
+  );
+}
+
+export function ProfileDialog({open, ...props}: ProfileFormProps & {open: boolean}) {
+  const t = useCoreMessages();
+  return (
+    <StudioDialog id="profile-dialog" open={open} onClose={props.onClose} labelledBy="profile-title">
       <section className="modal">
         <header className="modal-head">
           <div className="modal-heading">
@@ -188,110 +312,11 @@ export function ProfileDialog({
               <p>{t("dialogs.profile.description")}</p>
             </div>
           </div>
-          <button type="button" className="x" aria-label={t("dialogs.profile.close")} onClick={onClose}>
+          <button type="button" className="x" aria-label={t("dialogs.profile.close")} onClick={props.onClose}>
             <TIcon id="studio-x" />
           </button>
         </header>
-        <form
-          id="profile-form"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setSaving(true);
-            try {
-              await onSaveProfile({
-                display_name: displayName.trim() || session.username,
-                bio: bio.trim(),
-                avatar_color: avatarColor,
-                avatar_url: avatarUrl,
-                status_text: statusText.trim(),
-                status_color: selfMember?.status_color || "#6986a8",
-              });
-              onClose();
-            } finally {
-              setSaving(false);
-            }
-          }}
-        >
-          <div className="modal-body">
-            <div className="profile-identity">
-              <TemplateAvatar
-                member={{
-                  display_name: displayName || session.username,
-                  username: session.username,
-                  avatar_color: avatarColor,
-                  avatar_url: avatarUrl,
-                }}
-                className="identity-icon"
-              />
-              <div>
-                <b id="profile-name">{displayName || session.username}</b>
-                <small>@{session.username} · {t(session.role === "admin" ? "dialogs.profile.role.admin" : "dialogs.profile.role.member")}</small>
-              </div>
-              <span className="soft-badge" id="profile-badge">
-                {statusLabel}
-              </span>
-            </div>
-            <div className="account-profile-fields">
-              <p className="group-caption">{t("dialogs.profile.group")}</p>
-              <label className="field">
-                {t("dialogs.profile.name")}
-                <input
-                  id="display-name"
-                  maxLength={32}
-                  autoComplete="off"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                />
-              </label>
-              <label className="field">
-                {t("dialogs.profile.bio")}
-                <textarea
-                  id="profile-bio"
-                  maxLength={200}
-                  rows={3}
-                  placeholder={t("dialogs.profile.bio.placeholder")}
-                  value={bio}
-                  onChange={(e) => setBio(e.target.value)}
-                />
-              </label>
-              <label className="field">
-                {t("dialogs.profile.status")}
-                <input
-                  maxLength={40}
-                  placeholder={t("dialogs.profile.status.placeholder")}
-                  value={statusText}
-                  onChange={(e) => setStatusText(e.target.value)}
-                />
-              </label>
-            </div>
-          </div>
-          <footer className="modal-foot">
-            <div className="actions">
-              <button
-                type="button"
-                data-testid="profile-open-security-btn"
-                className="secondary"
-                onClick={() => {
-                  onClose();
-                  onOpenSecurity();
-                }}
-              >
-                {t("dialogs.profile.security")}
-              </button>
-              <button type="button" className="secondary" onClick={onLogout}>
-                {t("settings.security.logout")}
-              </button>
-            </div>
-            <div className="actions">
-              <button type="button" className="secondary" id="profile-cancel" onClick={onClose}>
-                {t("dialogs.profile.cancel")}
-              </button>
-              <button type="submit" className="primary" disabled={saving}>
-                {t(saving ? "dialogs.profile.saving" : "dialogs.profile.save")}
-              </button>
-            </div>
-          </footer>
-        </form>
+        {open && <ProfileForm key={props.session.userId} {...props}/>}
       </section>
     </StudioDialog>
   );

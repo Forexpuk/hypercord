@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 unified profile and settings](changelogs/2026-12-12-design-system-rc9-unified-profile.md).
+
 UI: [RC9 rendered settings material and bounded preferences](changelogs/2026-12-12-design-system-rc9-visual-settings.md).
 
 UI: [RC9 populated voice directory and DM geometry](changelogs/2026-12-12-design-system-rc9-voice-directory.md).

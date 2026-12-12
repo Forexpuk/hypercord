@@ -11,7 +11,7 @@ import { DeviceListError, fetchActiveDevices, type ActiveDevice } from "@/lib/de
 import { logger, type LogLevel } from "@/lib/logger";
 import { formatPttKeyLabel } from "@/lib/push-to-talk";
 import { formatBytes, type UnifiedSettingsTab } from "@/lib/app-types";
-import { StudioDialog, ScrollPreferenceSelect, type TemplateUIPrefs } from "./TemplateDialogs";
+import { StudioDialog, ProfileForm, ScrollPreferenceSelect, type ProfileFormProps, type TemplateUIPrefs } from "./TemplateDialogs";
 import { TIcon } from "./TemplateIcons";
 import type { LayoutResetStatus } from "@/hooks/useResizableLayout";
 import { formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageLookup } from "@/lib/localization/core-messages";
@@ -36,6 +36,7 @@ export type { UnifiedSettingsTab } from "@/lib/app-types";
 export interface TemplateSettingsDialogProps {
   open: boolean;
   initialTab?: UnifiedSettingsTab;
+  profile?: Omit<ProfileFormProps, "onClose" | "onOpenSecurity">;
   onClose: () => void;
   uiPrefs: TemplateUIPrefs;
   onSaveUiPrefs: (next: TemplateUIPrefs) => void;
@@ -126,6 +127,7 @@ function MiniSparkline({ title, unit, values, stroke }: { title: string; unit: "
 export function TemplateSettingsDialog({
   open,
   initialTab = "appearance",
+  profile,
   onClose,
   uiPrefs,
   onSaveUiPrefs,
@@ -161,6 +163,7 @@ export function TemplateSettingsDialog({
   const t = useCoreMessages();
 
   const visibleTabs = [
+    ...(profile ? [{ id: "profile" as const, label: t("dialogs.profile.title"), icon: "people", group: "core" }] : []),
     { id: "appearance" as const, label: t("settings.appearance.title"), icon: "tiles", group: "core" },
     { id: "messages" as const, label: t("settings.messages.title"), icon: "hash", group: "core" },
     { id: "notifications" as const, label: t("settings.notifications.title"), icon: "bell", group: "core" },
@@ -243,6 +246,11 @@ export function TemplateSettingsDialog({
   // Client logs (in Monitor tab)
   const [logEntries, setLogEntries] = useState(() => logger.getEntries());
   const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const settingsContentRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (open) settingsContentRef.current?.scrollTo({top: 0, behavior: "instant" as ScrollBehavior});
+  }, [open, tab]);
+
 
   // Opening directly into a role-gated category must also reveal its
   // selected tab when the compact navigation strip scrolls horizontally.
@@ -372,18 +380,18 @@ export function TemplateSettingsDialog({
             </span>
             <div>
               <h3 id="settings-title">{t("settings.shell.title")}</h3>
-              <p>{t("settings.shell.description")}</p>
+              <p>{t(tab === "profile" ? "dialogs.profile.description" : "settings.shell.description")}</p>
             </div>
           </div>
           <div className="modal-head-actions">
-            <span
+            {tab !== "profile" && <span
               className={`soft-badge settings-autosave-badge${savedNotice ? " is-saved" : ""}`}
               data-testid="settings-autosave-status"
               role="status"
               aria-live="polite"
             >
               {t(savedNotice ? "settings.shell.saved" : "settings.shell.autosave")}
-            </span>
+            </span>}
             <button type="button" data-testid="settings-dialog-close-btn" className="x" aria-label={t("settings.shell.close")} onClick={onClose}>
               <TIcon id="studio-x" />
             </button>
@@ -420,7 +428,19 @@ export function TemplateSettingsDialog({
               })}
             </div>
 
-            <div className="settings-content">
+            <div className="settings-content" ref={settingsContentRef}>
+              {profile && (
+                <section className="settings-panel" id="settings-panel-profile" role="tabpanel"
+                  aria-labelledby="settings-tab-profile" hidden={tab !== "profile"}>
+                  <h4>{t("dialogs.profile.title")}</h4>
+                  <p>{t("dialogs.profile.description")}</p>
+                  <ProfileForm key={JSON.stringify([profile.session.userId, profile.session.deviceId, profile.session.token])}
+                    {...profile} embedded onClose={onClose} onOpenSecurity={() => {
+                      setTab("security");
+                      tabBtnRefs.current.security?.focus();
+                    }}/>
+                </section>
+              )}
               {/* 1. ИНТЕРФЕЙС (v14 exact + Размеры панелей / Сбросить все) */}
               <section
                 className="settings-panel"

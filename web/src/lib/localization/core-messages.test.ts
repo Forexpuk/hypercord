@@ -4,7 +4,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(696);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(698);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
       "call.common.decline",
       "call.common.hide",
@@ -567,6 +567,8 @@ describe("Embedded Core settings catalog", () => {
       "dialogs.profile.role.admin",
       "dialogs.profile.role.member",
       "dialogs.profile.save",
+      "dialogs.profile.saveError",
+      "dialogs.profile.saved",
       "dialogs.profile.saving",
       "dialogs.profile.security",
       "dialogs.profile.status",

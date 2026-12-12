@@ -56,6 +56,7 @@ export interface PendingTotpState {
 }
 
 export type UnifiedSettingsTab =
+  | "profile"
   | "appearance"
   | "messages"
   | "notifications"

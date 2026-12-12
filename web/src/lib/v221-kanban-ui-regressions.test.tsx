@@ -408,7 +408,7 @@ describe("v2.2.1 Kanban UI regressions", () => {
     expect(inlineHtml).toContain("↑120 / ↓118");
   });
 
-  it("Kanban #4: preserves monitoring access directly above Settings for regular members without compiled pet and shows RAM in ServerMonitorModal", () => {
+  it("Kanban #4: preserves monitoring access directly above unified account settings for regular members without compiled pet and shows RAM in ServerMonitorModal", () => {
     const html = renderWorkspace([], {}, "member");
     const railFooterStart = html.indexOf('class="rail-footer"');
     expect(railFooterStart).toBeGreaterThan(-1);
@@ -417,8 +417,10 @@ describe("v2.2.1 Kanban UI regressions", () => {
     const settingsIdx = railFooterSlice.indexOf('data-open-settings=""');
     const avatarIdx = railFooterSlice.indexOf('class="account-avatar"');
     expect(petIdx).toBeGreaterThan(-1);
-    expect(settingsIdx).toBeGreaterThan(petIdx);
-    expect(avatarIdx).toBeGreaterThan(settingsIdx);
+    expect(avatarIdx).toBeGreaterThan(petIdx);
+    expect(settingsIdx).toBeGreaterThan(avatarIdx);
+    expect(railFooterSlice).toContain('class="account-avatar" data-open-settings=""');
+    expect(railFooterSlice.match(/data-open-settings=""/g)).toHaveLength(1);
     expect(railFooterSlice).not.toContain('data-testid="tamagotchi-pet"');
     expect(railFooterSlice).toContain('data-monitor-state="ok"');
 

@@ -83,7 +83,6 @@ import {
   MessageSearchDialog,
   PaletteDialog,
   PluginsDialog,
-  ProfileDialog,
   ShortcutsDialog,
   StudioDialog,
   ThreadDialog,
@@ -573,9 +572,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const [copyFallbackText, setCopyFallbackText] = useState<string | null>(null);
 
   // Studio Dialog open states (ALL unified Graphite)
-  const [profileOpen, setProfileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<UnifiedSettingsTab>("appearance");
+  const [settingsTab, setSettingsTab] = useState<UnifiedSettingsTab>("profile");
   const [filesOpen, setFilesOpen] = useState(false);
   const [filesChannelFilter, setFilesChannelFilter] = useState<string | null>(null);
   const [filesSelectedMsgId, setFilesSelectedMsgId] = useState<string | null>(null);
@@ -657,7 +655,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const internalDragRef = useRef(false);
   const msgDomMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
 
-  const openUnifiedSettings = useCallback((initial: UnifiedSettingsTab = "appearance") => {
+  const openUnifiedSettings = useCallback((initial: UnifiedSettingsTab = "profile") => {
     setSettingsTab(initial);
     setSettingsOpen(true);
   }, []);
@@ -1425,7 +1423,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         ...group("actions"),
         ...labels("dialogs.profile.title", "palette.action.profile.detail", "profile account профиль"),
         icon: "people",
-        run: () => setProfileOpen(true),
+        run: () => openUnifiedSettings("profile"),
       },
       {
         id: "act-files",
@@ -1869,7 +1867,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       {...participantContextProps(m.user_id)}
                       onClick={() => {
                         setMembersDrawerOpen(false);
-                        if (isSelf) setProfileOpen(true);
+                        if (isSelf) openUnifiedSettings("profile");
                         else if (!m.is_bot) void onOpenOrCreateDM(m.user_id);
                       }}
                     >
@@ -2237,21 +2235,12 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             ))}
             <button
               type="button"
-              className="icon"
+              className="account-avatar"
               data-open-settings=""
+              data-testid="workspace-profile-btn"
               aria-label={t("settings.shell.title")}
               title={t("settings.shell.title")}
-              onClick={() => openUnifiedSettings("appearance")}
-            >
-              <TIcon id="tune" />
-            </button>
-            <button
-              type="button"
-              className="account-avatar"
-              data-testid="workspace-profile-btn"
-              aria-label={t("dialogs.profile.title")}
-              title={t("dialogs.profile.title")}
-              onClick={() => setProfileOpen(true)}
+              onClick={() => openUnifiedSettings("profile")}
             >
               <TemplateAvatar member={selfMember} name={session.username} className="member-avatar" />
             </button>
@@ -2304,7 +2293,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               className="brand-name"
               type="button"
               id="brand-name"
-              onClick={() => setProfileOpen(true)}
+              onClick={() => openUnifiedSettings("profile")}
             >
               {memberDisplayName(selfMember, session.username)}
             </button>
@@ -2675,24 +2664,17 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               type="button"
               data-open-settings=""
               onClick={() => {
+                // The drawer closes before the dialog opens; return focus
+                // to its visible opener rather than the hidden avatar.
+                shellRef.current?.querySelector<HTMLButtonElement>(".open-nav")?.focus({preventScroll: true});
                 setNavOpenMobile(false);
-                openUnifiedSettings("appearance");
-              }}
-            >
-              <TIcon id="tune" />
-              <span>{t("settings.shell.title")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setNavOpenMobile(false);
-                setProfileOpen(true);
+                openUnifiedSettings("profile");
               }}
             >
               <span className="account-avatar">
                 <TemplateAvatar member={selfMember} name={session.username} className="member-avatar" />
               </span>
-              <span>{t("dialogs.profile.title")}</span>
+              <span>{t("settings.shell.title")}</span>
             </button>
           </div>
         </aside>
@@ -4119,20 +4101,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       )}
 
       {/* ALL UNIFIED GRAPHITE STUDIO DIALOGS */}
-      <ProfileDialog
-        open={profileOpen}
-        onClose={() => setProfileOpen(false)}
-        session={session}
-        selfMember={selfMember}
-        presenceStatus={myPresenceStatus}
-        onSaveProfile={onSaveProfile}
-        onLogout={onLogout}
-        onOpenSecurity={() => openUnifiedSettings("security")}
-      />
-
       <TemplateSettingsDialog
         open={settingsOpen}
         initialTab={settingsTab}
+        profile={{ session, selfMember, presenceStatus: myPresenceStatus, onSaveProfile, onLogout }}
         onClose={() => setSettingsOpen(false)}
         uiPrefs={uiPrefs}
         onSaveUiPrefs={(next) => {

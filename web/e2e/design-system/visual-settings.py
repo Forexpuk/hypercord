@@ -67,6 +67,35 @@ try:
                 dlg=page.locator("#settings-dialog")
                 page.wait_for_function("document.querySelector('#settings-dialog').open")
                 tab=dlg.locator("#settings-tab-appearance")
+                if kind=="product":
+                    assert dlg.locator("#settings-tab-profile").count()==1, "Unified profile tab missing"
+                    page.wait_for_function("document.querySelector('#settings-tab-profile').getAttribute('aria-selected')==='true'")
+                    assert not page.locator("#profile-dialog").count()
+                    assert dlg.locator("#settings-tab-profile").evaluate("el=>el===el.parentElement.querySelector('[role=tab]')")
+                if kind=="reference":
+                    dlg.locator("#settings-tab-profile").click()
+                page.wait_for_function("!document.querySelector('#settings-panel-profile').hidden")
+                page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+                pair[kind+"-profile"]=page.evaluate("""()=>{
+                  const q=s=>{const e=document.querySelector('#settings-panel-profile '+s),r=e.getBoundingClientRect(),c=getComputedStyle(e);
+                    return {w:r.width,h:r.height,radius:c.borderRadius,font:c.fontSize,bg:c.backgroundColor}};
+                  return {avatar:q('.identity-icon'),name:q('#display-name'),bio:q('#profile-bio'),heading:q('h4')};
+                }""")
+                page.screenshot(path=str(output/f"{kind}-{w}x{h}-profile.png"),animations="disabled")
+                if kind=="product":
+                    assert not dlg.locator('[data-testid="settings-autosave-status"]').count()
+                    name=dlg.locator("#display-name")
+                    name.fill("RC9 profile fixture")
+                    dlg.locator("#profile-form button[type=submit]").click()
+                    page.wait_for_function("document.querySelector('#profile-form .profile-save-result')?.textContent==='Профиль сохранён.'")
+                    assert dlg.evaluate("el=>el.open")
+                    dlg.locator('[data-testid="profile-open-security-btn"]').click()
+                    page.wait_for_function("!document.querySelector('#settings-panel-security').hidden")
+                    page.wait_for_function("document.querySelector('#settings-dialog .settings-content').scrollTop===0")
+                    assert dlg.evaluate("el=>el.open")
+                    dlg.locator("#settings-tab-profile").click()
+                    page.wait_for_function("!document.querySelector('#settings-panel-profile').hidden")
+                    assert name.input_value()=="RC9 profile fixture"
                 tab.click()
                 page.wait_for_function("!document.querySelector('#settings-panel-appearance').hidden")
                 page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
@@ -77,7 +106,7 @@ try:
                     assert m["dialog"]["blur"]=="blur(32px) saturate(0.25)",m["dialog"]
                     assert m[".settings-content"]["clientH"]>=80,m
                     assert m[".settings-content"]["y"]>=m[".settings-nav"]["y"]+(m[".settings-nav"]["h"] if w<=560 else 0)-1,m
-                    assert dlg.locator("[role=tab]").count()==7
+                    assert dlg.locator("[role=tab]").count()==8
                     # Actual pointer and keyboard navigation. The tab strip
                     # scrolls horizontally on narrow screens, without growing
                     # vertically and consuming the preference area.
@@ -87,6 +116,8 @@ try:
                     page.keyboard.press("End")
                     page.wait_for_function("document.querySelector('#settings-tab-mcp').getAttribute('aria-selected')==='true'")
                     page.keyboard.press("Home")
+                    page.wait_for_function("document.querySelector('#settings-tab-profile').getAttribute('aria-selected')==='true'")
+                    page.keyboard.press("ArrowRight" if w<=560 else "ArrowDown")
                     page.wait_for_function("document.querySelector('#settings-tab-appearance').getAttribute('aria-selected')==='true'")
                     assert tab.evaluate("el=>el===document.activeElement")
                     compact=dlg.locator("#profile-compact")
@@ -102,6 +133,8 @@ try:
                     page.wait_for_function("!document.querySelector('#settings-dialog').open")
                     if w>760:
                         page.wait_for_function("document.activeElement.matches('.rail-footer [data-open-settings]')")
+                    else:
+                        page.wait_for_function("document.activeElement.matches('.open-nav')")
                     # Verify the opaque accessibility fallback as rendered.
                     if w==1366:
                         page.emulate_media(forced_colors="active")
@@ -119,6 +152,14 @@ try:
             assert a["dialog"]["bg"]==b["dialog"]["bg"]
             assert a["dialog"]["blur"]==b["dialog"]["blur"]
             assert a["#settings-panel-appearance h4"]["font"]==b["#settings-panel-appearance h4"]["font"]
+            ap,bp=pair["reference-profile"],pair["product-profile"]
+            for axis in ("w","h"):
+                assert abs(ap["avatar"][axis]-bp["avatar"][axis])<=1,(w,h,ap["avatar"],bp["avatar"])
+            for part in ("name","bio"):
+                assert ap[part]["radius"]==bp[part]["radius"],(w,h,part,ap[part],bp[part])
+                assert ap[part]["font"]==bp[part]["font"],(w,h,part,ap[part],bp[part])
+                assert ap[part]["bg"]==bp[part]["bg"],(w,h,part,ap[part],bp[part])
+                assert abs(ap[part]["h"]-bp[part]["h"])<=1,(w,h,part,ap[part],bp[part])
             metrics[f"{w}x{h}"]=pair
             print(f"{w}x{h}: settings geometry, material, actual tabs and autosave PASS",flush=True)
         # Persisted window dimensions must still own the layout; a compact
@@ -145,6 +186,8 @@ try:
         page.keyboard.press("End")
         page.wait_for_function("document.querySelector('#settings-tab-mcp').getAttribute('aria-selected')==='true'")
         page.keyboard.press("Home")
+        page.wait_for_function("document.querySelector('#settings-tab-profile').getAttribute('aria-selected')==='true'")
+        page.keyboard.press("ArrowRight")
         page.wait_for_function("document.querySelector('#settings-tab-appearance').getAttribute('aria-selected')==='true'")
         corner=dlg.locator(".grip-window-corner")
         corner.focus()
