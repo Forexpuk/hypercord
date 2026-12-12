@@ -36,6 +36,7 @@ import { runWorkspaceDmLocalizationFlow } from "./workspace-dm-localization";
 import { runWorkspaceSlashLocalizationFlow } from "./workspace-slash-localization";
 import { runWorkspaceRosterLocalizationFlow } from "./workspace-roster-localization";
 import { runRC9PeerContextFlow } from "./rc9-peer-context";
+import { runRC9ColdPreviewFlow } from "./rc9-cold-previews";
 import { runRC9LatestHistoryFlow } from "./rc9-latest-history";
 import { runScrollPreferencesFlow, mountRC9WheelBoundaryFixture } from "./scroll-preferences";
 import { runWorkspaceHistoryLocalizationFlow } from "./workspace-history-localization";
@@ -71,6 +72,7 @@ declare global {
     runRC9ScrollPreferencesE2E?: () => Promise<string[]>;
     mountRC9WheelBoundaryFixture?: () => void;
     runRC9LatestHistoryE2E?: () => Promise<string[]>;
+    runRC9ColdPreviewE2E?: () => Promise<string[]>;
     runRC9PeerContextE2E?: () => Promise<string[]>;
     unmountClientFlowsFixture?: () => void;
   }
@@ -124,6 +126,7 @@ function App() {
     window.runRC9ScrollPreferencesE2E = runScrollPreferencesFlow;
     window.mountRC9WheelBoundaryFixture = mountRC9WheelBoundaryFixture;
     window.runRC9LatestHistoryE2E = runRC9LatestHistoryFlow;
+    window.runRC9ColdPreviewE2E = runRC9ColdPreviewFlow;
     window.runRC9PeerContextE2E = runRC9PeerContextFlow;
     window.runClientFlowsE2E = async () => {
       const { checks, response: cryptoWireResponse } = await runCryptoWireExchange();
@@ -164,6 +167,7 @@ function App() {
       checks.push(...await runWorkspaceHistoryLocalizationFlow());
       checks.push(...await runScrollPreferencesFlow());
       checks.push(...await runRC9LatestHistoryFlow());
+      checks.push(...await runRC9ColdPreviewFlow());
       checks.push(...await runRC9PeerContextFlow());
       checks.push(...await runWorkspaceReceiptLocalizationFlow());
       checks.push(...await runWorkspaceReplyMediaLocalizationFlow());

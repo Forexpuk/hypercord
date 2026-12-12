@@ -85,6 +85,7 @@ export interface UseWebSocketConnectionParams {
   refreshMembers: (tok?: string) => Promise<void>;
   refreshChannels: (tok?: string) => Promise<void>;
   decodeWireMessage: (raw: Record<string, unknown>, bundle: UserKeyBundle) => ChatMessage | null;
+  invalidateDirectPreview?: (event: import("@/lib/direct-message-previews").PreviewInvalidation) => void;
   loadChannelMessages: (
     channelId: string,
     cursorSeq?: number,
@@ -152,6 +153,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     refreshMembers,
     refreshChannels,
     decodeWireMessage,
+    invalidateDirectPreview,
     loadChannelMessages,
     sendChannelRead,
     syncVisibleReadReceipts,
@@ -385,6 +387,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     handleIncomingVoiceEvent,
     onWsReconnected,
     handleModuleWsEvent,
+    invalidateDirectPreview,
     loadChannelMessages,
     markMessageDelivered,
     markMessageFailed,
@@ -409,6 +412,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     handleIncomingVoiceEvent,
     onWsReconnected,
     handleModuleWsEvent,
+    invalidateDirectPreview,
     loadChannelMessages,
     markMessageDelivered,
     markMessageFailed,
@@ -531,12 +535,16 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                 .map((r) => wsHandlersRef.current.decodeWireMessage(r, sess.bundle))
                 .filter(Boolean) as ChatMessage[];
               setMessages(decoded);
+              for (const channelId of new Set(decoded.map(message => message.channel_id))) {
+                wsHandlersRef.current.invalidateDirectPreview?.({ channelId });
+              }
               wsHandlersRef.current.reconcileDeliveredMessages?.(decoded);
               break;
             }
             case "msg.new": {
               const m = wsHandlersRef.current.decodeWireMessage(p, sess.bundle);
               if (m) {
+                wsHandlersRef.current.invalidateDirectPreview?.({ channelId: m.channel_id });
                 wsHandlersRef.current.markMessageDelivered(m.message_id, m.seq);
                 if (m.sender_user_id !== sess.userId) {
                   wsHandlersRef.current.clearPeerTyping(m.channel_id, m.sender_user_id);
@@ -732,6 +740,10 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
               break;
             case "msg.edit": {
               const id = String(p.message_id || "");
+              if (id) {
+                const channelId = messagesRef.current.find(message => message.message_id === id)?.channel_id;
+                wsHandlersRef.current.invalidateDirectPreview?.(channelId ? { channelId } : { messageId: id });
+              }
               setMessages((prev) =>
                 prev.map((m) => {
                   if (m.message_id !== id) return m;
@@ -769,6 +781,9 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
             }
             case "msg.delete":
               if (p.message_id) {
+                const messageId = String(p.message_id);
+                const channelId = messagesRef.current.find(message => message.message_id === messageId)?.channel_id;
+                wsHandlersRef.current.invalidateDirectPreview?.(channelId ? { channelId } : { messageId });
                 void deleteEncryptedSearchEntry(String(p.message_id)).catch(() => {});
               }
               setMessages((prev) => prev.filter((m) => m.message_id !== p.message_id));
@@ -795,6 +810,10 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
             }
             case "msg.todo.toggle": {
               const mid = String(p.message_id || "");
+              if (mid) {
+                const channelId = messagesRef.current.find(message => message.message_id === mid)?.channel_id;
+                wsHandlersRef.current.invalidateDirectPreview?.(channelId ? { channelId } : { messageId: mid });
+              }
               const itemIdx = Number(p.item_idx ?? -1);
               const done = Boolean(p.done);
               setMessages((prev) =>

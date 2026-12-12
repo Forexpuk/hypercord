@@ -13,6 +13,7 @@ import {
 } from "@/lib/crypto";
 import { getAndroidBridge } from "@/lib/sound";
 import type { ChatMessage, Member, PollData, PollVote, Reaction, TodoCheck } from "@/lib/chat-types";
+import { useDirectMessagePreviews } from "@/hooks/useDirectMessagePreviews";
 import { useBoundedChatMessages } from "@/lib/use-bounded-chat-messages";
 import { mergeChatHistoryWindow, replaceLatestChatHistoryWindow, MAX_CHAT_MESSAGES_PER_CHANNEL } from "@/lib/chat-message-window";
 import { captureChatScrollAnchor, restoreChatScrollAnchor } from "@/lib/chat-scroll-anchor";
@@ -570,6 +571,10 @@ export function useChatMessages({
       todo_checks: Array.isArray(raw.todo_checks) ? (raw.todo_checks as TodoCheck[]) : undefined,
     };
   }, []);
+
+  const { directMessagePreviews, invalidateDirectPreview } = useDirectMessagePreviews({
+    session, sessionRef, channels, wsConnected, apiFetch, decodeWireMessage,
+  });
 
   const toggleTodoItem = useCallback(
     (messageId: string, itemIndex: number, done: boolean) => {
@@ -1746,6 +1751,8 @@ export function useChatMessages({
 
   return {
     channels,
+    directMessagePreviews,
+    invalidateDirectPreview,
     setChannels,
     members,
     setMembers,

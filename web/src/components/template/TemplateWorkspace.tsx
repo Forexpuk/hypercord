@@ -46,6 +46,7 @@ import {
 } from "@/modules/contracts";
 import { isExternalFileDrag } from "@/lib/drag-drop-guard";
 import { computeGroupReceiptSeq, isMessageGroupedWithPrev } from "@/lib/message-receipts";
+import { chooseDirectPreview, type DirectPreview } from "@/lib/direct-message-previews";
 import { findDirectChannel, latestCachedDirectMessages, peerAudioStreamIds, audioPreference, updatePeerAudio } from "@/lib/workspace-peer-controls";
 import { formatMessagePreview, getChatMessageContent, resolveCallPeerDisplayName } from "@/lib/chat-message-content";
 import {
@@ -168,6 +169,7 @@ export interface TemplateWorkspaceProps {
   // Messages & Files
   messages: ChatMessage[];
   cachedMessages?: readonly ChatMessage[];
+  directMessagePreviews?: ReadonlyMap<string, DirectPreview>;
   hasNewerByChannel?: Readonly<Record<string, boolean>>;
   feedRef: React.MutableRefObject<HTMLDivElement | null>;
   feedContentRef?: React.MutableRefObject<HTMLDivElement | null>;
@@ -350,6 +352,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     unreadByChannel,
     messages,
     cachedMessages,
+    directMessagePreviews,
     hasNewerByChannel,
     feedRef,
     feedContentRef,
@@ -2405,10 +2408,13 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <div id="direct-list">
                 {filteredHumanPeers.map((peer) => {
                   const existingDm = findDirectChannel(dmChannels, session.userId, peer.user_id);
-                  const last = existingDm ? directPreviews.get(existingDm.channel_id) : undefined;
+                  const projected = existingDm ? chooseDirectPreview(
+                    directPreviews.get(existingDm.channel_id), directMessagePreviews?.get(existingDm.channel_id), session.userId
+                  ) : { status: "empty" } as const;
+                  const last = projected.status === "ready" ? projected.message : undefined;
                   const preview = last ? formatMessagePreview(last, members, t).replace(/\s+/g, " ").trim() : "";
                   const ownPrefix = preview && last?.sender_user_id === session.userId ? t("workspace.dm.previewOwn") + " " : "";
-                  const subtitle = preview || t(existingDm ? "workspace.dm.previewUnavailable" : "workspace.dm.previewEmpty");
+                  const subtitle = preview || t(projected.status === "empty" ? "workspace.dm.previewEmpty" : "workspace.dm.previewUnavailable");
                   const isCurrent = Boolean(existingDm && activeChannelId === existingDm.channel_id);
                   const unread = existingDm ? unreadByChannel[existingDm.channel_id] || 0 : 0;
                   const touchHandlers = makeTouchLongPressHandlers((x, y, el) => ({

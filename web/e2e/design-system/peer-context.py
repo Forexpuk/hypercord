@@ -32,6 +32,9 @@ try:
             assert len(checks) == 4, checks
             assert not page.evaluate("window.__clientFlowsErrors"), page.evaluate("window.__clientFlowsErrors")
             print(f"Chromium {width}x{height}: {checks}", flush=True)
+            cold_checks = page.evaluate("window.runRC9ColdPreviewE2E()")
+            assert len(cold_checks) == 4, cold_checks
+            print(f"Chromium cold previews {width}x{height}: {cold_checks}", flush=True)
             page.close()
         browser.close()
 finally:

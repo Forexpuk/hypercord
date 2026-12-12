@@ -238,6 +238,7 @@ export default function HyperCordPage() {
     typing.resetTyping();
     outbox.clearOutbox();
     chat.setMessages([]);
+    chat.setHasNewerByChannel({});
     chat.setChannels([]);
     chat.setMembers([]);
     call.cleanupCall(false);
@@ -267,6 +268,7 @@ export default function HyperCordPage() {
     refreshMembers: chat.refreshMembers,
     refreshChannels: chat.refreshChannels,
     decodeWireMessage: chat.decodeWireMessage,
+    invalidateDirectPreview: chat.invalidateDirectPreview,
     loadChannelMessages: async (...args) => { await chat.loadChannelMessages(...args); },
     sendChannelRead: chat.sendChannelRead,
     syncVisibleReadReceipts: chat.syncVisibleReadReceipts,
@@ -611,6 +613,7 @@ export default function HyperCordPage() {
         unreadByChannel={chat.unreadByChannel}
         messages={chat.channelMsgs}
         cachedMessages={chat.messages}
+        directMessagePreviews={chat.directMessagePreviews}
         hasNewerByChannel={chat.hasNewerByChannel}
         feedRef={chat.feedRef}
         feedContentRef={chat.feedContentRef}

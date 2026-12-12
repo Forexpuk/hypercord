@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 cold-start direct-message previews](changelogs/2026-12-12-design-system-rc9-cold-previews.md).
+
 UI: [RC9 newest history navigation and boundary scrolling](changelogs/2026-12-12-design-system-rc9-latest-history.md).
 
 UI: [RC9 participant context and cached DM previews](changelogs/2026-12-12-design-system-rc9-peer-context.md).
