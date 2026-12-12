@@ -431,6 +431,10 @@ class LicensingMetadataTests(unittest.TestCase):
         agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
         governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
         status = license_text.split("14. DRAFT STATUS AND EFFECTIVENESS", 1)[1].split("15. GENERAL", 1)[0]
+        # Pin the complete reviewed draft effectiveness clause, not merely keywords.
+        # Any substantive revision needs a fresh review and deliberate digest update.
+        self.assertEqual(hashlib.sha256(status.strip().encode("utf-8")).hexdigest(),
+                         "a496a2b1a900dc890c0423dfeb4b5aa7c70e4b8c8c85e9a7ead51540862d4fe7", "Section 14 draft text changed; review all prerequisites")
         self.assertIn("both Project Authors have recorded explicit written approval of the exact substantive text", status)
         self.assertIn("each additional copyright holder whose material is included", status)
         self.assertIn("immutable public-licence rights record", status)
@@ -453,6 +457,19 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("DRAFT — not adopted", governance)
         for copy in ("linux/LICENSE", "plugins/packages/LICENSE"):
             self.assertEqual((ROOT / copy).read_bytes(), (ROOT / "LICENSE").read_bytes())
+
+    def test_independent_public_adoption_consistent_across_operating_documents(self) -> None:
+        plan = (ROOT / "docs/PLAN-founder-independence.md").read_text(encoding="utf-8")
+        governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
+        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        ordinary = "Before the Founders Agreement becomes effective, ordinary public HCL contributions may be accepted with the applicable public grant and lawful integration permission, without admission to Covered Common Material or automatic reciprocal founder rights."
+        self.assertIn(ordinary, governance)
+        self.assertIn(ordinary, contributing)
+        self.assertIn("during joint cooperation under an effective Founders Agreement", governance)
+        self.assertIn("Public adoption: obtain fresh written approval", plan)
+        self.assertIn("Separate founder execution: complete the rights schedule", plan)
+        self.assertNotIn("keeping public adoption contingent on execution", plan)
+        self.assertNotIn("obtain both signatures and affected rights-holder consent, and review legal enforceability before public adoption", plan)
 
     def test_qualifying_product_transfer_requires_no_second_founder_veto(self) -> None:
         agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")

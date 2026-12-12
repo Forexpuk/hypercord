@@ -11,7 +11,7 @@ Acceptance criteria:
 - [x] Record Forexpuk's selected option B in the unsigned draft: development-fork changes remain with their respective rights holders; only agreed official upstream integration and recorded scoped consent admit them to the reciprocal pool. Initial fork-only changes are excluded. Both Founders must approve the exact final text before execution.
 - [x] Explicit initial rights inventory and future admissions; separate consent from third-party contributors; no automatic transfer of private developments.
 - [x] Reconcile HCL Sections 2–5, 6, 8, 10, 12–14 and new Section 16, retain all existing public restrictions and MIT plugin scope.
-- [x] Separate founder grant effectiveness from later public HCL publication, while keeping public adoption contingent on execution.
+- [x] Separate founder grant effectiveness from public HCL publication. The earlier execution prerequisite for public adoption is superseded by the owner-approved independent-adoption decision below.
 - [x] Preserve prior third-party licence work, notices and tests; add textual consistency regressions.
 - [x] Verify CI and Security at revision 83b1ff6: CI run 48779410776 and Security run 48779338548 passed.
 - [x] Add advance permission for qualifying product business sales/change of control, including written assumption, product-specific successor rights, anti-circumvention and non-retroactivity.
@@ -25,12 +25,13 @@ Acceptance criteria:
 - [x] Independent follow-up consistency review on top of d12757c: clarify scoped successor/customer permissions versus public HCL terms, official branding use in the development fork, and the inability of reserved decisions to expand approval requirements for independent activities. Re-ran 98 targeted local tests (31 licensing, 10 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests); all passed; HCL copies byte-identical; MIT unchanged.
 - [x] Follow-up cross-document check: allow prospective written resumption and repeat withdrawal without retroactive pool expansion; freeze the notice conditions of vested grants to the approved licence revision; clarify the distinct Section 9 admission of already-integrated material. Combined local verification: 99 targeted tests passed (32 licensing, 10 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests).
 - [ ] Verify CI and Security at the final follow-up revision.
-- [ ] Complete rights schedule, identify parties, choose law/forum, obtain both signatures and affected rights-holder consent, and review legal enforceability before public adoption.
+- [ ] Public adoption: obtain fresh written approval of the exact revised public HCL text from both Project Authors, applicable additional rights-holder permissions, an immutable cleared public scope record, applicable third-party compliance and coordinated publication under Section 14.
+- [ ] Separate founder execution: complete the rights schedule, identify legal parties, choose law/forum, obtain both signatures, affected rights-holder consent and written governance approval, and review enforceability before the separate reciprocal grants become effective.
 - [ ] Resolve existing third-party licence audit release blockers independently.
 
 Out of scope: signing for either Founder, changing repository ownership/branch protections, releasing software, altering runtime code, changing pre-existing contracts or user-data rights.
 
-Owner scope decision: defer existing-IP inventory, separate deployment, and legal execution. Current work is the upstream admission evidence procedure and shared/independent branding only. The unresolved rights schedule, consent and legal review remain adoption prerequisites, not current work. Do not equate green textual tests with legal effectiveness.
+Owner scope decision: defer existing-IP inventory, separate deployment, and legal execution. Current work is the upstream admission evidence procedure and shared/independent branding only. Public rights clearance and separate founder execution remain independent outstanding requirements under their respective conditions; neither is completed by technical review. The earlier scope deferral remains in force. Do not equate green textual tests with legal effectiveness.
 
 ## Final cross-document scenario review
 
