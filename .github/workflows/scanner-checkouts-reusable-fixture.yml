@@ -1,0 +1,211 @@
+name: Nonrelease scanner checkout roles fixture
+
+on:
+  push:
+    branches: [test/provenance-fixture-20261212]
+    paths: [.github/workflows/scanner-checkouts-reusable-fixture.yml]
+  workflow_call:
+    inputs:
+      release_sha:
+        required: true
+        type: string
+      release_tree:
+        required: true
+        type: string
+      workflow_sha:
+        required: true
+        type: string
+      workflow_tree:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.workflow_sha || '' }}
+          fetch-depth: ${{ inputs.release_sha != '' && 1 || 0 }}
+          persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/scanner-checkouts-fixture.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/test/provenance-fixture-20261212 && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/scanner-checkouts-fixture.yml@refs/heads/test/provenance-fixture-20261212 ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
+      - name: Reserve separate selected scan source path
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/scanner-checkouts-fixture.yml@', github.repository)) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ ! -e _release_scan_source && ! -L _release_scan_source ]]
+
+      - name: Checkout separate selected scan source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/scanner-checkouts-fixture.yml@', github.repository)) }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha }}
+          path: _release_scan_source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify separate selected scan source
+        id: source-guard
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/scanner-checkouts-fixture.yml@', github.repository)) }}
+        working-directory: _release_scan_source
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/test/provenance-fixture-20261212 && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/scanner-checkouts-fixture.yml@refs/heads/test/provenance-fixture-20261212 ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
+      - name: Confirm selected scan root and ordinary behavior
+        working-directory: ${{ inputs.release_sha != '' && '_release_scan_source' || '.' }}
+        env:
+          POLICY_ROOT: ${{ github.workspace }}
+          RELEASE_SCAN: ${{ inputs.release_sha != '' }}
+          GUARD: ${{ steps.source-guard.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          if [[ "$RELEASE_SCAN" == true ]]; then
+            [[ "$PWD" == "$POLICY_ROOT/_release_scan_source" && "$GUARD" == success ]]
+            [[ "$(git -C "$POLICY_ROOT" rev-parse HEAD)" == "$GITHUB_WORKFLOW_SHA" ]]
+            echo 'PASS: trusted policy checkout and separately verified selected source root'
+          else
+            [[ "$PWD" == "$POLICY_ROOT" && "$GUARD" == skipped && ! -e _release_scan_source ]]
+            echo 'PASS: ordinary event retains its single default checkout'
+          fi
+
+  yara:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.workflow_sha || '' }}
+          persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/scanner-checkouts-fixture.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/test/provenance-fixture-20261212 && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/scanner-checkouts-fixture.yml@refs/heads/test/provenance-fixture-20261212 ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
+      - name: Reserve separate selected scan source path
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/scanner-checkouts-fixture.yml@', github.repository)) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ ! -e _release_scan_source && ! -L _release_scan_source ]]
+
+      - name: Checkout separate selected scan source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/scanner-checkouts-fixture.yml@', github.repository)) }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha }}
+          path: _release_scan_source
+          persist-credentials: false
+
+      - name: Verify separate selected scan source
+        id: source-guard
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/scanner-checkouts-fixture.yml@', github.repository)) }}
+        working-directory: _release_scan_source
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/test/provenance-fixture-20261212 && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/scanner-checkouts-fixture.yml@refs/heads/test/provenance-fixture-20261212 ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
+      - name: Confirm selected scan root and ordinary behavior
+        working-directory: ${{ inputs.release_sha != '' && '_release_scan_source' || '.' }}
+        env:
+          POLICY_ROOT: ${{ github.workspace }}
+          RELEASE_SCAN: ${{ inputs.release_sha != '' }}
+          GUARD: ${{ steps.source-guard.outcome }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          if [[ "$RELEASE_SCAN" == true ]]; then
+            [[ "$PWD" == "$POLICY_ROOT/_release_scan_source" && "$GUARD" == success ]]
+            [[ "$(git -C "$POLICY_ROOT" rev-parse HEAD)" == "$GITHUB_WORKFLOW_SHA" ]]
+            echo 'PASS: trusted policy checkout and separately verified selected source root'
+          else
+            [[ "$PWD" == "$POLICY_ROOT" && "$GUARD" == skipped && ! -e _release_scan_source ]]
+            echo 'PASS: ordinary event retains its single default checkout'
+          fi
+
