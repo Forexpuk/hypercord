@@ -19,28 +19,30 @@ import (
 )
 
 const (
-	ChallengeTTL               = 30 * time.Second
-	SessionTTL                 = 30 * 24 * time.Hour
-	maxTrackedAuthIPs          = 4096
-	maxTrackedAuthAccounts     = 8192
-	maxFailuresPerIP           = 5
-	maxGlobalFailuresPerMinute = 120
-	captchaFailureThreshold    = 3
-	AuthCaptchaChallengeTTL    = 5 * time.Minute
-	maxOutstandingCaptcha      = 2048
-	maxGlobalAuthAttempts      = 600
-	maxChallengesPerIP         = 10
-	maxGlobalChallengesMinute  = 120
-	maxOutstandingChallenges   = 2048
-	WebSocketTicketTTL         = 30 * time.Second
-	maxOutstandingWSTickets    = 2048
-	maxTrackedWSTicketDevices  = 4096
-	maxGlobalExternalFetches   = 300
-	wsTicketDeviceInterval     = time.Second
-	wsTicketDeviceRetention    = time.Minute
-	maxMCPRequestsPerKey       = 120
-	maxMCPGlobalRequests       = 600
-	maxMCPAuthFailuresPerIP    = 10
+	ChallengeTTL                                 = 30 * time.Second
+	SessionTTL                                   = 30 * 24 * time.Hour
+	maxTrackedAuthIPs                            = 4096
+	maxTrackedAuthAccounts                       = 8192
+	maxFailuresPerIP                             = 5
+	maxGlobalFailuresPerMinute                   = 120
+	captchaFailureThreshold                      = 3
+	AuthCaptchaChallengeTTL                      = 5 * time.Minute
+	maxOutstandingCaptcha                        = 2048
+	maxGlobalAuthAttempts                        = 600
+	maxChallengesPerIP                           = 10
+	maxGlobalChallengesMinute                    = 120
+	maxPasskeyRegistrationChallengesPerIP        = 10
+	maxGlobalPasskeyRegistrationChallengesMinute = 120
+	maxOutstandingChallenges                     = 2048
+	WebSocketTicketTTL                           = 30 * time.Second
+	maxOutstandingWSTickets                      = 2048
+	maxTrackedWSTicketDevices                    = 4096
+	maxGlobalExternalFetches                     = 300
+	wsTicketDeviceInterval                       = time.Second
+	wsTicketDeviceRetention                      = time.Minute
+	maxMCPRequestsPerKey                         = 120
+	maxMCPGlobalRequests                         = 600
+	maxMCPAuthFailuresPerIP                      = 10
 )
 
 var (
@@ -88,41 +90,44 @@ type wsTicketIssuance struct {
 }
 
 type Manager struct {
-	mu                      sync.Mutex
-	challenges              map[string]Challenge
-	failures                map[string][]time.Time
-	accountFailures         map[string][]time.Time
-	globalFailures          []time.Time
-	authAttempts            map[string][]time.Time
-	globalAuthAttempts      []time.Time
-	captchaChallenges       map[string]CaptchaChallenge
-	captchaGrants           map[string]string
-	challengeRequests       map[string][]time.Time
-	globalChallengeRequests []time.Time
-	webSocketTickets        map[string]WebSocketTicket
-	wsTicketIssuedAt        map[string]wsTicketIssuance
-	externalFetchRequests   map[string][]time.Time
-	globalExternalFetches   []time.Time
-	mcpRequests             map[string][]time.Time
-	globalMCPRequests       []time.Time
-	mcpAuthFailures         map[string][]time.Time
-	webAuthnChallenges      map[string]WebAuthnChallenge
+	mu                                   sync.Mutex
+	challenges                           map[string]Challenge
+	failures                             map[string][]time.Time
+	accountFailures                      map[string][]time.Time
+	globalFailures                       []time.Time
+	authAttempts                         map[string][]time.Time
+	globalAuthAttempts                   []time.Time
+	captchaChallenges                    map[string]CaptchaChallenge
+	captchaGrants                        map[string]string
+	challengeRequests                    map[string][]time.Time
+	globalChallengeRequests              []time.Time
+	passkeyRegistrationChallengeRequests map[string][]time.Time
+	globalPasskeyRegistrationChallenges  []time.Time
+	webSocketTickets                     map[string]WebSocketTicket
+	wsTicketIssuedAt                     map[string]wsTicketIssuance
+	externalFetchRequests                map[string][]time.Time
+	globalExternalFetches                []time.Time
+	mcpRequests                          map[string][]time.Time
+	globalMCPRequests                    []time.Time
+	mcpAuthFailures                      map[string][]time.Time
+	webAuthnChallenges                   map[string]WebAuthnChallenge
 }
 
 func NewManager() *Manager {
 	return &Manager{
-		challenges:            make(map[string]Challenge),
-		failures:              make(map[string][]time.Time),
-		accountFailures:       make(map[string][]time.Time),
-		authAttempts:          make(map[string][]time.Time),
-		captchaChallenges:     make(map[string]CaptchaChallenge),
-		captchaGrants:         make(map[string]string),
-		challengeRequests:     make(map[string][]time.Time),
-		webSocketTickets:      make(map[string]WebSocketTicket),
-		wsTicketIssuedAt:      make(map[string]wsTicketIssuance),
-		externalFetchRequests: make(map[string][]time.Time),
-		mcpRequests:           make(map[string][]time.Time),
-		mcpAuthFailures:       make(map[string][]time.Time),
+		challenges:                           make(map[string]Challenge),
+		failures:                             make(map[string][]time.Time),
+		accountFailures:                      make(map[string][]time.Time),
+		authAttempts:                         make(map[string][]time.Time),
+		captchaChallenges:                    make(map[string]CaptchaChallenge),
+		captchaGrants:                        make(map[string]string),
+		challengeRequests:                    make(map[string][]time.Time),
+		passkeyRegistrationChallengeRequests: make(map[string][]time.Time),
+		webSocketTickets:                     make(map[string]WebSocketTicket),
+		wsTicketIssuedAt:                     make(map[string]wsTicketIssuance),
+		externalFetchRequests:                make(map[string][]time.Time),
+		mcpRequests:                          make(map[string][]time.Time),
+		mcpAuthFailures:                      make(map[string][]time.Time),
 	}
 }
 
@@ -140,6 +145,7 @@ func (m *Manager) pruneLocked(now time.Time) {
 	cutoff := now.Add(-time.Minute)
 	m.globalFailures = pruneTimes(m.globalFailures, cutoff)
 	m.globalChallengeRequests = pruneTimes(m.globalChallengeRequests, cutoff)
+	m.globalPasskeyRegistrationChallenges = pruneTimes(m.globalPasskeyRegistrationChallenges, cutoff)
 	m.globalExternalFetches = pruneTimes(m.globalExternalFetches, cutoff)
 	for ip, values := range m.failures {
 		if kept := pruneTimes(values, cutoff); len(kept) == 0 {
@@ -169,6 +175,13 @@ func (m *Manager) pruneLocked(now time.Time) {
 			delete(m.challengeRequests, ip)
 		} else {
 			m.challengeRequests[ip] = kept
+		}
+	}
+	for ip, values := range m.passkeyRegistrationChallengeRequests {
+		if kept := pruneTimes(values, cutoff); len(kept) == 0 {
+			delete(m.passkeyRegistrationChallengeRequests, ip)
+		} else {
+			m.passkeyRegistrationChallengeRequests[ip] = kept
 		}
 	}
 	for ip, values := range m.externalFetchRequests {
@@ -475,6 +488,29 @@ func (m *Manager) AllowChallenge(ip string) bool {
 	}
 	m.globalChallengeRequests = append(m.globalChallengeRequests, now)
 	m.challengeRequests[ip] = append(m.challengeRequests[ip], now)
+	return true
+}
+
+// AllowPasskeyRegistrationChallenge applies a dedicated budget so registration attempts cannot
+// exhaust the shared password-login challenge budget for users behind the same NAT.
+func (m *Manager) AllowPasskeyRegistrationChallenge(ip string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := time.Now()
+	m.pruneLocked(now)
+	if ip == "" {
+		ip = "unknown"
+	}
+	if len(m.globalPasskeyRegistrationChallenges) >= maxGlobalPasskeyRegistrationChallengesMinute ||
+		len(m.passkeyRegistrationChallengeRequests[ip]) >= maxPasskeyRegistrationChallengesPerIP {
+		return false
+	}
+	if _, exists := m.passkeyRegistrationChallengeRequests[ip]; !exists &&
+		len(m.passkeyRegistrationChallengeRequests) >= maxTrackedAuthIPs {
+		return false
+	}
+	m.globalPasskeyRegistrationChallenges = append(m.globalPasskeyRegistrationChallenges, now)
+	m.passkeyRegistrationChallengeRequests[ip] = append(m.passkeyRegistrationChallengeRequests[ip], now)
 	return true
 }
 

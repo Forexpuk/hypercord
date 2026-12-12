@@ -1,0 +1,209 @@
+HYPERCORD COMMUNITY LICENSE
+Version 1.0
+DRAFT FOR REVIEW — NOT EFFECTIVE UNTIL APPROVED BY BOTH PROJECT AUTHORS
+
+Copyright (c) 2026 the respective copyright holders, including nexxrt and Forexpuk only in the portions each owns or controls.
+This notice does not assert joint ownership of every contribution; other contributors retain their respective rights.
+
+IMPORTANT: This is a custom source-available license, not an OSI-approved Open Source license and not a standard permissive or copyleft license. It has not been reviewed by qualified counsel. Do not treat this draft as legal advice. This draft grants no rights until it becomes effective under Section 14.
+
+1. DEFINITIONS
+
+"Project Authors" means nexxrt and Forexpuk, two distinct individuals and the two equal co-authors of the HyperCord project. This designation records project authorship and governance; it does not transfer copyright or determine ownership of any particular contribution.
+
+"Software" means first-party source code, object code, executable scripts, build, deployment, configuration, migration, test, and packaging code, together with accompanying first-party project documentation, in the following paths: `android/`, `deploy/`, `linux/`, `plugins/packages/`, `scripts/`, `security/`, `server/`, `web/`, `windows/`, `.githooks/`, `.github/actions/`, `.github/workflows/`, and `docs/`, together with `.github/PULL_REQUEST_TEMPLATE.md` and the root-level files `.dockerignore`, `.env.example`, `.gitattributes`, `.gitignore`, `.gitleaks-baseline.json`, `.gitleaks.toml`, `.release-please-manifest.json`, `AGENTS.md`, `AUTHORS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `Directory.Build.props`, `Dockerfile`, `NOTICE.md`, `README.md`, `SECURITY.md`, `SPEC.md`, `TRADEMARKS.md`, `VERSION`, and `release-please-config.json`. Documentation files located within a listed Software directory are included unless a file or path is expressly excluded or separately licensed. It includes only material that the relevant Licensor owns or is authorised to license and that is distributed under this License.
+
+The following first-party materials are excluded from the Software and are proposed to be licensed under MIT by the notice in plugins/LICENSE: plugins/README.md, all material under plugins/sdk/, and all material under plugins/templates/. This includes the plugin developer guide, SDK, fixtures, and starter templates. The MIT grant does not extend to plugins/packages/, any other path under plugins/, the rest of the Software, third-party components, or HyperCord trademarks. Other paths under plugins/ must carry their own licence or be expressly added to a future licence notice.
+
+Documentation, specifications, changelogs, and project instructions outside the paths and files expressly listed above are not included in the Software. The first-party materials in `plugins/README.md`, `plugins/sdk/`, and `plugins/templates/` remain excluded from HCL and are proposed to be licensed separately under MIT as stated below. Branding, images, fonts, media, and other assets are not included unless a file- or path-specific notice expressly places them under this License. Third-party material remains governed by its own terms even when stored inside a path listed above.
+
+The legal instruments FOUNDERS_AGREEMENT.md and GOVERNANCE.md are separate from the Software; copying them for review or execution is permitted and does not constitute acceptance.
+
+"Licensor" means the copyright holder or holders who make the relevant Software available under this License. Each Licensor grants rights only to material in which that Licensor owns or controls the necessary rights.
+
+"Recipient" means any person or entity exercising rights under this License.
+
+"Independent Plugin" means a separately identifiable extension that communicates with the Software through documented APIs, SDKs, extension points, protocols, or other interfaces, and that does not contain, copy, or adapt protectable portions of the Software. Copying or adapting material expressly licensed under MIT by plugins/LICENSE does not, by itself, make a plugin subject to this License. Merely loading code into the same process, using an API, or being distributed alongside the Software does not by itself determine whether a work is independent; applicable copyright law governs.
+
+"Self-Hosted Deployment" means an installation of the Software controlled by the customer or user for their own purposes, including internal organisational use, on owned or rented infrastructure. A contractor may administer the installation on the customer's behalf, provided the customer retains control of access, deployment decisions, and the ability to replace the contractor without purchasing continued access to the Software.
+
+"Managed Hosted Service" means a service in which a provider operates the Software or a Fork for third parties as the provider's own hosted application service, regardless of who owns or rents the underlying infrastructure. A label such as "SaaS", "cloud", or "managed" is not conclusive; the actual operation and substance of the service govern. It does not include ordinary infrastructure rental or bona fide administration of a customer-controlled Self-Hosted Deployment under Section 4.
+
+"Commercial Hosted Service" means a Managed Hosted Service operated for direct or indirect commercial benefit attributable to providing that service, including paid access, subscriptions, per-user or per-instance fees, mandatory donations, advertising revenue, or bundling access with a paid product or service. Unconditional voluntary donations that do not purchase access, features, priority, or other service benefits do not alone make a free service commercial.
+
+"Standalone Software Sale" means charging consideration primarily for a copy, download, licence, or other delivery of the Software or a Fork as software, without a bona fide separately provided service. It includes charging for a modified or rebranded build where the Software or Fork itself is the product being sold.
+
+"Fork" means a modified version of the Software, or a product that incorporates or is derived from a modified version of the Software, to the extent it includes material governed by this License. An unmodified copy of the Software remains Software and is not a Fork. A product containing only material licensed under plugins/LICENSE is not a Fork merely for that reason.
+
+"Project-wide Commercial Licence" means a separate written licence authorising one or more activities otherwise prohibited by Section 3 with respect to all or substantially all of the Software or a Fork, or authorising another party to grant that permission.
+
+2. GRANT OF RIGHTS
+
+Subject to this License, each Licensor grants each Recipient a worldwide, non-exclusive, royalty-free copyright licence, perpetual for the duration of applicable rights and subject to termination under Section 12, to:
+
+a. use and run the Software for any purpose, including personal, educational, research, governmental, non-profit, and commercial purposes;
+b. study the Software and access its source code;
+c. reproduce and modify the Software;
+d. create and distribute Forks;
+e. distribute unmodified copies of the Software;
+f. make and distribute source and object-code builds; and
+g. develop, use, distribute, and monetize Independent Plugins and other independent works that do not contain material governed by this License.
+
+You may exercise these rights without asking for permission and without paying royalties, provided you comply with this License. Separate founder grants are addressed exclusively in Section 16.
+
+3. NO SOFTWARE RESALE OR COMMERCIAL HOSTED SERVICES
+
+You may not, without a separate written Project-wide Commercial Licence:
+
+a. conduct a Standalone Software Sale of the Software or a Fork;
+b. charge a fee, subscription, licence charge, access fee, or other consideration whose substance is payment for a copy or delivery of the Software or a Fork as software;
+c. sell or resell paid access to a Self-Hosted Deployment operated for, or controlled by, a customer or another third party; or
+d. offer, operate, or provide a Commercial Hosted Service using the Software or a Fork, including under another name or through an intermediary.
+
+A Project-wide Commercial Licence is valid only if it is approved in writing by both Project Authors and by each additional copyright holder whose material is included, or by representatives authorised to grant those rights. Neither Project Author acting alone may grant rights owned or controlled by the other Project Author or by another copyright holder. A licence granted by one holder alone applies only to rights that holder owns or controls and does not authorise any activity prohibited by this Section with respect to the complete Software or a Fork.
+
+Section 16 preserves separate founder grants solely for Covered Common Material and qualifying Founder Products, including expressly authorised product-specific successor and downstream permissions. Such grants are not Project-wide Commercial Licences and require no further approval for their authorised exercise. All other Recipients remain subject to this Section when relying on this License; no special founder privilege passes to an ordinary Recipient.
+
+This Section does not prohibit free distribution at zero software price, free non-commercial hosted services, or the independently provided services expressly permitted by Section 4.
+
+4. COMMERCIAL ACTIVITIES THAT ARE PERMITTED
+
+Nothing in this License prohibits a Recipient from conducting the following activities, including for profit, provided that the Recipient does not conduct an activity prohibited by Section 3:
+
+a. using the Software internally within a commercial organisation, without selling access to the Software or operating a Commercial Hosted Service;
+b. providing general-purpose hosting or infrastructure rental, including VPS, dedicated servers, and cloud infrastructure, for customer-controlled Self-Hosted Deployments;
+c. providing paid deployment, installation, migration, configuration, administration, maintenance, monitoring, backup, incident response, consulting, training, or technical support services for customer-controlled Self-Hosted Deployments;
+d. creating, selling, licensing, maintaining, or supporting Independent Plugins, themes, integrations, extensions, connectors, and other independent add-ons;
+e. charging for custom development, integration, or professional services, subject to Section 3; and
+f. operating a free non-commercial Managed Hosted Service, including accepting unconditional voluntary donations as defined in Section 1.
+
+Charges for genuine infrastructure or labour under paragraphs (b) and (c) are permitted even when specifically incurred for HyperCord, provided they are not consideration for access to the Software as a hosted application service. Fees for such independent services must not be used to circumvent Section 3. Commercial use of the Software as an internal tool for providing unrelated goods or services remains permitted.
+
+Independent Plugins may be distributed under their own licence terms. This License does not impose royalties, revenue sharing, mandatory publication of plugin source code, or a requirement to obtain prior approval from the HyperCord project for an Independent Plugin. A plugin that includes or adapts material governed by this License remains subject to this License with respect to that material. The SDK, developer guide, and starter templates identified in Section 7 are proposed to be separately licensed under MIT.
+
+5. ATTRIBUTION AND FORKS
+
+If you redistribute the Software or a Fork, you must:
+
+a. retain existing copyright, licence, and attribution notices in the source files you redistribute;
+b. include a copy of this License and applicable third-party notices with the redistributed Software or Fork; and
+c. provide clear, reasonably prominent attribution identifying HyperCord as the original project and linking to https://github.com/nexxrt/safkjkgfasgfkdjalkaffa as the official upstream and https://github.com/Forexpuk/hypercord as the development fork.
+
+When relying on this License, do not replace the licence terms governing HCL-covered material with different terms without separate permission from the relevant rights holders. This does not impose HCL on separately licensed independent material.
+
+If you redistribute a modified Fork, you must additionally:
+
+d. identify material modifications to the Software; and
+e. ensure that the attribution does not falsely imply that the Fork is the official HyperCord project or is endorsed by the project. This does not prevent an authorised official-project distribution from accurately identifying its status under Section 6.
+
+For a source-code distribution, the attribution and licence must be included in the distributed source tree or accompanying documentation. For a binary or application distribution, the attribution must be available in a reasonably accessible place, such as an About, Credits, Legal, or Notices screen, or in accompanying documentation or notices. If the product has no user-facing interface, include the attribution in the accompanying distribution materials.
+
+If you operate a Managed Hosted Service using the Software or a Fork, you must make the attribution required by this Section reasonably accessible to users of the service, in an About, Credits, Legal, or Notices page or in accompanying service documentation. If the service uses a modified Fork, it must also identify the material modifications and, unless the service is authorised as official under Section 6, state that it is independently operated and is not the official HyperCord service or endorsed by the project.
+
+Official status or brand permission does not waive Section 3.
+
+A suitable attribution is "Based on HyperCord — official upstream: https://github.com/nexxrt/safkjkgfasgfkdjalkaffa; development fork: https://github.com/Forexpuk/hypercord". For a modified Fork, include the modification and independent-status notices required above. The links identify project provenance, not endorsement or ownership of every contribution.
+
+You may use your own project name, logo, and visual identity for a Fork, subject to Section 6. For a Founder Product distributed under a separate grant, Section 16 governs the applicable notices and downstream terms.
+
+6. TRADEMARKS AND PROJECT IDENTITY
+
+This License does not grant permission to use the names "HyperCord", project logos, service marks, or other branding to imply that a Fork is official, endorsed, sponsored, or maintained by the HyperCord project.
+
+You may make truthful nominative statements such as "based on HyperCord" or "compatible with HyperCord", provided they do not create confusion about project origin or endorsement. See AUTHORS.md and TRADEMARKS.md for project governance and identity guidance. Any rights in a trademark must be obtained separately from its owner. Section 16 does not grant official branding or endorsement rights to either Project Author for a Founder Product. The separate Founders Agreement governs equal official-use permissions in shared branding, to the extent actually controlled by the parties, and independent branding. This public License grants no additional trademark rights.
+
+7. THIRD-PARTY MATERIALS, SDK, AND PLUGINS
+
+Third-party libraries, assets, fonts, media, and other components remain subject to their own licences and notices. This License does not relicense them.
+
+First-party materials in plugins/README.md, plugins/sdk/, and plugins/templates/ are proposed to be licensed under the MIT License in plugins/LICENSE. This includes the plugin developer guide, SDK, fixtures, and starter templates. Other paths under plugins/ are not covered by this MIT grant. Once that MIT grant becomes effective, it will permit those materials to be copied and adapted in independent plugins, including paid or closed-source plugins, provided its notice and licence text are retained as required by MIT.
+
+First-party code under plugins/packages/ remains part of the Software and is covered by this License. The local copy of this License in plugins/packages/LICENSE is provided for clarity and package tooling; it does not create a separate grant.
+
+Independent Plugins are not relicensed by this License merely because they are compatible with, integrate with, or are distributed for use with HyperCord. The author of an Independent Plugin is responsible for selecting and communicating its own licence and for complying with the licences of any material it includes.
+
+8. CONTRIBUTIONS
+
+A contribution to the Software is covered by this License only when its copyright holder has expressly accepted these terms in a recorded written form, such as the contribution declaration in the pull request template, or has otherwise authorised the Licensor to distribute it under this License. A contribution to plugins/README.md, plugins/sdk/, or plugins/templates/ is licensed under the MIT terms in plugins/LICENSE only when its copyright holder has expressly accepted those terms or has otherwise authorised that grant. A contribution under any other plugins/ path is not covered by either notice by default and requires its own explicit licence before distribution.
+
+Contributors retain ownership of their contributions. This project does not require copyright assignment. Each contributor grants the rights expressly accepted in the applicable contribution declaration. Admission to Covered Common Material additionally requires the separate, affirmative founder grant described in Section 16 and FOUNDERS_AGREEMENT.md. That grant does not assign copyright.
+
+Submitting a contribution does not, by itself, transfer copyright ownership or grant the project a right to relicense that contribution under different terms. A future commercial product under a different licence may include a contribution only with separate written permission from that contribution's copyright holder or another documented right to do so. An expressly accepted Section 16 founder grant is such separate permission within its recorded scope; acceptance of HCL alone is not.
+
+This License does not automatically or retroactively change the terms governing earlier contributions. For existing material authored or co-authored by a Project Author, the explicit approval described in Section 14 may authorise its distribution under this License going forward, but only to the extent that author owns or controls the relevant rights. It does not alter rights already granted to others or cover material owned by another contributor. Material for which the relevant rights have not been confirmed or licensed must be excluded from a distribution under this License until the required permission is obtained. See CONTRIBUTING.md.
+
+9. DATABASES AND DATA
+
+This License applies only to copyrightable Software materials that are expressly distributed under it. It does not transfer ownership of, or grant rights in, user content, messages, files, account information, operational records, production databases, credentials, encryption keys, or personal data.
+
+Database schema files, migration code, seed data, and other repository materials are covered only to the extent they are Software distributed under this License. Rights in a database as a collection, where applicable, are separate from rights in its contents. Operators remain responsible for lawful handling, access control, retention, export, backup, and deletion of data they control.
+
+10. PATENTS
+
+To the extent a Licensor has the right to grant patent licences covering its contribution to the Software, that Licensor grants you a worldwide, non-exclusive, royalty-free patent licence to make, have made, use, offer to sell, sell, import, and otherwise transfer the Software, but only for patent claims necessarily infringed by that contribution alone or by its combination with the Software to which the contribution was submitted. This grant does not extend to claims infringed by modifications or combinations not made by the Licensor. It is subject to all other restrictions in this License and does not itself grant any copyright or distribution right prohibited by Section 3.
+
+If you institute patent litigation (including a cross-claim or counterclaim) alleging that the Software or a contribution incorporated in it constitutes direct or contributory patent infringement, any patent licences granted to you under this Section for the Software terminate as of the date the litigation is filed. This termination applies to this public patent grant, not to independent patent permissions expressly granted under Section 16.
+
+11. DISCLAIMER OF WARRANTY AND LIMITATION OF LIABILITY
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, NO CONTRIBUTOR OR COPYRIGHT HOLDER WILL BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Nothing in this License excludes or limits liability where such exclusion or limitation is prohibited by applicable law.
+
+12. TERMINATION
+
+If you materially violate this License, a Licensor may give you written notice identifying the violation and, where it is reasonably capable of cure, the action required to cure it. You have 30 calendar days after receipt of the notice to cure a violation that is reasonably capable of cure. If it remains uncured at the end of that period, the permissions granted to you terminate automatically. If the violation is not reasonably capable of cure, the permissions terminate upon receipt of the written notice. If you cure the violation within the applicable period, the permissions continue or, if they were suspended by mandatory law or court order, are reinstated automatically upon cure.
+
+A notice must be sent to an email address the Recipient has designated for legal notices or, if no such address has been designated, through the account or distribution platform through which the Recipient obtained the Software. A notice sent by email is deemed received three calendar days after dispatch unless the sender receives an automated delivery-failure notice. A notice sent through an account or distribution platform is deemed received when the service records it as delivered or makes it available in the Recipient's account.
+
+A notice of termination must be in writing and must identify the material violation and, where applicable, the cure required or the reason the violation is not reasonably capable of cure. A termination under this Section affects only the permissions granted by the notifying Licensor for material that Licensor owns or controls; it does not terminate permissions granted by any other copyright holder for that holder's material. Nothing in this Section limits any other remedies available under applicable law. Termination under this Section does not terminate a separate Section 16 grant or permit either Project Author to revoke that grant unilaterally.
+
+13. PROJECT GOVERNANCE
+
+The Project Authors are equal co-authors. Neither has authority, solely by virtue of authorship, repository administration, maintainer status, or control of a GitHub account, to grant rights in material owned or controlled by the other or by another copyright holder.
+
+Any Project-wide Commercial Licence, any replacement or amendment of this License intended to change the terms for the Software as a whole, and any transfer or exclusive licensing of project-wide intellectual property rights require written approval from both Project Authors and from each additional copyright holder whose rights are affected, or from representatives authorised to grant those rights.
+
+Nothing in this Section prevents a copyright holder from licensing rights that holder independently owns or controls, provided that such licence does not purport to grant rights in another holder's material. Nor does it require further approval for exercising previously granted Section 16 rights. Routine project administration, releases and development are governed separately by GOVERNANCE.md; repository control does not confer ownership or a power to revoke intellectual-property grants.
+
+14. DRAFT STATUS AND EFFECTIVENESS
+
+This version is a draft and grants no rights while the header contains the "DRAFT FOR REVIEW" status line. It becomes effective only after all of the following conditions are met:
+
+a. both Project Authors have recorded explicit written approval of the exact substantive text of this version in the official repository, for example through a review, comment, or signed commit from each Project Author. This approval does not authorise later substantive changes;
+b. each additional copyright holder whose material is included has accepted this License or has otherwise authorised distribution of that material under it;
+
+c. both Project Authors have executed FOUNDERS_AGREEMENT.md with the completed rights schedule, governing law, and identified parties, and approved GOVERNANCE.md in writing; and
+d. the relevant Licensor publishes the approved final copy with the entire draft-status line removed, updates README.md, NOTICE.md, CONTRIBUTING.md, TRADEMARKS.md, and plugins/README.md to reflect the adopted licence status, records the executed agreement and approved governance revision in the official repository (without publishing private identity details), and makes the covered Software available together with it, without other substantive changes to the approved terms.
+
+Removing the draft-status line and updating those status statements alone are not substantive changes. Any other change to the licence terms requires renewed written approval from both Project Authors and any additional rights holders whose rights are affected.
+
+For existing material authored or co-authored by a Project Author, that author's written approval under paragraph (a) is also that author's express authorisation to distribute the existing material under this License going forward, limited to rights that author owns or controls. It does not cover material owned by another contributor or any third-party material.
+
+Until all applicable conditions above are met, this draft grants no rights and must not be described as the effective licence for the Software. Its publication does not retroactively alter prior grants or license third-party materials.
+
+15. GENERAL
+
+If any provision of this License is held unenforceable, it will be modified to the minimum extent necessary to make it enforceable, and the remaining provisions will remain in effect.
+
+Nothing in this License excludes or limits any right, exception, limitation, exhaustion of rights, or remedy that cannot lawfully be excluded or limited under applicable law. Each restriction applies only to the maximum extent permitted by applicable law.
+
+No provision of this License creates an agency, partnership, joint venture, or employment relationship.
+
+This License is not an offer of support, maintenance, security updates, or any service.
+
+The rights granted by this License are granted by each relevant copyright holder only for material that holder owns or is authorised to license. No person may grant rights in material they do not own or control.
+
+16. SEPARATE FOUNDER INDEPENDENCE GRANTS
+
+"Covered Common Material" means only the identified first-party material for which the relevant rights holders have expressly granted both Project Authors the separate founder permissions in the executed FOUNDERS_AGREEMENT.md (including its initial rights schedule and subsequent valid admissions). A repository, branch, merge, authorship designation, public availability, or HCL acceptance alone does not establish that status. The agreement requires agreed integration into the designated official upstream and the necessary express grants for the identified scope. Under its ordinary admission procedure the grant vests at agreed integration with valid advance consent, not at subsequent record publication or review. Section 9 of that agreement governs post-separation admissions. Material developed only in a development fork remains outside the special founder grant until valid admission; partial integration does not admit unintegrated changes. Public licence rights and previously vested grants remain unaffected.
+
+"Founder Product" means an independently identified and operated product of either Project Author, directly or through that author's controlled operating entity as defined in the agreement. It may compete with the official project and may incorporate Covered Common Material and independently licensed material. A qualifying product-specific successor under the executed agreement may continue the transferred product within the expressly authorised scope, without acquiring Project Author status. It does not include a purported official release, unrestricted commercial sublicensing of the common code to an unrelated party, or a nominee arrangement intended to circumvent Section 3.
+
+This Section recognises the separate written founder grants and does not itself grant rights in material without the necessary rights-holder consent. An executed founder agreement may take effect before public HCL adoption; this draft neither activates nor suspends such a separate agreement. Under those grants each Project Author may independently reproduce, modify, build, operate, distribute, sell, license and commercially host Founder Products, including proprietary or differently licensed editions, without further consent or royalties to the other Project Author. The grants apply immediately upon their effectiveness; no separation, withdrawal, inactivity or dispute is required. The scope, controlled entities, limited product sublicences, business transfers, patent permissions, attribution, and survival are defined in the executed agreement. Its expressly accepted Qualifying Product Transfer permission allows the sale or change of control of a genuine independent product business without further consent, subject to a product-specific successor licence and written assumption of obligations. It does not authorise a standalone sale of the common code or automatically expand any earlier rights-holder grant. Either Project Author may withdraw unilaterally under the agreement; the reciprocal common-material pool then freezes at valid prior admissions, and existing grants survive. No later contribution is automatically admitted to that pool. The agreement controls the exercise of those separate grants notwithstanding Sections 2–5, 8, 10, 12 and 13 to the extent of an express permission. The public HCL grant remains unchanged for everyone else.
+
+For Founder Products distributed or made available as a hosted application service under a separate founder grant, preserve existing copyright and third-party notices, identify material modifications and independent status, and visibly attribute HyperCord with the upstream and development-fork links as in Section 5. For hosted products, make those notices reasonably accessible to service users. No source disclosure is required by these notice obligations. Retain the original HCL text for incorporated Covered Common Material as a historical licence notice, including any applicable draft marker, clearly distinguishing it from the operative Founder Product terms. This does not impose HCL on separately authorised product distributions or revoke public HCL rights already granted for common material. Product customers receive only the product-specific rights expressly sublicensed, not the personal founder grant. Independent later material does not become Covered Common Material by reason of authorship, publication or compatibility alone. No founder permission extends to third-party material, marks, data or other assets without the requisite separate rights.
+
+For the avoidance of doubt, financial independence and governance obligations arise under the executed agreement, not merely from receiving a copy of this public License. The public HCL restrictions and the MIT plugin boundary continue to apply outside the scope of the separate founder grants.
+
+END OF TERMS
