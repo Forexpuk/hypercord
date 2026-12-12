@@ -76,6 +76,23 @@ only after approving the live topology and capacity. The operator must have
 authorized read access to the release registry; the tool consumes a digest
 and checks its source revision label, not a mutable image tag.
 
+**Docker image store contract.** The current signed candidate and runtime
+records bind an OCI platform config digest to Docker image/container IDs.
+DEV, STAGE and PROD validation therefore require the tested classic
+`overlay2` backend (with d_type support), and refuse containerd snapshotter
+stores and unrecognized metadata before accessing the deployment target.
+Fresh Docker Engine 29 installations use containerd image storage by default;
+its image IDs can identify the selected OCI manifest instead of its config.
+See [Docker's storage documentation](https://docs.docker.com/engine/storage/containerd/).
+For a new, empty, independently approved host, configure the supported
+backend before installing application images or containers. Never switch a
+populated daemon as an automatic repair: a store switch can hide existing
+images and containers. Review the installed daemon and preserve its state.
+The deployment tools do not modify daemon settings or migrate any image
+store. Native containerd-backed deployment requires a separate identity
+protocol migration and runtime acceptance; do not substitute a manifest
+digest for a signed config digest.
+
 For each contour, prepare the independent root-owned, mode-0700 directory
 `/etc/hypercord/nonproduction/dev` or `/etc/hypercord/nonproduction/stage`
 under a root-owned mode-0700 parent. Create these mode-0600 files:

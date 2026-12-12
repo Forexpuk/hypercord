@@ -22,7 +22,7 @@ from candidate_evidence import Invalid
 from rollout import (BACKUP_IMAGE, DIGEST, IMAGE, Refusal, DockerLaunchRefused, backup, docker, inspect, load_target,
                      owned, private_record, private_record_snapshot, require, retain_deployment_record, save, stage_lease, target_lock,
                      PROMOTION_WORK_SECONDS, PROMOTION_RECOVERY_SECONDS, command_deadline,
-                     bounded_timeout, check_deadline, verify_public_health)
+                     bounded_timeout, check_deadline, verify_public_health, require_config_digest_store)
 from stage_acceptance import PRINCIPAL, sha256_file, verify_review_locked
 
 NAMESPACE = "hypercord-production-promotion"
@@ -92,6 +92,7 @@ class Production:
         return digest if self.lab else IMAGE + "@" + digest
 
     def validate(self):
+        require_config_digest_store()
         require(re.fullmatch(r"[a-z0-9][a-z0-9_-]*", self.project)
                 and not self.project.startswith(("hypercord-dev", "hypercord-stage")),
                 "Invalid production project")

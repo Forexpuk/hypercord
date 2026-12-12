@@ -242,3 +242,8 @@
 ## Exact publication receipts and runner SSH refusal coverage
 - Refuse JSON scalar-type substitutions in the publication receipt, including nested invocation identities. Extend the isolated SSH suite with the actual runner transport for both publication purposes, host-key and client-identity failures, and pre-transport context refusals.
 - 186 infrastructure and 49 release tests passed; the actual isolated SSH refusal suite passed. Successful integrated verification against running production-like infrastructure remains untested.
+
+## Explicit Docker image identity store contract
+- Refuse unsupported Docker image stores before DEV/STAGE/PROD target access instead of conflating OCI manifest and config digests. Preserve existing signed evidence and identity checks; no automatic daemon changes.
+- 188 infrastructure and 49 release tests and actual full three-contour Docker E2E passed. Actual fresh Ubuntu guest classic Docker install preserved packages, exact config digest and application HTTP/DB health. Positive full publication gateway acceptance remains outstanding.
+- Exact host guard tested against actual fresh classic and default containerd-backed Docker 29 guests: supported store accepted, unsupported store refused.

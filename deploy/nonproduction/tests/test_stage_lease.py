@@ -115,6 +115,9 @@ class StageLeaseHistoryTests(unittest.TestCase):
         }
 
         def _docker_side_effect(*args, **kwargs):
+            if args[0] == "info":
+                return json.dumps({"driver": "overlay2", "status": [["Backing Filesystem", "extfs"],
+                                                                  ["Supports d_type", "true"]]})
             self.assertEqual(args, ("network", "inspect", "hypercord-stage_edge"))
             target = self.target("stage")
             network_id = target.network_id

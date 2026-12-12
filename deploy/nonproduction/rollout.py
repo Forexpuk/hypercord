@@ -132,6 +132,38 @@ def verify_public_health(version):
     check_deadline()
 
 
+def require_config_digest_store():
+    """The deployment evidence protocol binds the OCI config digest to Docker Id.
+
+    Fresh Engine 29 installations can use a containerd store whose image IDs
+    instead identify OCI descriptors. Do not mix those identity namespaces.
+    Only the tested classic overlay2 backend is admitted by this protocol.
+    """
+    def unique(items):
+        value = {}
+        for key, item in items:
+            require(key not in value, "Ambiguous Docker image store metadata")
+            value[key] = item
+        return value
+
+    try:
+        data = json.loads(docker("info", "--format", '{"driver":{{json .Driver}},"status":{{json .DriverStatus}}}',
+                                 timeout=10), object_pairs_hook=unique)
+    except (ValueError, UnicodeError, RecursionError) as exc:
+        raise Refusal("Invalid Docker image store metadata") from exc
+    require(isinstance(data, dict) and set(data) == {"driver", "status"}
+            and data["driver"] == "overlay2" and isinstance(data["status"], list)
+            and bool(data["status"]), "Unsupported Docker image store; classic overlay2 required")
+    pairs = data["status"]
+    require(all(isinstance(pair, list) and len(pair) == 2
+                and all(isinstance(item, str) for item in pair) for pair in pairs),
+            "Invalid Docker image store metadata")
+    status = dict(pairs)
+    require(len(status) == len(pairs) and "driver-type" not in status
+            and bool(status.get("Backing Filesystem")) and status.get("Supports d_type") == "true",
+            "Unsupported or ambiguous Docker image store; classic overlay2 required")
+
+
 def inspect(kind, target, *, timeout=120):
     values = json.loads(docker(kind, "inspect", target, timeout=timeout))
     require(isinstance(values, list) and len(values) == 1, "Ambiguous Docker identity")
@@ -268,6 +300,7 @@ class Target:
     registry_config: Path | None = None
 
     def validate(self):
+        require_config_digest_store()
         require(self.environment in ("dev", "stage"), "Nonproduction environment required")
         # Suffixes are only used by disposable integration tests. CLI fixes the project.
         require(re.fullmatch(r"hypercord-" + self.environment + r"(?:-lab-[0-9a-f]{16})?", self.project),
