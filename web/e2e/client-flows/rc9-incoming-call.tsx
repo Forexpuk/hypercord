@@ -43,7 +43,14 @@ export async function runRC9IncomingCallFlow(): Promise<string[]> {
   const wait=async(test:()=>boolean,label:string)=>{
     const deadline=performance.now()+5000;
     while(performance.now()<deadline){if(test())return;await new Promise<void>(r=>requestAnimationFrame(()=>r()));}
-    throw new Error("RC9 incoming call: "+label);
+    const panel=overlay(), protection=q("#call-incoming-protection");
+    throw new Error("RC9 incoming call: "+label+"; "+JSON.stringify({
+      viewport:[innerWidth,innerHeight], expanded:panel?.dataset.expanded,
+      panel:panel?.getBoundingClientRect().toJSON(),
+      protection:protection?.getBoundingClientRect().toJSON(),
+      protectionVisibility:protection?getComputedStyle(protection).visibility:null,
+      panelStyle:panel?.style.cssText,
+    }));
   };
   const visible=(el:HTMLElement)=>!!el&&el.offsetWidth>1&&el.offsetHeight>1&&getComputedStyle(el).visibility!=="hidden";
   const withinViewport=()=>{const r=overlay().getBoundingClientRect();return r.left>=7&&r.top>=7&&r.right<=innerWidth-7&&r.bottom<=innerHeight-7};
