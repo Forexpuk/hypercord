@@ -264,6 +264,29 @@ state="$TMP/prestart-unhealthy-recovery-state"
 if PATH="$TMP/fault-bin:$PATH" REAL_SYNC="$real_sync" run_deploy "$app" "$state" unhealthy-then-healthy; then fail 'unhealthy recovery unexpectedly succeeded'; fi
 [[ -s "$app/deploy/recovery-required" ]] || fail 'unhealthy recovery removed fence'
 
+# Deliver TERM to a disposable copy at the first two completion-state transitions.
+# No live service or production configuration is used by this fixture.
+original_script="$SCRIPT"
+for transition in 1 2; do
+  SCRIPT="$TMP/interrupt-completion-$transition.sh"
+  awk -v target="$transition" '
+    /^# The candidate has passed health/ { completion=1 }
+    { print }
+    completion && /^[a-z_]+=[01]$/ { count++; if(count==target) { print "kill -TERM \"$$\""; injected=1 } }
+    completion && /^unset COMPOSE_IMAGE_ENV$/ && !injected { print "kill -TERM \"$$\""; injected=1 }
+    END { if (!injected) exit 1 }
+  ' "$original_script" > "$SCRIPT"
+  chmod 700 "$SCRIPT"
+  app="$(make_fixture completion-interrupt-$transition)"
+  state="$TMP/completion-interrupt-$transition-state"
+  if run_deploy "$app" "$state" healthy; then fail 'completion interruption unexpectedly succeeded'; else result=$?; fi
+  assert_eq "$result" 143 'completion interruption must exit with TERM status'
+  assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'completion interruption restored stale reference'
+  assert_eq "$(grep -c 'up -d --no-deps' "$state/commands.log")" 1 'completion interruption restarted old binary'
+  [[ -f "$state/server-running" && -s "$app/deploy/recovery-required" ]] || fail 'completion interruption lost running candidate or fence'
+done
+SCRIPT="$original_script"
+
 # Once a candidate may have migrated data, do not restart an old binary.
 app="$(make_fixture rollback)"
 state="$TMP/rollback-state"

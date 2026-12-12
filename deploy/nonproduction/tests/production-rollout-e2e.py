@@ -297,8 +297,9 @@ def main():
             # Exercise the real offline backup while trying both locks from
             # independent file descriptors; revoke the approval before start.
             real_backup = transaction.backup
-            def backup_and_revoke(target):
-                result = real_backup(target)
+            def backup_and_revoke(target, *, pull_policy):
+                assert pull_policy == "never", "Offline production backup must not contact registry"
+                result = real_backup(target, pull_policy=pull_policy)
                 for lock_target in (stage, SimpleNamespace(directory=prod.deploy_dir)):
                     try:
                         with target_lock(lock_target):

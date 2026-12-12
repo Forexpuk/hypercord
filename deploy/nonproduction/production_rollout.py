@@ -461,7 +461,7 @@ def promote(stage, prod, lease_id, predecessor, *, wait=180, expected_request=No
         try:
             prod.compose("stop", "server")
             fresh(healthy=False)
-            record["backup"] = backup(prod)
+            record["backup"] = backup(prod, pull_policy="never")
             save(prod.state_path, record)
             fresh(healthy=False)
             write_image_env(prod.image_env, reference)

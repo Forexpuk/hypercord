@@ -120,6 +120,7 @@ cleanup() {
 image_env_changed=0
 server_stopped=0
 candidate_started=0
+candidate_healthy=0
 fence_identity=''
 expected_image_id=''
 clear_prestart_fence() {
@@ -135,6 +136,11 @@ rollback() {
   set +e
   unset COMPOSE_IMAGE_ENV
   if (( status != 0 )); then
+    if (( candidate_healthy )); then
+      log 'Candidate passed health; no automatic previous-binary restart. Reconcile completion if required.'
+      cleanup
+      exit "$status"
+    fi
     if (( candidate_started )); then
       log 'Candidate may have migrated data; stopping candidate and retaining recovery evidence.'
       COMPOSE_IMAGE_ENV="$PENDING_IMAGE_ENV"
@@ -335,9 +341,9 @@ fi
 
 # The candidate has passed health. Do not stop a healthy candidate if
 # removing/syncing the completed transaction fence itself fails.
-candidate_started=0
-server_stopped=0
-image_env_changed=0
+# Commit this single state before touching completion bookkeeping. A signal
+# can arrive between shell commands, so never re-arm pre-start recovery.
+candidate_healthy=1
 unset COMPOSE_IMAGE_ENV
 rm -f -- "$RECOVERY_FENCE"
 sync -f "$APP_DIR/deploy"

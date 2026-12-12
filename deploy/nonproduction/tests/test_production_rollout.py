@@ -47,7 +47,7 @@ class ProductionBackupPreflightTests(unittest.TestCase):
                 "end_utc": "01:00",
                 "min_remaining_seconds": 60,
                 "min_interval_seconds": 3600,
-                "min_free_mib": 1,
+                "min_free_mib": 256,
             }
             policy = {"schema": 1, "contours": {
                 "development": dict(contour),
@@ -71,7 +71,14 @@ class ProductionBackupPreflightTests(unittest.TestCase):
             with patch("operations_readiness.operations_directory", return_value=operations), \
                     patch.object(transaction, "docker", side_effect=fake_docker), \
                     patch.object(transaction, "inspect", side_effect=fake_inspect):
-                transaction.preflight_backup(production)
+                with patch.object(transaction.os, "statvfs", return_value=SimpleNamespace(
+                        f_bavail=255 * 256, f_frsize=4096)):
+                    with self.assertRaisesRegex(Refusal, "Insufficient approved production backup free space"):
+                        transaction.preflight_backup(production)
+                self.assertEqual(events, [])
+                with patch.object(transaction.os, "statvfs", return_value=SimpleNamespace(
+                        f_bavail=256 * 256, f_frsize=4096)):
+                    transaction.preflight_backup(production)
 
             self.assertEqual(events[0], ("docker", ("pull", BACKUP_IMAGE), {"timeout": 300}))
             self.assertEqual(events[1], ("inspect", "image", BACKUP_IMAGE))
