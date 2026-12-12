@@ -17,6 +17,7 @@ import type { ClientSettings } from "@/components/SettingsModal";
 import type { CallConnectionInfo } from "@/lib/call-diagnostics";
 import type { P2PReceivedFile } from "@/lib/p2p-file-transfer";
 import { formatBytes } from "@/lib/app-types";
+import { getAndroidBridge } from "@/lib/android-bridge";
 import { VideoTile, AudioStreamTile } from "@/components/call/MediaTiles";
 import { MicLevelButton } from "@/components/call/MicLevelButton";
 import { CallDurationTimer } from "@/components/call/CallDurationTimer";
@@ -205,13 +206,11 @@ export const CallStage = memo(function CallStage({
           <button
             data-testid="floating-call-btn"
             onClick={async () => {
-              const android =
-                typeof window !== "undefined"
-                  ? ((window as unknown as { HyperCordAndroid?: { enterPip?: () => void } }).HyperCordAndroid ?? null)
-                  : null;
+              const android = getAndroidBridge();
               if (android?.enterPip) {
-                android.enterPip();
-                onSetFloatingCall(true);
+                try {
+                  if (await android.enterPip() !== false) onSetFloatingCall(true);
+                } catch { /* An unconfirmed native operation must not change UI state. */ }
                 return;
               }
               const wv = (

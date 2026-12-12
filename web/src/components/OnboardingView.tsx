@@ -130,10 +130,16 @@ export function OnboardingView({
   const [passkeySupported, setPasskeySupported] = useState<boolean | null>(null);
 
   useEffect(() => {
-    const refreshSupport = () => setPasskeySupported(isWebAuthnAvailable());
+    let generation = 0;
+    const refreshSupport = () => {
+      const current = ++generation;
+      void isWebAuthnAvailable().then(supported => {
+        if (generation === current) setPasskeySupported(supported);
+      });
+    };
     refreshSupport();
     window.addEventListener("hc-webauthn-support-changed", refreshSupport);
-    return () => window.removeEventListener("hc-webauthn-support-changed", refreshSupport);
+    return () => { ++generation; window.removeEventListener("hc-webauthn-support-changed", refreshSupport); };
   }, []);
 
   const copySecret = async () => {

@@ -202,3 +202,7 @@
 ## Web CodeQL remediation
 - Harden package notice/manifest file custody; preserve localization filename selection without ambiguous regex; parse media-preview URL components and restrict provider-specific classification. Four web results addressed in code, no findings suppressed. Android findings remain open.
 - Nine license inventory, 630 web unit, 57 Node security, 35 licensing policy tests, typecheck, production build, real license collection and 178 Firefox client-flow checks passed. Exact-head CodeQL clearance remains pending.
+
+## Origin-scoped Android bridge v3
+- Replace the origin-blind native interface with exact-origin/main-frame, document-bound asynchronous native messaging; retain installed v2 APK compatibility in the web bundle, require server-first v3 migration, and await native acknowledgements without automatic duplicate writes. No CodeQL exception introduced.
+- 28 Android unit tests, strict lint/build, 637 web unit and 57 Node security tests, typecheck, production build and 178 Firefox client-flow checks passed. Actual isolated offline Android WebView transport fixture passed twice and was removed. Full native app operations and exact-head CodeQL remain unverified. Previous four JS/TS findings cleared by actual hosted SARIF recheck; previous Java analysis failed to resolve dependencies due Maven HTTP 429.

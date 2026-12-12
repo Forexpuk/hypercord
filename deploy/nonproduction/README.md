@@ -729,6 +729,17 @@ without running Gradle on the signing runner. Windows preserves its optional
 unsigned behavior when both signing secrets are absent, refuses partial
 configuration and requires Authenticode verification after signing. The
 final attempt-qualified client artifact names and notice files are preserved.
+Android bridge protocol v3 requires a compatible server web bundle. The
+new bundle continues to support installed v2 APKs; new APKs use only the
+origin-scoped asynchronous WebView message listener, with no origin-blind
+native fallback. Upgrade the server before installing the new APK, including
+for self-hosted deployments; the old web bundle is not a supported native
+v3 peer. Preserve the server-first promotion/publication order. A WebView
+without the required message listener has no native v3 authorization or
+native WebAuthn enablement. The isolated device fixture tests the exact
+transport and web adapter, not production FCM, Keystore, MediaStore or
+passkey operations. JavaScript itself remains necessary for the embedded
+application and is not disabled or exempted from CodeQL by this change.
 Every such job checks the canonical release context, workflow/event SHA,
 assigned commit/tree and clean tracked/nonignored worktree immediately after
 checkout. Normal CI/Security events retain their original checkout (empty

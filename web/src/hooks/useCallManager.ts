@@ -351,10 +351,10 @@ export function useCallManager({
 
   useEffect(() => {
     callStatusRef.current = callStatus;
-    const android = getAndroidBridge() as
-      | (ReturnType<typeof getAndroidBridge> & { setCallActive?: (active: boolean) => void })
-      | null;
-    android?.setCallActive?.(callStatus === "connected");
+    const syncNative = () => getAndroidBridge()?.setCallActive?.(callStatus === "connected");
+    syncNative();
+    window.addEventListener("hc-native-bridge-ready", syncNative);
+    return () => window.removeEventListener("hc-native-bridge-ready", syncNative);
   }, [callStatus]);
 
   useEffect(() => {

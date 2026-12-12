@@ -132,7 +132,10 @@ export default function HyperCordPage() {
   const clientSettingsRef = useRef(clientSettings);
   useEffect(() => {
     clientSettingsRef.current = clientSettings;
-    getAndroidBridge()?.setCallNotifyMode?.(clientSettings.callNotifyMode || "always");
+    const syncNative = () => getAndroidBridge()?.setCallNotifyMode?.(clientSettings.callNotifyMode || "always");
+    syncNative();
+    window.addEventListener("hc-native-bridge-ready", syncNative);
+    return () => window.removeEventListener("hc-native-bridge-ready", syncNative);
   }, [clientSettings]);
 
   const logoutCleanupRef = useRef<() => void>(() => {});
