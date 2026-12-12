@@ -71,6 +71,12 @@ export function StudioDialog({
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const backdropDownRef = useRef(false);
+  const outsideDialog = (e: React.MouseEvent<HTMLDialogElement> | React.PointerEvent<HTMLDialogElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return e.target === e.currentTarget &&
+      (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom);
+  };
 
   useEffect(() => {
     const dlg = ref.current;
@@ -85,6 +91,7 @@ export function StudioDialog({
         } catch {}
       }
     } else {
+      backdropDownRef.current = false;
       if (dlg.open) dlg.close();
       const prev = triggerRef.current;
       triggerRef.current = null;
@@ -106,8 +113,17 @@ export function StudioDialog({
         // Ignore its native event, including one queued before a reopen.
         if (open && !e.currentTarget.open) onClose();
       }}
-      onClick={(e) => {
-        if (e.target === ref.current) onClose();
+      onPointerDownCapture={e => {
+        if (e.isPrimary) backdropDownRef.current = e.button === 0 && outsideDialog(e);
+      }}
+      onPointerCancelCapture={e => { if (e.isPrimary) backdropDownRef.current = false; }}
+      onClick={e => {
+        // A resize or selection gesture may end outside the dialog after
+        // releasing capture. Only an actual backdrop press AND release
+        // dismisses the modal, not a retargeted click from inside it.
+        const dismiss = backdropDownRef.current && outsideDialog(e);
+        backdropDownRef.current = false;
+        if (dismiss) onClose();
       }}
     >
       {open ? children : null}

@@ -460,6 +460,8 @@ export function TemplateCallSurface({
     dlg.style.setProperty("--pip-x", `${x}px`);
     dlg.style.setProperty("--pip-y", `${y}px`);
     dlg.dataset.pipPlaced = "true";
+    const b = pipBounds();
+    dlg.dataset.pipCorner = (Math.abs(y-b.bottom)<7 ? "n" : "s") + (Math.abs(x-b.right)<7 ? "w" : "e");
   };
 
   const handlePipPointerDown = (e: React.PointerEvent<HTMLElement>) => {

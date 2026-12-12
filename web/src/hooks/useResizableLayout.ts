@@ -79,12 +79,8 @@ interface HandleRecord {
 
 interface ActiveDrag {
   handle: HandleRecord;
-  spec: GripSpec;
+  dimensions: Array<{ spec: GripSpec; axis: "x" | "y"; coord: number; start: number; saved: number | undefined }>;
   pointerId: number;
-  coord: number;
-  start: number;
-  startValue: number | undefined;
-  had: boolean;
   moved: boolean;
   followBottom: boolean;
 }
@@ -175,7 +171,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       h.el.setAttribute("aria-label", label);
       h.el.title = formatCoreMessage(messages, "layout.grip.tooltip", {label});
       const current = h.el.getAttribute("aria-valuenow");
-      if (current !== null) {
+      if (current !== null && h.el.dataset.axis !== "xy") {
         h.el.setAttribute("aria-valuetext", formatCoreMessage(messages, h.spec().id === "files" ? "layout.grip.percent" : "layout.grip.pixels", {value: Number(current)}));
       }
     };
@@ -197,7 +193,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
         }
       }
       for (const h of handles) {
-        if (!h.el.isConnected || !h.el.getClientRects().length) continue;
+        if (!h.el.isConnected || !h.el.getClientRects().length || h.el.dataset.axis === "xy") continue;
         const s = h.spec();
         const cur = s.read();
         if (!Number.isFinite(cur) || cur < 1) continue;
@@ -218,12 +214,14 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       }
     };
 
-    const commit = (s: GripSpec, value: number) => {
-      const [lo, hi] = s.bounds();
-      sizes[s.id] = round1(clampLayoutSize(value, lo, hi));
+    const commit = (changes: Array<{spec: GripSpec; value: number}>) => {
+      for (const {spec, value} of changes) {
+        const [lo, hi] = spec.bounds();
+        sizes[spec.id] = round1(clampLayoutSize(value, lo, hi));
+      }
       sizesRef.current = sizes;
       apply();
-      if (s.anchor) s.anchor();
+      for (const {spec} of changes) spec.anchor?.();
       const panes = getPanes();
       if (drag?.followBottom && panes.scroller) {
         panes.scroller.scrollTo({ top: panes.scroller.scrollHeight, behavior: "instant" as ScrollBehavior });
@@ -231,38 +229,41 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       refresh();
     };
 
-    const resetOne = (h: HandleRecord) => {
-      const s = h.spec();
-      delete sizes[s.id];
+    const resetGrip = (specs: GripSpec[]) => {
+      for (const s of specs) delete sizes[s.id];
       sizesRef.current = sizes;
       apply();
-      s.anchor?.();
-      if (s.dialog?.id === "demo-call-dialog") s.dialog.dispatchEvent(new Event("hc-pip-resize-commit"));
+      for (const s of specs) s.anchor?.();
+      const dlg = specs[0]?.dialog;
+      if (dlg?.id === "demo-call-dialog") dlg.dispatchEvent(new Event("hc-pip-resize-commit"));
       saveLayoutSizes(sizes);
       refresh();
     };
 
     const finishDrag = (cancel: boolean) => {
       if (!drag) return;
-      const { handle, spec, pointerId, startValue, had, moved } = drag;
+      const { handle, dimensions, pointerId, moved } = drag;
+      const dialog = dimensions[0].spec.dialog;
       drag = null;
       delete handle.el.dataset.grabbing;
       delete document.documentElement.dataset.resizing;
-      if (spec.dialog) delete spec.dialog.dataset.layoutResizing;
+      if (dialog) delete dialog.dataset.layoutResizing;
       if (handle.el.hasPointerCapture?.(pointerId)) {
         try {
           handle.el.releasePointerCapture(pointerId);
         } catch {}
       }
       if (cancel && moved) {
-        if (had && startValue !== undefined) sizes[spec.id] = startValue;
-        else delete sizes[spec.id];
+        for (const {spec, saved} of dimensions) {
+          if (saved !== undefined) sizes[spec.id] = saved;
+          else delete sizes[spec.id];
+        }
         sizesRef.current = sizes;
         apply();
-        spec.anchor?.();
+        if (!dialog || dialog.open) for (const {spec} of dimensions) spec.anchor?.();
       }
       if (moved && !cancel) {
-        if (spec.dialog?.id === "demo-call-dialog") spec.dialog.dispatchEvent(new Event("hc-pip-resize-commit"));
+        if (dialog?.id === "demo-call-dialog") dialog.dispatchEvent(new Event("hc-pip-resize-commit"));
         saveLayoutSizes(sizes);
       }
       refresh();
@@ -271,11 +272,13 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
     const addGrip = (
       parent: Element | null,
       css: string,
-      axis: "x" | "y",
+      axis: "x" | "y" | "xy",
       labelKey: GripLabelKey,
       controls: string | null,
       spec: () => GripSpec,
+      second?: () => GripSpec,
     ) => {
+      const specs = () => second ? [spec(), second()] : [spec()];
       if (!parent) return;
       // Remove any stale grip of same class first
       parent.querySelectorAll(`:scope > .layout-grip.grip-${css}`).forEach((el) => el.remove());
@@ -284,8 +287,11 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       el.className = `layout-grip grip-${css}`;
       el.dataset.axis = axis;
       el.tabIndex = 0;
-      el.setAttribute("role", "separator");
-      el.setAttribute("aria-orientation", axis === "x" ? "vertical" : "horizontal");
+      // Two-dimensional controls have no single meaningful ARIA range.
+      // Keep the keyboard-adjustable separators for each individual axis.
+      el.setAttribute("role", axis === "xy" ? "button" : "separator");
+      if (axis !== "xy") el.setAttribute("aria-orientation", axis === "x" ? "vertical" : "horizontal");
+      else el.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight ArrowUp ArrowDown Home End Enter Space");
       if (controls) el.setAttribute("aria-controls", controls);
       parent.append(el);
 
@@ -293,22 +299,22 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
         if (drag || !e.isPrimary || e.button !== 0) return;
         e.preventDefault();
         e.stopPropagation();
-        const s = spec();
-        if (s.dialog) s.dialog.dataset.layoutResizing = "true";
+        const current = specs();
+        const dialog = current[0].dialog;
+        if (dialog) dialog.dataset.layoutResizing = "true";
         const panes = getPanes();
         const scroller = panes.scroller;
-        const coord = axis === "x" ? e.clientX : e.clientY;
         drag = {
           handle: rec,
-          spec: s,
+          dimensions: current.map((s, i) => {
+            const direction = axis === "xy" ? (i === 0 ? "x" : "y") : axis;
+            return {spec:s, axis:direction, coord:direction === "x" ? e.clientX : e.clientY,
+              start:s.read(), saved:sizes[s.id]};
+          }),
           pointerId: e.pointerId,
-          coord,
-          start: s.read(),
-          startValue: sizes[s.id],
-          had: s.id in sizes,
           moved: false,
           followBottom:
-            !s.dialog &&
+            !dialog &&
             Boolean(scroller && scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 7),
         };
         try {
@@ -318,15 +324,15 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
 
       const onPointerMove = (e: PointerEvent) => {
         if (!drag || drag.pointerId !== e.pointerId || drag.handle !== rec) return;
-        const delta = (axis === "x" ? e.clientX : e.clientY) - drag.coord;
-        if (!drag.moved && Math.abs(delta) < 2) return;
+        const deltas = drag.dimensions.map(d => (d.axis === "x" ? e.clientX : e.clientY) - d.coord);
+        if (!drag.moved && deltas.every(delta => Math.abs(delta) < 2)) return;
         if (!drag.moved) {
           drag.moved = true;
           el.dataset.grabbing = "true";
           document.documentElement.dataset.resizing = "";
-          document.documentElement.style.setProperty("--drag-cursor", axis === "x" ? "col-resize" : "row-resize");
+          document.documentElement.style.setProperty("--drag-cursor", getComputedStyle(el).cursor);
         }
-        commit(drag.spec, drag.start + delta * drag.spec.factor);
+        commit(drag.dimensions.map((d, i) => ({ spec: d.spec, value: d.start + deltas[i] * d.spec.factor })));
       };
 
       const onPointerUp = (e: PointerEvent) => {
@@ -342,26 +348,28 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
 
       const onDblClick = (e: MouseEvent) => {
         e.preventDefault();
-        resetOne(rec);
+        resetGrip(specs());
       };
 
       const onKeyDown = (e: KeyboardEvent) => {
-        const s = spec();
-        const keys = axis === "x" ? ["ArrowLeft", "ArrowRight"] : ["ArrowUp", "ArrowDown"];
-        if (![...keys, "Home", "End", "Enter"].includes(e.key)) return;
+        if (drag) return;
+        const current = specs();
+        const keys = axis === "xy" ? ["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"]
+          : axis === "x" ? ["ArrowLeft","ArrowRight"] : ["ArrowUp","ArrowDown"];
+        if (![...keys,"Home","End","Enter",...(axis === "xy" ? [" "] : [])].includes(e.key)) return;
         e.preventDefault();
         e.stopPropagation();
-        if (e.key === "Home" || e.key === "Enter") {
-          resetOne(rec);
+        if (e.key === "Home" || e.key === "Enter" || e.key === " ") {
+          resetGrip(current);
           return;
         }
-        const step = s.id === "files" ? (e.shiftKey ? 9 : 3) : e.shiftKey ? 32 : 8;
-        const nextVal =
-          e.key === "End"
-            ? s.bounds()[1]
-            : s.read() + step * (e.key === keys[0] ? -1 : 1) * Math.sign(s.factor);
-        commit(s, nextVal);
-        if (s.dialog?.id === "demo-call-dialog") s.dialog.dispatchEvent(new Event("hc-pip-resize-commit"));
+        const selected = e.key === "End" ? current : [current[axis === "xy" && ["ArrowUp","ArrowDown"].includes(e.key) ? 1 : 0]];
+        commit(selected.map(s => {
+          const step = s.id === "files" ? (e.shiftKey ? 9 : 3) : e.shiftKey ? 32 : 8;
+          return {spec:s,value:e.key === "End" ? s.bounds()[1]
+            : s.read() + step * (e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1) * Math.sign(s.factor)};
+        }));
+        if (current[0].dialog?.id === "demo-call-dialog") current[0].dialog.dispatchEvent(new Event("hc-pip-resize-commit"));
         saveLayoutSizes(sizes);
       };
 
@@ -482,61 +490,67 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
         const edges: Array<"east" | "west" | "bottom" | "top"> = isPip
           ? ["east", "west", "bottom", "top"]
           : ["east", "bottom"];
-        for (const edge of edges) {
+        const edgeSpec = (edge: "east" | "west" | "bottom" | "top"): GripSpec => {
           const isY = edge === "bottom" || edge === "top";
-          const axis = isY ? "y" : "x";
-          addGrip(d, `window-${edge}`, axis, `layout.grip.window.${edge}`, null, () => {
-            const r = d.getBoundingClientRect();
-            const sign = edge === "east" || edge === "bottom" ? 1 : -1;
-            const cap = () =>
-              isY
-                ? Math.min(window.innerHeight - 24, parseFloat(getComputedStyle(d).maxHeight) || window.innerHeight - 26)
-                : window.innerWidth - 24;
-            const vv = window.visualViewport;
-            const minEdge = (isY ? vv?.offsetTop : vv?.offsetLeft) || 0;
-            const maxEdge = minEdge + ((isY ? vv?.height : vv?.width) || (isY ? window.innerHeight : window.innerWidth));
-            const sizeLimit = isPip
-              ? sign > 0
-                ? maxEdge - (isY ? r.top : r.left) - 12
-                : (isY ? r.bottom : r.right) - minEdge - 12
-              : Infinity;
-            return {
-              dialog: d,
-              id: `${d.id}.${isY ? "height" : "width"}`,
-              read: () => (isY ? d.offsetHeight : d.offsetWidth),
-              bounds: () =>
-                limits(
-                  isY ? Math.min(190, window.innerHeight * 0.42) : isPip ? 268 : 320,
-                  Math.max(Math.min(isY ? r.height : r.width, isY ? 175 : 240), Math.min(cap(), sizeLimit)),
-                ),
-              factor: sign * (isPip || (isY && d.id === "palette-dialog") ? 1 : 2),
-              anchor: isPip
-                ? () => {
-                    const curW = d.offsetWidth;
-                    const curH = d.offsetHeight;
-                    const v2 = window.visualViewport;
-                    const vx = v2?.offsetLeft ?? 0;
-                    const vy = v2?.offsetTop ?? 0;
-                    const vw = v2?.width ?? window.innerWidth;
-                    const vh = v2?.height ?? window.innerHeight;
-                    const left = clampLayoutSize(
-                      edge === "west" ? r.right - curW : r.left,
-                      vx + 12,
-                      Math.max(vx + 12, vx + vw - curW - 12),
-                    );
-                    const top = clampLayoutSize(
-                      edge === "top" ? r.bottom - curH : r.top,
-                      vy + 12,
-                      Math.max(vy + 12, vy + vh - curH - 12),
-                    );
-                    d.style.setProperty("--pip-x", `${left}px`);
-                    d.style.setProperty("--pip-y", `${top}px`);
-                    d.dataset.pipPlaced = "true";
-                  }
-                : null,
-            };
-          });
+          const r = d.getBoundingClientRect();
+          const sign = edge === "east" || edge === "bottom" ? 1 : -1;
+          const cap = () =>
+            isY
+              ? Math.min(window.innerHeight - 24, parseFloat(getComputedStyle(d).maxHeight) || window.innerHeight - 26)
+              : window.innerWidth - 24;
+          const vv = window.visualViewport;
+          const minEdge = (isY ? vv?.offsetTop : vv?.offsetLeft) || 0;
+          const maxEdge = minEdge + ((isY ? vv?.height : vv?.width) || (isY ? window.innerHeight : window.innerWidth));
+          const sizeLimit = isPip
+            ? sign > 0
+              ? maxEdge - (isY ? r.top : r.left) - 12
+              : (isY ? r.bottom : r.right) - minEdge - 12
+            : Infinity;
+          return {
+            dialog: d,
+            id: `${d.id}.${isY ? "height" : "width"}`,
+            read: () => (isY ? d.offsetHeight : d.offsetWidth),
+            bounds: () =>
+              limits(
+                isY ? Math.min(190, window.innerHeight * 0.42) : isPip ? 268 : 320,
+                Math.max(Math.min(isY ? r.height : r.width, isY ? 175 : 240), Math.min(cap(), sizeLimit)),
+              ),
+            factor: sign * (isPip || (isY && d.id === "palette-dialog") ? 1 : 2),
+            anchor: isPip
+              ? () => {
+                  const curW = d.offsetWidth;
+                  const curH = d.offsetHeight;
+                  const v2 = window.visualViewport;
+                  const vx = v2?.offsetLeft ?? 0;
+                  const vy = v2?.offsetTop ?? 0;
+                  const vw = v2?.width ?? window.innerWidth;
+                  const vh = v2?.height ?? window.innerHeight;
+                  const left = clampLayoutSize(
+                    edge === "west" ? r.right - curW : r.left,
+                    vx + 12,
+                    Math.max(vx + 12, vx + vw - curW - 12),
+                  );
+                  const top = clampLayoutSize(
+                    edge === "top" ? r.bottom - curH : r.top,
+                    vy + 12,
+                    Math.max(vy + 12, vy + vh - curH - 12),
+                  );
+                  if (isY) d.style.setProperty("--pip-y", `${top}px`);
+                  else d.style.setProperty("--pip-x", `${left}px`);
+                  d.dataset.pipPlaced = "true";
+                }
+              : null,
+          };
+        };
+        for (const edge of edges) {
+          const axis = edge === "bottom" || edge === "top" ? "y" : "x";
+          addGrip(d, `window-${edge}`, axis, `layout.grip.window.${edge}`, d.id, () => edgeSpec(edge));
         }
+        // A pinned PiP exposes its inward corner, so the drag direction is
+        // physical and never forces the anchored opposite edge off-screen.
+        addGrip(d, "window-corner", "xy", "layout.grip.window.corner", d.id,
+          () => edgeSpec(isPip && d.dataset.pipCorner?.endsWith("w") ? "west" : "east"),
+          () => edgeSpec(isPip && d.dataset.pipCorner?.startsWith("n") ? "top" : "bottom"));
       }
       apply();
       refresh();
@@ -546,6 +560,8 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
 
     // Watch for newly mounted dialogs / internal splitters when modals open
     const mutObserver = new MutationObserver(() => {
+      const dialog = drag?.dimensions[0].spec.dialog;
+      if (dialog && (!dialog.isConnected || !dialog.open)) finishDrag(true);
       attachDialogsAndSplitters();
     });
     mutObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });

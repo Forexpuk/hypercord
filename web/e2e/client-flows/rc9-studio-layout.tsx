@@ -72,6 +72,23 @@ export async function runRC9StudioLayoutFlow(savedHeight = false): Promise<strin
     const profile=await open("profile");
     if(profile.dlg.hasAttribute("data-layout-height")!==savedHeight)throw Error("Incorrect saved-height state");
     await assertChrome(profile.dlg);
+    const corner=profile.dlg.querySelector<HTMLElement>(".grip-window-corner")!;
+    if(!corner || corner.getAttribute("role")!=="button" || corner.getAttribute("aria-controls")!=="profile-dialog" ||
+      corner.getAttribute("aria-label")!=="Resize window (width and height)" ||
+      corner.getAttribute("aria-valuenow")!==null) throw Error("Diagonal grip accessibility contract");
+    const dimensions=()=>JSON.parse(localStorage.getItem(LAYOUT_SIZES_STORAGE_KEY)??"{}");
+    const oldSizes=dimensions();
+    corner.focus();
+    corner.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true,cancelable:true}));
+    corner.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowUp",bubbles:true,cancelable:true}));
+    await wait(()=>typeof dimensions()["profile-dialog.width"]==="number"&&typeof dimensions()["profile-dialog.height"]==="number","corner keyboard updates both dimensions");
+    if(document.activeElement!==corner)throw Error("Diagonal keyboard resize lost focus");
+    corner.dispatchEvent(new KeyboardEvent("keydown",{key:"Home",bubbles:true,cancelable:true}));
+    await wait(()=>!profile.dlg.hasAttribute("data-layout-width")&&!profile.dlg.hasAttribute("data-layout-height"),"corner resets both dimensions");
+    for(const [key,value] of Object.entries(oldSizes)) {
+      if(!key.startsWith("profile-dialog.") && dimensions()[key]!==value)throw Error("Corner reset removed unrelated layout size");
+    }
+    await assertChrome(profile.dlg);
     const name=q<HTMLInputElement>("#display-name");name.focus();
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(name,"Studio fixture");
     name.dispatchEvent(new Event("input",{bubbles:true}));
@@ -87,9 +104,29 @@ export async function runRC9StudioLayoutFlow(savedHeight = false): Promise<strin
     if(!downloaded||downloaded!==messages.find(m=>m.message_id===downloaded?.message_id))throw Error("File selection/download changed");
     files.dlg.querySelector<HTMLButtonElement>(".modal-head button.x")!.click();
     await wait(()=>!files.dlg.open&&document.activeElement===files.trigger,"files close focus");
-    return ["rc9-studio-fixed-form-chrome-and-save","rc9-studio-fixed-file-chrome-and-actions"];
+    return ["rc9-studio-fixed-form-chrome-and-save","rc9-studio-fixed-file-chrome-and-actions","rc9-studio-corner-keyboard-and-reset"];
   }finally{
     root.unmount();host.remove();style.remove();
     if(saved===null)localStorage.removeItem(LAYOUT_SIZES_STORAGE_KEY);else localStorage.setItem(LAYOUT_SIZES_STORAGE_KEY,saved);
   }
+}
+
+// Dedicated real-pointer fixture: same product dialog and sizing controller,
+// without the artificially constrained height used by the chrome regression.
+export async function mountRC9StudioResizeFixture() {
+  const host=document.createElement("section"),style=document.createElement("style");
+  const css=await fetch("/signed-widget-test-theme.css");
+  if(!css.ok)throw Error("Missing actual stylesheet");
+  style.textContent=await css.text();
+  document.head.appendChild(style);document.body.appendChild(host);
+  const root=createRoot(host);
+  function Fixture(){
+    const ref=useRef<HTMLDivElement>(null);
+    const [open,setOpen]=useState(false);
+    useResizableLayout(ref,"rc9-studio-pointer");
+    return <><div ref={ref}><button id="studio-resize-trigger" onClick={()=>setOpen(true)}>Open profile</button></div>
+      <ProfileDialog open={open} onClose={()=>setOpen(false)} session={ADMIN_SESSION}
+        presenceStatus="online" onSaveProfile={async()=>{}} onLogout={()=>{}} onOpenSecurity={()=>{}}/></>;
+  }
+  root.render(<CoreMessageProvider value={createCoreMessageLookup("en",{})}><Fixture/></CoreMessageProvider>);
 }

@@ -57,7 +57,19 @@ export async function runStudioDialogCloseFlow(): Promise<string[]> {
     await open();
     await verifyClosed(() => dialog().close(), 2, "native close");
     await open();
-    await verifyClosed(() => dialog().click(), 3, "backdrop");
+    const r = dialog().getBoundingClientRect();
+    const outside = {clientX:r.left-2,clientY:r.top-2,bubbles:true,cancelable:true};
+    const backdropClick = () => dialog().dispatchEvent(new MouseEvent("click",outside));
+    // A click retargeted from a press inside (e.g. cancelled resizing)
+    // is not a backdrop dismissal.
+    dialog().querySelector("h3")!.dispatchEvent(new PointerEvent("pointerdown",
+      {bubbles:true,isPrimary:true,button:0,clientX:r.left+2,clientY:r.top+2}));
+    backdropClick();
+    if(!dialog().open || calls!==2)throw Error("Inside press followed by backdrop click dismissed dialog");
+    await verifyClosed(() => {
+      dialog().dispatchEvent(new PointerEvent("pointerdown",{...outside,isPrimary:true,button:0}));
+      backdropClick();
+    }, 3, "backdrop");
     await open();
     // requestClose uses the browser's native cancel/close path, as Escape does.
     let cancelled = 0;

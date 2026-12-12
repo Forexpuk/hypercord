@@ -146,6 +146,40 @@ try:
         page.wait_for_function("(old)=>{const r=document.querySelector('#demo-call-dialog').getBoundingClientRect();return Math.abs(r.x-old.x)<2&&Math.abs(r.width-old.width)<2}",arg=old)
         assert page.evaluate("()=>[localStorage.getItem('hypercord.layout-sizes.v1'),localStorage.getItem('hc_floating_placement_v1:u-admin:pip')]")==before
         assert not pip.get_attribute("data-layout-resizing")
+        # At a right/bottom snap the free diagonal corner is top-left.
+        corner=pip.locator(".grip-window-corner")
+        page.wait_for_function("document.querySelector('#demo-call-dialog').dataset.pipCorner==='nw'")
+        old=pip.bounding_box();g=corner.bounding_box()
+        assert g["width"]==24 and g["height"]==24
+        assert abs(g["x"]-old["x"]-1)<2 and abs(g["y"]-old["y"]-1)<2
+        corner.evaluate("el=>el.addEventListener('pointerdown',e=>{el.dataset.testPointer=String(e.pointerId);el.dataset.trusted=String(e.isTrusted)})")
+        x=g["x"]+g["width"]/2;y=g["y"]+g["height"]/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x-32,y-24,steps=8);page.mouse.up()
+        page.wait_for_function("(old)=>{const r=document.querySelector('#demo-call-dialog').getBoundingClientRect();return Math.abs(r.width-old.width-32)<2&&Math.abs(r.height-old.height-24)<2&&Math.abs(r.right-old.x-old.width)<2&&Math.abs(r.bottom-old.y-old.height)<2}",arg=old)
+        assert corner.get_attribute("data-trusted")=="true"
+        old=pip.bounding_box()
+        before=page.evaluate("()=>[localStorage.getItem('hypercord.layout-sizes.v1'),localStorage.getItem('hc_floating_placement_v1:u-admin:pip')]")
+        g=corner.bounding_box();x=g["x"]+g["width"]/2;y=g["y"]+g["height"]/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x-24,y-18,steps=6)
+        page.wait_for_function("(old)=>document.querySelector('#demo-call-dialog').getBoundingClientRect().width>old.width+15",arg=old)
+        page.keyboard.press("Escape");page.mouse.up()
+        page.wait_for_function("(old)=>{const r=document.querySelector('#demo-call-dialog').getBoundingClientRect();return Math.abs(r.x-old.x)<2&&Math.abs(r.y-old.y)<2&&Math.abs(r.width-old.width)<2&&Math.abs(r.height-old.height)<2}",arg=old)
+        assert page.evaluate("()=>[localStorage.getItem('hypercord.layout-sizes.v1'),localStorage.getItem('hc_floating_placement_v1:u-admin:pip')]")==before
+        assert not pip.get_attribute("data-layout-resizing")
+        # Header controls must remain reachable even with the inward corner.
+        for btn in pip.locator(".modal-head button").all():
+            assert btn.evaluate("el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))}"),btn.get_attribute("id")
+        # Every snap combination exposes the inward corner while leaving
+        # header controls usable. Return to the committed bottom-right snap.
+        for key,expected in (("Shift+ArrowLeft","ne"),("Shift+ArrowUp","se"),("Shift+ArrowRight","sw"),("Shift+ArrowDown","nw")):
+            pg.focus();pg.press(key)
+            page.wait_for_function("(expected)=>document.querySelector('#demo-call-dialog').dataset.pipCorner===expected",arg=expected)
+            r=pip.bounding_box();g=corner.bounding_box()
+            assert abs((g["x"]-r["x"] if expected.endswith("w") else r["x"]+r["width"]-g["x"]-g["width"])-1)<2
+            assert abs((g["y"]-r["y"] if expected.startswith("n") else r["y"]+r["height"]-g["y"]-g["height"])-1)<2
+            for btn in pip.locator(".modal-head button").all():
+                assert btn.evaluate("el=>{const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))}"),(expected,btn.get_attribute("id"))
+        print("PiP trusted diagonal resize, all inward corners and atomic cancellation: PASS",flush=True)
         # Actual pointer capture loss during header drag restores position.
         head=pip.locator(".modal-head")
         head.evaluate("el=>el.addEventListener('pointerdown',e=>el.dataset.testPointer=String(e.pointerId))")
