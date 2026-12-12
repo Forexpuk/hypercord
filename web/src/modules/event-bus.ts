@@ -34,6 +34,31 @@ function cloneEventValue(
   if (value instanceof Uint8Array) {
     return new Uint8Array(value);
   }
+  if (
+    value instanceof Int8Array || value instanceof Uint8ClampedArray ||
+    value instanceof Int16Array || value instanceof Uint16Array ||
+    value instanceof Int32Array || value instanceof Uint32Array ||
+    value instanceof Float32Array || value instanceof Float64Array ||
+    value instanceof BigInt64Array || value instanceof BigUint64Array
+  ) {
+    return value.slice();
+  }
+  if (value instanceof Map) {
+    const out = new Map<unknown, unknown>();
+    seen.set(value, out);
+    for (const [key, entry] of value) {
+      out.set(cloneEventValue(key, seen, depth + 1), cloneEventValue(entry, seen, depth + 1));
+    }
+    return out;
+  }
+  if (value instanceof Set) {
+    const out = new Set<unknown>();
+    seen.set(value, out);
+    for (const entry of value) {
+      out.add(cloneEventValue(entry, seen, depth + 1));
+    }
+    return out;
+  }
   if (Array.isArray(value)) {
     const out: unknown[] = [];
     seen.set(value, out);
