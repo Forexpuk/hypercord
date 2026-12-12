@@ -27,13 +27,19 @@ func main() {
 	loadDotEnv(".env")
 	loadDotEnv(filepath.Join("..", ".env"))
 
-	cfg := config.Load()
+	cfg, err := config.LoadValidated()
+	if err != nil {
+		slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError})).Error("invalid server configuration", "err", err)
+		os.Exit(1)
+	}
 	lvl := slog.LevelInfo
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("LOG_LEVEL"))) {
-	case "production", "warn":
+	switch strings.ToLower(strings.TrimSpace(cfg.LogLevel)) {
+	case "production", "warn", "warning":
 		lvl = slog.LevelWarn
 	case "debug", "verbose":
 		lvl = slog.LevelDebug
+	case "error":
+		lvl = slog.LevelError
 	}
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: lvl}))
 
