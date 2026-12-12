@@ -6,7 +6,7 @@
 
 ## 1. Архитектура и виды плагинов
 
-Целевые архитектурные границы и условия приёмки описаны в [ARCHITECTURE_BOUNDARIES.md](https://github.com/Forexpuk/hypercord/blob/main/docs/ARCHITECTURE_BOUNDARIES.md). Ограничения `builtin` и скомпилированные обработчики ниже отражают текущую реализацию API 2.0, а не допустимые исключения в целевой архитектуре.
+Целевые архитектурные границы и правила проверки описаны в [`scripts/architecture/boundaries.json`](../scripts/architecture/boundaries.json) и [`scripts/architecture/check-boundaries.mjs`](../scripts/architecture/check-boundaries.mjs). Ограничения `builtin` и скомпилированные обработчики ниже отражают текущую реализацию API 2.0, а не допустимые исключения в целевой архитектуре.
 
 HyperCord поддерживает три вида модулей (`kind`) и две области установки (`install_scope`):
 
