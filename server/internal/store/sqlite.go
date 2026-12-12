@@ -375,6 +375,11 @@ CREATE TABLE IF NOT EXISTS push_tokens (
   updated_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS blob_deletion_queue (
+  blob_id    TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS channel_reads (
   channel_id TEXT NOT NULL,
   user_id    TEXT NOT NULL,
@@ -3183,12 +3188,22 @@ func (s *Store) DeleteSoundpadForUser(soundID, userID string) error {
 }
 
 func (s *Store) CreateBlob(b Blob) error {
-	_, err := s.DB.Exec(
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM blob_deletion_queue WHERE blob_id = ?`, b.BlobID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(
 		`INSERT INTO blobs (blob_id, uploader_user_id, size, status, chunk_count, created_at, expires_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		b.BlobID, b.UploaderUserID, b.Size, b.Status, b.ChunkCount, b.CreatedAt, b.ExpiresAt,
-	)
-	return err
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 const (
@@ -3216,7 +3231,18 @@ func (s *Store) CreateBlobWithinLimits(b Blob, quota int64, maxBlobsPerUser, max
 		return ErrUploadLimitReached
 	}
 	now := time.Now().Unix()
-	res, err := s.DB.Exec(
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Reusing an identifier must atomically cancel its pending disk deletion.
+	// Never report a successful reservation while a stale queue row can still
+	// remove the newly-created blob's files.
+	if _, err := tx.Exec(`DELETE FROM blob_deletion_queue WHERE blob_id = ?`, b.BlobID); err != nil {
+		return err
+	}
+	res, err := tx.Exec(
 		`INSERT INTO blobs (blob_id, uploader_user_id, size, status, chunk_count, created_at, expires_at)
 		 SELECT ?, ?, ?, ?, ?, ?, ?
 		 WHERE COALESCE((SELECT SUM(size) FROM blobs WHERE expires_at IS NULL OR expires_at >= ?), 0)
@@ -3238,7 +3264,10 @@ func (s *Store) CreateBlobWithinLimits(b Blob, quota int64, maxBlobsPerUser, max
 		return err
 	}
 	if n == 1 {
-		return nil
+		return tx.Commit()
+	}
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return err
 	}
 	var totalForUser, activeForUser, activeGlobal int
 	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM blobs WHERE uploader_user_id = ? AND (expires_at IS NULL OR expires_at >= ?)`, b.UploaderUserID, now).Scan(&totalForUser); err != nil {
@@ -3328,7 +3357,12 @@ func (s *Store) CompleteBlobForUser(blobID, userID string, size, now int64) erro
 }
 
 func (s *Store) DeleteBlob(blobID string) error {
-	res, err := s.DB.Exec(`DELETE FROM blobs WHERE blob_id = ?`, blobID)
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.Exec(`DELETE FROM blobs WHERE blob_id = ?`, blobID)
 	if err != nil {
 		return err
 	}
@@ -3339,11 +3373,22 @@ func (s *Store) DeleteBlob(blobID string) error {
 	if n != 1 {
 		return ErrNotFound
 	}
-	return nil
+	if _, err := tx.Exec(
+		`INSERT OR REPLACE INTO blob_deletion_queue (blob_id, created_at) VALUES (?, ?)`,
+		blobID, time.Now().Unix(),
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DeleteBlobForUser(blobID, userID string) error {
-	res, err := s.DB.Exec(`DELETE FROM blobs WHERE blob_id = ? AND uploader_user_id = ?`, blobID, userID)
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.Exec(`DELETE FROM blobs WHERE blob_id = ? AND uploader_user_id = ?`, blobID, userID)
 	if err != nil {
 		return err
 	}
@@ -3354,7 +3399,43 @@ func (s *Store) DeleteBlobForUser(blobID, userID string) error {
 	if n != 1 {
 		return ErrNotFound
 	}
-	return nil
+	if _, err := tx.Exec(
+		`INSERT OR REPLACE INTO blob_deletion_queue (blob_id, created_at) VALUES (?, ?)`,
+		blobID, time.Now().Unix(),
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ListPendingBlobDeletions returns deleted blob IDs that still owe physical disk cleanup.
+func (s *Store) ListPendingBlobDeletions(limit int) ([]string, error) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	rows, err := s.DB.Query(
+		`SELECT blob_id FROM blob_deletion_queue ORDER BY created_at ASC, blob_id ASC LIMIT ?`,
+		limit,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// CompletePendingBlobDeletion clears a pending blob deletion record after filesystem cleanup succeeds.
+func (s *Store) CompletePendingBlobDeletion(blobID string) error {
+	_, err := s.DB.Exec(`DELETE FROM blob_deletion_queue WHERE blob_id = ?`, blobID)
+	return err
 }
 
 func (s *Store) ListCompleteBlobsAt(now int64) ([]Blob, error) {
@@ -3417,6 +3498,15 @@ func (s *Store) DeleteAllBlobs() ([]string, error) {
 	}
 	if _, err := tx.Exec(`DELETE FROM blobs`); err != nil {
 		return nil, err
+	}
+	now := time.Now().Unix()
+	for _, id := range ids {
+		if _, err := tx.Exec(
+			`INSERT OR REPLACE INTO blob_deletion_queue (blob_id, created_at) VALUES (?, ?)`,
+			id, now,
+		); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
@@ -3594,6 +3684,14 @@ func (s *Store) CleanupExpired(now int64) ([]string, error) {
 	}
 	if _, err := tx.Exec(`DELETE FROM blobs WHERE expires_at IS NOT NULL AND expires_at < ?`, now); err != nil {
 		return nil, err
+	}
+	for _, id := range expired {
+		if _, err := tx.Exec(
+			`INSERT OR REPLACE INTO blob_deletion_queue (blob_id, created_at) VALUES (?, ?)`,
+			id, now,
+		); err != nil {
+			return nil, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
