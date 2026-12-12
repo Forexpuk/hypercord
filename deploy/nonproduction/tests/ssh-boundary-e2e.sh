@@ -168,6 +168,9 @@ done
 denied 'PROD valid shape reaches missing trusted configuration' 'Promotion refused: FileNotFoundError' \
   ssh_run prod prod promote < "$work/prod.json"
 # Both backup dependencies must be present and trusted before promotion begins.
+# An empty request reaches request validation only with a complete installation.
+denied 'PROD complete installation rejects empty request' 'Invalid promotion request length' \
+  ssh_run prod prod promote </dev/null
 for module in operations_readiness.py periodic_backup.py; do
   module_path="/opt/hypercord/nonproduction/$module"
   chmod 666 "$module_path"
@@ -176,7 +179,7 @@ for module in operations_readiness.py periodic_backup.py; do
   chmod 644 "$module_path"
   mv "$module_path" "$module_path.saved"
   denied "PROD rejects absent $module" 'Promotion refused: FileNotFoundError' \
-    ssh_run prod prod promote < "$work/prod.json"
+    ssh_run prod prod promote </dev/null
   mv "$module_path.saved" "$module_path"
 done
 denied 'PROD cannot invoke deploy' 'Only promote is permitted' ssh_run prod prod deploy < "$work/prod.json"
