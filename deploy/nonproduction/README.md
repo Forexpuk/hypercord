@@ -459,11 +459,15 @@ changed by the environment provisioning.
 
 Before mutation the transaction checks actual healthy PROD predecessor,
 candidate platform/config/source, STAGE acceptance, the separate signed
-PROD approval and exact approved configuration. After stopping the exact
-predecessor it creates and validates a private offline archive of the
-production volume using the pinned backup utility, with no network and a
-read-only volume mount. It rechecks both signed approvals and current
-STAGE/PROD identity after backup, before candidate execution. It records
+PROD approval and exact approved configuration. Before stopping the server,
+it validates the backup directory owner/mode, checks the configured production
+`min_free_mib` threshold, pulls the digest-pinned backup utility and verifies
+that image is present. It then rechecks STAGE, PROD and the independent
+approval immediately before downtime. After stopping the exact predecessor
+it creates and validates a private offline archive of the production volume
+using the pinned backup utility, with no network and a read-only volume mount.
+It rechecks both signed approvals and current STAGE/PROD identity after backup,
+before candidate execution. It records
 pending state durably before mutation. The candidate runs by immutable
 digest without rebuild or Compose pull. It checks observed image, same
 volume and runtime shape, actual health endpoint, and fresh signed

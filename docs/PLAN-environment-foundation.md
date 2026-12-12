@@ -4,7 +4,7 @@
 - **PR:** [#161](https://github.com/Forexpuk/hypercord/pull/161)
 - **Worktree:** `/data/Dev/chatgpt-mcp-worktrees/hypercord-env-promotion-20261211`
 - **Updated:** 2026-12-12
-- **Status:** Implementation is in the feature branch and local verification is complete. Exact-head hosted CI/Security is pending for the focused changes. The existing VPS has only been inspected read-only; deployment is not authorized by readiness evidence and remains disabled.
+- **Status:** The integration review branch incorporates upstream `d7d15e002c32e0505a6e67e745f681ab5048361f`, the preserved backup-preflight changes and the release notice reconciliation. Targeted local verification passed; exact-head hosted CI/Security and independent review remain pending. The existing VPS has only been inspected read-only; deployment remains disabled.
 
 ## Objective
 
@@ -24,7 +24,7 @@ Prepare one VPS for three logically isolated HyperCord contours: DEV, STAGE and 
 
 - DEV/STAGE application-only Compose topology with independent projects, networks, volumes, environment-specific configuration and explicit CPU/memory/PID/logging limits.
 - Candidate evidence binds the completed release run, attempt, source SHA, multi-architecture OCI digest and successful runtime acceptance. Deployment rechecks candidate identity and environment policy after approval.
-- STAGE-gated PROD promotion uses the same accepted candidate digest, signed acceptance evidence, host-side locks, backup/rollback and independent production approval.
+- STAGE-gated PROD promotion uses the same accepted candidate digest, signed acceptance evidence, host-side locks, backup/rollback and independent production approval. The production transaction preflights the pinned backup image, private backup directory and configured free-space threshold before stopping the server, then rechecks STAGE/PROD and approval.
 - Separate protected GitHub Environments and explicit activation variables keep deployment, promotion and publication disabled until credentials and host acceptance are ready.
 - Provider-free Terraform inventory and import-only admission checks; no automatic provider selection, resource creation or apply path.
 - Backup pruning disabled; lease history and review evidence are preserved with fail-closed archival and recovery checks.
@@ -34,10 +34,12 @@ Prepare one VPS for three logically isolated HyperCord contours: DEV, STAGE and 
 
 ## Local verification — 2026-12-12
 
-- `python3 -m unittest discover -s deploy/nonproduction/tests -v`: **99/99 PASS**.
+- `python3 -m unittest discover -s deploy/nonproduction/tests -v`: **105/105 PASS** in the merged review checkout (includes backup preflight and mandatory release-notice regressions). The 32 licensing tests, 21 release-automation tests, 8 Terraform Python tests, notice-collector tests and `actionlint` also passed.
 - Terraform 1.13.5 provider-free inventory checks: `fmt -check`, `init -backend=false`, `validate`, and `terraform test`: **PASS**, 10/10 Terraform assertions.
 - `python3 -m unittest discover -s infra/terraform/tests -p 'test_*.py' -v`: **8/8 PASS**.
 - `python3 infra/terraform/tests/import-plan-e2e.py`: **PASS**, including real local state lock contention, stale plan rejection, import-only apply, exact state readback and no-op verification. No provider credentials or live state were used.
+- `python3 deploy/nonproduction/tests/production-rollout-e2e.py <local-image-digest>`: **PASS**, including backup-image preflight failure, invalid backup path refusal before downtime, backup execution failure recovery, signed approvals, isolated restore and three-contour isolation.
+- `python3 deploy/nonproduction/tests/rollout-e2e.py <local-image-digest>`: **PASS**, including isolated restore, approval/lease denial, failed application fencing and independent contour state.
 - `bash deploy/tests/caddy-hardening.test.sh`: **PASS**, including pinned-Caddy validation of the generated DEV/STAGE ingress file.
 - Generated ingress from a read-only copy of the exact installed CRLF Caddyfile; raw baseline SHA-256 matched, pinned Caddy `validate` passed, and both preserved site blocks matched the source after LF normalization with only the intended header import added.
 - `git diff --check`: **PASS**.
@@ -45,13 +47,13 @@ Prepare one VPS for three logically isolated HyperCord contours: DEV, STAGE and 
 
 ## Readiness blockers — do not bypass
 
-1. Current VPS capacity is approximately 1 vCPU, 2 GB RAM and 25 GB disk. This is not accepted for three contours plus shared ingress/media, backups, logs and operating headroom. The planned minimum is 4 vCPU, 8 GB RAM and 90 GB disk; this is a planning target, not an order or completed resize.
+1. Current VPS capacity is approximately 1 vCPU, 2 GB RAM and 25 GB disk. The owner chose to retain the current tier and measure actual capacity under bounded DEV/STAGE workloads with PROD priority. Capacity acceptance is pending, including backup/log growth and reserved headroom; resize only if measured resource constraints require it.
 2. The exact customer service ID and supported provider API remain unconfirmed. Keep Terraform provider-free; do not infer provider ownership from public routing data.
 3. Privileged Docker, volume, network, backup and journal inspection remains incomplete. The available deployment account cannot perform passwordless sudo. Do not infer the contents or health of root-owned production state.
 4. Backup verification and an isolated restore of the existing production data remain mandatory before deployment.
 5. The existing STAGE deployment has not yet been verified against the required independent app/database model.
-6. As of 2026-12-12 02:54 MSK, `dev.hc.nexxrt.com` and `stage.hc.nexxrt.com` return `NXDOMAIN` through public resolvers `1.1.1.1` and `8.8.8.8`; the VPS resolver also returns no result. The names need authoritative DNS records before TLS and cutover.
-7. Required SSH credentials, per-environment runtime configuration, signed approvals and activation variables are not provisioned. Keep DEV/STAGE/PROD deployment and release publication disabled.
+6. The owner provisioned DEV/STAGE DNS; on 2026-12-12 the configured local resolver returned the same address for DEV, STAGE and PROD. External and VPS-side resolution and actual HTTPS issuance remain to be verified.
+7. Required deployment credentials, runtime configuration, signed approvals and activation variables remain pending. A fresh GitHub metadata readback confirmed `RELEASE_MANAGEMENT_TOKEN` and `RELEASE_DRAFT_READ_TOKEN` exist in their respective environments; `RELEASE_PUBLICATION_TOKEN` is absent. Credential functionality is unverified. Keep deployment and release publication disabled.
 8. GHCR package-version inventory remains incomplete because the current token lacks `read:packages`.
 9. Real external integration checks (ACME issuance/renewal, browser WebRTC through public TURN/TLS, production-schema migration and remote off-site backup/restore) have not been performed; local CA, synthetic TURN, simulated migration and local restic tests are not equivalent.
 
@@ -59,12 +61,12 @@ See [DEPLOYMENT-READINESS-2026-12-12.md](DEPLOYMENT-READINESS-2026-12-12.md) for
 
 ## Next actions
 
-1. Inspect the complete diff, commit the focused Caddy/environment-guard changes and push the feature branch.
+1. Publish the locally verified integration candidate to the existing PR after verifying the remote ref and preserving the original worktree. No duplicate PR.
 2. Verify CI and Security on the exact pushed HEAD; fix failures rather than bypassing required checks.
 3. Obtain owner-authorized privileged read-only VPS access; inventory Docker projects, networks, volumes, Caddy mounts, current image digests, backup records and actual resource usage.
 4. Verify backup integrity and perform an isolated restore before touching the live deployment.
-5. Confirm the VPS provider service ID and supported API. Decide and perform the capacity resize through the provider's supported control plane, then verify the guest resources.
-6. Provision and verify DEV/STAGE DNS; reconcile the root-owned production deployment tree and shared ingress without overwriting existing state.
+5. Confirm the VPS provider service ID and supported API; measure resource budgets on the existing tier, with a staged load test and PROD priority. Resize only if capacity acceptance fails.
+6. Verify DEV/STAGE DNS from the VPS and external clients; reconcile the root-owned production deployment tree and shared ingress without overwriting existing state.
 7. Prepare separate root-owned DEV/STAGE config, restricted deploy identities, pinned host keys, approvals and environment-scoped secrets. Keep activation disabled until all checks pass.
 8. Deploy DEV and complete E2E/recovery/load/media/browser acceptance; then deploy the same digest to STAGE and complete independent acceptance.
 9. Before production acceptance, exercise real ACME issuance/renewal, browser WebRTC over public TURN/TLS, a real SQLite schema migration in a disposable database, and off-site backup/restore against the configured SFTP/S3 backend. Existing local/synthetic tests do not replace these external checks.
@@ -76,3 +78,11 @@ See [DEPLOYMENT-READINESS-2026-12-12.md](DEPLOYMENT-READINESS-2026-12-12.md) for
 - No PROD-to-STAGE database copy.
 - No Terraform provider configuration, `apply`, resource import against a live provider or infrastructure mutation.
 - No changes to unrelated product features or public application APIs.
+
+
+## Integration checkpoint — 2026-12-12
+
+- Original feature head `e78beca700a3089c05a962b5fda5ac5012b1ef16`, upstream main `d7d15e002c32e0505a6e67e745f681ab5048361f`; two workflow conflicts resolved in an isolated review branch. Original dirty worktree preserved unchanged.
+- Retain the upstream licensing and packaging gates, including Windows notice archive, Go notices and candidate Alpine source inventories. Preserve attempt-qualified artifacts and do not restore the retired direct publication and tag-promotion steps. Required notices are included in the exact reviewed bundle and Windows rolling alias; missing or changed notice bytes are rejected by regression tests.
+- 105 nonproduction tests, 32 licensing tests, 21 release-automation tests and 8 Terraform Python tests passed on the merged local checkout; actionlint passed. Historical Docker E2E evidence above is for earlier code/image subjects and does not establish exact merged-head runtime acceptance. No live deployment or publication was performed.
+- Next: exact-head hosted CI/Security and independent review, then host readiness under the owner's existing-tier capacity decision. No activation variables or production settings changed in this continuation.

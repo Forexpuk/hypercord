@@ -8,11 +8,12 @@ Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-1
 
 Architecture maintenance: [Stage 0 boundary specification and import guard](changelogs/2026-12-07-architecture-boundaries-stage0.md) (no product release).
 
-## 2026-12-12 — Live VPS Caddy Adapter and Admin-Bypass Enforcement
+## 2026-12-12 — VPS Ingress, Backup Preflight and Environment Guards
 
 ### Deployment
 
 * **deploy/nonproduction:** Add fail-closed adapter for the exact live VPS Caddyfile baseline (SHA-256 `4a53188681caf1c33199f9d1bb76c30116f7e4499445c44f50d50bb97186323b`). The renderer now accepts this exact three-site configuration, extracts and preserves the existing `gazenwagen.nexxrt.com` (static root `/srv/gazenwagen-staging/web`, SPA fallback, `/api/*`, `/ws`, `/mcp`, `/healthz`, `/captcha` backend matcher, HSTS and `X-Robots-Tag`) and `orch.nexxrt.com` (`/api/*`, `/health/*`, `/metrics` backend matcher, API to `hyper-orch-api:8080`, web to `hyper-orch-web:80`, HSTS) site blocks, injects `import strip_server_fingerprint` into each, and appends them alongside the hardened production, DEV, and STAGE routes. Any drift from the reviewed baseline fails closed. **This adapter has not been applied to the live VPS.**
+* **deploy/nonproduction/production_rollout.py:** Preflight the private backup directory, configured free-space threshold and digest-pinned backup utility before stopping PROD; revalidate STAGE, PROD and the independent approval after the image pull. The promotion E2E now verifies missing image/unsafe storage fail before downtime and backup execution failure restores only the same previous container.
 
 ### Security
 
@@ -22,6 +23,7 @@ Architecture maintenance: [Stage 0 boundary specification and import guard](chan
 
 * **deploy/nonproduction/tests/test_ingress.py:** Added `test_live_vps_adapter_preserves_existing_sites` and `test_live_vps_adapter_rejects_modified_baseline` using a synthetic fixture (no live secrets). Asserts preserved sites occur exactly once, static root, API routes, `X-Robots-Tag`, both orchestrator upstreams, header imports, and DEV/STAGE routes are present. One-byte modification of the fixture is rejected. Added a CRLF-input regression proving exact-byte hashing occurs before newline normalization. The synthetic fixture now mirrors the observed backend matchers, SPA fallback, response headers and proxy flush settings.
 * **deploy/nonproduction/tests/test_candidate_evidence.py:** Updated `test_environment_branch_and_reviewer_policy` fixture with `can_admins_bypass: false`. Added `test_environment_admin_bypass_enforcement` for explicit false (pass), true (fail), and missing (fail).
+* **deploy/nonproduction/tests/test_production_rollout.py:** Added preflight regressions for missing backup image, unsafe backup path, insufficient free space and production pre-pull order. The production-rollout Docker E2E now also verifies preflight failures occur before downtime and backup execution failure restores only the same predecessor.
 * **deploy/tests/caddy-hardening.test.sh:** Added a pinned-Caddy syntax-validation step for a generated DEV/STAGE ingress configuration built from the synthetic live-baseline fixture.
 
 ### Documentation
@@ -390,3 +392,9 @@ See [deployment backup retention details](changelogs/2026-12-12-deployment-backu
 ### CI/CD
 
 - Gate push-triggered Release Please automation behind the explicit `RELEASE_MANAGEMENT_ENABLED=true` repository variable. With the variable absent, the job is skipped; provisioning the environment-scoped token alone does not activate release automation.
+
+
+## 2026-12-12 — Infrastructure upstream reconciliation
+
+- Preserve upstream licence notice packaging within the separately approved release bundle and maintain the immutable promotion flow.
+- See [integration details](changelogs/2026-12-12-infrastructure-upstream-reconciliation.md).
