@@ -1,0 +1,101 @@
+name: Nonrelease CodeQL source binding fixture
+on:
+  push:
+    branches: [test/provenance-fixture-20261212]
+    paths: [.github/workflows/codeql-source-binding-fixture.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            language: go
+          - os: windows-latest
+            language: csharp
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - name: Checkout trusted fixture policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Checkout earlier synthetic source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: b0dec5249454293667c7b16ea7acca5d707986d3
+          path: _fixture_source
+          persist-credentials: false
+      - name: Prepare disposable SARIF fixture and identities
+        id: identity
+        shell: bash
+        env:
+          LANGUAGE: ${{ matrix.language }}
+        run: |
+          set -euo pipefail
+          workflow_tree=$(git rev-parse 'HEAD^{tree}')
+          cd _fixture_source
+          source_sha=$(git rev-parse HEAD)
+          source_tree=$(git rev-parse 'HEAD^{tree}')
+          [[ "$source_sha" != "$GITHUB_WORKFLOW_SHA" ]]
+          printf 'source_sha=%s\nsource_tree=%s\nworkflow_tree=%s\n' "$source_sha" "$source_tree" "$workflow_tree" >> "$GITHUB_OUTPUT"
+          mkdir sarif-results
+          printf '{"version":"2.1.0","runs":[]}\n' > "sarif-results/$LANGUAGE.sarif"
+      - name: Bind release SARIF to selected source and workflow attempt
+        working-directory: _fixture_source
+        shell: python
+        env:
+          SOURCE_SHA: ${{ steps.identity.outputs.source_sha }}
+          SOURCE_TREE: ${{ steps.identity.outputs.source_tree }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          WORKFLOW_TREE: ${{ steps.identity.outputs.workflow_tree }}
+          CODEQL_LANGUAGE: ${{ matrix.language }}
+        run: |
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+          env = os.environ
+          identity = {key.lower(): env[key] for key in ('SOURCE_SHA', 'SOURCE_TREE', 'WORKFLOW_SHA', 'WORKFLOW_TREE')}
+          identity.update(run_id=env['GITHUB_RUN_ID'], attempt=env['GITHUB_RUN_ATTEMPT'])
+          if not all(re.fullmatch(r'[0-9a-f]{40}', identity[k]) for k in ('source_sha', 'source_tree', 'workflow_sha', 'workflow_tree')):
+              raise SystemExit('Invalid CodeQL source or workflow identity')
+          if not all(re.fullmatch(r'[1-9][0-9]{0,18}', identity[k]) for k in ('run_id', 'attempt')):
+              raise SystemExit('Invalid CodeQL attempt identity')
+          if identity['workflow_sha'] != env['GITHUB_WORKFLOW_SHA'] or identity['workflow_sha'] != env['GITHUB_SHA']:
+              raise SystemExit('Unexpected CodeQL workflow identity')
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+          if git('rev-parse', '--verify', 'HEAD') != identity['source_sha'] or git('rev-parse', '--verify', 'HEAD^{tree}') != identity['source_tree']:
+              raise SystemExit('Unexpected CodeQL source checkout')
+          subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'], check=True)
+          names = {'go': 'go.sarif', 'javascript-typescript': 'javascript.sarif', 'java-kotlin': 'java.sarif', 'csharp': 'csharp.sarif'}
+          language = env['CODEQL_LANGUAGE']
+          report = Path('sarif-results') / names[language]
+          if report.parent.is_symlink() or report.is_symlink() or not report.is_file() or set(report.parent.iterdir()) != {report}:
+              raise SystemExit('Unexpected CodeQL report output')
+          with report.open('rb') as stream:
+              digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+          record = dict(identity, schema=1, language=language, report=report.name, sha256=digest)
+          with (report.parent / 'source-identity.json').open('x', encoding='utf-8') as stream:
+              json.dump(record, stream, sort_keys=True)
+              stream.write('\n')
+      - name: Verify the exact sidecar and untouched report
+        working-directory: _fixture_source
+        shell: python
+        env:
+          SOURCE_SHA: ${{ steps.identity.outputs.source_sha }}
+          SOURCE_TREE: ${{ steps.identity.outputs.source_tree }}
+          WORKFLOW_TREE: ${{ steps.identity.outputs.workflow_tree }}
+          CODEQL_LANGUAGE: ${{ matrix.language }}
+        run: |
+          import hashlib, json, os
+          from pathlib import Path
+          env = os.environ
+          lang = env['CODEQL_LANGUAGE']
+          raw = Path('sarif-results') / (lang + '.sarif')
+          record = json.loads((raw.parent / 'source-identity.json').read_text())
+          assert record == dict(schema=1, language=lang, report=raw.name, sha256=hashlib.sha256(raw.read_bytes()).hexdigest(), source_sha=env['SOURCE_SHA'], source_tree=env['SOURCE_TREE'], workflow_sha=env['GITHUB_WORKFLOW_SHA'], workflow_tree=env['WORKFLOW_TREE'], run_id=env['GITHUB_RUN_ID'], attempt=env['GITHUB_RUN_ATTEMPT'])
+          assert json.loads(raw.read_text()) == {'version':'2.1.0','runs':[]}
+          print('PASS: actual runner source identity and exact report digest; synthetic report only')
