@@ -756,6 +756,18 @@ clean-source scan to preserve independent evidence, not a replacement for
 resolved-dependency coverage. Resolved dependency and CodeQL jobs still run
 source build tools; their remaining policy/execution isolation and historical
 source attribution require separate migration.
+The CodeQL severity gate requires the exact four language artifacts, valid
+successful analysis metadata, and consistent rule references. It resolves
+both driver rules and query-pack extension rules; malformed or unresolved
+security metadata fails closed. Release artifact names are qualified by the
+current run attempt and the download action requires matching archive
+digests. Partial release reruns without all four current-attempt results
+are refused. Ordinary artifact names are unchanged. CI logs report aggregate
+finding counts; detailed results remain in the original SARIF artifacts.
+This verifies custody and completeness, not an independently authenticated
+historical source revision; the observed CodeQL reports lack source-revision
+provenance metadata. All newly recognized high-severity findings must be
+reviewed and resolved before promotion; no severity exception is introduced.
 The current admission and all job guards still require the selected source
 and workflow identities, including trees, to be equal. Remaining mixed
 source/security policy, historical source admission and original OCI signer

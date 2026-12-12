@@ -194,3 +194,7 @@
 ## Independent clean-source scanner gate
 - Require a separate clean-source Trivy vulnerability/misconfiguration check in Security alongside existing resolved-dependency scans. Explicit source scanner configuration, read-only source mounts and separate report directories; preserve license cache access, existing check/artifact names and historical source refusal.
 - 171 infrastructure, 45 release/signing/OCI, 35 licensing and seven Gitleaks tests passed. Actual hosted clean scan, two 944-component SBOMs and source-only license report passed. Local scanner passed, but auxiliary cross-report `bom-ref` comparison failed because the pinned writer generates UUID references; no semantic equality claim. Full resolved license scan and real release remain unverified.
+
+## CodeQL SARIF gate correctness
+- Correct query-pack extension rule resolution and fail-closed report validation. Require all four successful language reports, strict archive digest verification and exact release-attempt artifacts; log counts without duplicating finding details. Existing threshold, queries and scanner unchanged.
+- 12 SARIF, 171 infrastructure, 45 release/signing/OCI, 35 licensing and seven Gitleaks tests passed. Reprocessing two actual hosted SARIF sets exposes six previously uncounted high-severity scanner findings per run. Review and remediation required before merge. No historical admission or real release.

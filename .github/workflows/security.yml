@@ -712,7 +712,7 @@ jobs:
       - name: Upload CodeQL SARIF
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: codeql-${{ matrix.language }}-sarif
+          name: ${{ inputs.release_sha != '' && format('codeql-{0}-sarif-attempt-{1}', matrix.language, github.run_attempt) || format('codeql-{0}-sarif', matrix.language) }}
           path: sarif-results
           if-no-files-found: error
           retention-days: 14
@@ -785,7 +785,7 @@ jobs:
       - name: Upload CodeQL SARIF
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: codeql-csharp-sarif
+          name: ${{ inputs.release_sha != '' && format('codeql-csharp-sarif-attempt-{0}', github.run_attempt) || 'codeql-csharp-sarif' }}
           path: sarif-results
           if-no-files-found: error
           retention-days: 14
@@ -828,14 +828,24 @@ jobs:
       - name: Download SARIF artifacts from every CodeQL language
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: codeql-*-sarif
-          path: sarif-results
+          pattern: ${{ inputs.release_sha != '' && format('codeql-*-sarif-attempt-{0}', github.run_attempt) || 'codeql-*-sarif' }}
+          path: ${{ runner.temp }}/sarif-results
+          digest-mismatch: error
 
       - name: Test SARIF severity gate
         run: python3 -m unittest discover -s scripts/tests -p 'test_check_sarif_security.py' -v
 
       - name: Fail on CodeQL High/Critical security findings
-        run: python3 scripts/check_sarif_security.py sarif-results
+        env:
+          RELEASE_SCAN: ${{ inputs.release_sha != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$RELEASE_SCAN" == true ]]; then
+            args+=(--release-attempt "$GITHUB_RUN_ATTEMPT")
+          fi
+          python3 scripts/check_sarif_security.py "$RUNNER_TEMP/sarif-results" --require-codeql-set --summary-only "${args[@]}"
 
   security-gate:
     name: Security / security-gate
