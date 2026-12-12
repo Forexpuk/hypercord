@@ -96,3 +96,9 @@
 - Retain the authenticated candidate and verified successful client bundle in the exact promotion attempt before production mutation; require readback of identity and retention covering the publication receipt window. Bind the optional retained manifest to the independently signed host subject and receipt. Preserve server-only promotion after an unsuccessful client bundle build; a successful but unavailable bundle fails preflight.
 - Publication reads the retained copies, with original run/job and latest-attempt checks and existing manifest/provenance verification. No indefinite retention or recovery from deleted run metadata claimed.
 - 138 infrastructure and 23 release automation tests, isolated SSH boundary and the real Docker promotion/receipt-retry prefix passed. Hosted retention upload and full exact-head E2E remain pending. No live deployment or release changed.
+
+
+## Exact release dispatch correlation
+
+- Use the returned GitHub dispatch run ID and explicit reserved source SHA, verify the trusted workflow identity and successful initial attempt before accepting completion. Run reusable CI/Security only after tag admission.
+- 24 release automation, 138 infrastructure and 32 licensing tests and actionlint passed. Historical source selection remains incomplete; the existing source/signer equality contract continues to fail closed. No live release dispatch or deployment.

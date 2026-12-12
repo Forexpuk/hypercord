@@ -657,7 +657,17 @@ STAGE production-like.
 
 ## Release candidate and accepted publication (prepared, disabled)
 
-Release Please reserves the immutable Git version tag and unpublished draft.
+Release Please reserves the immutable Git version tag and unpublished draft. The
+manager uses the versioned GitHub workflow dispatch API (`2026-03-10`) to
+obtain the exact returned run ID, passes the reserved source SHA and checks
+that run's repository, workflow, branch, source and initial attempt before
+and after waiting for success. It does not discover a release run by scanning
+recent runs. The release validates the tag and optional expected source
+before running its reusable CI/Security jobs. The current provenance contract
+still requires release source SHA to equal the main workflow dispatch SHA.
+If main advances beyond the reserved tag, the release fails closed. Historical
+source support remains a separate protocol migration; never move the immutable
+version tag or weaken the source/signer identity checks to retry it.
 The candidate build does not publish that draft, change rolling client tags,
 or create stable OCI version/commit aliases. Release management waits for the
 candidate pipeline only, not long-lived STAGE acceptance or final publication.

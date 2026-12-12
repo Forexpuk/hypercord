@@ -40,6 +40,80 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             bad = subprocess.run(['bash', '-c', script], cwd=repo, env=dict(env, GITHUB_SHA=later_sha), capture_output=True, text=True)
             self.assertNotEqual(bad.returncode, 0, bad.stdout)
             self.assertFalse(output.exists(), 'A mismatched tag must not produce authorized release outputs')
+            for expected in (later_sha, 'invalid'):
+                refused = subprocess.run(['bash', '-c', script], cwd=repo,
+                    env=dict(env, GITHUB_SHA=release_sha, EXPECTED_SOURCE_SHA=expected), capture_output=True, text=True)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertFalse(output.exists())
+            exact = subprocess.run(['bash', '-c', script], cwd=repo,
+                env=dict(env, GITHUB_SHA=release_sha, EXPECTED_SOURCE_SHA=release_sha), capture_output=True, text=True)
+            self.assertEqual(exact.returncode, 0, exact.stderr + exact.stdout)
+
+    def test_manager_tracks_only_returned_dispatch_run(self):
+        workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
+        step = workflow.split('      - name: Dispatch and verify the candidate build pipeline\n', 1)[1]
+        body = step.split('        run: |\n', 1)[1].split('\n\n      - name:', 1)[0]
+        script = '\n'.join(line[10:] for line in body.splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fake = root / 'gh'
+            fake.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path(os.environ['TRACE']).open('a') as out:
+    out.write(json.dumps(args) + '\\n')
+sha = 'a' * 40
+if 'git/ref/tags/v1.2.3' in ' '.join(args):
+    print(json.dumps({'object': {'type': 'commit', 'sha': sha}}))
+elif any(arg.endswith('/dispatches') for arg in args):
+    assert '-H' in args and 'X-GitHub-Api-Version: 2026-03-10' in args
+    body = json.load(sys.stdin)
+    assert body == {'ref': 'main', 'inputs': {'release_tag': 'v1.2.3', 'expected_source_sha': sha}}
+    print(os.environ['DISPATCH_REPLY'])
+elif any(arg.endswith('/actions/runs/42') for arg in args):
+    calls = [json.loads(line) for line in Path(os.environ['TRACE']).read_text().splitlines()]
+    watched = any(c[:3] == ['run', 'watch', '42'] for c in calls)
+    print(os.environ['FINAL_REPLY'] if watched else os.environ['RUN_REPLY'])
+elif args[:3] == ['run', 'watch', '42']:
+    sys.exit(0)
+else:
+    sys.exit(1)
+""")
+            # Keep polling deterministic and avoid delays in negative fixtures.
+            (root / 'sleep').write_text('#!/bin/sh\nexit 0\n')
+            fake.chmod(0o700)
+            (root / 'sleep').chmod(0o700)
+            trace = root / 'trace'
+            sha = 'a' * 40
+            run = {'id': 42, 'head_sha': sha, 'head_branch': 'main', 'event': 'workflow_dispatch',
+                   'path': '.github/workflows/release.yml', 'repository': {'full_name': 'Forexpuk/hypercord'},
+                   'head_repository': {'full_name': 'Forexpuk/hypercord'}, 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success'}
+            dispatch = {'workflow_run_id': 42}
+            env = dict(os.environ, PATH=temp + ':' + os.environ['PATH'], TRACE=str(trace),
+                       GITHUB_REPOSITORY='Forexpuk/hypercord', GITHUB_SHA='b'*40,
+                       RELEASE_TAG='v1.2.3', DISPATCH_REPLY=json.dumps(dispatch), RUN_REPLY=json.dumps(run), FINAL_REPLY=json.dumps(run))
+            for reply, metadata, accepted in ((dispatch, run, True), ({}, run, False),
+                    ({'workflow_run_id': '42'}, run, False), (dispatch, dict(run, head_sha='b'*40), False),
+                    (dispatch, dict(run, id=43), False), (dispatch, dict(run, path='.github/workflows/ci.yml'), False),
+                    (dispatch, dict(run, head_branch='other'), False), (dispatch, dict(run, run_attempt=2), False)):
+                with self.subTest(reply=reply, metadata=metadata):
+                    trace.write_text('')
+                    result = subprocess.run(['bash', '-c', script], cwd=root,
+                        env=dict(env, DISPATCH_REPLY=json.dumps(reply), RUN_REPLY=json.dumps(metadata)),
+                        capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+                    calls = [json.loads(line) for line in trace.read_text().splitlines()]
+                    self.assertEqual(any(c[:3] == ['run', 'watch', '42'] for c in calls), accepted)
+                    self.assertFalse(any(c[:2] == ['run', 'list'] for c in calls))
+            for final in (dict(run, run_attempt=2), dict(run, conclusion='failure'), dict(run, status='in_progress')):
+                with self.subTest(final=final):
+                    trace.write_text('')
+                    result = subprocess.run(['bash', '-c', script], cwd=root,
+                        env=dict(env, FINAL_REPLY=json.dumps(final)), capture_output=True, text=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    calls = [json.loads(line) for line in trace.read_text().splitlines()]
+                    self.assertTrue(any(c[:3] == ['run', 'watch', '42'] for c in calls))
 
     def test_release_please_manifest_tracks_the_canonical_product_version(self):
         self.assertEqual(self.manifest, {'.': read_version(ROOT)})
@@ -85,8 +159,9 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             'pull-requests: write',
             'gh workflow run ci.yml',
             'gh workflow run security.yml',
-            'gh workflow run release.yml',
-            '--ref main -f release_tag="$RELEASE_TAG"',
+            'actions/workflows/release.yml/dispatches',
+            'X-GitHub-Api-Version: 2026-03-10',
+            'expected_source_sha:$sha',
             'gh run watch',
             'local baseline="$2"',
             'databaseId > $baseline',

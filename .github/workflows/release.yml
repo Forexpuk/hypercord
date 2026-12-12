@@ -7,6 +7,10 @@ on:
         description: Existing Release Please draft version tag to build as a candidate
         required: false
         type: string
+      expected_source_sha:
+        description: Optional full commit SHA reserved by release management
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -47,12 +51,18 @@ jobs:
         shell: bash
         env:
           REQUESTED_TAG: ${{ inputs.release_tag }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::Release workflows must be dispatched from main.'; exit 1; }
           release_tag="${REQUESTED_TAG:-}"
           [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Expected a canonical vMAJOR.MINOR.PATCH tag.'; exit 1; }
           release_sha="$(git rev-parse "refs/tags/$release_tag^{commit}")"
+          if [[ -n "${EXPECTED_SOURCE_SHA:-}" ]]; then
+            [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$release_sha" == "$EXPECTED_SOURCE_SHA" ]] || {
+              echo '::error::Release tag differs from the reserved source commit.'; exit 1;
+            }
+          fi
           # Reusable CI and Security run on the immutable dispatch SHA. A tag
           # at another commit would build a different, untested source tree.
           [[ "$release_sha" == "$GITHUB_SHA" ]] || { echo '::error::Release tag must match the dispatch commit tested by CI and Security.'; exit 1; }
@@ -81,6 +91,7 @@ jobs:
 
   ci:
     name: Required CI
+    needs: [validate-tag]
     uses: ./.github/workflows/ci.yml
     permissions:
       actions: read
@@ -88,6 +99,7 @@ jobs:
 
   security:
     name: Required security checks
+    needs: [validate-tag]
     uses: ./.github/workflows/security.yml
     permissions:
       actions: read
