@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultIslandPosition, islandBounds, settleIslandPosition, parseFloatingPlacement, floatingPlacementKey } from "./call-island-placement";
+import { defaultIslandPosition, islandBounds, settleIslandPosition, parseFloatingPlacement, floatingPlacementKey, createIslandGeometry, islandMagnet, previewIslandPosition, restoreIslandPosition } from "./call-island-placement";
 const rect = (left: number, top: number, width: number, height: number) => ({left, top, width, height, right: left + width, bottom: top + height}) as DOMRect;
 describe("RC9 active call island placement", () => {
   const b = islandBounds(rect(300, 10, 800, 700), rect(300, 10, 550, 630), 58, 640, 308, 42);
@@ -27,5 +27,53 @@ describe("persisted floating placement",()=>{
   it("separates account and surface keys",()=>{
     expect(floatingPlacementKey("alice","island")).not.toBe(floatingPlacementKey("alice","pip"));
     expect(floatingPlacementKey("alice","island")).not.toBe(floatingPlacementKey("bob","island"));
+  });
+});
+
+describe("RC9 semantic island magnets",()=>{
+  const domain={left:8,right:692,top:58,bottom:550},primary={left:8,right:392,top:58,bottom:392};
+  const composer={left:0,right:500,top:450,bottom:600};
+  const panel={left:500,right:800,top:58,bottom:300};
+  const g=createIslandGeometry(domain,primary,100,50,composer,panel);
+  it("uses the reference attraction curve and strict 24px cutoff",()=>{
+    expect(islandMagnet(76,{right:100})).toEqual({target:76,preview:76,key:undefined});
+    expect(islandMagnet(88,{right:100})).toEqual({target:100,preview:89.56,key:"right"});
+    expect(islandMagnet(100,{right:100}).preview).toBe(100);
+  });
+  it("supports real composer-side and panel-left targets, including the free lower reserve",()=>{
+    const beside=previewIslandPosition(g,512,485,true);
+    expect(beside).toMatchObject({x:508,y:485,snapX:"composer-right"});
+    const next=previewIslandPosition(g,380,150,true);
+    expect(next).toMatchObject({x:392,y:150,snapX:"panel-left"});
+    const bottom=previewIslandPosition(g,250,385,true);
+    expect(bottom).toMatchObject({x:250,y:392,snapY:"composer"});
+    expect(previewIslandPosition(g,650,540,true)).toMatchObject({x:650,y:550,snapY:"bottom"});
+  });
+  it("exposes the composer-left and header targets when space exists",()=>{
+    const leftComposer={left:300,right:800,top:450,bottom:600};
+    const mirrored=createIslandGeometry(domain,primary,100,50,leftComposer);
+    expect(previewIslandPosition(mirrored,180,485,true)).toMatchObject({x:192,y:485,snapX:"composer-left"});
+    expect(previewIslandPosition(mirrored,180,70,true)).toMatchObject({x:180,y:58,snapY:"header"});
+  });
+  it("projects all drag and release samples outside occupied controls",()=>{
+    for(let x=-10;x<820;x+=17)for(let y=0;y<650;y+=19)for(const release of [false,true]){
+      const p=previewIslandPosition(g,x,y,release);
+      expect(p.x).toBeGreaterThanOrEqual(domain.left);
+      expect(p.x).toBeLessThanOrEqual(domain.right);
+      expect(p.y).toBeGreaterThanOrEqual(domain.top);
+      expect(p.y).toBeLessThanOrEqual(domain.bottom);
+      for(const o of [composer,panel]){
+        expect(p.x+100+8<=o.left+.01||p.x>=o.right+8-.01||p.y+50+8<=o.top+.01||p.y>=o.bottom+8-.01).toBe(true);
+      }
+    }
+  });
+  it("restores semantic targets after a geometry change without rewriting saved intent",()=>{
+    const p=previewIslandPosition(g,512,485,true);
+    const resized=createIslandGeometry(domain,primary,100,50,{...composer,right:560},panel);
+    expect(restoreIslandPosition(resized,p)).toMatchObject({x:568,snapX:"composer-right"});
+    expect(p.x).toBe(508);
+    expect(parseFloatingPlacement(p)).toEqual(p);
+    expect(parseFloatingPlacement({...p,snapX:"unknown"})).not.toHaveProperty("snapX");
+    expect(restoreIslandPosition(g,p)).toEqual(p);
   });
 });

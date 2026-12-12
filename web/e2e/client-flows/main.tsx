@@ -85,7 +85,7 @@ declare global {
     runRC9ComposerLayoutE2E?: (fallback?: boolean) => Promise<string[]>;
     runRC9StudioLayoutE2E?: (savedHeight?: boolean) => Promise<string[]>;
     mountRC9StudioResizeFixture?: () => Promise<void>;
-    mountRC9IslandDragFixture?: (accountId?: string) => Promise<void>;
+    mountRC9IslandDragFixture?: (accountId?: string, team?: boolean) => Promise<void>;
     unmountClientFlowsFixture?: () => void;
   }
 }

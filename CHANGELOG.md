@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 semantic active-island magnets](changelogs/2026-12-12-design-system-rc9-semantic-magnets.md).
+
 UI: [RC9 diagonal window resizing and backdrop gestures](changelogs/2026-12-12-design-system-rc9-diagonal-resize.md).
 
 UI: [RC9 fixed Studio dialog chrome](changelogs/2026-12-12-design-system-rc9-studio-layout.md).

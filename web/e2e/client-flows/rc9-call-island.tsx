@@ -121,17 +121,18 @@ export async function runRC9CallIslandFlow(): Promise<string[]> {
 
 // Separate fixture for actual pointer movement and viewport resize. No live
 // capture or network session is needed to exercise the production UI geometry.
-export async function mountRC9IslandDragFixture(accountId = ADMIN_SESSION.userId) {
+export async function mountRC9IslandDragFixture(accountId = ADMIN_SESSION.userId, team = false) {
   const host = document.createElement("section"), style = document.createElement("style");
   host.style.cssText="position:fixed;inset:0;overflow:hidden";
   const css = await fetch("/signed-widget-test-theme.css");
   if (!css.ok) throw new Error("Missing actual stylesheet");
   style.textContent = await css.text();
   document.head.appendChild(style); document.body.appendChild(host);
-  localStorage.setItem("hc_template_ui_prefs_v2", JSON.stringify({layout:"focus"}));
+  localStorage.setItem("hc_template_ui_prefs_v2", JSON.stringify({layout:team?"team":"focus"}));
   const root = createRoot(host);
   const props = makeWorkspaceProps({session:{...ADMIN_SESSION,userId:accountId},callStatus:"connected",callTopology:"p2p-mesh",peerUserId:"u-bob",
-    callConnectedAt:Date.now()-60000,mediaE2eeActive:true,iceState:"connected",activeChannelId:"general",
+    callConnectedAt:Date.now()-60000,mediaE2eeActive:true,iceState:"connected",activeChannelId:team?"dm-other":"general",
+    ...(team?{channels:[...makeWorkspaceProps().channels,{channel_id:"dm-other",name:"Other DM",kind:"dm" as const,allowed_users:[accountId,"u-other"]}],members:[...makeWorkspaceProps().members,{...makeWorkspaceProps().members[1],user_id:"u-other",username:"other",display_name:"Other participant"}]}:{}),
     onOpenOrCreateDM:async()=>{host.dataset.returnCount=String(Number(host.dataset.returnCount||0)+1);}});
   host.id="rc9-island-drag-fixture";
   root.render(<CoreMessageProvider value={createCoreMessageLookup("en",{})}><TemplateWorkspace {...props}/></CoreMessageProvider>);

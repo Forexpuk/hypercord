@@ -211,6 +211,56 @@ try:
         handle.click()
         page.wait_for_function("document.querySelector('#rc9-island-drag-fixture').dataset.returnCount==='1'")
         print("Trusted drag, lost capture, no accidental click, keyboard reset and subsequent click: PASS",flush=True)
+        page.close()
+        # Real Team / DM layout: another participant is active in the
+        # conversation while Bob's call remains in the compact island.
+        page=browser.new_page(viewport={"width":1800,"height":1000})
+        page.goto(url);page.wait_for_function("typeof window.mountRC9IslandDragFixture==='function'")
+        page.evaluate("window.mountRC9IslandDragFixture('u-admin',true)")
+        page.wait_for_function("document.querySelector('#call-hidden-bar')?.dataset.islandPositioned==='true' && document.querySelector('#team-pane')?.hidden===false")
+        island=page.locator("#call-hidden-bar");handle=page.locator("#call-hidden-bar-jump")
+        footer=page.locator(".stage .foot");panel=page.locator("#team-pane")
+        get_pos=lambda:island.bounding_box()
+        def move_to(left,top,release=True):
+            r=get_pos();h=handle.bounding_box();x=h["x"]+h["width"]/2;y=h["y"]+h["height"]/2
+            page.mouse.move(x,y);page.mouse.down()
+            page.mouse.move(x+left-r["x"],y+top-r["y"],steps=12)
+            if release:page.mouse.up()
+        def no_collision():
+            return page.evaluate("""()=>{const r=document.querySelector('#call-hidden-bar').getBoundingClientRect();return ['.stage .foot','#team-pane:not([hidden])'].every(s=>{const el=document.querySelector(s);if(!el)return true;const o=el.getBoundingClientRect();return r.right+7.5<=o.left||r.left>=o.right+7.5||r.bottom+7.5<=o.top||r.top>=o.bottom+7.5;})}""")
+        f=footer.bounding_box();p=panel.bounding_box();r=get_pos()
+        # Within the reference 24px radius, the soft preview is closer to
+        # the panel but not yet fully snapped. Release uses the raw drag.
+        target=p["x"]-r["width"]-8
+        move_to(target-12,p["y"]+60,False)
+        preview=get_pos()
+        assert target-12<preview["x"]<target,preview
+        assert no_collision()
+        page.mouse.up()
+        page.wait_for_function("()=>{const i=document.querySelector('#call-hidden-bar').getBoundingClientRect(),p=document.querySelector('#team-pane').getBoundingClientRect();return Math.abs(i.right+8-p.left)<1}")
+        assert page.evaluate("(key)=>JSON.parse(localStorage.getItem(key)).snapX",island_key)=="panel-left"
+        assert no_collision()
+        # The free reserve below the visible DM card is a legal position
+        # beside the composer, unlike the card and composer themselves.
+        f=footer.bounding_box()
+        move_to(f["x"]+f["width"]+12,f["y"]+4)
+        page.wait_for_function("()=>{const i=document.querySelector('#call-hidden-bar').getBoundingClientRect(),f=document.querySelector('.stage .foot').getBoundingClientRect();return Math.abs(i.left-f.right-8)<2}")
+        assert page.evaluate("(key)=>JSON.parse(localStorage.getItem(key)).snapX",island_key)=="composer-right"
+        assert no_collision()
+        stored=page.evaluate("(key)=>localStorage.getItem(key)",island_key)
+        page.set_viewport_size({"width":1024,"height":768})
+        page.wait_for_function("()=>{const i=document.querySelector('#call-hidden-bar').getBoundingClientRect();return i.left>=0&&i.right<=innerWidth&&i.bottom<=innerHeight}")
+        assert no_collision()
+        assert page.evaluate("(key)=>localStorage.getItem(key)",island_key)==stored
+        page.set_viewport_size({"width":1800,"height":1000})
+        page.wait_for_function("()=>{const i=document.querySelector('#call-hidden-bar').getBoundingClientRect(),f=document.querySelector('.stage .foot').getBoundingClientRect();return Math.abs(i.left-f.right-8)<2}")
+        assert no_collision()
+        assert page.evaluate("(key)=>localStorage.getItem(key)",island_key)==stored
+        page.reload();page.wait_for_function("typeof window.mountRC9IslandDragFixture==='function'")
+        page.evaluate("window.mountRC9IslandDragFixture('u-admin',true)")
+        page.wait_for_function("()=>{const i=document.querySelector('#call-hidden-bar')?.getBoundingClientRect(),f=document.querySelector('.stage .foot')?.getBoundingClientRect();return i&&f&&Math.abs(i.left-f.right-8)<2}")
+        assert no_collision()
+        print("Real wide DM layout: soft panel magnet, composer-side snap, safe resize and reload: PASS",flush=True)
         page.close();browser.close()
 finally:
     server.shutdown();server.server_close();thread.join()
