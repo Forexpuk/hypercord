@@ -9,6 +9,7 @@ import {
 import { useCoreMessages } from "./core-message-context";
 import {
   LocalizationRuntimeProvider,
+  subscribeInventoryRefresh,
   syncDocumentLocaleAttributes,
   useLocalizationRuntime,
 } from "./LocalizationRuntimeProvider";
@@ -77,6 +78,45 @@ async function createSyncedClient(inv: ServerLocalizationInventory): Promise<Loc
 }
 
 describe("LocalizationRuntimeProvider (LOC-05)", () => {
+  it("refreshes visible sessions once per minute and cleans up all triggers", () => {
+    vi.useFakeTimers();
+    const browser = Object.assign(new EventTarget(), { setInterval, clearInterval });
+    const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    vi.stubGlobal("window", browser);
+    vi.stubGlobal("document", doc);
+    const refresh = vi.fn();
+    let cleanup: (() => void) | undefined;
+    try {
+      cleanup = subscribeInventoryRefresh(refresh);
+      vi.advanceTimersByTime(59_999);
+      expect(refresh).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      doc.visibilityState = "hidden";
+      doc.dispatchEvent(new Event("visibilitychange"));
+      browser.dispatchEvent(new Event("focus"));
+      browser.dispatchEvent(new Event("online"));
+      vi.advanceTimersByTime(120_000);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      doc.visibilityState = "visible";
+      doc.dispatchEvent(new Event("visibilitychange"));
+      browser.dispatchEvent(new Event("focus"));
+      browser.dispatchEvent(new Event("online"));
+      expect(refresh).toHaveBeenCalledTimes(4);
+      cleanup();
+      expect(vi.getTimerCount()).toBe(0);
+      doc.dispatchEvent(new Event("visibilitychange"));
+      browser.dispatchEvent(new Event("focus"));
+      browser.dispatchEvent(new Event("online"));
+      vi.advanceTimersByTime(120_000);
+      expect(refresh).toHaveBeenCalledTimes(4);
+    } finally {
+      cleanup?.();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
   it("renders embedded English when browser policy denies localStorage", () => {
     const browser = Object.defineProperty({}, "localStorage", {
       get() { throw new DOMException("Storage disabled by browser policy", "SecurityError"); },

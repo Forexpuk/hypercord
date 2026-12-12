@@ -32,6 +32,25 @@ export interface LocalizationRuntimeContextValue {
   readonly setAuthSession: (session: LocalizationAuthSession | null) => void;
 }
 
+const INVENTORY_REFRESH_INTERVAL_MS = 60_000;
+
+/** Register visible-session refresh triggers and return their symmetric cleanup. */
+export function subscribeInventoryRefresh(refreshInventory: () => void): () => void {
+  const refresh = () => {
+    if (document.visibilityState !== "hidden") refreshInventory();
+  };
+  window.addEventListener("focus", refresh);
+  window.addEventListener("online", refresh);
+  document.addEventListener("visibilitychange", refresh);
+  const interval = window.setInterval(refresh, INVENTORY_REFRESH_INTERVAL_MS);
+  return () => {
+    window.clearInterval(interval);
+    window.removeEventListener("focus", refresh);
+    window.removeEventListener("online", refresh);
+    document.removeEventListener("visibilitychange", refresh);
+  };
+}
+
 const LocalizationRuntimeContext = createContext<LocalizationRuntimeContextValue | null>(null);
 
 export function useLocalizationRuntime(): LocalizationRuntimeContextValue | null {
@@ -106,7 +125,7 @@ export function LocalizationRuntimeProvider({
       if (session && session.token && session.accountId && session.instanceOrigin) {
         activeClient.setSession(session.instanceOrigin, session.accountId, session.token);
         if (activeClient.getState().revision < 0) {
-          void activeClient.sync();
+          void activeClient.syncIfIdle();
         }
         return;
       }
@@ -117,6 +136,13 @@ export function LocalizationRuntimeProvider({
     },
     [activeClient],
   );
+
+  // Active sessions discover remote pack edits and recover from transient
+  // failures without reopening settings. Background tabs refresh on return.
+  useEffect(() => {
+    if (!state.accountId || !state.instanceOrigin || typeof window === "undefined") return;
+    return subscribeInventoryRefresh(() => { void activeClient.syncIfIdle(); });
+  }, [activeClient, state.accountId, state.instanceOrigin]);
 
   // Only expose a non-English locale once the verified catalog is loaded.
   const effectiveLocale = state.activeCatalog

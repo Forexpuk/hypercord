@@ -151,6 +151,30 @@ describe("LOC-04 LocalizationCatalogClient", () => {
     expect(storage.keys().some((k) => k.includes("srv-a.example"))).toBe(true);
   });
 
+  it("coalesces opportunistic refreshes without blocking a new session", async () => {
+    let release!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { release = resolve; });
+    const inventory = (revision: number) => new Response(JSON.stringify({ revision, server_default: "en", packs: [], user_preference: "" }));
+    let calls = 0;
+    const client = new LocalizationCatalogClient({ storage: null, sha256Hex, fetchImpl: async () => ++calls === 1 ? pending : inventory(2) });
+    client.setSession("https://example.test", "first", "fixture-first");
+    const explicit = client.sync();
+    expect(client.syncIfIdle()).toBe(explicit);
+    expect(client.syncIfIdle()).toBe(explicit);
+    expect(calls).toBe(1);
+    client.setSession("https://example.test", "second", "fixture-second");
+    expect((await client.syncIfIdle()).accountId).toBe("second");
+    expect(calls).toBe(2);
+    release(inventory(1));
+    await explicit;
+    expect(client.getState().revision).toBe(2);
+    await client.syncIfIdle();
+    expect(calls).toBe(3);
+    client.clearForLogout();
+    await client.syncIfIdle();
+    expect(calls).toBe(3);
+  });
+
   it("fences stale responses from a previous account or older revision", async () => {
     const storage = new MemoryStorage();
     const ja = makePack("ja", { "settings.title": "設定" });
@@ -276,6 +300,33 @@ describe("LOC-04 LocalizationCatalogClient", () => {
     expect(recovered.direction).toBe("rtl");
     expect(recovered.activeCatalog?.["settings.title"]).toBe("الإعدادات");
     expect(recovered.activeDigest).toBe(ar.digest);
+  });
+
+  it("defers opportunistic refreshes during a pending locale preference change", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    let inventoryCalls = 0;
+    let preferenceCalls = 0;
+    const client = new LocalizationCatalogClient({ storage: null, sha256Hex, fetchImpl: async (url) => {
+      if (url.endsWith("/preference")) {
+        preferenceCalls++;
+        await pending;
+        return new Response("{}");
+      }
+      inventoryCalls++;
+      return new Response(JSON.stringify({ revision: 1, server_default: "en", packs: [], user_preference: "en" }));
+    }});
+    client.setSession("https://example.test", "alice", "fixture-session");
+    const write = client.setPreference("en");
+    const refresh = client.syncIfIdle();
+    await Promise.resolve();
+    expect(preferenceCalls).toBe(1);
+    expect(inventoryCalls).toBe(0);
+    release();
+    await Promise.all([write, refresh]);
+    expect(inventoryCalls).toBe(1);
+    await client.syncIfIdle();
+    expect(inventoryCalls).toBe(2);
   });
 
   it("persists preference changes in invocation order even when the first request is slow", async () => {

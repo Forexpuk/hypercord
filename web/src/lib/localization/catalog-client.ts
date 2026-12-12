@@ -147,7 +147,9 @@ export class LocalizationCatalogClient {
   private token = "";
   private generation = 0;
   private syncSequence = 0;
+  private runningSync: { generation: number; promise: Promise<LocalizationClientState> } | null = null;
   private preferenceTail: Promise<void> = Promise.resolve();
+  private pendingPreferenceGeneration: number | null = null;
   private state: LocalizationClientState = emptyState("", "");
 
   constructor(opts: {
@@ -225,7 +227,28 @@ export class LocalizationCatalogClient {
    * non-English, and reconcile/evict revoked cached packs. On network failure,
    * falls back to the last verified offline snapshot for the same account/instance.
    */
-  async sync(): Promise<LocalizationClientState> {
+  sync(): Promise<LocalizationClientState> {
+    const generation = this.generation;
+    const promise = this.syncInventory();
+    const running = { generation, promise };
+    this.runningSync = running;
+    const clear = () => {
+      if (this.runningSync === running) this.runningSync = null;
+    };
+    void promise.then(clear, clear);
+    return promise;
+  }
+
+  /** Opportunistic refreshes must not supersede an explicit in-flight sync. */
+  syncIfIdle(): Promise<LocalizationClientState> {
+    if (this.pendingPreferenceGeneration === this.generation) {
+      return this.preferenceTail.then(() => this.state);
+    }
+    if (this.runningSync?.generation === this.generation) return this.runningSync.promise;
+    return this.sync();
+  }
+
+  private async syncInventory(): Promise<LocalizationClientState> {
     if (!this.instanceOrigin || !this.accountId || !this.token) {
       return this.state;
     }
@@ -348,7 +371,12 @@ export class LocalizationCatalogClient {
       }
       return this.sync();
     });
-    this.preferenceTail = operation.then(() => undefined, () => undefined);
+    const tail = operation.then(() => undefined, () => undefined);
+    this.preferenceTail = tail;
+    this.pendingPreferenceGeneration = gen;
+    void tail.then(() => {
+      if (this.preferenceTail === tail) this.pendingPreferenceGeneration = null;
+    });
     return operation;
   }
 
