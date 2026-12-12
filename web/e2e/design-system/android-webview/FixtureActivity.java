@@ -4,6 +4,9 @@ import android.app.Activity;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
 import android.util.Log;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -102,17 +105,103 @@ public final class FixtureActivity extends Activity {
 
     private void poll() {
         if (finished || web == null) return;
-        web.evaluateJavascript("window.__androidRC9Result || null", value -> {
+        String dimensions = "[" + web.getWidth() + "," + web.getHeight() + "]";
+        web.evaluateJavascript("window.__androidRC9NativeSize = " + dimensions +
+            "; ({result:window.__androidRC9Result || null,gesture:window.__androidRC9Gesture || null})", value -> {
             if (finished) return;
-            if (value == null || value.equals("null")) {
+            try {
+                JSONObject state = new JSONObject(value);
+                JSONObject result = state.optJSONObject("result");
+                if (result != null) {
+                    complete("RESULT " + result);
+                    return;
+                }
+                JSONObject gesture = state.optJSONObject("gesture");
+                if (gesture != null) {
+                    dispatchGesture(gesture);
+                    return;
+                }
                 handler.postDelayed(this::poll, 100);
+            } catch (Exception error) { complete("ERROR invalid fixture state " + error); }
+        });
+    }
+
+    // Only the local, permission-free fixture can request native input. Events
+    // are delivered directly to its own WebView, never to the device globally.
+    private void dispatchGesture(JSONObject gesture) throws Exception {
+        int id = gesture.getInt("id");
+        double cssWidth = gesture.getDouble("width");
+        double cssHeight = gesture.getDouble("height");
+        double scale = web.getWidth() / cssWidth;
+        if (id <= 0 || !Double.isFinite(scale) || scale <= 0 || !Double.isFinite(cssHeight) || cssHeight <= 0) {
+            throw new IllegalArgumentException("Invalid fixture viewport");
+        }
+        // IME transitions can resize the view between the DOM measurement
+        // and native delivery. Do not send stale coordinates into the view.
+        if (Math.abs(web.getHeight() / scale - cssHeight) > 2) {
+            web.evaluateJavascript("window.__androidRC9Gesture = null; window.__androidRC9GestureRejected = " + id,
+                unused -> handler.postDelayed(this::poll, 100));
+            return;
+        }
+        float x = (float)(gesture.getDouble("x") * scale);
+        float y = (float)(gesture.getDouble("y") * scale);
+        float endX = (float)(gesture.getDouble("endX") * scale);
+        float endY = (float)(gesture.getDouble("endY") * scale);
+        int duration = gesture.getInt("duration");
+        if (id <= 0 || !Double.isFinite(scale) || scale <= 0 ||
+            !inside(x, y) || !inside(endX, endY) || duration < 40 || duration > 1000) {
+            throw new IllegalArgumentException("Invalid fixture gesture");
+        }
+        // Clear the request before dispatching it. Only one gesture may be
+        // outstanding; the JS caller waits for the matching acknowledgement.
+        web.evaluateJavascript("window.__androidRC9Gesture = null", ignored -> {
+            if (finished || web == null) return;
+            if (Math.abs(web.getHeight() / scale - cssHeight) > 2 || web.getWidth() != Math.round(cssWidth * scale)) {
+                web.evaluateJavascript("window.__androidRC9GestureRejected = " + id,
+                    unused -> handler.postDelayed(this::poll, 100));
                 return;
             }
-            try {
-                JSONObject result = new JSONObject(value);
-                complete("RESULT " + result);
-            } catch (Exception error) { complete("ERROR invalid result " + error); }
+            long down = SystemClock.uptimeMillis();
+            sendTouch(down, MotionEvent.ACTION_DOWN, x, y);
+            int steps = (x == endX && y == endY) ? 1 : 12;
+            for (int step = 1; step <= steps; step++) {
+                final int index = step;
+                handler.postDelayed(() -> {
+                    if (finished || web == null) return;
+                    float fraction = (float)index / steps;
+                    sendTouch(down, index == steps ? MotionEvent.ACTION_UP : MotionEvent.ACTION_MOVE,
+                        x + (endX - x) * fraction, y + (endY - y) * fraction);
+                    if (index == steps) {
+                        web.evaluateJavascript("window.__androidRC9GestureAck = " + id, unused ->
+                            handler.postDelayed(this::poll, 100));
+                    }
+                }, (long)duration * step / steps);
+            }
         });
+    }
+
+    private boolean inside(float x, float y) {
+        return Float.isFinite(x) && Float.isFinite(y) && x >= 0 && y >= 0 &&
+            x < web.getWidth() && y < web.getHeight();
+    }
+
+    private void sendTouch(long down, int action, float x, float y) {
+        MotionEvent.PointerProperties properties = new MotionEvent.PointerProperties();
+        properties.id = 0;
+        properties.toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+        coords.x = x;
+        coords.y = y;
+        coords.pressure = action == MotionEvent.ACTION_UP ? 0f : 1f;
+        coords.size = 0.1f;
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1,
+            new MotionEvent.PointerProperties[]{properties}, new MotionEvent.PointerCoords[]{coords},
+            0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+        try {
+            web.dispatchTouchEvent(event);
+        } finally {
+            event.recycle();
+        }
     }
 
     private void complete(String result) {
