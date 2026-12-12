@@ -56,6 +56,8 @@ class MainActivity : AppCompatActivity() {
     private var webAuthnAssociationOrigin: String? = null
     @Volatile
     private var webAuthnAssociationVerified = false
+    // Mutated on the WebView/UI thread; async DAL results must match the latest page generation.
+    private var webAuthnAssociationGeneration = 0L
     @Volatile
     private var nativeDownloadToken: String? = null
     @Volatile
@@ -133,6 +135,7 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 // JavascriptInterface calls run on a background thread. Keep this state
                 // updated on the WebView thread instead of reading WebView.url in the bridge.
+                webAuthnAssociationGeneration++
                 isTrustedAppPage = AndroidUrlPolicy.isTrustedAppPage(url, configuredServerUrl)
                 webAuthnAssociationOrigin = if (isTrustedAppPage) trustedHttpsOrigin(url) else null
                 webAuthnAssociationVerified = false
@@ -287,12 +290,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun verifyWebAuthnDomainAssociation(rawUrl: String, view: WebView) {
         val origin = trustedHttpsOrigin(rawUrl) ?: return
-        if (webAuthnAssociationOrigin != origin) return
+        if (webAuthnAssociationOrigin != origin || trustedHttpsOrigin(view.url) != origin) return
+        val generation = ++webAuthnAssociationGeneration
 
         Thread {
             val verified = webAuthnEnabled && fetchAndVerifyDigitalAssetLinks(origin)
             runOnUiThread {
-                if (isTrustedAppPage && webAuthnAssociationOrigin == origin) {
+                if (!isDestroyed && generation == webAuthnAssociationGeneration &&
+                    isTrustedAppPage && webAuthnAssociationOrigin == origin &&
+                    trustedHttpsOrigin(view.url) == origin
+                ) {
                     webAuthnAssociationVerified = verified
                     view.evaluateJavascript(
                         "window.dispatchEvent(new Event('hc-webauthn-support-changed'));",
@@ -485,6 +492,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        webAuthnAssociationGeneration++
         isScreenVisible = false
         isTrustedAppPage = false
         webAuthnEnabled = false

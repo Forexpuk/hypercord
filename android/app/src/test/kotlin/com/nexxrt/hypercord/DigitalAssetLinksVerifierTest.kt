@@ -29,6 +29,7 @@ class DigitalAssetLinksVerifierTest {
     fun rejectsWrongPackageFingerprintOrRelation() {
         assertFalse(DigitalAssetLinksVerifier.isAssociated(json, "com.example.other", setOf(fingerprint)))
         assertFalse(DigitalAssetLinksVerifier.isAssociated(json, packageName, setOf("FF".repeat(32))))
+        assertFalse(DigitalAssetLinksVerifier.isAssociated(json, packageName, setOf(fingerprint, "not-a-fingerprint")))
         assertFalse(
             DigitalAssetLinksVerifier.isAssociated(
                 json.replace("delegate_permission/common.get_login_creds", "delegate_permission/common.handle_all_urls"),
@@ -55,6 +56,45 @@ class DigitalAssetLinksVerifierTest {
         assertTrue(
             DigitalAssetLinksVerifier.isAssociated(
                 bothSigners,
+                packageName,
+                setOf(fingerprint, secondFingerprint),
+            ),
+        )
+    }
+
+    @Test
+    fun aggregatesCurrentSignerFingerprintsAcrossMatchingStatements() {
+        val secondFingerprint = "FE:DC:BA:98:76:54:32:10:FE:DC:BA:98:76:54:32:10:FE:DC:BA:98:76:54:32:10:FE:DC:BA:98:76:54:32:10"
+        val splitStatements = """
+            [
+              {
+                "relation": ["delegate_permission/common.get_login_creds"],
+                "target": {
+                  "namespace": "android_app",
+                  "package_name": "$packageName",
+                  "sha256_cert_fingerprints": ["$fingerprint"]
+                }
+              },
+              {
+                "relation": ["delegate_permission/common.get_login_creds"],
+                "target": {
+                  "namespace": "android_app",
+                  "package_name": "$packageName",
+                  "sha256_cert_fingerprints": ["$secondFingerprint"]
+                }
+              }
+            ]
+        """.trimIndent()
+        assertTrue(
+            DigitalAssetLinksVerifier.isAssociated(
+                splitStatements,
+                packageName,
+                setOf(fingerprint, secondFingerprint),
+            ),
+        )
+        assertFalse(
+            DigitalAssetLinksVerifier.isAssociated(
+                json,
                 packageName,
                 setOf(fingerprint, secondFingerprint),
             ),

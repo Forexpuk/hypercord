@@ -121,7 +121,7 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20250517")
+    testImplementation("org.json:json:20260719")
 }
 
 // Resolve the same locked runtime configurations as the APK build. Export paths only

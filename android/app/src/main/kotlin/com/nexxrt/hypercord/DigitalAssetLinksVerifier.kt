@@ -9,11 +9,16 @@ internal object DigitalAssetLinksVerifier {
 
     fun isAssociated(json: String, packageName: String, signingFingerprints: Set<String>): Boolean {
         if (packageName.isBlank() || signingFingerprints.isEmpty()) return false
-        val expectedFingerprints = signingFingerprints.mapNotNull(::normalizeFingerprint).toSet()
+        val expectedFingerprints = mutableSetOf<String>()
+        for (fingerprint in signingFingerprints) {
+            val normalized = normalizeFingerprint(fingerprint) ?: return false
+            expectedFingerprints += normalized
+        }
         if (expectedFingerprints.isEmpty()) return false
 
         return try {
             val statements = JSONArray(json)
+            val associatedFingerprints = mutableSetOf<String>()
             for (index in 0 until statements.length()) {
                 val statement = statements.optJSONObject(index) ?: continue
                 val relations = statement.optJSONArray("relation") ?: continue
@@ -24,14 +29,13 @@ internal object DigitalAssetLinksVerifier {
                 if (target.optString("package_name") != packageName) continue
 
                 val fingerprints = target.optJSONArray("sha256_cert_fingerprints") ?: continue
-                val associatedFingerprints = (0 until fingerprints.length())
-                    .mapNotNull { index -> normalizeFingerprint(fingerprints.optString(index)) }
-                    .toSet()
-                // A package with multiple current signers must have every signer represented;
-                // matching just one would silently weaken the installed package identity.
-                if (expectedFingerprints.all { it in associatedFingerprints }) return true
+                for (fingerprintIndex in 0 until fingerprints.length()) {
+                    normalizeFingerprint(fingerprints.optString(fingerprintIndex))?.let(associatedFingerprints::add)
+                }
             }
-            false
+            // Digital Asset Links may represent current/rotated signers in separate statements.
+            // A package with multiple current signers still requires every expected fingerprint.
+            expectedFingerprints.all { it in associatedFingerprints }
         } catch (_: Exception) {
             false
         }
