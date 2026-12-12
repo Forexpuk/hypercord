@@ -43,29 +43,21 @@ export function filterOutboxForUser<T extends { sender_user_id?: string }>(
 }
 
 /**
- * Retains only outbox entries authored by the active user, active device, and (when supplied) an available key epoch.
+ * Retains pending ciphertext only for the active user and device.
+ *
+ * Key availability is deliberately not a deletion criterion: room-key
+ * reconciliation may restore a historical epoch after the outbox is loaded.
+ * Dropping ciphertext here would permanently lose a pending message.
  */
 export function filterOutboxForSession<
-  T extends { sender_user_id?: string; sender_device_id?: string; key_epoch?: number },
+  T extends { sender_user_id?: string; sender_device_id?: string },
 >(
   items: T[],
   userId: string,
   deviceId: string,
-  availableEpochs?: ReadonlySet<number> | Record<string, unknown>,
 ): T[] {
   if (!userId || !deviceId) return [];
-  return items.filter((item) => {
-    if (item.sender_user_id !== userId || item.sender_device_id !== deviceId) {
-      return false;
-    }
-    if (!availableEpochs) return true;
-    if (typeof item.key_epoch !== "number" || !Number.isSafeInteger(item.key_epoch) || item.key_epoch < 1) {
-      return false;
-    }
-    if (availableEpochs instanceof Set) {
-      return availableEpochs.has(item.key_epoch);
-    }
-    const key = String(item.key_epoch);
-    return Object.prototype.hasOwnProperty.call(availableEpochs, key) && Boolean((availableEpochs as Record<string, unknown>)[key]);
-  });
+  return items.filter((item) =>
+    item.sender_user_id === userId && item.sender_device_id === deviceId,
+  );
 }
