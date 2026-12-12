@@ -17,7 +17,7 @@ export async function runConfirmationLocalizationFlow(): Promise<string[]> {
   const wait=async(condition:()=>boolean,label:string)=>{const deadline=performance.now()+5000;while(performance.now()<deadline){if(condition())return;await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));}throw new Error("Confirmation fixture: "+label);};
   const menu=()=>host.querySelector<HTMLElement>("#ctx-menu");const control=()=>host.querySelector<HTMLButtonElement>('[data-message-id="confirm-fixture"] .ctx-row-control')!;
   const openAction=async(name:string)=>{control().focus();control().click();await wait(()=>!!menu(),"menu open");const button=Array.from(menu()!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(b=>b.textContent?.trim()===name);if(!button)throw new Error("Missing action: "+name);button.click();await wait(()=>!menu(),"menu close");};
-  const deletion=()=>host.querySelector<HTMLDialogElement>("#delete-confirm-dialog")!;const copy=()=>host.querySelector<HTMLDialogElement>("#copy-fallback-dialog")!;const title=(dlg:HTMLDialogElement)=>dlg.querySelector("h3")?.textContent;const confirm=()=>deletion().querySelector<HTMLButtonElement>("#delete-confirm-submit")!;const cancel=()=>deletion().querySelector<HTMLButtonElement>("button.secondary")!;const field=()=>copy().querySelector<HTMLTextAreaElement>("textarea")!;
+  const deletion=()=>host.querySelector<HTMLDialogElement>("#delete-confirm-dialog")!;const copy=()=>host.querySelector<HTMLDialogElement>("#copy-fallback-dialog")!;const title=(dlg:HTMLDialogElement)=>dlg.querySelector("h3")?.textContent;const confirm=()=>deletion().querySelector<HTMLButtonElement>("#delete-confirm-submit")!;const cancel=()=>deletion().querySelector<HTMLButtonElement>("button.secondary:not(.ctx-danger)")!;const field=()=>copy().querySelector<HTMLTextAreaElement>("textarea")!;
   const dismiss=async(dlg:HTMLDialogElement,button:HTMLButtonElement)=>{const closed=new Promise<void>(resolve=>dlg.addEventListener("close",()=>resolve(),{once:true}));button.click();await closed;await wait(()=>!dlg.open,"dialog closed");};
   try {Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async(value:string)=>{if(failCopy)throw new Error("fixture clipboard unavailable");copied.push(value);}}});Object.defineProperty(document,"execCommand",{configurable:true,value:()=>false});root.render(<Fixture/>);await wait(()=>!!control(),"mounted");
     await openAction("Delete");await wait(()=>deletion().open,"delete dialog open");if(title(deletion())!=="Delete message?"||cancel().textContent?.trim()!=="Cancel"||confirm().textContent?.trim()!=="Delete"||!deletion().textContent?.includes(message.text))throw new Error("English confirmation missing");
@@ -28,4 +28,21 @@ export async function runConfirmationLocalizationFlow(): Promise<string[]> {
     await dismiss(copyDialog,copyDialog.querySelector<HTMLButtonElement>("button.primary")!);failCopy=false;await openAction("Copy text");await wait(()=>copied.length===1&&host.querySelector("#notice")?.textContent?.trim()==="コピーしました","copy success");choose("ru");await wait(()=>host.querySelector("#notice")?.textContent?.trim()==="Скопировано","live copied notice");if(copied[0]!==message.text||copyDialog.open)throw new Error("Copy success payload changed");
     return ["confirmation-localized-cancel-and-exact-delete-target","clipboard-fallback-localized-selection-and-success-notice"];
   }finally{root.unmount();host.remove();if(clipboardDescriptor)Object.defineProperty(navigator,"clipboard",clipboardDescriptor);else Reflect.deleteProperty(navigator,"clipboard");if(execDescriptor)Object.defineProperty(document,"execCommand",execDescriptor);else Reflect.deleteProperty(document,"execCommand");}
+}
+
+// A real workspace deletion confirmation using a controlled callback.
+export async function mountRC9VisualConfirmation() {
+  const host=document.createElement("section"),style=document.createElement("style");
+  host.style.cssText="position:fixed;inset:0;overflow:hidden";
+  const css=await fetch("/signed-widget-test-theme.css");
+  if(!css.ok)throw Error("Missing actual stylesheet");
+  style.textContent=await css.text();
+  document.head.appendChild(style);document.body.appendChild(host);
+  const root=createRoot(host),deleted:string[]=[];
+  const message:ChatMessage={seq:1,message_id:"visual-confirm",channel_id:"dm-bob",sender_user_id:"u-admin",
+    sender_device_id:"dev-1",key_epoch:1,text:"Проверка точного сообщения.",created_at:1700000000};
+  const props=makeWorkspaceProps({messages:[message],activeChannelId:"dm-bob",onDeleteMessage:id=>deleted.push(id)});
+  localStorage.setItem("hc_template_ui_prefs_v2",JSON.stringify({layout:"team"}));
+  root.render(<CoreMessageProvider value={createCoreMessageLookup("ru",{ru:LEGACY_RUSSIAN})}><TemplateWorkspace {...props}/></CoreMessageProvider>);
+  return {deleted};
 }

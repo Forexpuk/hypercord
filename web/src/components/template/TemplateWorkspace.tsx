@@ -4446,12 +4446,12 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         onClose={() => setPendingDeleteMsg(null)}
         compact
         labelledBy="delete-confirm-heading"
+        initialFocus="#delete-confirm-cancel"
       >
         {pendingDeleteMsg && (
           <section className="modal">
             <header className="modal-head">
               <div className="modal-heading">
-                <span className="item-icon"><TIcon id="hash" /></span>
                 <div>
                   <h3 id="delete-confirm-heading">{t("dialogs.deleteMessage.title")}</h3>
                   <p>{t("dialogs.deleteMessage.description")}</p>
@@ -4467,31 +4467,20 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               </button>
             </header>
             <div className="modal-body">
-              <p
-                style={{
-                  margin: 0,
-                  padding: "10px 12px",
-                  borderRadius: "8px",
-                  background: "rgba(255,255,255,0.05)",
-                  fontSize: "13px",
-                  color: "var(--ink)",
-                  wordBreak: "break-word",
-                }}
-              >
+              <p className="ctx-sheet-intro">
                 {formatMessagePreview(pendingDeleteMsg, members, t)}
               </p>
             </div>
             <footer className="modal-foot">
               <p>{t("dialogs.deleteMessage.footer")}</p>
               <div className="actions">
-                <button type="button" className="secondary" onClick={() => setPendingDeleteMsg(null)}>
+                <button type="button" className="secondary" id="delete-confirm-cancel" onClick={() => setPendingDeleteMsg(null)}>
                   {t("dialogs.deleteMessage.cancel")}
                 </button>
                 <button
                   type="button"
                   id="delete-confirm-submit"
-                  className="primary"
-                  style={{ background: "#c94c4c", color: "#fff" }}
+                  className="secondary ctx-danger"
                   onClick={() => {
                     const id = pendingDeleteMsg.message_id;
                     setPendingDeleteMsg(null);

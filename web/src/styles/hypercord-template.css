@@ -2270,23 +2270,23 @@ html #settings-dialog .profile-form-actions .secondary:hover{background:#ffffff0
 
 /* RC9 search and attachment chrome. Product-specific local search scope,
    explicit navigation, channel filtering and decrypted file preview stay. */
-html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog){
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog,#plugins-dialog){
  color:#f4f4f4;background:rgb(31 31 31/.92);
  backdrop-filter:blur(32px) saturate(25%);-webkit-backdrop-filter:blur(32px) saturate(25%);
  border-radius:23px
 }
 html dialog#files-dialog.studio-window.example-dialog{max-width:calc(100vw - 16px)}
 html dialog#files-dialog.studio-window.example-dialog:not([data-layout-width]){width:min(744px,calc(100vw - 24px))}
-html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog)>.modal{
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog,#plugins-dialog)>.modal{
  border:1px solid #ffffff19;border-top-color:#ffffff30;border-radius:inherit;
  background:transparent;backdrop-filter:none;box-shadow:none
 }
-html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog)::backdrop{background:#00000032;backdrop-filter:none}
-html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog) .modal-head h3{font-size:21px;line-height:1.2;font-weight:600;letter-spacing:-.4px}
-html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog) .modal-heading>.item-icon{display:none}
-html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog) .modal-head .x{width:30px;height:30px;border-radius:50%;background:#ffffff0a;color:#c9c9c9;flex:none}
-html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog) .modal-head .x svg{width:14px;height:14px;stroke-width:1.7}
-html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog) .modal-foot{background:transparent;border:0}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog,#plugins-dialog)::backdrop{background:#00000032;backdrop-filter:none}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog,#plugins-dialog) .modal-head h3{font-size:21px;line-height:1.2;font-weight:600;letter-spacing:-.4px}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog,#plugins-dialog) .modal-heading>.item-icon{display:none}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog,#plugins-dialog) .modal-head .x{width:30px;height:30px;border-radius:50%;background:#ffffff0a;color:#c9c9c9;flex:none}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog,#plugins-dialog) .modal-head .x svg{width:14px;height:14px;stroke-width:1.7}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog,#plugins-dialog) .modal-foot{background:transparent;border:0}
 html dialog#message-search-dialog.studio-window.example-dialog .modal-body{min-height:0;display:flex;flex-direction:column;overflow:hidden}
 html #message-search-dialog :is(#message-search-form,.filter-row){flex:none}
 html #message-search-dialog .filter-row{min-height:28px;align-items:center}
@@ -2316,10 +2316,10 @@ html #files-dialog .attachment-sort #file-sort{position:absolute;inset:0;width:1
 html #files-dialog .attachment-sort:has(select:focus-visible){outline:2px solid #9dbbe1;outline-offset:-2px}
 html #files-dialog .attachment-sort select:focus-visible{outline:none}
 @media(prefers-reduced-transparency:reduce),(forced-colors:active){
- html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog){background:#202020;backdrop-filter:none;-webkit-backdrop-filter:none}
+ html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog,#plugins-dialog){background:#202020;backdrop-filter:none;-webkit-backdrop-filter:none}
 }
 @media(forced-colors:active){
- html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog){background:Canvas;color:CanvasText;border:1px solid CanvasText}
+ html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog,#plugins-dialog){background:Canvas;color:CanvasText;border:1px solid CanvasText}
  html #message-search-dialog :is(.message-ref-open,.message-ref-meta,.message-ref-meta strong,.message-ref-excerpt){color:CanvasText}
  html #message-search-dialog .message-ref-open:focus-visible{outline-color:Highlight}
  html #message-search-dialog .message-ref-excerpt mark{background:Highlight;color:HighlightText}
@@ -2377,3 +2377,71 @@ html #ctx-sheet .rc9-pins-modal .pin-actions summary svg{width:16px;height:16px}
 html #ctx-sheet .rc9-pins-modal .pin-actions[open]{display:flex;gap:3px;align-items:flex-start}
 html #ctx-sheet .rc9-pins-modal .pin-actions .secondary{padding:7px;font-size:11px}
 html #ctx-sheet .rc9-pins-modal .pin-actions :is(summary,button):focus-visible{outline:2px solid #9dbbe1;outline-offset:-2px}
+
+/* RC9 plugin catalog: one scrollable body, footer add/close, retain real
+   module actions and status instead of the prototype's simulated installer. */
+html dialog#plugins-dialog.studio-window.example-dialog .modal-body{min-height:0;overflow:auto;overscroll-behavior:contain}
+html dialog#plugins-dialog.studio-window.example-dialog #plugin-catalog{max-height:none;overflow:visible;padding-right:0}
+html dialog#plugins-dialog.studio-window.example-dialog .pattern{border:1px solid #ffffff1b;background:#ffffff06;box-shadow:none;border-radius:8px}
+html dialog#plugins-dialog.studio-window.example-dialog .pattern:focus-within{background:#ffffff14;outline:2px solid #9dbbe1;outline-offset:1px}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-grid.plugin-owned{grid-template-columns:1fr;gap:2px}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-pair{padding:5px 6px;gap:3px;border:0;border-radius:8px;background:transparent}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-pair:hover{background:#ffffff06}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-pair .item{padding:5px 6px;min-height:44px;border:0;background:transparent}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-pair .item:is(:hover,:focus-visible){background:#ffffff0b}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-pair .item[aria-pressed=true]{background:transparent}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-pair .item[aria-pressed=true]:is(:hover,:focus-visible){background:#ffffff0b}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-actions{padding:0 6px 4px;border:0}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-icon-btn{width:32px;height:30px}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-icon-btn[aria-pressed=true]{background:#ffffff13;color:#ececef}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-icon-btn.is-danger{color:#ff979b}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-icon-btn.is-danger:hover{background:#f1a4a424;color:#ff979b}
+html dialog#plugins-dialog.studio-window.example-dialog .modal-foot .primary{background:#d5d5d5;color:#202020;border:0;border-radius:9px;font-size:12px;padding:6px 9px;min-height:29px}
+html dialog#plugins-dialog.studio-window.example-dialog .modal-foot .primary:hover{background:#ebebeb}
+html dialog#plugins-dialog.studio-window.example-dialog .modal-foot .actions .secondary{background:transparent;color:#c5c6cb;border:0;border-radius:9px}
+html dialog#plugins-dialog.studio-window.example-dialog .modal-foot .actions .secondary:hover{background:#ffffff13;color:#f4f4f4}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-pair .item-text{min-width:0}
+html dialog#plugins-dialog.studio-window.example-dialog .catalog-pair .item-text strong{overflow-wrap:anywhere;white-space:normal}
+html dialog#plugins-dialog.studio-window.example-dialog #new-plugin-form:focus-visible{outline:2px solid #9dbbe1;outline-offset:-2px}
+@media(min-width:761px){
+ html dialog#plugins-dialog.studio-window.example-dialog .plugin-owned .catalog-pair{flex-direction:row;align-items:center}
+ html dialog#plugins-dialog.studio-window.example-dialog .plugin-owned .catalog-pair .item{flex:1;min-width:0;width:auto}
+ html dialog#plugins-dialog.studio-window.example-dialog .plugin-owned .catalog-actions{flex:0 0 auto;max-width:48%;padding:0}
+}
+@media(max-width:580px){html dialog#plugins-dialog.studio-window.example-dialog .catalog-grid{grid-template-columns:1fr}}
+@media(forced-colors:active){
+ html dialog#plugins-dialog.studio-window.example-dialog .catalog-pair{border:1px solid CanvasText}
+ html dialog#plugins-dialog.studio-window.example-dialog :is(.catalog-icon-btn,.catalog-toggle-chip,.modal-foot .actions button){color:ButtonText;background:ButtonFace;border:1px solid ButtonText}
+ html dialog#plugins-dialog.studio-window.example-dialog .catalog-icon-btn[aria-pressed=true]{background:Highlight;color:HighlightText}
+ html dialog#plugins-dialog.studio-window.example-dialog #new-plugin-form:focus-visible{outline-color:Highlight}
+}
+
+/* Destructive confirmation uses the reference's quiet secondary action.
+   Keep the real localized warning and explicit safe Cancel. */
+html dialog#delete-confirm-dialog.studio-window.example-dialog{
+ background:rgb(31 31 31/.92);color:#f4f4f4;border-radius:18px;
+ backdrop-filter:blur(32px) saturate(25%);-webkit-backdrop-filter:blur(32px) saturate(25%)
+}
+html dialog#delete-confirm-dialog.studio-window.example-dialog:not([data-layout-width]){width:min(460px,calc(100% - 24px))}
+html dialog#delete-confirm-dialog.studio-window.example-dialog>.modal{
+ border:1px solid #ffffff19;border-top-color:#ffffff30;border-radius:inherit;background:transparent;backdrop-filter:none;box-shadow:none
+}
+html dialog#delete-confirm-dialog.studio-window.example-dialog::backdrop{background:#00000032;backdrop-filter:none}
+html #delete-confirm-dialog .modal-head h3{font-weight:600;letter-spacing:-.4px}
+html #delete-confirm-dialog .modal-head .x{width:30px;height:30px;border-radius:50%;background:#ffffff0a;color:#c9c9c9;flex:none}
+html #delete-confirm-dialog .modal-head .x svg{width:14px;height:14px;stroke-width:1.7}
+html #delete-confirm-dialog .ctx-sheet-intro{display:block;margin:0 0 8px;white-space:pre-wrap;font-size:13px;color:#ceced3;overflow-wrap:anywhere}
+html #delete-confirm-dialog .modal-foot{background:transparent;border:0}
+html #delete-confirm-dialog #delete-confirm-submit{background:transparent;color:#f1a4a4;border:0}
+html #delete-confirm-dialog #delete-confirm-submit:hover{background:#f1a4a424;color:#f1a4a4}
+html #delete-confirm-dialog #delete-confirm-submit:focus-visible{outline:2px solid #f1a4a4;outline-offset:-2px}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active){
+ html dialog#delete-confirm-dialog.studio-window.example-dialog{background:#202020;backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+@media(forced-colors:active){
+ html dialog#delete-confirm-dialog.studio-window.example-dialog{background:Canvas;color:CanvasText;border:1px solid CanvasText}
+ html #delete-confirm-dialog :is(.ctx-sheet-intro,#delete-confirm-submit){color:CanvasText}
+ html #delete-confirm-dialog #delete-confirm-submit{border:1px solid ButtonText}
+ html #delete-confirm-dialog #delete-confirm-submit:focus-visible{outline-color:Highlight}
+}

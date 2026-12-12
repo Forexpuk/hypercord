@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 plugin manager and destructive confirmation](changelogs/2026-12-12-design-system-rc9-plugins-confirmation.md).
+
 Tests: [RC9 stronger regression and parity evidence](changelogs/2026-12-12-design-system-rc9-review-evidence.md).
 
 UI: [RC9 PiP axis-local placement and cancelled drag restoration](changelogs/2026-12-12-design-system-rc9-pip-axis.md).

@@ -1,12 +1,13 @@
 import React, { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ProfileDialog, MessageSearchDialog } from "../../src/components/template/TemplateDialogs";
+import { ProfileDialog, MessageSearchDialog, PluginsDialog } from "../../src/components/template/TemplateDialogs";
 import { TemplateSvgDefs } from "../../src/components/template/TemplateIcons";
 import { TemplateFilesDialog } from "../../src/components/template/TemplateFilesDialog";
 import { ADMIN_SESSION } from "../../src/components/template/__tests__/workspace-fixture";
 import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
 import { createCoreMessageLookup, LEGACY_RUSSIAN } from "../../src/lib/localization/core-messages";
 import { LAYOUT_SIZES_STORAGE_KEY, useResizableLayout } from "../../src/hooks/useResizableLayout";
+import type { ModuleState } from "../../src/modules/contracts";
 import type { ChatMessage } from "../../src/lib/chat-types";
 
 export async function runRC9StudioLayoutFlow(savedHeight = false): Promise<string[]> {
@@ -167,6 +168,52 @@ export async function mountRC9VisualDialogs() {
         onSaveFileAs={m=>{actions.push("download:"+m.message_id);}}
         onJumpToMessage={m=>actions.push("jump:"+m.message_id)} onUploadFile={async()=>{}}/>
     </CoreMessageProvider>;
+  }
+  root.render(<Fixture/>);
+  return {actions};
+}
+
+// Real plugin manager; registry writes are controlled callbacks, not a
+// demonstration installer or a live module deployment.
+export async function mountRC9VisualPlugins(isAdmin = true, canInstallClientPlugins = true) {
+  const host=document.createElement("section"),style=document.createElement("style");
+  const css=await fetch("/signed-widget-test-theme.css");
+  if(!css.ok)throw Error("Missing actual stylesheet");
+  style.textContent=await css.text();
+  host.style.cssText="position:fixed;inset:0;background:#1b1b1b";
+  document.head.appendChild(style);document.body.appendChild(host);
+  const root=createRoot(host);
+  const initial:ModuleState[]=Array.from({length:18},(_,i)=>{
+    const id="fixture.plugin-"+i;
+    return {module_id:id,kind:"client",version:"1.0.0",builtin:i<4,
+      enabled:true,status:"active",settings:{},install_scope:i%2?"local":"server",
+      manifest:{id,name:"Инструмент "+String(i).padStart(2,"0"),description:"Описание установленного инструмента",
+        version:"1.0.0",kind:"client",api_version:"2.0",permissions:["ui:rail"],
+        entrypoints:{client:{slot:"modal",view_type:"declarative"}}}};
+  });
+  const actions:string[]=[];
+  function Fixture(){
+    const ref=useRef<HTMLDivElement>(null);
+    const [open,setOpen]=useState(false);
+    const [modules,setModules]=useState(initial);
+    const [pinned,setPinned]=useState([initial[0].module_id]);
+    const [disabled,setDisabled]=useState<string[]>([]);
+    useResizableLayout(ref,"rc9-plugin-visual");
+    return <><TemplateSvgDefs/><div ref={ref} style={{padding:16}}>
+      <button id="visual-plugins-trigger" onClick={()=>setOpen(true)}>Plugins</button>
+    </div>
+    <PluginsDialog open={open} onClose={()=>setOpen(false)} isAdmin={isAdmin}
+      canInstallClientPlugins={canInstallClientPlugins} modules={modules} pinnedIds={pinned}
+      localDisabledIds={disabled} onTogglePin={id=>{actions.push("pin:"+id);setPinned(old=>old.includes(id)?old.filter(x=>x!==id):[...old,id]);}}
+      onSetModuleLocallyDisabled={(id,off)=>{actions.push("local:"+id+":"+off);setDisabled(old=>off?[...old,id]:old.filter(x=>x!==id));}}
+      onOpenModule={mod=>actions.push("open:"+mod.module_id)}
+      onSetModuleEnabled={async(id,enabled)=>{actions.push("server:"+id+":"+enabled);setModules(old=>old.map(m=>m.module_id===id?{...m,enabled}:m));}}
+      onInstallModule={async manifest=>{actions.push("install-server:"+manifest.id);}}
+      onInstallLocalModule={async manifest=>{actions.push("install-local:"+manifest.id);}}
+      onUninstallModule={async id=>{actions.push("uninstall:"+id);setModules(old=>old.filter(m=>m.module_id!==id));}}
+      onUpdateModule={async id=>{actions.push("update:"+id);}}
+      onUpdateModuleSettings={async()=>{}}/>
+    </>;
   }
   root.render(<Fixture/>);
   return {actions};

@@ -47,14 +47,14 @@ import { runWorkspaceBodyLocalizationFlow } from "./workspace-body-localization"
 import { runMarkdownLocalizationFlow } from "./markdown-localization";
 import { runMessageMenuLocalizationFlow } from "./message-menu-localization";
 import { runChannelMenuLocalizationFlow } from "./channel-menu-localization";
-import { runConfirmationLocalizationFlow } from "./confirmation-localization";
+import { runConfirmationLocalizationFlow, mountRC9VisualConfirmation } from "./confirmation-localization";
 import { runNavigationLocalizationFlow } from "./navigation-localization";
 import { runHeaderLocalizationFlow } from "./header-localization";
 import { runRailLocalizationFlow } from "./rail-localization";
 import { runTransientLocalizationFlow } from "./transient-localization";
 import { runRC9PresentationFlow } from "./rc9-presentation";
 import { mountRC9VisualWorkspace } from "./rc9-visual-workspace";
-import { runRC9StudioLayoutFlow, mountRC9StudioResizeFixture, mountRC9VisualDialogs } from "./rc9-studio-layout";
+import { runRC9StudioLayoutFlow, mountRC9StudioResizeFixture, mountRC9VisualDialogs, mountRC9VisualPlugins } from "./rc9-studio-layout";
 import { runRC9ComposerLayoutFlow } from "./rc9-composer-layout";
 import { runRC9IncomingCallFlow, mountRC9IncomingDragFixture } from "./rc9-incoming-call";
 import { runRC9CallIslandFlow, mountRC9IslandDragFixture } from "./rc9-call-island";
@@ -90,6 +90,8 @@ declare global {
     runRC9PresentationE2E?: (pointerFixture?: boolean, restoreSaved?: boolean) => Promise<string[]>;
     runRC9StudioLayoutE2E?: (savedHeight?: boolean) => Promise<string[]>;
     mountRC9VisualWorkspace?: typeof mountRC9VisualWorkspace;
+    mountRC9VisualConfirmation?: typeof mountRC9VisualConfirmation;
+    mountRC9VisualPlugins?: typeof mountRC9VisualPlugins;
     mountRC9VisualDialogs?: typeof mountRC9VisualDialogs;
     mountRC9StudioResizeFixture?: () => Promise<void>;
     mountRC9IslandDragFixture?: (accountId?: string, team?: boolean) => Promise<void>;
@@ -156,6 +158,8 @@ function App() {
     window.runRC9PresentationE2E = runRC9PresentationFlow;
     window.runRC9StudioLayoutE2E = runRC9StudioLayoutFlow;
     window.mountRC9VisualWorkspace = mountRC9VisualWorkspace;
+    window.mountRC9VisualConfirmation = mountRC9VisualConfirmation;
+    window.mountRC9VisualPlugins = mountRC9VisualPlugins;
     window.mountRC9VisualDialogs = mountRC9VisualDialogs;
     window.mountRC9StudioResizeFixture = mountRC9StudioResizeFixture;
     window.mountRC9IslandDragFixture = mountRC9IslandDragFixture;

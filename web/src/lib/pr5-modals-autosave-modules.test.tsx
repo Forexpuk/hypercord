@@ -158,12 +158,14 @@ describe("PR 5: Graphite Modals, Settings Auto-Save & True Module Architecture",
         onUpdateModuleSettings={async () => ({})}
       />,
     );
-    // Compact + add button lives in modal-head-actions, not footer
+    // RC9 puts Add and Close in the persistent footer. Keep the
+    // installation and role eligibility checks, not the old header icon.
     expect(adminHtml).toContain('class="modal-head-actions"');
-    expect(adminHtml).toContain('id="plugin-new"');
-    expect(adminHtml).toContain('href="#plus"');
-    // Footer close button is mobile-only
-    expect(adminHtml).toContain("modal-close-mobile");
+    const footer = adminHtml.slice(adminHtml.indexOf('<footer class="modal-foot">'));
+    expect(footer).toContain('id="plugin-new"');
+    expect(footer).toContain('>Добавить</button>');
+    expect(footer).toContain('>Закрыть</button>');
+    expect(adminHtml.slice(0,adminHtml.indexOf('<footer class="modal-foot">'))).not.toContain('id="plugin-new"');
     // builtin.mcp MUST NOT have a pin button
     expect(adminHtml).not.toContain('aria-label="Закрепить MCP Server и боты"');
     expect(adminHtml).not.toContain('aria-label="Открепить MCP Server и боты"');

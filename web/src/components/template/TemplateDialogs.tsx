@@ -60,6 +60,7 @@ export function StudioDialog({
   onClose,
   compact = false,
   labelledBy,
+  initialFocus,
   children,
 }: {
   id: string;
@@ -67,6 +68,7 @@ export function StudioDialog({
   onClose: () => void;
   compact?: boolean;
   labelledBy: string;
+  initialFocus?: string;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
@@ -88,6 +90,7 @@ export function StudioDialog({
       if (!dlg.open) {
         try {
           dlg.showModal();
+          if (initialFocus) dlg.querySelector<HTMLElement>(initialFocus)?.focus({preventScroll:true});
         } catch {}
       }
     } else {
@@ -99,7 +102,7 @@ export function StudioDialog({
         requestAnimationFrame(() => prev.focus({ preventScroll: true }));
       }
     }
-  }, [open]);
+  }, [open, initialFocus]);
 
   return (
     <dialog
@@ -668,6 +671,8 @@ export function PluginsDialog({
   const [rawJsonMode, setRawJsonMode] = useState(false);
   const [rawJson, setRawJson] = useState("");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const installFormRef = useRef<HTMLFormElement | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const canInstallAny = isAdmin || (canInstallClientPlugins && Boolean(onInstallLocalModule));
   const canInstallSigned = Boolean(onInstallSignedWidget && signedWidgetAccountId && canInstallClientPlugins && registryState === "ready" && !localRegistryIssue);
@@ -686,8 +691,13 @@ export function PluginsDialog({
     setSignedTarget(null);
     setActivationId(null);
     setUpdatingMod(null);
-    setTimeout(() => searchInputRef.current?.focus({ preventScroll: true }), 25);
+    const timer = setTimeout(() => searchInputRef.current?.focus({ preventScroll: true }), 25);
+    return () => clearTimeout(timer);
   }, [open]);
+
+  useEffect(() => {
+    if (open && showInstallForm && canInstallAny) installFormRef.current?.focus();
+  }, [open, showInstallForm, canInstallAny]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLocaleLowerCase("ru");
@@ -1010,24 +1020,6 @@ export function PluginsDialog({
             </div>
           </div>
           <div className="modal-head-actions">
-            {canInstallAny && (
-              <button
-                type="button"
-                className={`x plugin-add-btn${showInstallForm ? " is-active" : ""}`}
-                id="plugin-new"
-                aria-label={showInstallForm ? "Скрыть форму добавления модуля" : "Добавить плагин"}
-                title={showInstallForm ? "Скрыть форму" : isAdmin ? "Добавить плагин" : "Установить клиентский плагин"}
-                aria-expanded={showInstallForm}
-                onClick={() => {
-                  setUpdatingMod(null);
-                  setSignedTarget(null);
-                  setActivationId(null);
-                  setShowInstallForm((v) => !v);
-                }}
-              >
-                <TIcon id="plus" />
-              </button>
-            )}
             <button type="button" className="x" aria-label="Закрыть плагины" onClick={onClose}>
               <TIcon id="studio-x" />
             </button>
@@ -1085,7 +1077,7 @@ export function PluginsDialog({
               onInstalled={()=>{setSignedTarget(null);setFeedback("Подписанный пакет сохранён отключённым");setTab("personal");}}/>
           )}
           {showInstallForm && canInstallAny && (
-            <form id="new-plugin-form" className="new-plugin" onSubmit={handleInstallSubmit}>
+            <form ref={installFormRef} tabIndex={-1} aria-label="Добавить плагин" id="new-plugin-form" className="new-plugin" onSubmit={handleInstallSubmit}>
               {isAdmin && onInstallLocalModule ? (
                 <div className="filter-row" style={{ marginBottom: "8px" }} role="radiogroup" aria-label="Область установки плагина">
                   <button
@@ -1222,7 +1214,7 @@ export function PluginsDialog({
                   type="button"
                   className="secondary"
                   id="new-plugin-cancel"
-                  onClick={() => setShowInstallForm(false)}
+                  onClick={() => {setShowInstallForm(false);addButtonRef.current?.focus({preventScroll:true});}}
                 >
                   Отмена
                 </button>
@@ -1362,13 +1354,13 @@ export function PluginsDialog({
                 {personalPinned.length > 0 && (
                   <section className="plugin-group">
                     <span className="group-caption">ЗАКРЕПЛЁННЫЕ</span>
-                    <div className="catalog-grid">{personalPinned.map(renderCard)}</div>
+                    <div className="catalog-grid plugin-owned">{personalPinned.map(renderCard)}</div>
                   </section>
                 )}
                 {personalOther.length > 0 && (
                   <section className="plugin-group">
                     <span className="group-caption">УСТАНОВЛЕННЫЕ</span>
-                    <div className="catalog-grid">{personalOther.map(renderCard)}</div>
+                    <div className="catalog-grid plugin-owned">{personalOther.map(renderCard)}</div>
                   </section>
                 )}
               </>
@@ -1410,9 +1402,23 @@ export function PluginsDialog({
               `Активно плагинов: ${modules.filter((m) => m.enabled && !localDisabledIds.includes(m.module_id)).length} из ${modules.length}`}
           </p>
           <div className="actions">
-            <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
+            <button type="button" className="secondary" onClick={onClose}>
               Закрыть
             </button>
+            {canInstallAny && (
+              <button ref={addButtonRef} type="button" className="primary plugin-add-btn" id="plugin-new"
+                aria-label={showInstallForm ? "Скрыть форму добавления модуля" : "Добавить плагин"}
+                aria-expanded={showInstallForm}
+                aria-controls={showInstallForm ? "new-plugin-form" : undefined}
+                onClick={() => {
+                  setUpdatingMod(null);
+                  setSignedTarget(null);
+                  setActivationId(null);
+                  setShowInstallForm(v => !v);
+                }}>
+                {showInstallForm ? "Отмена" : "Добавить"}
+              </button>
+            )}
           </div>
         </footer>
       </section>
