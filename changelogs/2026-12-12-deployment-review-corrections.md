@@ -65,3 +65,9 @@
 
 - Resume the captured DEV/STAGE container without Compose recreation after a pre-start failure. Verify identity and health; retain recovery-required on policy drift. Preserve existing post-start failure fencing.
 - Real disposable Docker red/green regression and unchanged-policy recovery passed after correction; all 122 infrastructure tests passed. Cached application image and synthetic data only; full exact-head hosted E2E remains pending.
+
+
+## Backup container lifecycle
+
+- Explicitly create and run the pinned backup utility as an identified disposable container; verify the attempt identity before removal and confirm cleanup. Recheck exclusive PROD volume attachment before restarting the stopped writer.
+- Real timeout reproduction, cleanup and subsequent successful capture passed after correction, as did 124 infrastructure tests. Daemon outage and delayed create completion are not fully tested; overall transaction deadline and full exact-head E2E remain pending. No live data or service changed.

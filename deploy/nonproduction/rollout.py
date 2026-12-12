@@ -279,6 +279,25 @@ class Target:
                    "http://127.0.0.1:8080/healthz", timeout=10)
 
 
+def remove_backup_container(name, volume, token):
+    # The create request may have completed even if its CLI did not return.
+    # Identify only this attempt's container; never remove a foreign attachment.
+    def matching():
+        return docker("ps", "-aq", "--no-trunc", "--filter", f"name=^/{name}$").splitlines()
+    ids = matching()
+    require(len(ids) <= 1, "Ambiguous backup container identity")
+    if ids:
+        container = inspect("container", ids[0])
+        require(container["Id"] == ids[0] and container["Name"] == "/" + name
+                and (container["Config"].get("Labels") or {}).get("hypercord.backup-attempt") == token
+                and len(container["Mounts"]) == 1
+                and container["Mounts"][0].get("Name") == volume
+                and container["Mounts"][0].get("RW") is False,
+                "Backup container identity changed; operator reconciliation required")
+        docker("rm", "-f", ids[0])
+    require(not matching(), "Backup container cleanup not confirmed")
+
+
 def backup(target, *, pull_policy="missing"):
     require(pull_policy in ("missing", "never"), "Invalid backup utility pull policy")
     # The caller has stopped the exact data writer before entering. Record
@@ -291,12 +310,20 @@ def backup(target, *, pull_policy="missing"):
     path = Path(name)
     try:
         with os.fdopen(fd, "wb") as out:
-            docker("run", "--rm", "--pull=" + pull_policy, "--network", "none", "--read-only",
-                   "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt",
-                   "no-new-privileges", "--mount",
-                   f"type=volume,src={target.volume},dst=/data,readonly",
-                   BACKUP_IMAGE, "tar", "-czf", "-", "-C", "/data", ".",
-                   stdout=out, timeout=300)
+            token = uuid.uuid4().hex
+            container_name = "hc-offline-backup-" + token
+            try:
+                container_id = docker("create", "--name", container_name,
+                       "--label", "hypercord.backup-attempt=" + token,
+                       "--pull=" + pull_policy, "--network", "none", "--read-only",
+                       "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt",
+                       "no-new-privileges", "--mount",
+                       f"type=volume,src={target.volume},dst=/data,readonly",
+                       BACKUP_IMAGE, "tar", "-czf", "-", "-C", "/data", ".", timeout=300)
+                require(re.fullmatch(r"[0-9a-f]{64}", container_id), "Invalid backup container ID")
+                docker("start", "--attach", container_id, stdout=out, timeout=300)
+            finally:
+                remove_backup_container(container_name, target.volume, token)
             out.flush()
             os.fsync(out.fileno())
         # Read all regular-file contents, not only the archive header.

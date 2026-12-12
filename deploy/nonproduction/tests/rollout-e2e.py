@@ -16,6 +16,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rollout import BACKUP_IMAGE, DIGEST, Refusal, Target, docker, inspect, rollout
 from stage_acceptance_lab import exercise as exercise_stage_acceptance
+from backup_lifecycle_lab import exercise_backup_lifecycle
 
 
 def rejected(fn, message):
@@ -254,6 +255,7 @@ def main():
             targets.append(recovery)
             rollout(recovery, image, source, "none", lab=True)
             exercise_prestart_recovery(recovery, image, updated)
+            exercise_backup_lifecycle()
         finally:
             # Only resources created by this disposable test are removed.
             for target in targets:

@@ -498,6 +498,9 @@ def promote(stage, prod, lease_id, predecessor, *, wait=180, expected_request=No
                             and prod.policy_generation() == previous["policy_generation"],
                             "Previous container or policy changed")
                     if not current["State"]["Running"]:
+                        # A failed backup must not leave a foreign attachment
+                        # when the previous writer resumes.
+                        prod.observe(predecessor, healthy=False, expected_image=previous["image_id"])
                         docker("start", current["Id"])
                     # Poll the exact existing container; never recreate it.
                     deadline = time.monotonic() + wait
