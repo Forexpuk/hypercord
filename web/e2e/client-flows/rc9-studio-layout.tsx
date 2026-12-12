@@ -1,0 +1,95 @@
+import React, { useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { ProfileDialog } from "../../src/components/template/TemplateDialogs";
+import { TemplateFilesDialog } from "../../src/components/template/TemplateFilesDialog";
+import { ADMIN_SESSION } from "../../src/components/template/__tests__/workspace-fixture";
+import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
+import { createCoreMessageLookup } from "../../src/lib/localization/core-messages";
+import { LAYOUT_SIZES_STORAGE_KEY, useResizableLayout } from "../../src/hooks/useResizableLayout";
+import type { ChatMessage } from "../../src/lib/chat-types";
+
+export async function runRC9StudioLayoutFlow(savedHeight = false): Promise<string[]> {
+  const host=document.createElement("section"),style=document.createElement("style");
+  const root=createRoot(host), saved=localStorage.getItem(LAYOUT_SIZES_STORAGE_KEY);
+  const messages:ChatMessage[]=Array.from({length:40},(_,i)=>({seq:i+1,message_id:"studio-file-"+i,
+    channel_id:"room",sender_user_id:"u-bob",sender_device_id:"fixture",key_epoch:1,text:"",
+    created_at:1700000000+i,file_blob_id:"studio-blob-"+i,file_name:"Document "+i+".zip",file_size:100+i}));
+  const channels=[{channel_id:"room",name:"Room",kind:"text" as const}];
+  let savedName="", downloaded:ChatMessage|undefined;
+  function Fixture(){
+    const ref=useRef<HTMLDivElement>(null);
+    const [mode,setMode]=useState<"profile"|"files"|null>(null);
+    useResizableLayout(ref,"rc9-studio-layout");
+    return <><div ref={ref}><button id="studio-profile-trigger" onClick={()=>setMode("profile")}>Profile</button>
+      <button id="studio-files-trigger" onClick={()=>setMode("files")}>Files</button></div>
+      <ProfileDialog open={mode==="profile"} onClose={()=>setMode(null)} session={ADMIN_SESSION}
+        presenceStatus="online" onSaveProfile={async patch=>{savedName=patch.display_name;}}
+        onLogout={()=>{throw Error("Unexpected logout");}} onOpenSecurity={()=>{}}/>
+      <TemplateFilesDialog open={mode==="files"} onClose={()=>setMode(null)} messages={messages} channels={channels}
+        members={[]} activeChannelId="room" onSaveFileAs={msg=>{downloaded=msg;}}
+        onJumpToMessage={()=>{}} onUploadFile={async()=>{}}/></>;
+  }
+  const q=<T extends HTMLElement=HTMLElement>(s:string)=>host.querySelector<T>(s)!;
+  const wait=async(test:()=>boolean,label:string)=>{
+    const deadline=performance.now()+5000;
+    while(performance.now()<deadline){if(test())return;await new Promise<void>(r=>requestAnimationFrame(()=>r()));}
+    throw Error("RC9 Studio: "+label);
+  };
+  const rect=(el:HTMLElement)=>el.getBoundingClientRect();
+  const open=async(id:string)=>{
+    const trigger=q<HTMLButtonElement>("#studio-"+id+"-trigger");
+    trigger.focus();trigger.click();
+    const dlg=q<HTMLDialogElement>("#"+id+"-dialog");
+    await wait(()=>dlg.open&&dlg.hasAttribute("data-layout-window")&&!!dlg.querySelector(".modal-body"),id+" open");
+    return {dlg,trigger};
+  };
+  const assertChrome=async(dlg:HTMLDialogElement)=>{
+    const body=dlg.querySelector<HTMLElement>(".modal-body")!,head=dlg.querySelector<HTMLElement>(".modal-head")!,
+      foot=dlg.querySelector<HTMLElement>(".modal-foot")!,modal=dlg.querySelector<HTMLElement>(".modal")!;
+    await wait(()=>body.scrollHeight>body.clientHeight+5,"body scrolls "+dlg.id);
+    const d=rect(dlg), h=rect(head), f=rect(foot);
+    if(h.top<d.top-1||f.bottom>d.bottom+1||f.top<h.bottom||body.clientHeight<1)throw Error("Header/footer clipped: "+dlg.id);
+    body.scrollTo({top:body.scrollHeight,behavior:"instant"});
+    await wait(()=>body.scrollTop>0,"scroll body");
+    if(Math.abs(rect(head).top-h.top)>1||Math.abs(rect(foot).top-f.top)>1||modal.scrollTop!==0||dlg.scrollTop!==0)throw Error("Chrome moved during body scroll: "+dlg.id);
+    for(const button of [head.querySelector<HTMLButtonElement>("button.x")!,...foot.querySelectorAll<HTMLButtonElement>("button:not([disabled])")]){
+      if(!button||!button.getClientRects().length)continue;
+      const r=rect(button), hit=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+      if(!hit||!button.contains(hit))throw Error("Chrome control inaccessible: "+button.textContent);
+    }
+    return body;
+  };
+  try{
+    if(savedHeight)localStorage.setItem(LAYOUT_SIZES_STORAGE_KEY,JSON.stringify({"profile-dialog.height":240,"files-dialog.height":240}));
+    else localStorage.removeItem(LAYOUT_SIZES_STORAGE_KEY);
+    const css=await fetch("/signed-widget-test-theme.css");if(!css.ok)throw Error("Missing actual stylesheet");
+    // A constrained dialog without a persisted height reproduces the
+    // short-window case independently of the desktop runner resolution.
+    style.textContent=await css.text()+"\n#profile-dialog,#files-dialog{max-height:min(260px,calc(100dvh - 26px))!important;transition:none!important}";
+    document.head.appendChild(style);document.body.appendChild(host);
+    root.render(<CoreMessageProvider value={createCoreMessageLookup("en",{})}><Fixture/></CoreMessageProvider>);
+    await wait(()=>!!q("#studio-profile-trigger"),"mounted");
+    const profile=await open("profile");
+    if(profile.dlg.hasAttribute("data-layout-height")!==savedHeight)throw Error("Incorrect saved-height state");
+    await assertChrome(profile.dlg);
+    const name=q<HTMLInputElement>("#display-name");name.focus();
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(name,"Studio fixture");
+    name.dispatchEvent(new Event("input",{bubbles:true}));
+    await wait(()=>name.value==="Studio fixture","edit name");
+    q<HTMLButtonElement>("#profile-form button[type=submit]").click();
+    await wait(()=>!profile.dlg.open&&savedName==="Studio fixture"&&document.activeElement===profile.trigger,"save and return focus");
+    const files=await open("files");
+    if(files.dlg.hasAttribute("data-layout-height")!==savedHeight)throw Error("Incorrect files saved-height state");
+    await assertChrome(files.dlg);
+    const first=files.dlg.querySelector<HTMLButtonElement>('[data-testid="files-list-item"]')!;
+    first.click();
+    q<HTMLButtonElement>("#file-download").click();
+    if(!downloaded||downloaded!==messages.find(m=>m.message_id===downloaded?.message_id))throw Error("File selection/download changed");
+    files.dlg.querySelector<HTMLButtonElement>(".modal-head button.x")!.click();
+    await wait(()=>!files.dlg.open&&document.activeElement===files.trigger,"files close focus");
+    return ["rc9-studio-fixed-form-chrome-and-save","rc9-studio-fixed-file-chrome-and-actions"];
+  }finally{
+    root.unmount();host.remove();style.remove();
+    if(saved===null)localStorage.removeItem(LAYOUT_SIZES_STORAGE_KEY);else localStorage.setItem(LAYOUT_SIZES_STORAGE_KEY,saved);
+  }
+}

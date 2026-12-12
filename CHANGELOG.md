@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 fixed Studio dialog chrome](changelogs/2026-12-12-design-system-rc9-studio-layout.md).
+
 UI: [RC9 automatic composer sizing and global resize cues](changelogs/2026-12-12-design-system-rc9-composer-layout.md).
 
 UI: [RC9 durable call placement and PiP resize integration](changelogs/2026-12-12-design-system-rc9-floating-placement.md).

@@ -1670,22 +1670,35 @@ dialog.studio-window[data-layout-window]>.modal{
  width:100%;container-type:inline-size;
  max-height:inherit;overflow:auto;scrollbar-width:thin;scrollbar-color:var(--active-thumb,transparent) transparent
 }
+/* RC9: standard dialogs scroll their content, not their header or actions.
+   Keep the existing special layouts (call, palette) on their own rules. */
+dialog.studio-window[data-layout-window]>.modal:has(>.modal-body,>form>.modal-body,>#settings-form>.modal-body){
+ display:flex;flex-direction:column;min-height:0;overflow:hidden
+}
 dialog.studio-window[data-layout-height]>.modal{
  height:100%;display:flex;flex-direction:column;overflow:hidden
 }
-dialog.studio-window[data-layout-height]>.modal>.modal-head,
-dialog.studio-window[data-layout-height]>.modal>.modal-foot{flex:none}
-dialog.studio-window[data-layout-height]>.modal>.modal-body,
-dialog.studio-window[data-layout-height]>.modal>form,
-dialog.studio-window[data-layout-height]>.modal>#settings-form{
- display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:auto
+dialog.studio-window[data-layout-window]>.modal>:is(form,#settings-form):has(>.modal-body){
+ display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:hidden
 }
-dialog.studio-window[data-layout-height]>.modal>form>.modal-body,
-dialog.studio-window[data-layout-height]>.modal>#settings-form>.modal-body{
- display:flex;flex-direction:column;flex:1 1 auto;min-height:0;overflow:auto
+dialog.studio-window[data-layout-window]>.modal>.modal-head,
+dialog.studio-window[data-layout-window]>.modal .modal-foot{flex:0 0 auto;min-width:0}
+dialog.studio-window[data-layout-window]>.modal>.modal-body,
+dialog.studio-window[data-layout-window]>.modal>:is(form,#settings-form)>.modal-body{
+ flex:1 1 auto;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain
 }
-dialog.studio-window[data-layout-height]>.modal>form>.modal-foot,
-dialog.studio-window[data-layout-height]>.modal>#settings-form>.modal-foot{flex:none}
+/* Preserve full-height content flex behavior for resized dialogs, without
+   turning the settings navigation/content grid into a flex column. */
+dialog.studio-window[data-layout-height]>.modal>.modal-body:not(.settings-layout),
+dialog.studio-window[data-layout-height]>.modal>:is(form,#settings-form)>.modal-body:not(.settings-layout){
+ display:flex;flex-direction:column
+}
+dialog.studio-window[data-layout-window]>.modal .modal-foot{
+ gap:6px 12px;padding-inline-end:max(27px,env(safe-area-inset-right));padding-block-end:13px
+}
+dialog.studio-window[data-layout-window]>.modal .modal-foot>p{min-width:0;overflow-wrap:anywhere}
+dialog.studio-window[data-layout-window]>.modal .modal-foot>.actions{max-width:100%;justify-content:flex-end}
+dialog.studio-window[data-layout-height]>.modal .modal-foot{margin-top:auto}
 dialog.studio-window[data-layout-width]{width:clamp(min(var(--window-min,320px),calc(100% - 24px)),var(--layout-width),calc(100% - 24px))!important}
 dialog.studio-window[data-layout-height]{height:clamp(min(190px,42dvh),var(--layout-height),var(--window-cap,calc(100dvh - 26px)))}
 dialog.studio-window#demo-call-dialog[data-layout-height]{--window-cap:calc(100dvh - 24px);max-height:var(--window-cap)}
