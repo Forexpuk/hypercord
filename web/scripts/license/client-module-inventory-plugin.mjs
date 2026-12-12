@@ -14,11 +14,19 @@ function visitModules(modules, output) {
   }
 }
 
-function visitStats(stats, output) {
-  if (!stats || typeof stats !== "object") return;
+function visitCompilation(compilation, output) {
+  if (!compilation || typeof compilation !== "object") return;
   // Stats.toJson() applies a display-oriented modulesSpace limit and can omit most of the
   // actual client graph. Read the compilation's full Module set instead.
-  visitModules(stats.compilation?.modules, output);
+  visitModules(compilation.modules, output);
+  if (Array.isArray(compilation.children)) {
+    for (const child of compilation.children) visitCompilation(child, output);
+  }
+}
+
+function visitStats(stats, output) {
+  if (!stats || typeof stats !== "object") return;
+  visitCompilation(stats.compilation, output);
   if (Array.isArray(stats.stats)) {
     for (const child of stats.stats) visitStats(child, output);
   }

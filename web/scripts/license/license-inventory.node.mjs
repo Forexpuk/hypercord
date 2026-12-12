@@ -112,12 +112,19 @@ test("webpack plugin records the full compilation module graph deterministically
   new ClientModuleInventoryPlugin().apply(compiler);
   const module = (identifier, nested = []) => ({ identifier: () => identifier, modules: nested });
   callback({
-    compilation: { modules: new Set([
-      module("/repo/node_modules/a/index.js", [module("/repo/node_modules/b/index.js")]),
-      module("/repo/node_modules/a/index.js"),
-    ]) },
-    stats: [{ compilation: { modules: new Set([module("/repo/node_modules/c/index.js")]) } }],
+    compilation: {
+      modules: new Set([
+        module("/repo/node_modules/a/index.js", [module("/repo/node_modules/b/index.js")]),
+        module("/repo/node_modules/a/index.js"),
+      ]),
+      children: [{ modules: new Set([module("/repo/node_modules/f/index.js")]) }],
+    },
+    stats: [{
+      compilation: { modules: new Set([module("/repo/node_modules/c/index.js")]) },
+      children: [{ compilation: { modules: new Set([module("/repo/node_modules/d/index.js")]) } }],
+    }],
+    children: [{ compilation: { modules: new Set([module("/repo/node_modules/e/index.js")]) } }],
   });
   assert.deepEqual(JSON.parse(readFileSync(output, "utf8")).moduleIdentifiers,
-    ["/repo/node_modules/a/index.js", "/repo/node_modules/b/index.js", "/repo/node_modules/c/index.js"]);
+    ["/repo/node_modules/a/index.js", "/repo/node_modules/b/index.js", "/repo/node_modules/c/index.js", "/repo/node_modules/d/index.js", "/repo/node_modules/e/index.js", "/repo/node_modules/f/index.js"]);
 });
