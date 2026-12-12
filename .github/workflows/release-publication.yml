@@ -164,7 +164,9 @@ jobs:
           manifest_digest="$(jq -er '.publication.client_artifacts_digest' "$RUNNER_TEMP/bundle.json")"
           release_sha="$(jq -er '.publication.candidate.source_sha' "$RUNNER_TEMP/bundle.json")"
           python3 deploy/nonproduction/release_bundle.py verify "$RUNNER_TEMP/release-bundle" "$RUNNER_TEMP/candidate.json" "$manifest_digest"
-          bash deploy/nonproduction/verify-release-provenance.sh "$RUNNER_TEMP/release-bundle/release-manifest.json" "$release_sha"
+          bash deploy/nonproduction/verify-release-provenance.sh "$RUNNER_TEMP/release-bundle/release-manifest.json" "$release_sha" \
+            "$(jq -er '.run_id' "$RUNNER_TEMP/candidate.json")" \
+            "$(jq -er '.run_attempt' "$RUNNER_TEMP/candidate.json")"
 
       - name: Recheck exact evidence before publishing assets
         env:

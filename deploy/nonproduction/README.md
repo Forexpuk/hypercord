@@ -785,7 +785,13 @@ bundle fails preflight rather than silently discarding the accepted files.
 An unsuccessful client-bundle job still permits the independent server-only
 path. The retained manifest digest, when present, is included in the host
 request and must match the independently signed PROD subject before mutation
-and on receipt retry. Update the installed gateway and rollout implementation
+and on receipt retry. Both retention and client publication also require a
+successfully verified SLSA attestation whose GitHub-issued certificate
+`runInvocationURI` matches the original candidate release run and attempt.
+The current promotion/publication run, or a run identifier claimed only in
+the signed predicate, is not a substitute. Missing or unsupported certificate
+metadata refuses the client path. OCI reuse remains separate: the current
+acceptance run need not be the original OCI build run. Update the installed gateway and rollout implementation
 together with the workflow before activation; older gateways reject the new
 optional request field. The runner verifies the returned digest as well.
 

@@ -150,3 +150,7 @@
 ## Periodic maintenance stop acknowledgement
 - A failed or unconfirmed Docker stop now persists a recovery fence instead of entering automatic same-container restart; the previous record remains archived. A subsequent maintenance attempt refuses until operator reconciliation. Applies to all three contours; acknowledged-stop backup recovery unchanged.
 - 154 infrastructure and 25 release automation tests passed; all 12 new negative cases failed before correction. Actual disposable Docker lost-acknowledgement E2E passed on cached application image 1.1.0. No live VPS test or mutation.
+
+## Client manifest original attestation identity
+- Bind verified client-manifest provenance at retention and publication to the original candidate release run and attempt through the GitHub-issued certificate invocation URI. Refuse missing/mismatched identity without fallback; preserve immutable OCI reuse and existing source/signer policy.
+- 158 infrastructure and 27 release automation tests, actionlint, Bash syntax and diff check passed; actual workflow shell steps exercised with local bundle fixtures and synthetic CLI output. Hosted attestation validation and historical-source protocol remain pending.
