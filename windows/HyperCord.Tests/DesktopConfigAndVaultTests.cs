@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -154,6 +155,78 @@ public sealed class DesktopConfigAndVaultTests
                 Assert.True(DpapiVault.ClearSecret(origin, dir));
                 Assert.Null(DpapiVault.LoadSecret(origin, dir));
             }
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public async Task DpapiVaultCoordinatesWithIndependentWindowsProcess()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var dir = Path.Combine(Path.GetTempPath(), "hc-win-vault-process-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            const string origin = "https://process-coordination.example";
+            const string value = "synthetic-process-coordination-value";
+            var path = DpapiVault.VaultFilePath(origin, dir);
+            var start = new ProcessStartInfo
+            {
+                FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System),
+                    "WindowsPowerShell", "v1.0", "powershell.exe"),
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            start.ArgumentList.Add("-NoProfile");
+            start.ArgumentList.Add("-NonInteractive");
+            start.ArgumentList.Add("-Command");
+            start.ArgumentList.Add("""
+                $ErrorActionPreference = 'Stop'
+                $stream = [System.IO.File]::Open($env:HC_TEST_COORDINATION_FILE,
+                    [System.IO.FileMode]::OpenOrCreate, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+                try {
+                    [Console]::WriteLine('ready')
+                    [Console]::Out.Flush()
+                    if ([Console]::ReadLine() -ne 'release') { exit 2 }
+                } finally { $stream.Dispose() }
+                """);
+            start.Environment["HC_TEST_COORDINATION_FILE"] = path + ".lock";
+
+            using var child = Process.Start(start) ?? throw new InvalidOperationException("Could not start coordination fixture");
+            var deadline = TimeSpan.FromSeconds(15);
+            try
+            {
+                Assert.Equal("ready", await child.StandardOutput.ReadLineAsync().WaitAsync(deadline));
+                Assert.False(DpapiVault.SaveSecret(origin, value, dir));
+                Assert.False(DpapiVault.ClearSecret(origin, dir));
+                await child.StandardInput.WriteLineAsync("release");
+                await child.StandardInput.FlushAsync();
+                await child.WaitForExitAsync().WaitAsync(deadline);
+                Assert.Equal(0, child.ExitCode);
+            }
+            finally
+            {
+                if (!child.HasExited)
+                {
+                    child.Kill(entireProcessTree: true);
+                    await child.WaitForExitAsync().WaitAsync(deadline);
+                }
+            }
+
+            Assert.True(DpapiVault.SaveSecret(origin, value, dir));
+            Assert.Equal(value, DpapiVault.LoadSecret(origin, dir));
+            Assert.True(DpapiVault.ClearSecret(origin, dir));
+            Assert.Null(DpapiVault.LoadSecret(origin, dir));
         }
         finally
         {
