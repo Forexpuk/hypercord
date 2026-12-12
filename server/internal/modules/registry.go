@@ -895,8 +895,9 @@ func (r *Registry) Update(ctx context.Context, moduleID string, m Manifest, acto
 	r.mu.Unlock()
 
 	r.bus.UnsubscribeModule(moduleID)
+	var cleanupErr error
 	if wasEnabled && !nextEnabled && handler != nil {
-		_ = handler.OnDisable(ctx)
+		cleanupErr = handler.OnDisable(ctx)
 	}
 
 	r.bus.Publish(Event{
@@ -913,6 +914,9 @@ func (r *Registry) Update(ctx context.Context, moduleID string, m Manifest, acto
 	})
 	if bc != nil {
 		bc("module.updated", map[string]any{"action": "updated", "module": pub})
+	}
+	if cleanupErr != nil {
+		return pub, fmt.Errorf("module update committed; cleanup failed: %w", cleanupErr)
 	}
 	return pub, nil
 }

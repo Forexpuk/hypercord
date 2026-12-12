@@ -1,5 +1,7 @@
 # Changelog
 
+Maintenance: [Module update cleanup result](changelogs/2026-12-13-module-update-cleanup-result.md) (no product release).
+
 Legal maintenance: [Independent public licence adoption](changelogs/2026-12-12-independent-public-licence-adoption.md) (no product release or licence adoption).
 
 Security maintenance: [Dynamic voice media-key acceptance and installation fencing](changelogs/2026-12-12-voice-key-acceptance-guard.md) (no product release).

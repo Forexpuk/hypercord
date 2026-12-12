@@ -11,6 +11,7 @@ import (
 type updateHookRecorder struct {
 	disableCalls atomic.Int32
 	enableCalls  atomic.Int32
+	disableErr   error
 }
 
 func (h *updateHookRecorder) OnEnable(ctx context.Context, settings map[string]any) error {
@@ -20,7 +21,7 @@ func (h *updateHookRecorder) OnEnable(ctx context.Context, settings map[string]a
 
 func (h *updateHookRecorder) OnDisable(ctx context.Context) error {
 	h.disableCalls.Add(1)
-	return nil
+	return h.disableErr
 }
 
 func (h *updateHookRecorder) HandleAction(ctx context.Context, action string, payload map[string]any, actor Actor) (map[string]any, error) {
@@ -302,6 +303,57 @@ func TestUpdateActiveModuleExpandsAuthorityRequiresReenable(t *testing.T) {
 	}
 	if _, err := reg2.RequirePermission(modV1.ID, PermServerKV); err != nil {
 		t.Fatalf("expected new permission after explicit re-enable: %v", err)
+	}
+}
+
+func TestUpdateReportsCleanupFailureAfterCommit(t *testing.T) {
+	ctx := context.Background()
+	admin := Actor{UserID: "u-admin", Role: "admin"}
+	store := newMemStore()
+	reg := NewRegistry(store, nil)
+	if err := reg.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mod := Manifest{ID: "community.update-cleanup", Name: "Update cleanup", Version: "1.0.0", Kind: KindServer, APIVersion: CoreAPIVersion, Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}}}
+	cleanupErr := errors.New("simulated cleanup failure")
+	rec := &updateHookRecorder{disableErr: cleanupErr}
+	reg.RegisterBuiltinHandler(mod.ID, rec)
+	if _, err := reg.Install(ctx, mod, admin); err != nil {
+		t.Fatal(err)
+	}
+	var published []ModuleState
+	reg.SetBroadcaster(func(eventType string, payload map[string]any) {
+		if eventType == "module.updated" && payload["action"] == "updated" {
+			if state, ok := payload["module"].(ModuleState); ok && state.ModuleID == mod.ID {
+				published = append(published, state)
+			}
+		}
+	})
+	updated := mod
+	updated.Version = "1.1.0"
+	updated.Entrypoints.Server = &ServerEntrypoint{Actions: []string{"ping", "status"}}
+	result, err := reg.Update(ctx, mod.ID, updated, admin)
+	if !errors.Is(err, cleanupErr) {
+		t.Fatalf("update must report committed cleanup failure, got %v", err)
+	}
+	current, err := reg.Get(mod.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	persisted, err := store.GetModule(mod.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.disableCalls.Load() != 1 || len(published) != 1 {
+		t.Fatalf("cleanup calls=%d, notifications=%d", rec.disableCalls.Load(), len(published))
+	}
+	for _, state := range []ModuleState{result, current, published[0]} {
+		if state.Enabled || state.Status != "disabled" || state.Version != updated.Version {
+			t.Fatalf("expected committed disabled update: %+v", state)
+		}
+	}
+	if persisted.Enabled || persisted.Version != updated.Version {
+		t.Fatalf("persisted update inconsistent: %+v", persisted)
 	}
 }
 
