@@ -9,7 +9,7 @@ import sys
 
 from candidate_evidence import DIGEST, SHA, REPO, Invalid, number, object_json, require, validate_record
 from deploy_candidate import ssh_exchange
-from rollout import PROMOTION_WORK_SECONDS, PROMOTION_RECOVERY_SECONDS
+from rollout import PROMOTION_WORK_SECONDS, PROMOTION_RECOVERY_SECONDS, Refusal, verify_public_health
 
 # Leave five minutes outside the host work/recovery budget for request and receipt.
 PROMOTION_SSH_TIMEOUT = PROMOTION_WORK_SECONDS + PROMOTION_RECOVERY_SECONDS + 5 * 60
@@ -79,8 +79,16 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
-    except (Invalid, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+        if len(sys.argv) == 3 and sys.argv[1] == "--verify-public-health":
+            candidate = object_json(Path(sys.argv[2]).read_bytes())
+            validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate["source_sha"])
+            verify_public_health(candidate["release_tag"][1:])
+            print("Verified public production HTTPS health and expected version")
+        elif len(sys.argv) == 1:
+            main()
+        else:
+            raise Invalid("Invalid promotion command")
+    except (Invalid, Refusal, OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
         print(f"Production promotion refused: {exc if isinstance(exc, Invalid) else type(exc).__name__}",
               file=sys.stderr)
         sys.exit(1)

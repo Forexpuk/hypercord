@@ -98,6 +98,40 @@ def docker(*args, env=None, stdout=subprocess.PIPE, timeout=120):
     return result.stdout.decode().strip() if stdout == subprocess.PIPE else None
 
 
+PUBLIC_PRODUCTION_HEALTH = "https://hc.nexxrt.com/healthz"
+
+
+def verify_public_health(version):
+    """Check only the canonical production route, with normal TLS verification."""
+    require(isinstance(version, str) and re.fullmatch(r"(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})", version),
+            "Invalid expected public production version")
+    # No caller-supplied URL, redirects, credentials or insecure TLS mode.
+    # The normal network and trust configuration is retained. Bound both
+    # transfer size and total subprocess time; never log response contents.
+    try:
+        result = subprocess.run(["/usr/bin/curl", "--disable", "--silent", "--show-error", "--fail",
+                                 "--proto", "=https", "--max-redirs", "0", "--connect-timeout", "4",
+                                 "--max-time", "10", "--max-filesize", "16384",
+                                 "--header", "Cache-Control: no-cache", "--header", "Accept: application/json",
+                                 "--write-out", "\n%{http_code}", PUBLIC_PRODUCTION_HEALTH],
+                                capture_output=True, timeout=bounded_timeout(12), check=False)
+        body, sep, status = result.stdout.rpartition(b"\n")
+        require(result.returncode == 0 and sep and status == b"200" and len(body) <= 16384,
+                "Public production HTTPS health check failed")
+        def unique(items):
+            value = {}
+            for key, item in items:
+                require(key not in value, "Duplicate public health field")
+                value[key] = item
+            return value
+        data = json.loads(body, object_pairs_hook=unique)
+        require(isinstance(data, dict) and data.get("ok") is True and data.get("version") == version,
+                "Public production health or version mismatch")
+    except (OSError, ValueError, UnicodeError, RecursionError, subprocess.TimeoutExpired) as exc:
+        raise Refusal("Public production HTTPS health check failed") from exc
+    check_deadline()
+
+
 def inspect(kind, target, *, timeout=120):
     values = json.loads(docker(kind, "inspect", target, timeout=timeout))
     require(isinstance(values, list) and len(values) == 1, "Ambiguous Docker identity")

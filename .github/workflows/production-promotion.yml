@@ -191,6 +191,10 @@ jobs:
           PROD_PROMOTION_KNOWN_HOSTS: ${{ secrets.PROD_PROMOTION_KNOWN_HOSTS }}
         run: python3 deploy/nonproduction/promote_candidate.py
 
+      - name: Verify public production HTTPS endpoint
+        timeout-minutes: 1
+        run: python3 deploy/nonproduction/promote_candidate.py --verify-public-health "$RUNNER_TEMP/candidate.json"
+
       - name: Upload public build-only promotion evidence
         timeout-minutes: 5
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

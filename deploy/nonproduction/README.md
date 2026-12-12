@@ -493,6 +493,24 @@ This check is not a substitute for confirming the installed runtime version
 and its database migration compatibility; it does not apply to pre-start
 recovery of the exact prior container or authorize a downgrade rollback.
 
+Before recording `ready`, the host must also obtain HTTP 200 from the
+canonical production endpoint `https://hc.nexxrt.com/healthz` using normal
+certificate verification, no redirects, a bounded response and timeout,
+`ok: true` and the exact candidate version. The host checks the same
+container identity again after the probe. A missing executable refuses
+promotion before downtime. A failed public probe after candidate startup
+uses the existing post-execution recovery fence; it never starts the
+predecessor on potentially migrated data. The runner independently probes
+the same endpoint before uploading publication evidence, and publication
+requires that successful workflow step. A receipt retry rechecks public
+health without modifying an already committed deployment on probe failure.
+These checks confirm the HTTPS route and reported version, not the digest
+of the HTTP responder, global reachability, WebSocket/media functionality,
+or continuous service availability. Immutable image and approval checks
+remain mandatory. The host requires `/usr/bin/curl` and a configured trusted
+CA store. Disposable internal-network Docker fixtures omit the live probe;
+the separate loopback TLS fixture tests the same verifier with real curl.
+
 Production promotion uses a 40-minute monotonic work budget, followed by
 at most 10 minutes for recovery within the 50-minute total host budget.
 Docker and signature subprocess timeouts are capped by the remaining
@@ -503,9 +521,9 @@ reserve is exhausted and the recovery fence is persisted. The runner SSH
 exchange has a 55-minute timeout, and the protected promotion job has a
 130-minute timeout (including bounded preflight, retention copies,
 the 55-minute SSH exchange and final receipt upload). The individual
-preflight step ceilings total 60 minutes; the host step and receipt
-upload are bounded to 57 and five minutes respectively, leaving eight
-minutes of job-level margin.
+preflight step ceilings total 60 minutes; the host step, independent HTTPS
+probe and receipt upload are bounded to 57, one and five minutes respectively,
+leaving seven minutes of job-level margin.
 These limits are a provisional engineering budget, not measured VPS RTO.
 Blocking filesystem I/O, daemon operations continuing after client exit,
 network loss or runner termination can still defeat a wall-clock deadline;

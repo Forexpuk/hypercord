@@ -107,13 +107,16 @@ class PromotionBudgetTests(unittest.TestCase):
             run.assert_not_called()
         self.assertEqual(rollout.bounded_timeout(120), 120)
 
+    def test_public_failure_after_start_keeps_candidate_fenced(self):
+        self.exercise_candidate_launch_boundary(submitted=True, public_failure=True)
+
     def test_budget_refusal_before_candidate_spawn_recovers_predecessor(self):
         self.exercise_candidate_launch_boundary(submitted=False)
 
     def test_submitted_candidate_timeout_preserves_recovery_fence(self):
         self.exercise_candidate_launch_boundary(submitted=True)
 
-    def exercise_candidate_launch_boundary(self, *, submitted):
+    def exercise_candidate_launch_boundary(self, *, submitted, public_failure=False):
         import rollout
         import subprocess
         from contextlib import nullcontext
@@ -138,13 +141,15 @@ class PromotionBudgetTests(unittest.TestCase):
                                            "State": {"Running": False}}
             prod.policy_generation.return_value = previous["policy_generation"]
             prod.observe.return_value = previous
+            if public_failure:
+                prod.verify_public_health.side_effect = Refusal("Public production health check failed")
             # Exercise the actual Production.compose and Docker wrapper. Only
             # the OS process execution and Docker observations are simulated.
             prod.compose.side_effect = lambda *a, **kw: transaction.Production.compose(prod, *a, **kw)
             launched = []
             def run(args, **kwargs):
                 launched.append(args)
-                if "up" in args:
+                if "up" in args and not public_failure:
                     raise subprocess.TimeoutExpired(args, kwargs["timeout"])
                 return SimpleNamespace(returncode=0, stdout=b"ok")
             def final_approval(*args):
@@ -160,7 +165,10 @@ class PromotionBudgetTests(unittest.TestCase):
                     patch.object(transaction, "backup", return_value={"fixture": True}), \
                     patch.object(transaction, "require_forward_version"), \
                     patch.object(transaction, "inspect", return_value={"Id": candidate}):
-                if submitted:
+                if public_failure:
+                    with self.assertRaisesRegex(Refusal, "Public production health"):
+                        transaction.promote(Mock(), prod, "fixture", predecessor)
+                elif submitted:
                     with self.assertRaises(subprocess.TimeoutExpired):
                         transaction.promote(Mock(), prod, "fixture", predecessor)
                 else:

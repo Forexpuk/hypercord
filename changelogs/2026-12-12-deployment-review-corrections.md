@@ -129,3 +129,8 @@
 - Recheck the STAGE lease identity and expiration after the final observation before returning review acceptance. Clarify immutable alias retry behavior: existing agreed aliases are rescanned, not rebuilt. 146 infrastructure, 27 root-container STAGE and 25 release automation tests passed.
 
 - Distinguish Docker budget admission refusal before process creation from a possibly submitted candidate operation. Recover the exact predecessor only in the former case, preserving existing fencing for all uncertain execution failures. 148 infrastructure and 25 release automation tests passed; the targeted real isolated Docker recovery regression passed using a cached application image. Full exact-head E2E remains required.
+
+## Public HTTPS acceptance
+
+- Require canonical production HTTPS health and expected version before recording ready and on exact receipt retry. Independently verify from the runner before evidence upload; require the successful step during publication. Preserve existing post-execution recovery fencing.
+- 152 infrastructure and 25 release automation tests, actual local TLS verification, and targeted isolated Docker failure/retry prefixes passed. Full exact-head E2E and live route acceptance remain required.

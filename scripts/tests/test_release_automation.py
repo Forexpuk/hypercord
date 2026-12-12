@@ -411,6 +411,7 @@ else:
                    'Verify retained client manifest and provenance', 'Retain authenticated candidate record',
                    'Retain exact client bundle', 'Confirm retained evidence before production mutation',
                    'Promote exact candidate through host-side signed acceptance gate',
+                   'Verify public production HTTPS endpoint',
                    'Upload public build-only promotion evidence')
         positions = [workflow.index('      - name: ' + step) for step in ordered]
         self.assertEqual(positions, sorted(positions))
@@ -418,7 +419,7 @@ else:
         self.assertIn('retention-days: 30', workflow)
         self.assertIn('digest-mismatch: error', workflow)
         self.assertIn('RETAINED_MANIFEST_DIGEST: ${{ steps.retained-manifest.outputs.digest }}', workflow)
-        self.assertNotIn('PROD_PROMOTION_SSH_KEY', workflow[:positions[-2]])
+        self.assertNotIn('PROD_PROMOTION_SSH_KEY', workflow[:positions[-3]])
         publication = (ROOT / '.github/workflows/release-publication.yml').read_text(encoding='utf-8')
         self.assertIn(".publication.promotion_run_id", publication)
         self.assertNotIn(".publication.candidate.run_id", publication)

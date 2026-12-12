@@ -178,6 +178,7 @@ class PublicationEvidenceTests(unittest.TestCase):
             "Retain exact client bundle",
             "Confirm retained evidence before production mutation",
             "Promote exact candidate through host-side signed acceptance gate",
+            "Verify public production HTTPS endpoint",
             "Upload public build-only promotion evidence"))]
         self.release_artifact, self.release_bytes = self.archive(
             self.release, 101, "release-candidate", "candidate.json", self.candidate)
@@ -234,6 +235,12 @@ class PublicationEvidenceTests(unittest.TestCase):
     def test_exact_promotion_and_bundle(self):
         self.assertEqual(self.resolve(), self.record)
         self.assertEqual(pe.resolve_bundle(self.record, api=self.api)["id"], 105)
+
+    def test_publication_requires_external_https_probe(self):
+        self.promotion_jobs[0]["steps"] = [step for step in self.promotion_jobs[0]["steps"]
+                                           if step["name"] != "Verify public production HTTPS endpoint"]
+        with self.assertRaises(ce.Invalid):
+            self.resolve()
 
     def test_expired_original_artifacts_do_not_block_retained_publication(self):
         self.release_artifact["expired"] = True

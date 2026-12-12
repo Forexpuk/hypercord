@@ -364,6 +364,11 @@ def main():
             # Lost runner response/failed artifact upload is recoverable without
             # running the candidate twice, provided the exact approvals remain valid.
             before_retry = prod.state_path.read_bytes()
+            with patch.object(Production, "verify_public_health", side_effect=Refusal("synthetic public endpoint failure")):
+                rejected(lambda: promote(stage, prod, lease_id, image, expected_request=request),
+                         "synthetic public endpoint failure")
+            assert prod.state_path.read_bytes() == before_retry
+            assert prod.observe(good, healthy=True) == record["observed"]
             rejected(lambda: promote(stage, prod, lease_id, image,
                                      expected_request=dict(request, retained_manifest=digest("9"))),
                      "Retained client manifest differs")

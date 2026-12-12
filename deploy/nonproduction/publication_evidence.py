@@ -21,6 +21,7 @@ CUSTODY_STEPS = ("Reverify candidate and policy after Environment approval",
                  "Retain authenticated candidate record",
                  "Confirm retained evidence before production mutation",
                  "Promote exact candidate through host-side signed acceptance gate",
+                 "Verify public production HTTPS endpoint",
                  "Upload public build-only promotion evidence")
 BUNDLE_CUSTODY_STEPS = (*CUSTODY_STEPS, "Download original client bundle for retention",
                         "Verify retained client manifest and provenance", "Retain exact client bundle")

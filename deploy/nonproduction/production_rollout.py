@@ -22,7 +22,7 @@ from candidate_evidence import Invalid
 from rollout import (BACKUP_IMAGE, DIGEST, IMAGE, Refusal, DockerLaunchRefused, backup, docker, inspect, load_target,
                      owned, private_record, private_record_snapshot, require, retain_deployment_record, save, stage_lease, target_lock,
                      PROMOTION_WORK_SECONDS, PROMOTION_RECOVERY_SECONDS, command_deadline,
-                     bounded_timeout, check_deadline)
+                     bounded_timeout, check_deadline, verify_public_health)
 from stage_acceptance import PRINCIPAL, sha256_file, verify_review_locked
 
 NAMESPACE = "hypercord-production-promotion"
@@ -242,6 +242,15 @@ class Production:
                 "runtime_shape": shape, "policy_generation": self.policy_generation(),
                 "image_env_generation": generation(self.image_env, private=True)}
 
+    def verify_public_health(self, expected_image):
+        # Disposable internal-network fixtures have no public ingress. The
+        # separate real HTTPS probe fixture exercises the shared verifier.
+        if self.lab:
+            return
+        image = inspect("image", expected_image)
+        require(image["Id"] == expected_image, "Production public probe image identity changed")
+        verify_public_health(image_version(image)[0])
+
     def ensure_available(self, observed):
         path = self.state_path
         if path.exists() or path.is_symlink():
@@ -452,6 +461,11 @@ def retry_ready_receipt(stage, prod, lease_id, predecessor, request):
     observed = prod.observe(subject["candidate_digest"], healthy=True,
                             expected_image=subject["candidate_image"])
     require(observed == record["observed"], "Production instance changed since promotion")
+    prod.verify_public_health(subject["candidate_image"])
+    require(prod.observe(subject["candidate_digest"], healthy=True,
+                         expected_image=subject["candidate_image"]) == observed,
+            "Production instance changed during public health check")
+    require(signed_approval(stage, prod, subject) == record["approval_sha256"], "Production approval changed")
     return record
 
 
@@ -495,6 +509,9 @@ def _promote(stage, prod, lease_id, predecessor, *, wait, expected_request, reco
             require((image["Config"].get("Labels") or {}).get("org.opencontainers.image.revision")
                     == subject["source_sha"], "Production candidate source mismatch")
         require_forward_version(stage, previous, image)
+        if not prod.lab:
+            require(Path("/usr/bin/curl").is_file() and os.access("/usr/bin/curl", os.X_OK),
+                    "Production HTTPS probe executable unavailable")
 
         def fresh(*, healthy):
             prod.validate()
@@ -539,6 +556,9 @@ def _promote(stage, prod, lease_id, predecessor, *, wait, expected_request, reco
             require(observed["runtime_shape"] == previous["runtime_shape"]
                     and observed["policy_generation"] == previous["policy_generation"],
                     "Production runtime policy changed")
+            prod.verify_public_health(subject["candidate_image"])
+            require(prod.observe(candidate, healthy=True, expected_image=subject["candidate_image"]) == observed,
+                    "Production instance changed during public health check")
             # Verify fresh STAGE and approval even after candidate health passes.
             require(accepted_subject(stage, prod, lease_id, predecessor) ==
                     {key: value for key, value in subject.items() if key != "production"},
