@@ -2,6 +2,8 @@
 
 Security: [Configured WebAuthn origins and default-port normalization](changelogs/2026-12-12-webauthn-origin-policy.md).
 
+Security: [Strict server startup configuration validation](changelogs/2026-12-12-strict-startup-config.md).
+
 Android security maintenance: [WebView callback ownership and stale ActivityResult fencing](changelogs/2026-12-12-android-webview-callback-ownership.md) (no product release).
 
 Security: [Offline DM push audience and metadata minimization](changelogs/2026-12-12-offline-dm-push-acl.md).
