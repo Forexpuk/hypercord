@@ -173,6 +173,9 @@ export interface TemplateWorkspaceProps {
   feedContentRef?: React.MutableRefObject<HTMLDivElement | null>;
   msgRefs?: React.MutableRefObject<Record<string, HTMLDivElement | null>>;
   onFeedScroll?: () => void;
+  unreadBelow?: number;
+  onLoadLatest?: () => Promise<boolean>;
+  onLatestReached?: () => void;
   hasMore: boolean;
   loadingOlder: boolean;
   onLoadOlder: () => void;
@@ -352,6 +355,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     feedContentRef,
     msgRefs,
     onFeedScroll,
+    unreadBelow = 0,
+    onLoadLatest,
+    onLatestReached,
     hasMore,
     loadingOlder,
     onLoadOlder,
@@ -500,6 +506,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const scrollLevel = resolveScrollLevel(uiPrefs);
   const [showLatest, setShowLatest] = useState(false);
   const latestCancelRef = useRef<() => void>(() => {});
+  const latestRequestRef = useRef(0);
+  const [latestLoading, setLatestLoading] = useState(false);
+  const [latestError, setLatestError] = useState(false);
+  const [latestReady, setLatestReady] = useState<number | null>(null);
+  const latestMissing = Boolean(hasNewerByChannel?.[activeChannelId]);
 
   const [pinnedModules, setPinnedModules] = useState<string[] | null>(loadPinnedModules);
   const [navClosed, setNavClosed] = useState(false);
@@ -753,7 +764,41 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
   // RC9 scroll profiles apply to the real workspace, including nested dialogs.
   useEffect(() => attachSmoothWheelScroll(document, scrollLevel), [scrollLevel, activeChannelId]);
-  useEffect(() => () => latestCancelRef.current(), [scrollLevel, activeChannelId]);
+  useLayoutEffect(() => {
+    setLatestLoading(false); setLatestReady(null); setLatestError(false);
+    return () => { latestRequestRef.current++; latestCancelRef.current(); };
+  }, [scrollLevel, activeChannelId, session.userId, session.deviceId, session.token]);
+  const startLatestGlide = () => {
+    const feed = feedRef.current;
+    if (!feed) return;
+    latestCancelRef.current();
+    feed.focus({ preventScroll: true });
+    latestCancelRef.current = glideToLatest(feed, scrollLevel, onLatestReached);
+  };
+  useLayoutEffect(() => {
+    if (latestReady === null || latestReady !== latestRequestRef.current) return;
+    setLatestReady(null);
+    setLatestLoading(false);
+    if (latestMissing) { setLatestError(true); return; }
+    startLatestGlide();
+  }, [latestReady, latestMissing, messages, scrollLevel, onLatestReached]);
+  const navigateLatest = async () => {
+    if (latestLoading) return;
+    setLatestError(false);
+    if (!latestMissing) { startLatestGlide(); return; }
+    if (!onLoadLatest) return;
+    const request = ++latestRequestRef.current;
+    latestCancelRef.current();
+    setLatestLoading(true);
+    try {
+      const loaded = await onLoadLatest();
+      if (request !== latestRequestRef.current) return;
+      if (loaded) setLatestReady(request);
+      else { setLatestLoading(false); setLatestError(true); }
+    } catch {
+      if (request === latestRequestRef.current) { setLatestLoading(false); setLatestError(true); }
+    }
+  };
   useEffect(() => {
     const feed = feedRef.current;
     if (!feed) return;
@@ -762,10 +807,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     feed.addEventListener("scroll", refresh, { passive: true });
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(refresh);
     observer?.observe(feed);
-    const content = feed.querySelector(".messages");
+    const content = feedContentRef?.current ?? feed.querySelector("#messages");
     if (content) observer?.observe(content);
     return () => { feed.removeEventListener("scroll", refresh); observer?.disconnect(); };
-  }, [feedRef, activeChannelId]);
+  }, [feedRef, feedContentRef, activeChannelId]);
 
   const setDraft = useCallback(
     (next: string | ((prev: string) => string)) => {
@@ -3117,15 +3162,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
           {/* COMPOSER FOOTER */}
           <footer className="foot">
-            {showLatest && messages.length > 0 && (
-              <button type="button" id="hc-jump-latest" onClick={() => {
-                const feed = feedRef.current;
-                if (!feed) return;
-                latestCancelRef.current();
-                // Focus before starting the glide; keyboard focus must not scroll the feed.
-                feed.focus({ preventScroll: true });
-                latestCancelRef.current = glideToLatest(feed, scrollLevel);
-              }}><TIcon id="down" /><span>{t("workspace.history.latest")}</span></button>
+            {(latestMissing || latestLoading || showLatest && messages.length > 0) && (
+              <button type="button" id="hc-jump-latest" disabled={latestLoading} aria-busy={latestLoading}
+                title={latestError ? t("workspace.history.latestRetry") : undefined}
+                onClick={() => void navigateLatest()}>
+                <TIcon id="down" /><span>{latestLoading ? t("workspace.history.loading") : latestError
+                  ? t("workspace.history.latestRetry") : unreadBelow > 0
+                    ? formatCoreMessage(t, "workspace.history.newBelow", {count: unreadBelow}) : t("workspace.history.latest")}</span>
+              </button>
             )}
             {activeUploadProgress && (
               <div

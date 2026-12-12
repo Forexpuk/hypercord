@@ -267,7 +267,7 @@ export default function HyperCordPage() {
     refreshMembers: chat.refreshMembers,
     refreshChannels: chat.refreshChannels,
     decodeWireMessage: chat.decodeWireMessage,
-    loadChannelMessages: chat.loadChannelMessages,
+    loadChannelMessages: async (...args) => { await chat.loadChannelMessages(...args); },
     sendChannelRead: chat.sendChannelRead,
     syncVisibleReadReceipts: chat.syncVisibleReadReceipts,
     restoreOutboxForUser: outbox.restoreOutboxForUser,
@@ -616,6 +616,9 @@ export default function HyperCordPage() {
         feedContentRef={chat.feedContentRef}
         msgRefs={chat.msgRefs}
         onFeedScroll={chat.handleFeedScroll}
+        unreadBelow={chat.unreadBelow}
+        onLoadLatest={() => chat.loadChannelMessages(activeChannelId, 0, undefined, "older", true)}
+        onLatestReached={chat.completeLatestNavigation}
         hasMore={Boolean(chat.hasMoreByChannel[activeChannelId])}
         loadingOlder={chat.loadingOlder}
         onLoadOlder={() => {

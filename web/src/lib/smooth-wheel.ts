@@ -86,9 +86,11 @@ export function attachSmoothWheelScroll(doc: Document, level: ScrollLevel): () =
           if (!frame) { stamp = 0; frame = requestAnimationFrame(animate); }
           return;
         }
-        if ((horizontal ? css.overscrollBehaviorX : css.overscrollBehaviorY) !== "auto") return;
+        // An already queued boundary must not let native scroll race its pending interpolation.
+        if (glide?.[axis]) { event.preventDefault(); return; }
+        if ((horizontal ? css.overscrollBehaviorX : css.overscrollBehaviorY) !== "auto") { stop(); return; }
       }
-      if (el.matches(SURFACES)) return;
+      if (el.matches(SURFACES)) { stop(); return; }
     }
   };
   doc.addEventListener("wheel", wheel, { passive: false });
@@ -103,11 +105,11 @@ export function attachSmoothWheelScroll(doc: Document, level: ScrollLevel): () =
 }
 
 /** Explicit navigation only; channel restoration and live delivery retain their existing contract. */
-export function glideToLatest(el: HTMLElement, level: ScrollLevel): () => void {
+export function glideToLatest(el: HTMLElement, level: ScrollLevel, onReached?: () => void): () => void {
   const doc = el.ownerDocument;
   const reduced = doc.defaultView?.matchMedia(MOTION);
   const remaining = () => Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop);
-  const bottom = () => instantScroll(el, el.scrollLeft, el.scrollHeight);
+  const bottom = () => { instantScroll(el, el.scrollLeft, el.scrollHeight); onReached?.(); };
   if (level === "off" || reduced?.matches || remaining() <= 32) { bottom(); return () => {}; }
   const duration = latestDuration(level, remaining(), el.clientHeight);
   const start = performance.now();

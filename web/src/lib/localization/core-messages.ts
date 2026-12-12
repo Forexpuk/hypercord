@@ -242,6 +242,8 @@ export const CORE_ENGLISH = Object.freeze({
   "workspace.message.actions": "Message actions",
   "workspace.history.scroll": "Scroll message history",
   "workspace.history.latest": "Jump to latest message",
+  "workspace.history.latestRetry": "Retry loading latest messages",
+  "workspace.history.newBelow": "New messages: {count}",
   "workspace.history.label": "Messages",
   "workspace.history.loading": "Loading history…",
   "workspace.history.load": "Load previous messages",
@@ -939,6 +941,8 @@ export const LEGACY_RUSSIAN = Object.freeze({
   "workspace.message.actions": "Действия с сообщением",
   "workspace.history.scroll": "Прокрутить историю",
   "workspace.history.latest": "К последнему сообщению",
+  "workspace.history.latestRetry": "Повторить загрузку последних сообщений",
+  "workspace.history.newBelow": "Новые сообщения: {count}",
   "workspace.history.label": "Сообщения",
   "workspace.history.loading": "Загрузка истории…",
   "workspace.history.load": "Загрузить предыдущие сообщения",
@@ -1433,6 +1437,7 @@ type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
   "workspace.message.replyLine": {name: string; preview: string};
   "workspace.message.openImage": {name: string};
   "workspace.history.typing": {names: string};
+  "workspace.history.newBelow": {count: number};
   "workspace.roster.title": {count: number};
   "workspace.roster.group": {status: string; count: number};
   "workspace.roster.call": {name: string};

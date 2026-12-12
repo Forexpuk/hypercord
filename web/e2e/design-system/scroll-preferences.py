@@ -3,6 +3,7 @@
 Build the browser fixture first: cd web && npm run test:e2e:client-flows
 Requires Python Playwright with Chromium installed. No network service is used.
 """
+import json
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -34,7 +35,32 @@ try:
             assert len(checks) == 4, checks
             assert not page.evaluate("window.__clientFlowsErrors"), page.evaluate("window.__clientFlowsErrors")
             print(f"Chromium motion={motion}: {checks}", flush=True)
+            latest_checks = page.evaluate("window.runRC9LatestHistoryE2E()")
+            assert len(latest_checks) == 3, latest_checks
+            print(f"Chromium latest history motion={motion}: {latest_checks}", flush=True)
             page.close()
+        page = browser.new_page(viewport={"width": 1366, "height": 900}, reduced_motion="no-preference")
+        page.goto(f"http://127.0.0.1:{server.server_port}/")
+        page.wait_for_function("typeof window.mountRC9WheelBoundaryFixture === 'function'")
+        page.evaluate("window.mountRC9WheelBoundaryFixture()")
+        inner = page.locator("#rc9-wheel-boundary")
+        inner.hover()
+        page.mouse.wheel(0, 240)
+        page.mouse.wheel(0, 240)
+        page.wait_for_function("""() => {
+            const el = document.getElementById('rc9-wheel-boundary');
+            return JSON.parse(el.dataset.wheelEvents || '[]').length >= 2 &&
+              el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
+        }""")
+        events = json.loads(inner.get_attribute("data-wheel-events"))
+        assert len(events) == 2, events
+        assert all(event["trusted"] and event["prevented"] for event in events), events
+        assert events[1]["remaining"] > 0, events  # Second event happened before the glide ended.
+        samples = json.loads(inner.get_attribute("data-samples"))
+        assert all(a <= b for a, b in zip(samples, samples[1:])), samples
+        assert inner.evaluate("el => el.parentElement.scrollTop") == 0
+        print(f"Trusted Chromium boundary input: {events}; monotonic samples={len(samples)}", flush=True)
+        page.close()
         browser.close()
 finally:
     server.shutdown()

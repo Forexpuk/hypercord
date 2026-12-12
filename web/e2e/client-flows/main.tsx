@@ -36,7 +36,8 @@ import { runWorkspaceDmLocalizationFlow } from "./workspace-dm-localization";
 import { runWorkspaceSlashLocalizationFlow } from "./workspace-slash-localization";
 import { runWorkspaceRosterLocalizationFlow } from "./workspace-roster-localization";
 import { runRC9PeerContextFlow } from "./rc9-peer-context";
-import { runScrollPreferencesFlow } from "./scroll-preferences";
+import { runRC9LatestHistoryFlow } from "./rc9-latest-history";
+import { runScrollPreferencesFlow, mountRC9WheelBoundaryFixture } from "./scroll-preferences";
 import { runWorkspaceHistoryLocalizationFlow } from "./workspace-history-localization";
 import { runWorkspaceReceiptLocalizationFlow } from "./workspace-receipt-localization";
 import { runWorkspaceReplyMediaLocalizationFlow } from "./workspace-reply-media-localization";
@@ -68,6 +69,8 @@ declare global {
   interface Window {
     runClientFlowsE2E?: () => Promise<{ ok: boolean; checks: string[]; cryptoWireResponse: WireFixture }>;
     runRC9ScrollPreferencesE2E?: () => Promise<string[]>;
+    mountRC9WheelBoundaryFixture?: () => void;
+    runRC9LatestHistoryE2E?: () => Promise<string[]>;
     runRC9PeerContextE2E?: () => Promise<string[]>;
     unmountClientFlowsFixture?: () => void;
   }
@@ -119,6 +122,8 @@ function App() {
     };
 
     window.runRC9ScrollPreferencesE2E = runScrollPreferencesFlow;
+    window.mountRC9WheelBoundaryFixture = mountRC9WheelBoundaryFixture;
+    window.runRC9LatestHistoryE2E = runRC9LatestHistoryFlow;
     window.runRC9PeerContextE2E = runRC9PeerContextFlow;
     window.runClientFlowsE2E = async () => {
       const { checks, response: cryptoWireResponse } = await runCryptoWireExchange();
@@ -158,6 +163,7 @@ function App() {
       checks.push(...await runWorkspaceRosterLocalizationFlow());
       checks.push(...await runWorkspaceHistoryLocalizationFlow());
       checks.push(...await runScrollPreferencesFlow());
+      checks.push(...await runRC9LatestHistoryFlow());
       checks.push(...await runRC9PeerContextFlow());
       checks.push(...await runWorkspaceReceiptLocalizationFlow());
       checks.push(...await runWorkspaceReplyMediaLocalizationFlow());

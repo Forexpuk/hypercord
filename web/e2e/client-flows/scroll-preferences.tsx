@@ -4,6 +4,7 @@ import { TemplateWorkspace } from "../../src/components/template/TemplateWorkspa
 import { BASE_CHANNELS, makeWorkspaceProps } from "../../src/components/template/__tests__/workspace-fixture";
 import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
 import { createCoreMessageLookup } from "../../src/lib/localization/core-messages";
+import { attachSmoothWheelScroll } from "../../src/lib/smooth-wheel";
 import type { ChatMessage } from "../../src/lib/chat-types";
 
 const PREFS_KEY = "hc_template_ui_prefs_v2";
@@ -144,4 +145,31 @@ export async function runScrollPreferencesFlow(): Promise<string[]> {
     if (original === null) localStorage.removeItem(PREFS_KEY); else localStorage.setItem(PREFS_KEY, original);
     attributes.forEach((name, i) => savedAttributes[i] === null ? html.removeAttribute(name) : html.setAttribute(name, savedAttributes[i]!));
   }
+}
+
+// A dedicated browser-input fixture. Playwright drives real trusted wheel events;
+// the production handler runs unchanged, and the page is discarded after the test.
+export function mountRC9WheelBoundaryFixture() {
+  const host = document.createElement("section");
+  host.className = "shell";
+  host.style.cssText = "position:fixed;inset:30px auto auto 30px;width:460px;height:340px;z-index:10000;overflow:auto;display:block;background:#222";
+  host.innerHTML = '<div id="rc9-wheel-boundary" tabindex="0" style="width:380px;height:200px;overflow:auto;overscroll-behavior-y:contain;scroll-behavior:auto;background:#555"><div style="height:1200px">Trusted wheel boundary</div></div><div style="height:800px"></div>';
+  document.body.appendChild(host);
+  const inner = host.querySelector<HTMLElement>("#rc9-wheel-boundary")!;
+  inner.scrollTop = inner.scrollHeight - inner.clientHeight - 80;
+  attachSmoothWheelScroll(document, "high");
+  const events: Array<{ trusted: boolean; prevented: boolean; remaining: number }> = [];
+  document.addEventListener("wheel", event => {
+    if (inner.contains(event.target as Node)) {
+      events.push({ trusted: event.isTrusted, prevented: event.defaultPrevented, remaining: inner.scrollHeight - inner.clientHeight - inner.scrollTop });
+      inner.dataset.wheelEvents = JSON.stringify(events);
+    }
+  });
+  const samples: number[] = [];
+  const sample = () => {
+    samples.push(inner.scrollTop);
+    inner.dataset.samples = JSON.stringify(samples.slice(-240));
+    requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
 }

@@ -113,3 +113,15 @@ export function mergeChatHistoryWindow<T extends WindowedChatMessage>(
   );
   return { messages, trimmedOlder, trimmedNewer };
 }
+
+
+/** An explicit jump must discard a disjoint old window rather than manufacture
+ * adjacency between the old and newest pages. Pending local sends survive. */
+export function replaceLatestChatHistoryWindow<T extends WindowedChatMessage>(
+  current: readonly T[], incoming: readonly T[], channelId: string,
+  perChannelLimit = MAX_CHAT_MESSAGES_PER_CHANNEL,
+  totalLimit = MAX_RETAINED_CHAT_MESSAGES,
+): ChatHistoryWindowResult<T> {
+  const retained = current.filter(message => message.channel_id !== channelId || message.seq <= 0);
+  return mergeChatHistoryWindow(retained, incoming, channelId, "latest", perChannelLimit, totalLimit);
+}

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   boundChatMessageCache,
   mergeChatHistoryWindow,
+  replaceLatestChatHistoryWindow,
 } from "./chat-message-window";
 
 interface Message {
@@ -86,5 +87,24 @@ describe("bounded chat message windows", () => {
       "pending",
     ]);
     expect(result.trimmedNewer).toBe(true);
+  });
+});
+
+describe("explicit newest history window", () => {
+  it("replaces a disjoint window, preserves pending sends and unrelated channels", () => {
+    const current = [message("general", 1), message("general", 2), message("general", 50),
+      message("other", 61), { ...message("general", 0), message_id: "pending" }];
+    const latest = [message("general", 51), message("general", 52)];
+    const result = replaceLatestChatHistoryWindow(current, latest, "general");
+    expect(result.messages.filter(m => m.channel_id === "general").map(m => m.message_id))
+      .toEqual(["general-51", "general-52", "pending"]);
+    expect(result.messages.some(m => m.message_id === "other-61")).toBe(true);
+    expect(result.trimmedNewer).toBe(false);
+  });
+  it("does not resurrect rows missing in an authoritative newest page", () => {
+    const current = [message("general", 50), message("general", 51), message("general", 52), message("general", 55)];
+    const result = replaceLatestChatHistoryWindow(current, [message("general", 50), message("general", 52)], "general");
+    expect(result.messages.map(m => m.seq)).toEqual([50, 52]);
+    expect(replaceLatestChatHistoryWindow(current, [], "general").messages).toEqual([]);
   });
 });
