@@ -2144,7 +2144,7 @@ export function MediaViewerDialog({
 }) {
   const t = useCoreMessages();
   return (
-    <StudioDialog id="media-viewer" open={Boolean(media)} onClose={onClose} compact labelledBy="media-viewer-heading">
+    <StudioDialog id="media-viewer" open={Boolean(media)} onClose={onClose} compact labelledBy="media-viewer-heading" initialFocus=".modal-head .x">
       {media && (
         <section className="modal">
           <header className="modal-head">
@@ -2168,7 +2168,7 @@ export function MediaViewerDialog({
               <a className="secondary" href={media.url} download={media.name} style={{ textDecoration: "none" }}>
                 {t("dialogs.mediaViewer.download")}
               </a>
-              <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
+              <button type="button" className="secondary" onClick={onClose}>
                 {t("dialogs.mediaViewer.dismiss")}
               </button>
             </div>

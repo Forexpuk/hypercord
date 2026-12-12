@@ -1426,7 +1426,7 @@ export function useChatMessages({
   }, []);
 
   const fetchDecryptedFile = useCallback(
-    async (m: ChatMessage, maxBytes = 256 * 1024 * 1024, trackProgress = false): Promise<Uint8Array | null> => {
+    async (m: ChatMessage, maxBytes = 256 * 1024 * 1024, trackProgress = false, signal?: AbortSignal): Promise<Uint8Array | null> => {
       if (!session || !m.file_blob_id || !m.file_key) return null;
       if (!isValidFileTransferBlobId(m.file_blob_id)) {
         throw new Error("Invalid file blob identifier.");
@@ -1448,6 +1448,7 @@ export function useChatMessages({
       try {
         const res = await fetch(`/api/files/${m.file_blob_id}`, {
           headers: { Authorization: `Bearer ${session.token}` },
+          signal,
         });
         if (res.status === 404) {
           await cancelResponseBody(res.body);

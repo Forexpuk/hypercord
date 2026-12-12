@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 attachment viewer and bounded preview lifecycle](changelogs/2026-12-13-design-system-rc9-attachment-viewer.md).
+
 UI: [RC9 plugin manager and destructive confirmation](changelogs/2026-12-12-design-system-rc9-plugins-confirmation.md).
 
 Tests: [RC9 stronger regression and parity evidence](changelogs/2026-12-12-design-system-rc9-review-evidence.md).

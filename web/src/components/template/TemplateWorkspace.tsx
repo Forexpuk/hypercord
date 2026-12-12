@@ -325,7 +325,7 @@ export interface TemplateWorkspaceProps {
   fileTransfers?: Record<string, FileTransferProgress>;
   allFilesDeleted?: boolean;
   deletedBlobIds?: Set<string>;
-  onFetchDecryptedFile?: (msg: ChatMessage, maxBytes?: number, trackProgress?: boolean) => Promise<Uint8Array | null>;
+  onFetchDecryptedFile?: (msg: ChatMessage, maxBytes?: number, trackProgress?: boolean, signal?: AbortSignal) => Promise<Uint8Array | null>;
   onLoadAllFiles?: (channelFilter?: string | null) => Promise<ChatMessage[]>;
   safetyCodeStr?: string;
   currentEpoch?: number;
@@ -4163,6 +4163,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         onJumpToMessage={jumpToMessage}
         onUploadFile={onUploadFile}
         onOpenMediaViewer={(media) => setMediaViewer(media)}
+        onReleaseMediaViewer={(url) => setMediaViewer(current => current?.url === url ? null : current)}
       />
 
       <ThreadDialog

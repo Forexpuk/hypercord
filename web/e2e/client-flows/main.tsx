@@ -28,6 +28,7 @@ import { runVoiceRoomLocalizationFlow } from "./voice-room-localization";
 import { runCreateChannelLocalizationFlow } from "./create-channel-localization";
 import { runGifLocalizationFlow } from "./gif-localization";
 import { runFilesToolbarLocalizationFlow } from "./files-toolbar-localization";
+import { mountRC9AttachmentViewer, runRC9AttachmentViewerFlow, runRC9AttachmentTransportAbortFlow } from "./rc9-attachment-viewer";
 import { runFilesPreviewLocalizationFlow } from "./files-preview-localization";
 import { runTransferLocalizationFlow } from "./transfer-localization";
 import { runWorkspaceAttachmentLocalizationFlow } from "./workspace-attachment-localization";
@@ -92,6 +93,9 @@ declare global {
     mountRC9VisualWorkspace?: typeof mountRC9VisualWorkspace;
     mountRC9VisualConfirmation?: typeof mountRC9VisualConfirmation;
     mountRC9VisualPlugins?: typeof mountRC9VisualPlugins;
+    mountRC9AttachmentViewer?: typeof mountRC9AttachmentViewer;
+    runRC9AttachmentTransportAbortE2E?: typeof runRC9AttachmentTransportAbortFlow;
+    runRC9AttachmentViewerE2E?: typeof runRC9AttachmentViewerFlow;
     mountRC9VisualDialogs?: typeof mountRC9VisualDialogs;
     mountRC9StudioResizeFixture?: () => Promise<void>;
     mountRC9IslandDragFixture?: (accountId?: string, team?: boolean) => Promise<void>;
@@ -160,6 +164,9 @@ function App() {
     window.mountRC9VisualWorkspace = mountRC9VisualWorkspace;
     window.mountRC9VisualConfirmation = mountRC9VisualConfirmation;
     window.mountRC9VisualPlugins = mountRC9VisualPlugins;
+    window.mountRC9AttachmentViewer = mountRC9AttachmentViewer;
+    window.runRC9AttachmentTransportAbortE2E = runRC9AttachmentTransportAbortFlow;
+    window.runRC9AttachmentViewerE2E = runRC9AttachmentViewerFlow;
     window.mountRC9VisualDialogs = mountRC9VisualDialogs;
     window.mountRC9StudioResizeFixture = mountRC9StudioResizeFixture;
     window.mountRC9IslandDragFixture = mountRC9IslandDragFixture;
@@ -194,6 +201,7 @@ function App() {
       checks.push(...await runGifLocalizationFlow());
       checks.push(...await runFilesToolbarLocalizationFlow());
       checks.push(...await runFilesPreviewLocalizationFlow());
+      checks.push(...await runRC9AttachmentViewerFlow());
       checks.push(...await runTransferLocalizationFlow());
       checks.push(...await runWorkspaceAttachmentLocalizationFlow());
       checks.push(...await runWorkspaceComposerLocalizationFlow());

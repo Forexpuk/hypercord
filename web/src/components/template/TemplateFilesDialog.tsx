@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import type { Channel } from "@/lib/app-types";
 import { isImageName } from "@/lib/app-types";
@@ -40,12 +40,13 @@ export interface TemplateFilesDialogProps {
   fileTransfers?: Record<string, FileTransferProgress>;
   allFilesDeleted?: boolean;
   deletedBlobIds?: Set<string>;
-  onFetchDecryptedFile?: (msg: ChatMessage, maxBytes?: number, trackProgress?: boolean) => Promise<Uint8Array | null>;
+  onFetchDecryptedFile?: (msg: ChatMessage, maxBytes?: number, trackProgress?: boolean, signal?: AbortSignal) => Promise<Uint8Array | null>;
   onLoadAllFiles?: (channelFilter?: string | null) => Promise<ChatMessage[]>;
   onSaveFileAs: (msg: ChatMessage) => Promise<void> | void;
   onJumpToMessage: (msg: ChatMessage) => void;
   onUploadFile: (file: File, caption?: string) => Promise<unknown>;
   onOpenMediaViewer?: (media: { url: string; name: string }) => void;
+  onReleaseMediaViewer?: (url: string) => void;
 }
 
 export function TemplateFilesDialog({
@@ -67,6 +68,7 @@ export function TemplateFilesDialog({
   onJumpToMessage,
   onUploadFile,
   onOpenMediaViewer,
+  onReleaseMediaViewer,
 }: TemplateFilesDialogProps) {
   const t = useCoreMessages();
   const dateLocale = Intl.DateTimeFormat.supportedLocalesOf([t.locale]).length ? t.locale : "en";
@@ -82,6 +84,7 @@ export function TemplateFilesDialog({
   // Decrypted preview state for selected file
   const [previewState, setPreviewState] = useState<{
     messageId: string;
+    source?: ChatMessage;
     status: "idle" | "loading" | "image" | "text" | "binary" | "deleted" | "error";
     imageUrl?: string;
     textSnippet?: string;
@@ -89,41 +92,55 @@ export function TemplateFilesDialog({
     errorKey?: "dialogs.files.preview.decryptError" | "dialogs.files.preview.error";
   }>({ messageId: "", status: "idle" });
 
-  const previewUrlRef = useRef<string | null>(null);
+  const releaseMediaRef = useRef(onReleaseMediaViewer);
+  useLayoutEffect(() => { releaseMediaRef.current = onReleaseMediaViewer; }, [onReleaseMediaViewer]);
   const filePickerRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
+  // Mark the current opening as initialized only after its filters and
+  // selection have been reset. No request may use a previous opening's
+  // selected ID during that intermediate commit.
+  const [initializedOpening, setInitializedOpening] = useState<{
+    channel: string | null;
+    selected: string | null;
+    loader: typeof onLoadAllFiles;
+  } | null>(null);
+  const openingReady = open && initializedOpening !== null &&
+    initializedOpening.channel === (initialChannelFilter ?? null) &&
+    initializedOpening.selected === (initialSelectedMessageId ?? null) &&
+    initializedOpening.loader === onLoadAllFiles;
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setInitializedOpening(null);
+      return;
+    }
     setSearch("");
     setCategory("all");
     setSortBy("recent");
     setChannelFilter(initialChannelFilter ?? null);
     setSelectedId(initialSelectedMessageId ?? null);
-    setTimeout(() => searchInputRef.current?.focus({ preventScroll: true }), 25);
-    if (!onLoadAllFiles) return;
-    let alive = true;
-    setLoadingFiles(true);
-    void onLoadAllFiles(null)
-      .then((list) => {
-        if (alive) setCrossChannelFiles(list);
-      })
-      .finally(() => {
-        if (alive) setLoadingFiles(false);
-      });
-    return () => {
-      alive = false;
-    };
+    setInitializedOpening({
+      channel: initialChannelFilter ?? null, selected: initialSelectedMessageId ?? null, loader: onLoadAllFiles,
+    });
   }, [open, initialChannelFilter, initialSelectedMessageId, onLoadAllFiles]);
 
   useEffect(() => {
+    if (!open) return;
+    const timer = setTimeout(() => searchInputRef.current?.focus({ preventScroll: true }), 25);
+    let alive = true;
+    if (onLoadAllFiles) {
+      setLoadingFiles(true);
+      void onLoadAllFiles(null)
+        .then(list => { if (alive) setCrossChannelFiles(list); })
+        .catch(() => { if (alive) setCrossChannelFiles([]); })
+        .finally(() => { if (alive) setLoadingFiles(false); });
+    }
     return () => {
-      if (previewUrlRef.current) {
-        URL.revokeObjectURL(previewUrlRef.current);
-        previewUrlRef.current = null;
-      }
+      alive = false;
+      clearTimeout(timer);
     };
-  }, []);
+  }, [open, initialChannelFilter, initialSelectedMessageId, onLoadAllFiles]);
 
   const channelLabel = (channelId: string, lookup: CoreMessageLookup = legacyFileLabels): string => {
     const ch = channels.find((c) => c.channel_id === channelId);
@@ -197,76 +214,75 @@ export function TemplateFilesDialog({
     return fileMessages[0];
   }, [fileMessages, selectedId]);
 
-  // Decrypt & render preview when selected file changes
-  useEffect(() => {
-    if (!open || !selectedFile) {
+  // Every selected-file preview owns its request and object URL. Cleanup
+  // runs before a changed selection can be painted; a late completion
+  // cannot publish a URL for a retired selection.
+  const selectedIsDeleted = Boolean(selectedFile && (allFilesDeleted ||
+    (selectedFile.file_blob_id && deletedBlobIds?.has(selectedFile.file_blob_id))));
+  useLayoutEffect(() => {
+    if (!openingReady || !selectedFile) {
       setPreviewState({ messageId: "", status: "idle" });
       return;
     }
-    const isDel = allFilesDeleted || Boolean(selectedFile.file_blob_id && deletedBlobIds?.has(selectedFile.file_blob_id));
-    if (isDel) {
-      setPreviewState({ messageId: selectedFile.message_id, status: "deleted" });
+    const identity = { messageId: selectedFile.message_id, source: selectedFile };
+    if (selectedIsDeleted) {
+      setPreviewState({ ...identity, status: "deleted" });
       return;
     }
     const name = selectedFile.file_name || "";
-    const isImg = isImageName(name);
-    const isText = TEXT_PREVIEW_RE.test(name);
+    const isImg = isImageName(name), isText = TEXT_PREVIEW_RE.test(name);
     if ((!isImg && !isText) || !onFetchDecryptedFile) {
-      setPreviewState({ messageId: selectedFile.message_id, status: "binary" });
+      setPreviewState({ ...identity, status: "binary" });
       return;
     }
 
-    let cancelled = false;
-    setPreviewState({ messageId: selectedFile.message_id, status: "loading" });
+    const controller = new AbortController();
+    const maxBytes = isText ? 64 * 1024 : 15 * 1024 * 1024;
+    let ownedUrl: string | null = null;
+    setPreviewState({ ...identity, status: "loading" });
 
     void (async () => {
       try {
-        const bytes = await onFetchDecryptedFile(selectedFile, isText ? 64 * 1024 : 15 * 1024 * 1024, false);
-        if (cancelled) return;
-        if (!bytes) {
-          setPreviewState({
-            messageId: selectedFile.message_id,
-            status: "error",
-            errorKey: "dialogs.files.preview.decryptError",
-          });
+        const bytes = await onFetchDecryptedFile(selectedFile, maxBytes, false, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!bytes || bytes.byteLength > maxBytes) {
+          setPreviewState({ ...identity, status: "error", errorKey: "dialogs.files.preview.decryptError" });
           return;
         }
         if (isImg) {
-          if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-          const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
-          previewUrlRef.current = url;
-          setPreviewState({ messageId: selectedFile.message_id, status: "image", imageUrl: url });
+          ownedUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)]));
+          setPreviewState({ ...identity, status: "image", imageUrl: ownedUrl });
         } else {
-          const slice = bytes.slice(0, 16 * 1024);
-          const snippet = new TextDecoder("utf-8", { fatal: false }).decode(slice);
-          setPreviewState({
-            messageId: selectedFile.message_id,
-            status: "text",
-            textSnippet: bytes.length > 16 * 1024 ? `${snippet}\n…` : snippet,
-          });
+          const snippet = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, 16 * 1024));
+          setPreviewState({ ...identity, status: "text", textSnippet: bytes.length > 16 * 1024 ? `${snippet}\n…` : snippet });
         }
       } catch (err) {
-        if (!cancelled) {
-          setPreviewState({
-            messageId: selectedFile.message_id,
-            status: "error",
-            ...(err instanceof Error ? {errorText: err.message} : {errorKey: "dialogs.files.preview.error" as const}),
-          });
+        if (!controller.signal.aborted) {
+          setPreviewState({ ...identity, status: "error",
+            ...(err instanceof Error ? {errorText: err.message} : {errorKey: "dialogs.files.preview.error" as const}) });
         }
       }
     })();
 
     return () => {
-      cancelled = true;
+      controller.abort();
+      if (ownedUrl) {
+        const url = ownedUrl;
+        ownedUrl = null;
+        releaseMediaRef.current?.(url);
+        URL.revokeObjectURL(url);
+      }
     };
-  }, [open, selectedFile, allFilesDeleted, deletedBlobIds, onFetchDecryptedFile]);
+  }, [openingReady, selectedFile, selectedIsDeleted, onFetchDecryptedFile]);
+
+  // Never associate a retired preview with a new filename or source.
+  const visiblePreview: typeof previewState = previewState.source === selectedFile && openingReady && !selectedIsDeleted
+    ? previewState
+    : {messageId: selectedFile?.message_id ?? "", status: selectedIsDeleted ? "deleted" : "loading"};
 
   const selectedAuthor = selectedFile
     ? memberDisplayName(members.find((u) => u.user_id === selectedFile.sender_user_id), t("dialogs.search.member"))
     : "";
-  const selectedIsDeleted = selectedFile
-    ? allFilesDeleted || Boolean(selectedFile.file_blob_id && deletedBlobIds?.has(selectedFile.file_blob_id))
-    : false;
   const selectedTransfer = selectedFile ? fileTransfers?.[selectedFile.message_id] : undefined;
 
   return (
@@ -432,34 +448,32 @@ export function TemplateFilesDialog({
                 <div className="file-doc">
                   <h4>{selectedFile.file_name}</h4>
                   <div className="file-preview-box">
-                    {previewState.status === "deleted" && (
+                    {visiblePreview.status === "deleted" && (
                       <p className="empty" style={{ color: "#f3a8aa", margin: "auto" }}>
                         {t("dialogs.files.preview.deleted")}
                       </p>
                     )}
-                    {previewState.status === "loading" && (
+                    {visiblePreview.status === "loading" && (
                       <p className="empty" style={{ margin: "auto" }}>
                         {t("dialogs.files.preview.loading")}
                       </p>
                     )}
-                    {previewState.status === "image" && previewState.imageUrl && (
-                      <img
-                        src={previewState.imageUrl}
-                        alt={selectedFile.file_name || t("dialogs.files.preview.image")}
-                        className="file-preview-img"
-                        draggable={false}
-                        onClick={() =>
-                          onOpenMediaViewer?.({
-                            url: previewState.imageUrl!,
-                            name: selectedFile.file_name || legacyFileLabels("dialogs.files.preview.image"),
-                          })
-                        }
-                      />
+                    {visiblePreview.status === "image" && visiblePreview.imageUrl && (
+                      <button type="button" className="file-preview-open"
+                        aria-label={formatCoreMessage(t, "workspace.message.openImage", {name: selectedFile.file_name || t("dialogs.files.preview.image")})}
+                        disabled={!onOpenMediaViewer}
+                        onClick={() => onOpenMediaViewer?.({
+                          url: visiblePreview.imageUrl!,
+                          name: selectedFile.file_name || legacyFileLabels("dialogs.files.preview.image"),
+                        })}>
+                        <img src={visiblePreview.imageUrl} alt={selectedFile.file_name || t("dialogs.files.preview.image")}
+                          className="file-preview-img" draggable={false} />
+                      </button>
                     )}
-                    {previewState.status === "text" && (
-                      <pre className="file-preview-text">{previewState.textSnippet}</pre>
+                    {visiblePreview.status === "text" && (
+                      <pre className="file-preview-text">{visiblePreview.textSnippet}</pre>
                     )}
-                    {previewState.status === "binary" && (
+                    {visiblePreview.status === "binary" && (
                       <div className="file-thumb">
                         <TIcon id={classifyFileCategory(selectedFile.file_name) === "archive" ? "folder" : "file"} />
                         <strong>{selectedFile.file_name}</strong>
@@ -468,9 +482,9 @@ export function TemplateFilesDialog({
                         </small>
                       </div>
                     )}
-                    {previewState.status === "error" && (
+                    {visiblePreview.status === "error" && (
                       <p className="empty" style={{ color: "#f3a8aa", margin: "auto" }}>
-                        {previewState.errorText || t(previewState.errorKey || "dialogs.files.preview.loadError")}
+                        {visiblePreview.errorText || t(visiblePreview.errorKey || "dialogs.files.preview.loadError")}
                       </p>
                     )}
                   </div>
