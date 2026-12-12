@@ -1006,11 +1006,10 @@ missing original run/job metadata still fail closed.
 It shares the production workflow concurrency group and refuses historical
 evidence when a newer main promotion run exists, even if it failed.
 This is evidence of a completed promotion, not continuous live monitoring
-of out-of-band root actions. It rechecks after protected approval; no
-deployment secrets or server SSH operations are involved in the current workflow.
+of out-of-band root actions. It rechecks after protected approval, then
+requires the separate observation-only host verification described below.
 
-**Current-instance publication authorization (local operator primitive, not
-wired into the workflow yet).** The new `publication_authorization.py`
+**Current-instance publication authorization.** `publication_authorization.py`
 checks the authenticated public promotion record against the current private
 production state and actual healthy immutable image. For `maintenance-ready`,
 it requires the successful latest snapshot, retained prior observation and
@@ -1029,23 +1028,43 @@ signature, current observation and expiry again; it does not deploy, restart,
 restore or change promotion state. Prior STAGE acceptance need not remain
 active for this separate review of an already completed deployment.
 
-For authorized root-operator testing, install the new module and its
-`publication_evidence.py` dependency alongside the existing trusted local
-modules, and provision a distinct publication signer policy. Use a private
-copy (0600) of the independently authenticated schema-1 publication record,
-not unverified caller-provided GitHub metadata. Prepare the subject with
-`python3 publication_authorization.py prepare <record> <run-id> <attempt>
-<workflow-sha> <purpose>`. The reviewer signs a separate private
-`publication-<purpose>-approval.json` containing schema 1, the exact `subject`
-from `publication-<purpose>-subject.json`, `reviewer`, `issued_at` and
-`expires_at`, with its detached `.json.sig`. Verify using the same arguments,
-action `verify`, and the final exact approval SHA-256 argument. This is a
-point-in-time observation, not an atomic lock spanning remote GitHub/GHCR
-writes. The local lab uses synthetic publication metadata and separate
-reviewer keys. Do not activate final publication until the authenticated
-runner-to-host verification boundary and its pre-write workflow checks are
-implemented, reviewed and installed. No new SSH authority or secrets have
-been provisioned by this change.
+Before activation, the operator must install the trusted publication modules,
+verify the separate restricted account and signer policy, and accept the
+new SSH and sudo boundaries. The root operator establishes a persistent
+publication hold for the exact authenticated promotion evidence, publication
+workflow SHA, run and attempt, before preparing the two independent review
+subjects. The hold has its own unique identity; removal and recreation do
+not revive old signatures. It blocks the supported PROD promotion and
+periodic maintenance entry points under their existing locks. Malformed or
+unresolved hold state fences mutations. The observation-only SSH account
+cannot establish or remove holds, prepare approvals, promote or restore.
+Both protected publication jobs require a matching active hold and their
+own signed subject immediately before the publication operation. A missing
+or mismatched approval, host receipt, hold or SSH configuration fails closed.
+The two jobs share one hold but have distinct approval digests and purposes.
+
+Use a private copy (0600) of the independently authenticated schema-1
+publication record, not unverified caller-provided GitHub metadata. The
+operator uses the `hold` action of `publication_authorization.py` with the
+record and exact publication invocation, then `prepare` separately for
+`image-aliases` and `clients`. The independent reviewer signs each exact
+private subject under the dedicated publication policy and namespace.
+Supply the corresponding approval digests through the protected publication
+Environment. Keep the hold until both jobs have completed and the operator
+has independently reconciled any partial remote writes. Only the root
+operator may release it using the `release-hold` action with the matching
+invocation and explicit confirmation that external writes have stopped.
+A timeout, cancellation, lost receipt or expired signature is not sufficient
+confirmation. Never remove the hold simply to unblock maintenance.
+
+The persistent hold fences cooperating mutation paths, not arbitrary root
+operations, runtime crashes or other external publishers. A successful host
+verification is a point-in-time observation, not an atomic transaction
+across GitHub/GHCR writes. The local labs use synthetic publication evidence
+and keys. Do not activate publication until the new root-owned modules,
+restricted account, policies, host verification and operator reconciliation
+procedure are independently reviewed, installed and accepted. No live
+credentials or new account have been provisioned.
 
 Server aliases and client publication are independently gated jobs. The
 server job reverifies the signed OCI provenance and reserved Git tag, then
@@ -1077,8 +1096,11 @@ registry API does not provide an atomic compare-and-swap for these tags.
 
 The protected main-only `release-publication` Environment is provisioned
 with independent author approval, self-review disabled and no administrator
-bypass. Add only its scoped `RELEASE_PUBLICATION_TOKEN` write credential;
-keep deployment keys out. `release-management` and `release-candidate` are
+bypass. Add only its scoped `RELEASE_PUBLICATION_TOKEN` write credential
+and dedicated observation-only `PUBLICATION_SSH_KEY` and
+`PUBLICATION_SSH_KNOWN_HOSTS` secrets, with `PUBLICATION_SSH_HOST` and
+separate `PUBLICATION_IMAGE_APPROVAL_SHA256` and
+`PUBLICATION_CLIENT_APPROVAL_SHA256` variables. Keep deployment keys out. `release-management` and `release-candidate` are
 also provisioned as main-only environments. Add `RELEASE_MANAGEMENT_TOKEN`
 for Release Please and a separate `RELEASE_DRAFT_READ_TOKEN` restricted to
 Contents:read on this repository under an authorized draft reader (draft

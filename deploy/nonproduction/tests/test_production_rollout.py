@@ -383,7 +383,7 @@ class PromotionRetainedManifestTests(unittest.TestCase):
                    "approval_sha256": "approved", "retained_manifest": "sha256:" + "c" * 64}
         with tempfile.TemporaryDirectory() as directory:
             prod = Mock()
-            prod.deploy_dir = Path(directory)
+            prod.control = prod.deploy_dir = Path(directory)
             prod.state_path = prod.deploy_dir / "promotion.json"
             with patch.object(transaction, "target_lock", side_effect=lambda _: nullcontext()), \
                     patch.object(transaction, "full_subject", return_value=subject), \

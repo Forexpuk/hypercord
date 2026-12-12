@@ -38,6 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release-publication.yml@refs/heads/main && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" ]]
           [[ "$ENABLED" == true && "$LEGACY_PROD" != true ]] || {
             echo '::error::Accepted release publication is not enabled.'
             exit 1
@@ -45,6 +46,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
 
       - name: Resolve exact completed production promotion
@@ -75,6 +77,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
 
       - name: Reverify production evidence and reserved Git tag after approval
@@ -96,6 +99,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE: ghcr.io/nexxrt/hypercord
+          PUBLICATION_SSH_HOST: ${{ vars.PUBLICATION_SSH_HOST }}
+          PUBLICATION_SSH_KEY: ${{ secrets.PUBLICATION_SSH_KEY }}
+          PUBLICATION_SSH_KNOWN_HOSTS: ${{ secrets.PUBLICATION_SSH_KNOWN_HOSTS }}
+          PUBLICATION_APPROVAL_SHA256: ${{ vars.PUBLICATION_IMAGE_APPROVAL_SHA256 }}
         run: |
           set -euo pipefail
           export DOCKER_CONFIG
@@ -109,6 +116,7 @@ jobs:
           bash deploy/nonproduction/verify-release-provenance.sh "oci://$IMAGE@$IMAGE_DIGEST" "$RELEASE_SHA" \
             "$(jq -er '.publication.candidate.oci_build_workflow_sha' "$RUNNER_TEMP/publication.json")" --invocation \
             "$(jq -er '.publication.candidate.oci_build_invocation' "$RUNNER_TEMP/publication.json")"
+          python3 deploy/nonproduction/verify_publication_host.py image-aliases "$RUNNER_TEMP/publication.json"
           bash deploy/nonproduction/publish-image-aliases.sh
 
   publish-clients:
@@ -127,6 +135,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
 
       - name: Reverify promotion and identify exact prepared client bundle
@@ -180,6 +189,14 @@ jobs:
           set -euo pipefail
           python3 deploy/nonproduction/publication_evidence.py "$PROMOTION_RUN" "$PROMOTION_ATTEMPT" "$RUNNER_TEMP/bundle-recheck.json" --bundle
           cmp "$RUNNER_TEMP/bundle.json" "$RUNNER_TEMP/bundle-recheck.json"
+
+      - name: Verify current production authorization for clients
+        env:
+          PUBLICATION_SSH_HOST: ${{ vars.PUBLICATION_SSH_HOST }}
+          PUBLICATION_SSH_KEY: ${{ secrets.PUBLICATION_SSH_KEY }}
+          PUBLICATION_SSH_KNOWN_HOSTS: ${{ secrets.PUBLICATION_SSH_KNOWN_HOSTS }}
+          PUBLICATION_APPROVAL_SHA256: ${{ vars.PUBLICATION_CLIENT_APPROVAL_SHA256 }}
+        run: python3 deploy/nonproduction/verify_publication_host.py clients "$RUNNER_TEMP/bundle.json"
 
       - name: Publish immutable versioned release then rolling aliases
         env:

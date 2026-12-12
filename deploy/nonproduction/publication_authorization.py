@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import time
+import uuid
 from types import SimpleNamespace
 
 from candidate_evidence import DIGEST, SHA, Invalid, number
@@ -100,6 +101,58 @@ def policy_paths(stage, prod):
             "stage": stage.directory / "reviewer-allowed-signers"}
 
 
+def hold_record(request):
+    validate_request(request)
+    return {key: value for key, value in request.items() if key != "purpose"}
+
+
+def hold_binding(prod, request, *, required=False):
+    path = prod.control / "publication-hold.json"
+    if not path.exists() and not path.is_symlink():
+        require(not required, "Current publication requires an operator hold")
+        return None
+    hold, raw = private_record_snapshot(path)
+    hold_id = hold.get("hold_id")
+    require(isinstance(hold_id, str) and re.fullmatch(r"[0-9a-f]{32}", hold_id)
+            and type(hold.get("schema")) is int
+            and hold == dict(hold_record(request), hold_id=hold_id),
+            "Publication hold belongs to another invocation")
+    return digest(raw)
+
+
+def establish_hold(stage, prod, request):
+    """Explicit root operator action; not reachable from the SSH gateway."""
+    validate_request(request)
+    stage.validate()
+    prod.validate()
+    with command_deadline(time.monotonic() + 120), target_lock(stage), \
+            target_lock(SimpleNamespace(directory=prod.deploy_dir)):
+        # Authenticate the current local observation before fencing mutations.
+        current_subject(stage, prod, request)
+        path = prod.control / "publication-hold.json"
+        if not path.exists() and not path.is_symlink():
+            save(path, dict(hold_record(request), hold_id=uuid.uuid4().hex))
+        return hold_binding(prod, request, required=True)
+
+
+def release_hold(stage, prod, request, *, confirmed_no_external_writes=False):
+    """Explicit operator reconciliation; never expire or clear a hold remotely."""
+    require(confirmed_no_external_writes is True,
+            "Operator must confirm that external publication writes have stopped")
+    validate_request(request)
+    stage.validate()
+    prod.validate()
+    with command_deadline(time.monotonic() + 120), target_lock(stage), \
+            target_lock(SimpleNamespace(directory=prod.deploy_dir)):
+        hold_binding(prod, request, required=True)
+        (prod.control / "publication-hold.json").unlink()
+        fd = os.open(prod.control, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
 def current_subject(stage, prod, request):
     validate_request(request)
     prod.validate()
@@ -122,6 +175,7 @@ def current_subject(stage, prod, request):
             and original["client_artifacts_digest"] == publication["client_artifacts_digest"],
             "Publication differs from completed production promotion")
     maintenance = maintenance_binding(prod, record)
+    hold = hold_binding(prod, request)
     observed = prod.observe(original["candidate_digest"], healthy=True,
                             expected_image=original["candidate_image"])
     require(observed == record["observed"], "Production instance changed since recorded observation")
@@ -139,11 +193,12 @@ def current_subject(stage, prod, request):
                          expected_image=original["candidate_image"]) == observed
             and private_record_snapshot(prod.state_path)[1] == raw
             and maintenance_binding(prod, record) == maintenance
+            and hold_binding(prod, request) == hold
             and {name: sha256_file(path, 65536) for name, path in policies.items()} == policy_digests,
             "Production observation or publication custody changed during health check")
     check_deadline()
     return {"schema": 1, "request": request, "promotion_id": record["promotion_id"],
-            "record_sha256": digest(raw), "maintenance": maintenance,
+            "record_sha256": digest(raw), "maintenance": maintenance, "publication_hold": hold,
             "observed": observed, "reviewer_policies": policy_digests,
             "excluded_principals": [original["stage"]["reviewer"], original["stage_issuer"]]}
 
@@ -168,7 +223,7 @@ def require_time(approval):
             "Publication authorization expired or invalid")
 
 
-def verify(stage, prod, request, expected_approval):
+def verify(stage, prod, request, expected_approval, *, require_hold=False):
     require(isinstance(expected_approval, str) and DIGEST.fullmatch(expected_approval),
             "Invalid publication approval digest")
     validate_request(request)
@@ -178,6 +233,8 @@ def verify(stage, prod, request, expected_approval):
             target_lock(SimpleNamespace(directory=prod.deploy_dir)):
         stage.validate()
         subject = current_subject(stage, prod, request)
+        require(not require_hold or subject["publication_hold"] is not None,
+                "Current publication requires an operator hold")
         path = prod.control / ("publication-" + request["purpose"] + "-approval.json")
         signature = path.with_suffix(".json.sig")
         approval, raw = private_record_snapshot(path)
@@ -215,25 +272,36 @@ def verify(stage, prod, request, expected_approval):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("prepare", "verify"))
+    parser.add_argument("action", choices=("hold", "release-hold", "prepare", "verify"))
     parser.add_argument("publication", type=Path, help="Private copy of independently authenticated publication record")
     parser.add_argument("publication_run_id")
     parser.add_argument("publication_run_attempt")
     parser.add_argument("publication_workflow_sha")
     parser.add_argument("purpose", choices=PURPOSES)
     parser.add_argument("approval_sha256", nargs="?")
+    parser.add_argument("--confirmed-no-external-writes", action="store_true")
     args = parser.parse_args()
     require(os.geteuid() == 0, "Root publication operator required")
     publication, _ = private_record_snapshot(args.publication)
     request = request_for(publication, number(args.publication_run_id), number(args.publication_run_attempt),
                           args.publication_workflow_sha, args.purpose)
     prod, stage = load_production(), load_target("stage")
-    if args.action == "prepare":
+    require(not args.confirmed_no_external_writes or args.action == "release-hold",
+            "External write confirmation is only for hold reconciliation")
+    if args.action == "release-hold":
+        require(args.approval_sha256 is None, "Hold release does not accept an approval digest")
+        release_hold(stage, prod, request, confirmed_no_external_writes=args.confirmed_no_external_writes)
+        print("Private publication hold released after explicit operator reconciliation")
+    elif args.action == "hold":
+        require(args.approval_sha256 is None, "Hold creation does not accept an approval digest")
+        establish_hold(stage, prod, request)
+        print("Private publication hold established; operator reconciliation required before removal")
+    elif args.action == "prepare":
         require(args.approval_sha256 is None, "Preparation does not accept an approval digest")
         save(prod.control / ("publication-" + args.purpose + "-subject.json"), prepare(stage, prod, request))
         print("Private current publication authorization subject prepared")
     else:
-        verify(stage, prod, request, args.approval_sha256)
+        verify(stage, prod, request, args.approval_sha256, require_hold=True)
         print("Current publication authorization verified")
 
 

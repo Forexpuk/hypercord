@@ -15,10 +15,11 @@ cleanup() {
 }
 trap cleanup EXIT
 install -d -m 755 /opt/hypercord /opt/hypercord/nonproduction /etc/hypercord
-install -m 644 "$src"/{remote-rollout.py,rollout.py,compose.vps.yml,remote-production.py,production_rollout.py,stage_acceptance.py,candidate_evidence.py,legacy-probe-only.sh,operations_readiness.py,periodic_backup.py} /opt/hypercord/nonproduction/
+install -m 644 "$src"/{remote-rollout.py,rollout.py,compose.vps.yml,remote-production.py,production_rollout.py,stage_acceptance.py,candidate_evidence.py,legacy-probe-only.sh,operations_readiness.py,periodic_backup.py,remote-publication.py,publication_authorization.py,publication_evidence.py} /opt/hypercord/nonproduction/
 install -d -m 700 /etc/hypercord/nonproduction /run/sshd
 install -m 440 "$src/hypercord-nonproduction.sudoers" /etc/sudoers.d/hypercord-nonproduction
 install -m 440 "$src/hypercord-production-promotion.sudoers" /etc/sudoers.d/hypercord-production-promotion
+install -m 440 "$src/hypercord-publication-verification.sudoers" /etc/sudoers.d/hypercord-publication-verification
 visudo -c >/dev/null
 ssh-keygen -q -t ed25519 -N '' -f "$work/host"
 printf '[127.0.0.1]:22222 %s\n' "$(cat "$work/host.pub")" > "$work/known_hosts"
@@ -79,6 +80,25 @@ with open(sys.argv[1], "w") as out:
     json.dump(dict(candidate=candidate, lease_id="a"*32, expected_previous=digest("1"),
                    approval_sha256=digest("2")), out)
 PYTHON
+user=hypercord-publication-verify
+useradd --no-create-home --home-dir "/var/lib/$user" --shell /bin/sh "$user"
+passwd -l "$user" >/dev/null
+install -d -m 755 "/var/lib/$user" "/var/lib/$user/.ssh"
+ssh-keygen -q -t ed25519 -N '' -f "$work/publication"
+awk -v key="$(awk '{print $2}' "$work/publication.pub")" \
+  'index($0, "REPLACE_WITH_PUBLICATION_PUBLIC_KEY") {sub("REPLACE_WITH_PUBLICATION_PUBLIC_KEY", key); print}' \
+  "$src/authorized_keys.example" > "/var/lib/$user/.ssh/authorized_keys"
+chmod 644 "/var/lib/$user/.ssh/authorized_keys"
+python3 - "$work/prod.json" "$work/publication.json" <<'PYTHON'
+import json, sys
+candidate = json.load(open(sys.argv[1]))['candidate']
+record = dict(schema=1, repository='Forexpuk/hypercord', candidate=candidate, promotion_run_id=2,
+              promotion_run_attempt=1, promotion_source_sha='a'*40, client_artifacts_digest='sha256:'+'f'*64)
+request = dict(schema=1, publication=record, publication_run_id=3, publication_run_attempt=1,
+               publication_workflow_sha='a'*40, purpose='clients')
+with open(sys.argv[2], 'w') as out:
+    json.dump(dict(request=request, approval_sha256='sha256:'+'a'*64),out)
+PYTHON
 cat > "$work/sshd_config" <<EOF
 Port 22222
 ListenAddress 127.0.0.1
@@ -91,7 +111,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
 PermitUserEnvironment no
-AllowUsers hypercord-dev-deploy hypercord-stage-deploy hypercord-prod-deploy
+AllowUsers hypercord-dev-deploy hypercord-stage-deploy hypercord-prod-deploy hypercord-publication-verify
 UsePAM yes
 StrictModes yes
 DisableForwarding yes
@@ -104,10 +124,12 @@ sshd_pid=$!
 ssh_run() {
   local key=$1 user=$2 command=$3
   shift 3
+  local account="hypercord-$user-deploy"
+  if [[ $user == publication ]]; then account=hypercord-publication-verify; fi
   ssh -F /dev/null -p 22222 -i "$work/$key" -o BatchMode=yes \
     -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
     -o UserKnownHostsFile="$work/known_hosts" -o GlobalKnownHostsFile=/dev/null \
-    -o ConnectTimeout=2 -o LogLevel=ERROR "$@" "hypercord-$user-deploy@127.0.0.1" "$command"
+    -o ConnectTimeout=2 -o LogLevel=ERROR "$@" "$account@127.0.0.1" "$command"
 }
 # The first successful authentication probe waits for sshd, not for a fixed sleep.
 ready=false
@@ -203,4 +225,37 @@ done
 runuser -u hypercord-prod-deploy -- sudo -n -l /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-production.py >/dev/null
 denied 'PROD cannot sudo arbitrary root shell' 'not allowed|a password is required' \
   runuser -u hypercord-prod-deploy -- sudo -n /bin/sh -c id
+denied 'Publication valid shape reaches missing trusted configuration' 'Publication verification refused: FileNotFoundError' \
+  ssh_run publication publication verify-publication < "$work/publication.json"
+denied 'Publication empty request' 'Invalid publication request length' \
+  ssh_run publication publication verify-publication </dev/null
+denied 'Publication cannot promote' 'Only verify-publication is permitted' \
+  ssh_run publication publication promote < "$work/prod.json"
+denied 'Publication cannot deploy' 'Only verify-publication is permitted' \
+  ssh_run publication publication deploy < "$work/dev.json"
+denied 'Publication cannot invoke shell' 'Only verify-publication is permitted' ssh_run publication publication id </dev/null
+for module in publication_authorization.py publication_evidence.py; do
+  chmod 666 "/opt/hypercord/nonproduction/$module"
+  denied "Publication rejects writable $module" 'Untrusted publication implementation' \
+    ssh_run publication publication verify-publication < "$work/publication.json"
+  chmod 644 "/opt/hypercord/nonproduction/$module"
+done
+for contour in dev stage prod; do
+  denied "$contour key cannot authenticate as publication" 'Permission denied' \
+    ssh_run "$contour" publication verify-publication < "$work/publication.json"
+  denied "Publication key cannot authenticate as $contour" 'Permission denied' \
+    ssh_run publication "$contour" id </dev/null
+  denied "$contour cannot sudo publication" 'not allowed|a password is required' \
+    runuser -u "hypercord-$contour-deploy" -- sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-publication.py </dev/null
+done
+runuser -u hypercord-publication-verify -- sudo -n -l /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-publication.py >/dev/null
+for contour in dev stage; do
+  denied "Publication cannot sudo $contour" 'not allowed|a password is required' \
+    runuser -u hypercord-publication-verify -- sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-rollout.py "$contour" </dev/null
+done
+denied 'Publication cannot sudo PROD' 'not allowed|a password is required' \
+  runuser -u hypercord-publication-verify -- sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-production.py </dev/null
+denied 'Publication cannot sudo arbitrary root shell' 'not allowed|a password is required' \
+  runuser -u hypercord-publication-verify -- sudo -n /bin/sh -c id
+printf 'PASS: actual separate publication SSH identity, fixed observation command and scoped sudo boundaries\n'
 printf 'PASS: actual DEV/STAGE/PROD SSH forced commands, separate keys, scoped sudo and approval denials; approved-shaped requests reach isolated configuration/Docker boundaries\n'

@@ -7,3 +7,5 @@ command="/usr/bin/sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/re
 command="/usr/bin/sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-rollout.py stage",restrict ssh-ed25519 REPLACE_WITH_STAGE_PUBLIC_KEY hypercord-stage
 # hypercord-prod-deploy (only after authorized STAGE-gated cutover):
 command="/usr/bin/sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-production.py",restrict ssh-ed25519 REPLACE_WITH_PROD_PUBLIC_KEY hypercord-prod
+# hypercord-publication-verify (only after separate authorization and acceptance):
+command="/usr/bin/sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-publication.py",restrict ssh-ed25519 REPLACE_WITH_PUBLICATION_PUBLIC_KEY hypercord-publication

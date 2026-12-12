@@ -146,6 +146,44 @@ class PublicationAuthorizationTests(unittest.TestCase):
         policy.write_text('publisher-reviewer '+self.keys['prod-reviewer'].with_suffix('.pub').read_text())
         with self.assertRaises(Refusal): self.verify(self.sign(self.prepare(),key=self.keys['prod-reviewer']))
 
+    def test_persistent_hold_binds_both_purposes_and_fences_mutation(self):
+        from production_rollout import require_no_publication_hold
+        old = self.sign(self.prepare())
+        with self.assertRaisesRegex(Refusal, 'requires an operator hold'):
+            authorization.verify(self.stage,self.prod,self.request,old,require_hold=True)
+        hold = authorization.establish_hold(self.stage,self.prod,self.request)
+        self.assertEqual(authorization.establish_hold(self.stage,self.prod,self.request), hold)
+        client_request = dict(self.request, purpose='clients')
+        self.assertEqual(authorization.prepare(self.stage,self.prod,client_request)['publication_hold'],hold)
+        with self.assertRaisesRegex(Refusal, 'another invocation'):
+            authorization.establish_hold(self.stage,self.prod,dict(self.request,publication_run_attempt=3))
+        with self.assertRaises(Refusal):
+            authorization.verify(self.stage,self.prod,self.request,old,require_hold=True)
+        fresh=self.sign(self.prepare())
+        authorization.verify(self.stage,self.prod,self.request,fresh,require_hold=True)
+        with self.assertRaisesRegex(Refusal, 'publication hold'):
+            require_no_publication_hold(self.prod)
+        with self.assertRaisesRegex(Refusal, 'confirm'):
+            authorization.release_hold(self.stage,self.prod,self.request)
+        with self.assertRaises(Refusal):
+            authorization.release_hold(self.stage,self.prod,dict(self.request,publication_run_attempt=3),confirmed_no_external_writes=True)
+        with target_lock(SimpleNamespace(directory=self.prod.deploy_dir)):
+            with self.assertRaises(Refusal):
+                authorization.release_hold(self.stage,self.prod,self.request,confirmed_no_external_writes=True)
+        authorization.release_hold(self.stage,self.prod,self.request,confirmed_no_external_writes=True)
+        require_no_publication_hold(self.prod)
+        with self.assertRaises(Refusal):
+            authorization.verify(self.stage,self.prod,self.request,fresh,require_hold=True)
+        renewed=authorization.establish_hold(self.stage,self.prod,self.request)
+        self.assertNotEqual(renewed,hold)
+        with self.assertRaises(Refusal):
+            authorization.verify(self.stage,self.prod,self.request,fresh,require_hold=True)
+        authorization.release_hold(self.stage,self.prod,self.request,confirmed_no_external_writes=True)
+        path=self.prod.control/'publication-hold.json'
+        path.symlink_to(self.root/'missing')
+        with self.assertRaisesRegex(Refusal, 'publication hold'):
+            require_no_publication_hold(self.prod)
+
     def test_health_failure_or_record_change_during_probe_refused(self):
         fresh=self.sign(self.prepare())
         self.prod.verify_public_health.side_effect=Refusal('probe failed')

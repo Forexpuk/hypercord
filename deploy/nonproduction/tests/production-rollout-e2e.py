@@ -626,6 +626,24 @@ def main():
             rejected(lambda: publication_auth.verify(stage, prod, dict(publication_request, publication_run_attempt=2), current_authorization),
                      "authorization subject")
             print("PASS: actual PROD restart invalidates old publication authorization; independent fresh signature verifies exact new observation without redeployment")
+            rejected(lambda: publication_auth.verify(stage, prod, publication_request, current_authorization, require_hold=True),
+                     "requires an operator hold")
+            hold = publication_auth.establish_hold(stage, prod, publication_request)
+            assert publication_auth.establish_hold(stage, prod, publication_request) == hold
+            held = publication_auth.prepare(stage, prod, publication_request)
+            assert held["publication_hold"] == hold
+            held_authorization = sign_publication(prod, held, publication_key)
+            publication_auth.verify(stage, prod, publication_request, held_authorization, require_hold=True)
+            rejected(lambda: maintenance.take_snapshot("production", prod, schedule), "publication hold")
+            rejected(lambda: promote(stage, prod, lease_id, image, expected_request=request), "publication hold")
+            assert prod.state_path.read_bytes() == before_reconciliation
+            assert prod.observe(good, healthy=True) == prod_state["observed"]
+            rejected(lambda: publication_auth.release_hold(stage, prod, publication_request), "confirm")
+            publication_auth.release_hold(stage, prod, publication_request, confirmed_no_external_writes=True)
+            rejected(lambda: publication_auth.verify(stage, prod, publication_request, held_authorization, require_hold=True),
+                     "requires an operator hold")
+            print("PASS: persistent publication hold prevents actual PROD mutation paths, releases only on explicit operator reconciliation")
+
             assert contour_sample("production", prod, policy, verify_hash=True)["backup"]["integrity"] == "verified"
 
             for target, evidence, marker in ((dev, dev_snapshot, "dev"), (prod, prod_snapshot, "prod")):

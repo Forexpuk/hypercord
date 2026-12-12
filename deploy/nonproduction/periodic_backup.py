@@ -105,6 +105,9 @@ def take_snapshot(name, target, policy, *, wait=90):
     directory = target.deploy_dir if production else target.directory
     path = target.state_path if production else target.directory / "deployment.json"
     with target_lock(SimpleNamespace(directory=directory)):
+        if production:
+            from production_rollout import require_no_publication_hold
+            require_no_publication_hold(target)
         if not production:
             require_stage_unleased(target)
         previous = private_record(path)

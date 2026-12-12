@@ -46,7 +46,11 @@ def verify_receipt(receipt, request, candidate):
 def ssh_command(host, contour, key, known_hosts):
     require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}", host),
             "Expected approved SSH DNS name or IPv4 address without a port")
-    require(contour in ("dev", "stage", "prod"), "Invalid deployment contour")
+    identities = {"dev": ("hypercord-dev-deploy", "deploy"), "stage": ("hypercord-stage-deploy", "deploy"),
+                  "prod": ("hypercord-prod-deploy", "promote"),
+                  "publication": ("hypercord-publication-verify", "verify-publication")}
+    require(contour in identities, "Invalid deployment contour")
+    user, command = identities[contour]
     return ["ssh", "-F", "/dev/null", "-T", "-i", str(key),
             "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
             "-o", "IdentityAgent=none", "-o", "ForwardAgent=no", "-o", "UpdateHostKeys=no",
@@ -55,7 +59,7 @@ def ssh_command(host, contour, key, known_hosts):
             "-o", "ConnectTimeout=10", "-o", "ServerAliveInterval=15",
             "-o", "ServerAliveCountMax=3", "-o", "PasswordAuthentication=no",
             "-o", "KbdInteractiveAuthentication=no", "-o", "LogLevel=ERROR",
-            f"hypercord-{contour}-deploy@{host}", "promote" if contour == "prod" else "deploy"]
+            f"{user}@{host}", command]
 
 
 def ssh_exchange(contour, request, host, private_key, known_hosts, *, timeout=900):

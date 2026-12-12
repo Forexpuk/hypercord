@@ -234,3 +234,7 @@
 ## Current-instance publication authorization primitive
 - Add separately signed private current-production observation bound to exact public promotion evidence, workflow run/attempt/purpose, and successful maintenance history. Refuse stale approval after restart; verify fresh independent review without redeployment. No workflow integration or live authority changes yet.
 - 180 infrastructure and 49 release tests passed. Full actual isolated three-contour Docker E2E passed, including denial of pre-maintenance authorization and acceptance of a freshly signed observation. No real release publication.
+
+## Restricted publication verification and persistent hold
+- Require fresh independently signed current production authorization through a separate observation-only SSH boundary before both publication jobs. Persistent operator-owned hold fences supported production promotion and maintenance until explicit reconciliation; recreation invalidates previous signatures. No live provisioning or activation.
+- 185 infrastructure, 49 release, 15 version, 14 SARIF, 35 licensing and seven Gitleaks tests passed; actual isolated sshd/sudo suite and complete three-contour Docker E2E passed. Actual configured host/remote publication acceptance remains outstanding.

@@ -394,10 +394,19 @@ def signed_approval(stage, prod, subject):
     return digest
 
 
+def require_no_publication_hold(prod):
+    # Presence alone fences mutations, including a malformed or dangling file.
+    # Only the root operator may reconcile and remove the hold under the lock.
+    path = prod.control / "publication-hold.json"
+    require(not path.exists() and not path.is_symlink(),
+            "Production publication hold requires operator reconciliation")
+
+
 def prepare(stage, prod, lease_id, predecessor):
     stage.validate()
     prod.validate()
     with target_lock(stage), target_lock(SimpleNamespace(directory=prod.deploy_dir)):
+        require_no_publication_hold(prod)
         subject = full_subject(stage, prod, lease_id, predecessor)
         prod.ensure_available(subject["production"])
         return subject
@@ -483,6 +492,7 @@ def _promote(stage, prod, lease_id, predecessor, *, wait, expected_request, reco
     # Fixed order on every path: STAGE then PROD. Never release STAGE during
     # downtime, backup or execution. No old printed receipt is trusted.
     with target_lock(stage), target_lock(SimpleNamespace(directory=prod.deploy_dir)):
+        require_no_publication_hold(prod)
         if expected_request is not None:
             receipt = retry_ready_receipt(stage, prod, lease_id, predecessor, expected_request)
             if receipt is not None:
