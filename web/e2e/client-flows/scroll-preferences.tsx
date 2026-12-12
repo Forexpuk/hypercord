@@ -41,6 +41,14 @@ export async function runScrollPreferencesFlow(): Promise<string[]> {
     element.dispatchEvent(event);
     return event.defaultPrevented;
   };
+  // Native dialog close is queued asynchronously. Deliver that event in a
+  // controlled order, after the unrelated feed gesture, on every browser.
+  const deliverUnrelatedClose = () => {
+    const closed = document.createElement("dialog");
+    host.appendChild(closed);
+    try { closed.dispatchEvent(new Event("close")); }
+    finally { closed.remove(); }
+  };
   const mount = async () => {
     root.render(<CoreMessageProvider value={createCoreMessageLookup("en", {})}><TemplateWorkspace {...props} /></CoreMessageProvider>);
     await wait(() => !!feed() && feed().scrollHeight > feed().clientHeight + 1000, "populated scrollable feed");
@@ -86,6 +94,7 @@ export async function runScrollPreferencesFlow(): Promise<string[]> {
       await closeSettings();
       instant(feed(), 0);
       if (wheel(feed()) === reduced) throw new Error("Incorrect wheel interception for " + level);
+      deliverUnrelatedClose();
       await nextFrame();
       firstSteps.push(feed().scrollTop);
       if (!reduced) await wait(() => Math.abs(feed().scrollTop - 240) <= 1, "wheel reaches exact destination " + level);
@@ -122,6 +131,7 @@ export async function runScrollPreferencesFlow(): Promise<string[]> {
       for (let i = 0; i < 4; i++) await nextFrame();
       if (feed().scrollTop !== stopped) throw new Error("Latest glide survived pointer interruption");
       query<HTMLButtonElement>("#hc-jump-latest").click();
+      deliverUnrelatedClose();
     }
     await wait(() => feed().scrollHeight - feed().clientHeight - feed().scrollTop <= 1 && !query("#hc-jump-latest"), "reaches latest and hides action");
     if (document.activeElement !== feed()) throw new Error("Latest action lost feed keyboard focus");
