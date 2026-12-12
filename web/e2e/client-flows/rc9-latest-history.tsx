@@ -291,8 +291,61 @@ export async function runRC9LatestHistoryFlow(): Promise<string[]> {
     reconcileResponse({messages:reconciled,has_more:true});
     if(!await reconcile)throw Error("Ordinary newest reconciliation rejected");
     await wait(()=>!!query('[data-message-id="reconcile-551"]')&&bottom()&&chat.isAtBottomRef.current,"reconciled latest and follow preserved");
+    // Reproduce review 4899471191: a reconnect overlaps the retained
+    // window, clears hasNewer, and must re-enable follow at the bottom.
+    // Force the previously scheduled restoration frame to run before
+    // React's pending commit, a permitted ordering for an async frame.
+    localStorage.setItem(keys[1],JSON.stringify({atBottom:true,scrollTop:feed().scrollHeight}));
+    chat.setHasNewerByChannel(prev=>({...prev,"dm-bob":true}));
+    chat.setUnreadBelow(4);
+    await wait(()=>!!button()&&bottom()&&!chat.isAtBottomRef.current&&chat.hasNewerByChannel["dm-bob"],"reconnect starts detached at old bottom");
+    const reconnectRead=chat.loadChannelMessages("dm-bob");
+    const nativeFrame=window.requestAnimationFrame;
+    let forcedFrame=false;
+    try {
+      window.requestAnimationFrame=(callback:FrameRequestCallback)=>{
+        window.requestAnimationFrame=nativeFrame;
+        forcedFrame=true;
+        callback(performance.now());
+        return 0;
+      };
+      respond!({messages:reconciled,has_more:true});
+      if(!await reconnectRead)throw Error("Overlapping reconnect read failed");
+      await wait(()=>!chat.hasNewerByChannel["dm-bob"]&&!button(),"overlapping reconnect marker cleared");
+      if(!bottom()||!chat.isAtBottomRef.current||Number(chat.unreadBelow)!==0)throw Error("Reconnect restored before committed newer marker");
+    }finally{window.requestAnimationFrame=nativeFrame;}
+    if(!forcedFrame)throw Error("Reconnect frame ordering regression did not exercise a frame");
+    // Follow must actually track a subsequent arrival without user input.
+    chat.setMessages(prev=>[...prev,{...old[0],message_id:"after-reconnect-552",seq:552,text:"After reconnect",created_at:1700300000}]);
+    await wait(()=>!!query('[data-message-id="after-reconnect-552"]')&&bottom()&&chat.isAtBottomRef.current,"follow resumes after overlapping reconnect");
+    // A genuine disjoint window must not claim to be caught up.
+    chat.setMessages([...old,...general]);
+    chat.setHasNewerByChannel({"dm-bob":true});
+    await wait(()=>!!query('[data-message-id="old-0"]')&&!!button(),"disjoint window before reconnect");
+    const disjoint=chat.loadChannelMessages("dm-bob");
+    respond!({messages:latest,has_more:true});
+    if(!await disjoint)throw Error("Disjoint reconnect read failed");
+    await wait(()=>!!query('[data-message-id="latest-550"]')&&chat.hasNewerByChannel["dm-bob"]&&!chat.isAtBottomRef.current&&!!button(),"disjoint reconnect remains detached");
+    // A saved reading position remains detached even when the response
+    // overlaps, whereas forward pagination follows only its final page.
+    localStorage.setItem(keys[1],JSON.stringify({atBottom:false,scrollTop:0}));
+    const readingReconnect=chat.loadChannelMessages("dm-bob");
+    respond!({messages:latest,has_more:true});
+    if(!await readingReconnect)throw Error("Reading-position reconnect failed");
+    await wait(()=>!chat.hasNewerByChannel["dm-bob"]&&feed().scrollTop===0&&!chat.isAtBottomRef.current,"overlapping reconnect preserves reading position");
+    chat.setHasNewerByChannel({"dm-bob":true});
+    await wait(()=>!!button()&&chat.hasNewerByChannel["dm-bob"],"forward pagination starts detached");
+    const more=chat.loadChannelMessages("dm-bob",550,undefined,"newer");
+    respond!({messages:[reconciled[reconciled.length-1]],has_more:true});
+    if(!await more)throw Error("Forward pagination failed");
+    await wait(()=>!!query('[data-message-id="reconcile-551"]')&&bottom()&&!chat.isAtBottomRef.current&&!!button(),"intermediate forward page remains detached");
+    const last=chat.loadChannelMessages("dm-bob",551,undefined,"newer");
+    const lastId="forward-552";
+    respond!({messages:[{...latest[49],seq:552,message_id:lastId,...encryptMessage(roomKey,lastId,"dev-2",1,{text:"Forward 552"})}],has_more:false});
+    if(!await last)throw Error("Last forward page failed");
+    await wait(()=>!!query('[data-message-id="forward-552"]')&&bottom()&&chat.isAtBottomRef.current&&!button(),"final forward page resumes follow after commit");
     return ["rc9-latest-replaces-window-and-preserves-pending", "rc9-latest-retries-and-rejects-stale-snapshot", "rc9-latest-channel-switch-and-follow-state",
-      "rc9-latest-supersedes-pending-cached-and-network-pagination"];
+      "rc9-latest-supersedes-pending-cached-and-network-pagination","rc9-reconnect-restores-after-history-commit"];
   } finally {
     root.unmount(); host.remove(); style.remove();
     keys.forEach((key, i) => saved[i] === null ? localStorage.removeItem(key) : localStorage.setItem(key, saved[i]!));

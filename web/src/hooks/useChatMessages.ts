@@ -234,6 +234,9 @@ export function useChatMessages({
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
+  // The committed message window and hasNewer marker must precede viewport
+  // restoration. An animation frame alone is not a React commit barrier.
+  const [pendingHistoryRestore, setPendingHistoryRestore] = useState<{ run: () => void } | null>(null);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [activeUploadProgress, setActiveUploadProgress] = useState<FileTransferProgress | null>(null);
   const [fileTransfers, setFileTransfers] = useState<Record<string, FileTransferProgress>>({});
@@ -393,6 +396,12 @@ export function useChatMessages({
     () => messages.reduce((acc, m) => (m.channel_id === activeChannelId ? acc + 1 : acc), 0),
     [messages, activeChannelId],
   );
+
+  useIsomorphicLayoutEffect(() => {
+    if (!pendingHistoryRestore) return;
+    pendingHistoryRestore.run();
+    setPendingHistoryRestore(null);
+  }, [pendingHistoryRestore]);
 
   // Use layout effect so channel/DM switch detection & scroll positioning run synchronously BEFORE browser paint!
   useIsomorphicLayoutEffect(() => {
@@ -806,14 +815,15 @@ export function useChatMessages({
           if (projectedWindow.trimmedOlder) {
             setHasMoreByChannel((prev) => ({ ...prev, [channelId]: true }));
           }
-          requestAnimationFrame(() => {
+          if (ownsViewport()) setPendingHistoryRestore({ run: () => {
             if (ownsViewport() && feedRef.current) {
               scrollElementInstant(feedRef.current, feedRef.current.scrollHeight);
-              const atLatest = !res.has_more && !hasNewerRef.current[channelId];
+              const atLatest = !hasNewerRef.current[channelId];
               isAtBottomRef.current = atLatest;
               setIsAtBottom(atLatest);
+              if (atLatest) setUnreadBelow(0);
             }
-          });
+          }});
         } else {
           setHasMoreByChannel((prev) => ({
             ...prev,
@@ -823,11 +833,12 @@ export function useChatMessages({
             ...prev,
             [channelId]: explicitLatest ? false : initialCacheDisjoint,
           }), channelId);
-          if (!explicitLatest) requestAnimationFrame(() => {
-            if (ownsViewport()) {
+          if (!explicitLatest && ownsViewport()) setPendingHistoryRestore({ run: () => {
+            if (ownsViewport() && feedRef.current) {
               restoreChannelScrollInstant(channelId);
+              needInitialScrollRef.current = false;
             }
-          });
+          }});
         }
         if (commitPreview) {
           const valid = Array.isArray(res.messages) && arr.every(raw =>

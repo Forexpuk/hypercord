@@ -69,6 +69,10 @@ jobs:
           firefox --version
           geckodriver --version
 
+      - name: Prepare headless audio output for Firefox WebAudio
+        shell: bash
+        run: bash scripts/prepare-firefox-audio.sh
+
       - name: Run Firefox browser E2E scenarios
         working-directory: web
         timeout-minutes: 25

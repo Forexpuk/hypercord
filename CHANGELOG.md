@@ -1,5 +1,7 @@
 # Changelog
 
+UI/CI: [RC9 committed history follow and shared Firefox audio setup](changelogs/2026-12-12-design-system-rc9-reconnect-follow.md).
+
 UI: [RC9 latest navigation priority](changelogs/2026-12-12-design-system-rc9-latest-priority.md).
 
 UI: [RC9 DM preview expiry](changelogs/2026-12-12-design-system-rc9-preview-expiry.md).
