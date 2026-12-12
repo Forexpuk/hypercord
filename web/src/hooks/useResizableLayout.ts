@@ -238,13 +238,20 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       refresh();
     };
 
+    const notifyPipResize = (dialog: HTMLDialogElement | null | undefined, specs: GripSpec[]) => {
+      if (dialog?.id !== "demo-call-dialog") return;
+      const axes = specs.map(s => s.id.endsWith(".height") ? "y" : "x");
+      dialog.dispatchEvent(new CustomEvent("hc-pip-resize-commit", {detail: {axes}}));
+    };
+
     const resetGrip = (specs: GripSpec[]) => {
+      const changed = specs.filter(s => sizes[s.id] !== undefined);
       for (const s of specs) delete sizes[s.id];
       sizesRef.current = sizes;
       apply();
       for (const s of specs) s.anchor?.();
       const dlg = specs[0]?.dialog;
-      if (dlg?.id === "demo-call-dialog") dlg.dispatchEvent(new Event("hc-pip-resize-commit"));
+      notifyPipResize(dlg, changed);
       saveLayoutSizes(sizes);
       refresh();
     };
@@ -271,10 +278,14 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
         apply();
         if (!dialog || dialog.open) for (const {spec} of dimensions) spec.anchor?.();
       }
-      if (moved && !cancel) {
-        if (dialog?.id === "demo-call-dialog") dialog.dispatchEvent(new Event("hc-pip-resize-commit"));
-        saveLayoutSizes(sizes);
+      // Only a dimension whose entry actually changed can acquire a
+      // new placement affinity. Cancellation restores without saving.
+      if (dialog?.id === "demo-call-dialog") {
+        notifyPipResize(dialog, !cancel && moved
+          ? dimensions.filter(d => sizes[d.spec.id] !== d.saved).map(d => d.spec)
+          : []);
       }
+      if (moved && !cancel) saveLayoutSizes(sizes);
       refresh();
     };
 
@@ -384,12 +395,13 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
           return;
         }
         const selected = e.key === "End" ? current : [current[axis === "xy" && ["ArrowUp","ArrowDown"].includes(e.key) ? 1 : 0]];
+        const previous = selected.map(s => sizes[s.id]);
         commit(selected.map(s => {
           const step = s.id === "files" ? (e.shiftKey ? 9 : 3) : e.shiftKey ? 32 : 8;
           return {spec:s,value:e.key === "End" ? s.bounds()[1]
             : s.read() + step * (e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1) * Math.sign(s.factor)};
         }));
-        if (current[0].dialog?.id === "demo-call-dialog") current[0].dialog.dispatchEvent(new Event("hc-pip-resize-commit"));
+        notifyPipResize(current[0].dialog, selected.filter((s, i) => sizes[s.id] !== previous[i]));
         saveLayoutSizes(sizes);
       };
 

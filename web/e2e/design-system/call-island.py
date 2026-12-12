@@ -280,6 +280,65 @@ try:
         page.set_viewport_size({"width":1800,"height":1000})
         page.wait_for_function("Math.abs(("+local_x+")()-650)<2")
         print("Keyboard vertical move preserves constrained horizontal placement: PASS",flush=True)
+        page.close()
+        # A horizontal resize/keyboard move in a reduced viewport must
+        # not replace a free saved vertical position with a bottom snap.
+        page=browser.new_page(viewport={"width":1366,"height":900},reduced_motion="reduce")
+        page.goto(url);page.wait_for_function("typeof window.mountRC9IslandDragFixture==='function'")
+        page.evaluate("""key=>{
+          localStorage.setItem(key,JSON.stringify({x:300,y:500,edgeX:null,edgeY:null}));
+          localStorage.setItem('hypercord.layout-sizes.v1',JSON.stringify({'demo-call-dialog.width':340,'demo-call-dialog.height':260}));
+        }""",pip_key)
+        page.evaluate("window.mountRC9IslandDragFixture()")
+        page.wait_for_function("document.querySelector('#call-hidden-bar')?.dataset.islandPositioned==='true'")
+        page.locator("#call-hidden-bar-expand").click()
+        pip=page.locator("#demo-call-dialog");pg=pip.locator("#pip-grip")
+        page.wait_for_function("Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().top-500)<2")
+        page.set_viewport_size({"width":1366,"height":650})
+        page.wait_for_function("Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().bottom-innerHeight+12)<2")
+        east=pip.locator(".grip-window-east")
+        old=pip.bounding_box();g=east.bounding_box();x=g["x"]+g["width"]/2;y=g["y"]+g["height"]/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+40,y,steps=8)
+        page.wait_for_function("(old)=>Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().width-old.width-40)<2",arg=old)
+        page.mouse.up()
+        saved=page.evaluate("(key)=>JSON.parse(localStorage.getItem(key))",pip_key)
+        assert saved["y"]==500 and saved["edgeY"] is None,("Untouched PiP Y lost during width resize",saved)
+        pg.press("ArrowRight")
+        saved=page.evaluate("(key)=>JSON.parse(localStorage.getItem(key))",pip_key)
+        assert saved["y"]==500 and saved["edgeY"] is None,("Untouched PiP Y lost during keyboard movement",saved)
+        page.set_viewport_size({"width":1366,"height":900})
+        page.wait_for_function("Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().top-500)<2")
+        # Symmetric check: vertical resize while the free X is constrained.
+        pg.press("Shift+ArrowLeft")
+        for _ in range(40):pg.press("ArrowRight")
+        saved=page.evaluate("(key)=>JSON.parse(localStorage.getItem(key))",pip_key)
+        assert saved["x"]>500 and saved["edgeX"] is None,saved
+        page.set_viewport_size({"width":768,"height":900})
+        page.wait_for_function("Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().right-innerWidth+12)<2")
+        pip.locator(".grip-window-bottom").press("ArrowUp")
+        next_saved=page.evaluate("(key)=>JSON.parse(localStorage.getItem(key))",pip_key)
+        assert next_saved["x"]==saved["x"] and next_saved["edgeX"] is None,("Untouched PiP X lost during height resize",next_saved)
+        page.set_viewport_size({"width":1366,"height":900})
+        page.wait_for_function("x=>Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().left-x)<2",arg=saved["x"])
+        # Cancelling an actual header drag after a viewport expansion must
+        # restore the saved right/bottom affinity, not stale painted pixels.
+        pg.press("Shift+ArrowRight");pg.press("Shift+ArrowDown")
+        head=pip.locator(".modal-head")
+        head.evaluate("el=>el.addEventListener('pointerdown',e=>el.dataset.testPointer=String(e.pointerId))")
+        old=pip.bounding_box();g=pg.bounding_box();x=g["x"]+g["width"]/2;y=g["y"]+g["height"]/2
+        saved=page.evaluate("(key)=>localStorage.getItem(key)",pip_key)
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x-60,y-45,steps=6)
+        page.wait_for_function("(old)=>Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().left-old.x)>30",arg=old)
+        assert head.evaluate("el=>el.hasPointerCapture(Number(el.dataset.testPointer))")
+        page.set_viewport_size({"width":1600,"height":1000})
+        # Process the actual resize while capture is still held.
+        page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
+        head.evaluate("el=>el.releasePointerCapture(Number(el.dataset.testPointer))")
+        page.mouse.move(x-61,y-46);page.mouse.up()
+        page.wait_for_function("()=>{const r=document.querySelector('#demo-call-dialog').getBoundingClientRect();return Math.abs(r.right-innerWidth+12)<2&&Math.abs(r.bottom-innerHeight+12)<2}",timeout=3000)
+        assert page.evaluate("(key)=>localStorage.getItem(key)",pip_key)==saved
+        assert not pip.get_attribute("data-pip-dragging")
+        print("PiP axis-local resize/move, constrained free position and viewport-change cancellation: PASS",flush=True)
         page.close();browser.close()
 finally:
     server.shutdown();server.server_close();thread.join()

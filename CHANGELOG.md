@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 PiP axis-local placement and cancelled drag restoration](changelogs/2026-12-12-design-system-rc9-pip-axis.md).
+
 SFU: [Recover authorized track metadata with surviving offers](changelogs/2026-12-12-design-system-rc9-sfu-metadata.md).
 
 UI: [RC9 island obstacle traversal and live account settings regression](changelogs/2026-12-12-design-system-rc9-island-live-gate.md).

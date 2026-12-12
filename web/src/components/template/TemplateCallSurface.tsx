@@ -440,7 +440,7 @@ export function TemplateCallSurface({
     }
   }, [transferOpen]);
 
-  const pipBounds = () => {
+  const pipBounds = React.useCallback(() => {
     const dlg = pipDialogRef.current;
     const gap = 12;
     const vw = window.visualViewport?.width ?? window.innerWidth;
@@ -452,9 +452,9 @@ export function TemplateCallSurface({
     const left = vx + Math.min(gap, Math.max(0, (vw - w) / 2));
     const top = vy + Math.min(gap, Math.max(0, (vh - h) / 2));
     return { left, top, right: Math.max(left, vx + vw - w - gap), bottom: Math.max(top, vy + vh - h - gap) };
-  };
+  }, []);
 
-  const placePip = (x: number, y: number) => {
+  const placePip = React.useCallback((x: number, y: number) => {
     const dlg = pipDialogRef.current;
     if (!dlg) return;
     dlg.style.setProperty("--pip-x", `${x}px`);
@@ -462,7 +462,28 @@ export function TemplateCallSurface({
     dlg.dataset.pipPlaced = "true";
     const b = pipBounds();
     dlg.dataset.pipCorner = (Math.abs(y-b.bottom)<7 ? "n" : "s") + (Math.abs(x-b.right)<7 ? "w" : "e");
-  };
+  }, [pipBounds]);
+
+  // A single non-persisting restore path for viewport changes, resize
+  // completion and cancelled pointer gestures.
+  const restorePip = React.useCallback(() => {
+    const dlg = pipDialogRef.current;
+    if (!dlg?.open || pipDragRef.current || dlg.hasAttribute("data-layout-resizing")) return;
+    const viewport = window.visualViewport;
+    dlg.style.setProperty("--pip-viewport-width", (viewport?.width ?? window.innerWidth) + "px");
+    dlg.style.setProperty("--pip-viewport-height", (viewport?.height ?? window.innerHeight) + "px");
+    const b = pipBounds();
+    const p = pipPosRef.current;
+    if (!p) {
+      const mobile = window.matchMedia("(max-width:760px)").matches;
+      placePip(Math.max(b.left,b.right-(mobile?0:4)),Math.max(b.top,b.bottom-(mobile?61:64)));
+      return;
+    }
+    placePip(
+      p.edgeX ? b[p.edgeX] : Math.max(b.left, Math.min(b.right, p.x)),
+      p.edgeY ? b[p.edgeY] : Math.max(b.top, Math.min(b.bottom, p.y)),
+    );
+  }, [pipBounds, placePip, pipPosRef]);
 
   const handlePipPointerDown = (e: React.PointerEvent<HTMLElement>) => {
     const dlg = pipDialogRef.current;
@@ -496,6 +517,7 @@ export function TemplateCallSurface({
       edgeX: "left" | "right" | null = null,
       edgeY: "top" | "bottom" | null = null,
       magnet = false,
+      axes: readonly ("x" | "y")[] = ["x", "y"],
     ) => {
       const dlg = pipDialogRef.current;
       if (!dlg) return;
@@ -510,13 +532,23 @@ export function TemplateCallSurface({
         nextEdgeX = Math.abs(x - b[h]) <= 34 ? h : null;
         nextEdgeY = Math.abs(y - b[v]) <= 34 ? v : null;
       }
-      const endX = nextEdgeX ? b[nextEdgeX] : x;
-      const endY = nextEdgeY ? b[nextEdgeY] : y;
-      pipPosRef.current = { x: endX, y: endY, edgeX: nextEdgeX, edgeY: nextEdgeY };
-      placePip(endX, endY);
+      const previous = pipPosRef.current;
+      if (!axes.length) {
+        restorePip();
+        return;
+      }
+      // Painted coordinates may be temporarily constrained by the
+      // viewport; preserve durable intent on the unmodified axis.
+      pipPosRef.current = {
+        x: !axes.includes("x") && previous ? previous.x : nextEdgeX ? b[nextEdgeX] : x,
+        y: !axes.includes("y") && previous ? previous.y : nextEdgeY ? b[nextEdgeY] : y,
+        edgeX: !axes.includes("x") && previous ? previous.edgeX : nextEdgeX,
+        edgeY: !axes.includes("y") && previous ? previous.edgeY : nextEdgeY,
+      };
+      restorePip();
       saveFloatingPlacement(placementAccountId, "pip", pipPosRef.current);
     },
-    [placementAccountId, pipPosRef],
+    [placementAccountId, pipPosRef, pipBounds, restorePip],
   );
 
   // HC-11: keep floating PiP clamped inside visualViewport on resize/scroll/orientation change
@@ -524,46 +556,30 @@ export function TemplateCallSurface({
     if (!showFloating) return;
     const dlg = pipDialogRef.current;
     if (!dlg) return;
-    const restore = () => {
-      const p = pipPosRef.current;
-      if (!dlg.open || pipDragRef.current || dlg.hasAttribute("data-layout-resizing")) return;
-      const viewport = window.visualViewport;
-      dlg.style.setProperty("--pip-viewport-width", (viewport?.width ?? window.innerWidth) + "px");
-      dlg.style.setProperty("--pip-viewport-height", (viewport?.height ?? window.innerHeight) + "px");
-      const b = pipBounds();
-      if (!p) {
-        const mobile = window.matchMedia("(max-width:760px)").matches;
-        placePip(Math.max(b.left,b.right-(mobile?0:4)),Math.max(b.top,b.bottom-(mobile?61:64)));
-        return;
-      }
-      placePip(
-        p.edgeX ? b[p.edgeX] : Math.max(b.left, Math.min(b.right, p.x)),
-        p.edgeY ? b[p.edgeY] : Math.max(b.top, Math.min(b.bottom, p.y)),
-      );
-    };
-    const resized = () => {
+    const resized = (event: Event) => {
+      const axes = (event as CustomEvent<{axes: ("x" | "y")[]}>).detail?.axes ?? [];
       const r = dlg.getBoundingClientRect();
       const b = pipBounds();
       settlePip(r.left,r.top,Math.abs(r.left-b.left)<1?"left":Math.abs(r.left-b.right)<1?"right":null,
-        Math.abs(r.top-b.top)<1?"top":Math.abs(r.top-b.bottom)<1?"bottom":null);
+        Math.abs(r.top-b.top)<1?"top":Math.abs(r.top-b.bottom)<1?"bottom":null, false, axes);
     };
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(restore);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(restorePip);
     observer?.observe(dlg);
     dlg.addEventListener("hc-pip-resize-commit", resized);
-    restore();
-    window.addEventListener("resize", restore, { passive: true });
-    window.visualViewport?.addEventListener("resize", restore, { passive: true });
-    window.visualViewport?.addEventListener("scroll", restore, { passive: true });
+    restorePip();
+    window.addEventListener("resize", restorePip, { passive: true });
+    window.visualViewport?.addEventListener("resize", restorePip, { passive: true });
+    window.visualViewport?.addEventListener("scroll", restorePip, { passive: true });
     return () => {
       observer?.disconnect();
       dlg.removeEventListener("hc-pip-resize-commit", resized);
       pipDragRef.current = null;
       delete dlg.dataset.pipDragging;
-      window.removeEventListener("resize", restore);
-      window.visualViewport?.removeEventListener("resize", restore);
-      window.visualViewport?.removeEventListener("scroll", restore);
+      window.removeEventListener("resize", restorePip);
+      window.visualViewport?.removeEventListener("resize", restorePip);
+      window.visualViewport?.removeEventListener("scroll", restorePip);
     };
-  }, [showFloating, pipPosRef, settlePip]);
+  }, [showFloating, pipBounds, pipPosRef, restorePip, settlePip]);
 
   const handlePipPointerUp = (e: React.PointerEvent<HTMLElement>, cancelled = false) => {
     const drag = pipDragRef.current;
@@ -572,12 +588,10 @@ export function TemplateCallSurface({
     pipDragRef.current = null;
     delete dlg.dataset.pipDragging;
     if (e.currentTarget.hasPointerCapture(drag.id)) e.currentTarget.releasePointerCapture(drag.id);
-    if (cancelled) {
-      const b = pipBounds();
-      placePip(Math.max(b.left,Math.min(b.right,drag.left)),Math.max(b.top,Math.min(b.bottom,drag.top)));
+    if (cancelled || !drag.moved) {
+      restorePip();
       return;
     }
-    if (!drag.moved) return;
     settlePip(drag.leftNow, drag.topNow, null, null, true);
   };
 
@@ -607,7 +621,7 @@ export function TemplateCallSurface({
     const box = dlg.getBoundingClientRect();
     const curEdgeX = dx ? (e.shiftKey ? (edge as "left" | "right") : null) : (pipPosRef.current?.edgeX ?? null);
     const curEdgeY = dy ? (e.shiftKey ? (edge as "top" | "bottom") : null) : (pipPosRef.current?.edgeY ?? null);
-    settlePip(box.left + dx, box.top + dy, curEdgeX, curEdgeY, false);
+    settlePip(box.left + dx, box.top + dy, curEdgeX, curEdgeY, false, [dx ? "x" : "y"]);
   };
 
   const formatClock = (s: number) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
