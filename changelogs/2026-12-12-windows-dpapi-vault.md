@@ -1,0 +1,37 @@
+# Windows DPAPI vault hardening — 2026-12-12
+
+## Reason and scope
+
+The Windows desktop vault previously used one fixed DPAPI optional-entropy value for every origin and overwrote the committed file directly. Its clear operation deleted only the primary file and could leave an abandoned encrypted temporary copy after a process interruption. This change is limited to the Windows desktop vault and its tests; it does not change the E2EE wire protocol or the Web key-derivation contract.
+
+## Components
+
+- windows/DpapiVault.cs
+- windows/MainForm.cs
+- windows/HyperCord.Tests/DesktopConfigAndVaultTests.cs
+
+## Behavior before and after
+
+- New saves use the HCDPAPI2 marker and SHA-256 DPAPI entropy derived from the normalized server origin. A copied v2 blob therefore cannot be unprotected under a different origin.
+- Saves write to a unique sibling temporary file, flush the file contents to disk, and atomically replace the committed vault entry. Failed writes attempt to remove their temporary file.
+- Legacy v1 records remain readable with their historical fixed entropy. Loading a v1 record does not rewrite it; the next successful explicit save writes v2.
+- dpapi.clear reports its success status. It deletes the primary entry and all matching abandoned temporary files for that origin. It reports failure if any matching file cannot be deleted, including a locked temporary file, and does not delete another origin's temporary files.
+- The WebView bridge still returns the cached KEK to the trusted WebView. A repository-wide search found no tracked Web caller of dpapi.save, dpapi.load, or dpapi.clear; this PR does not establish active Web session custody or protect against same-origin malicious JavaScript.
+
+## Security impact and remaining limitations
+
+The v2 format adds origin binding to DPAPI user-scope protection and makes committed writes atomic. Legacy v1 remains a compatibility exception: it uses fixed application entropy, so a copied v1 blob can still decrypt from another origin slot for the same Windows user. The v2 cross-origin regression does not prove isolation of legacy v1 data.
+
+Older Windows desktop builds cannot read the new v2 file format. This is an intentional compatibility boundary rather than a silent migration guarantee. Before rolling back to an older desktop build, confirm that the user knows the account encryption password. After rollback, use normal sign-in and enter that password to derive the KEK again; do not rely on the DPAPI cache. The Web key model remains client-derived and memory-only, and the server has no recovery key. If the encryption password is unavailable, do not roll back on the assumption that the old desktop build can recover a v2 cache.
+
+Full account/device/generation binding, separate process custody, retirement of raw KEK export to WebView, and actual frame/navigation-generation isolation remain outside this PR. No platform migration or release activation is claimed.
+
+## Verification
+
+- On the preceding candidate head dde77b0f239b8de142db9bd8a5b9e52d45765f5c, GitHub Windows Desktop CI restored both locked projects, ran the Release test project with 40/40 tests passing, and published the self-contained Windows x64 client. The overall CI run was later cancelled while unrelated jobs were running; this is not a full CI pass.
+- The current implementation adds two Windows-only regressions for origin-scoped abandoned-temp cleanup and locked-temp failure/retry. Exact-head CI/Security results for the current candidate are pending; no pass is claimed until they complete.
+- Real Windows WebView2 application E2E and rollback against an installed previous desktop build have not been run.
+
+## Manual action
+
+Keep the account encryption password available when testing a rollback to a desktop build predating v2. After rollback, perform the ordinary login and unlock flow. Do not copy a v2 file into a v1 client or expect it to decrypt it.
