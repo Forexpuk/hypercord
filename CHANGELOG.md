@@ -2,6 +2,8 @@
 
 Security maintenance: [Dynamic voice media-key acceptance and installation fencing](changelogs/2026-12-12-voice-key-acceptance-guard.md) (no product release).
 
+Security: [Configured WebAuthn origins and default-port normalization](changelogs/2026-12-12-webauthn-origin-policy.md).
+
 Storage maintenance: [Upload lifecycle barriers for chunk commit, completion, and deletion](changelogs/2026-12-12-upload-lifecycle-barriers.md) (no product release).
 
 Security maintenance: [WebSocket live client access](changelogs/2026-12-12-ws-live-client-access.md) (no product release).
