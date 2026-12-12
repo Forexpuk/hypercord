@@ -336,10 +336,10 @@ def acquire(target, expected_deployment, predecessor, hours, *, now=None, return
             history_dir = _ensure_history_directory(target)
             _atomic_write_history(history_dir, prior_lease_id, raw_bytes)
         lease_path = target.directory / "acceptance-lease.json"
-        save(lease_path, lease)
+        lease_sha256 = save(lease_path, lease)
         if return_receipt:
             return {"lease_id": lease["lease_id"], "expires_at": lease["expires_at"],
-                    "lease_sha256": sha256_file(lease_path, 65536)}
+                    "lease_sha256": lease_sha256}
         return lease
 
 

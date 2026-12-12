@@ -102,11 +102,14 @@ def owned(path, *, directory=False):
 
 
 def save(path, record):
+    # Serialize once, before touching the destination. Callers that need a
+    # receipt can bind it to these exact bytes without a post-install read.
+    data = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
+    digest = "sha256:" + hashlib.sha256(data).hexdigest()
     fd, name = tempfile.mkstemp(prefix=".deployment-", dir=path.parent)
     try:
-        with os.fdopen(fd, "w") as out:
-            json.dump(record, out, sort_keys=True)
-            out.write("\n")
+        with os.fdopen(fd, "wb") as out:
+            out.write(data)
             out.flush()
             os.fsync(out.fileno())
         os.replace(name, path)
@@ -118,6 +121,7 @@ def save(path, record):
     finally:
         if os.path.exists(name):
             os.unlink(name)
+    return digest
 
 
 def retain_deployment_record(directory, record):

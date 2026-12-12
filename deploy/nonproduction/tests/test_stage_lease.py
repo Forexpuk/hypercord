@@ -6,6 +6,7 @@ import unittest
 import unittest.mock
 import os
 import json
+import hashlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from rollout import Refusal, Target, lease_active, private_record, require_stage_unleased, save
@@ -228,29 +229,46 @@ class StageLeaseHistoryTests(unittest.TestCase):
         stage_acceptance.revoke(target, replacement["lease_id"])
         self.assertEqual(private_record(path)["phase"], "revoked")
 
-    def test_acquisition_receipt_digest_computed_under_target_lock(self):
+    def test_acquisition_receipt_digest_uses_precomputed_bytes_under_target_lock(self):
         self._setup_minimal_stage()
         target = self.target("stage")
         path = self.directory / "acceptance-lease.json"
+        original_save = stage_acceptance.save
         original_hash = stage_acceptance.sha256_file
-        checks = []
+        saved_digests = []
 
-        def hash_while_locked(file, maximum=stage_acceptance.MAX_EVIDENCE_BYTES):
+        def save_while_locked(file, record):
+            digest = original_save(file, record)
             if file == path:
                 with self.assertRaisesRegex(Refusal, "holds the target lock"):
                     with rollout.target_lock(target):
-                        self.fail("receipt hash is outside the lock")
-                checks.append(file)
+                        self.fail("lease serialization/write is outside the target lock")
+                saved_digests.append(digest)
+            return digest
+
+        def forbid_post_install_lease_read(file, maximum=stage_acceptance.MAX_EVIDENCE_BYTES):
+            if file == path:
+                self.fail("acquisition receipt must not read the lease back after installation")
             return original_hash(file, maximum)
 
-        with unittest.mock.patch.object(stage_acceptance, "sha256_file", side_effect=hash_while_locked):
+        with unittest.mock.patch.object(stage_acceptance, "save", side_effect=save_while_locked), \
+                unittest.mock.patch.object(stage_acceptance, "sha256_file", side_effect=forbid_post_install_lease_read):
             receipt = stage_acceptance.acquire(target, "d" * 32, "sha256:" + "e" * 64,
                                                1, now=self.now, return_receipt=True)
-        self.assertEqual(checks, [path])
-        self.assertEqual(receipt["lease_sha256"], original_hash(path, 65536))
+        self.assertEqual(len(saved_digests), 1)
+        self.assertEqual(receipt["lease_sha256"], saved_digests[0])
+        self.assertEqual(receipt["lease_sha256"], "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest())
         self.assertEqual(receipt["lease_id"], private_record(path)["lease_id"])
         stage_acceptance.revoke(target, receipt["lease_id"])
         self.assertNotEqual(receipt["lease_sha256"], original_hash(path, 65536))
+
+    def test_save_returns_digest_of_exact_serialized_json(self):
+        path = self.directory / "serialized.json"
+        record = {"unicode": "✓", "z": 1, "a": [True, None]}
+        digest = rollout.save(path, record)
+        expected = (json.dumps(record, sort_keys=True) + "\n").encode("utf-8")
+        self.assertEqual(path.read_bytes(), expected)
+        self.assertEqual(digest, "sha256:" + hashlib.sha256(expected).hexdigest())
 
     def test_expired_lease_archival_exact_bytes_and_id_addressed(self):
         """Expired lease is archived with exact bytes to ID-addressed path."""
