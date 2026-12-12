@@ -107,6 +107,73 @@ class PromotionBudgetTests(unittest.TestCase):
             run.assert_not_called()
         self.assertEqual(rollout.bounded_timeout(120), 120)
 
+    def test_budget_refusal_before_candidate_spawn_recovers_predecessor(self):
+        self.exercise_candidate_launch_boundary(submitted=False)
+
+    def test_submitted_candidate_timeout_preserves_recovery_fence(self):
+        self.exercise_candidate_launch_boundary(submitted=True)
+
+    def exercise_candidate_launch_boundary(self, *, submitted):
+        import rollout
+        import subprocess
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        clock = [100.0]
+        predecessor = "sha256:" + "a" * 64
+        candidate = "sha256:" + "b" * 64
+        previous = {"container_id": "c" * 64, "image_id": predecessor,
+                    "policy_generation": {}, "runtime_shape": {}}
+        subject = {"production": previous, "candidate_digest": candidate, "candidate_image": candidate}
+        with tempfile.TemporaryDirectory() as directory:
+            prod = Mock()
+            prod.lab = True
+            prod.control = prod.directory = prod.deploy_dir = Path(directory)
+            prod.project = "fixture"
+            prod.state_path = prod.control / "promotion.json"
+            prod.image_env = prod.control / "image.env"
+            prod.reference.side_effect = lambda value: value
+            prod.image_digest.side_effect = lambda: prod.image_env.read_text().strip().split("=", 1)[1]
+            transaction.write_image_env(prod.image_env, predecessor)
+            prod.container.return_value = {"Id": previous["container_id"], "Image": predecessor,
+                                           "State": {"Running": False}}
+            prod.policy_generation.return_value = previous["policy_generation"]
+            prod.observe.return_value = previous
+            # Exercise the actual Production.compose and Docker wrapper. Only
+            # the OS process execution and Docker observations are simulated.
+            prod.compose.side_effect = lambda *a, **kw: transaction.Production.compose(prod, *a, **kw)
+            launched = []
+            def run(args, **kwargs):
+                launched.append(args)
+                if "up" in args:
+                    raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+                return SimpleNamespace(returncode=0, stdout=b"ok")
+            def final_approval(*args):
+                if not submitted:
+                    clock[0] += rollout.PROMOTION_WORK_SECONDS
+            with patch.object(rollout.time, "monotonic", side_effect=lambda: clock[0]), \
+                    patch.object(rollout.subprocess, "run", side_effect=run), \
+                    patch.object(transaction, "target_lock", side_effect=lambda _: nullcontext()), \
+                    patch.object(transaction, "full_subject", return_value=subject), \
+                    patch.object(transaction, "signed_approval", return_value="approved"), \
+                    patch.object(transaction, "require_current_approval", side_effect=final_approval), \
+                    patch.object(transaction, "preflight_backup"), \
+                    patch.object(transaction, "backup", return_value={"fixture": True}), \
+                    patch.object(transaction, "require_forward_version"), \
+                    patch.object(transaction, "inspect", return_value={"Id": candidate}):
+                if submitted:
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        transaction.promote(Mock(), prod, "fixture", predecessor)
+                else:
+                    with self.assertRaisesRegex(Refusal, "budget exhausted"):
+                        transaction.promote(Mock(), prod, "fixture", predecessor)
+            self.assertEqual(sum("up" in cmd for cmd in launched), int(submitted))
+            self.assertEqual(sum("stop" in cmd for cmd in launched), 2 if submitted else 1)
+            self.assertEqual(sum(cmd[-2:] == ["start", previous["container_id"]] for cmd in launched),
+                             0 if submitted else 1)
+            self.assertEqual(prod.image_digest(), candidate if submitted else predecessor)
+            self.assertEqual(rollout.private_record(prod.state_path)["phase"],
+                             "recovery-required" if submitted else "aborted")
+
     def test_recovery_has_separate_budget_after_work_expires(self):
         self.exercise_recovery_budget(expire_recovery=False)
 

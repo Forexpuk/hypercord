@@ -19,7 +19,7 @@ from types import SimpleNamespace
 import uuid
 
 from candidate_evidence import Invalid
-from rollout import (BACKUP_IMAGE, DIGEST, IMAGE, Refusal, backup, docker, inspect, load_target,
+from rollout import (BACKUP_IMAGE, DIGEST, IMAGE, Refusal, DockerLaunchRefused, backup, docker, inspect, load_target,
                      owned, private_record, private_record_snapshot, require, retain_deployment_record, save, stage_lease, target_lock,
                      PROMOTION_WORK_SECONDS, PROMOTION_RECOVERY_SECONDS, command_deadline,
                      bounded_timeout, check_deadline)
@@ -527,8 +527,14 @@ def _promote(stage, prod, lease_id, predecessor, *, wait, expected_request, reco
             check_deadline()
             require_current_approval(prod, subject, approval_digest)
             candidate_started = True
-            prod.compose("up", "-d", "--no-deps", "--pull", "never", "--wait",
-                         "--wait-timeout", str(wait), "server", timeout=wait + 30)
+            try:
+                prod.compose("up", "-d", "--no-deps", "--pull", "never", "--wait",
+                             "--wait-timeout", str(wait), "server", timeout=wait + 30)
+            except DockerLaunchRefused:
+                # No Compose subprocess was submitted. Only this specific
+                # admission refusal can safely use exact-predecessor recovery.
+                candidate_started = False
+                raise
             observed = prod.observe(candidate, healthy=True, expected_image=subject["candidate_image"])
             require(observed["runtime_shape"] == previous["runtime_shape"]
                     and observed["policy_generation"] == previous["policy_generation"],

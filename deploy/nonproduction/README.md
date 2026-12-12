@@ -513,7 +513,11 @@ never treat timeout as proof of completed rollback. The durable pending
 or recovery-required record remains authoritative and requires reconciliation.
 
 If a failure occurs before candidate execution, restart only the exact
-previous container if its policy and identity remain compatible. This
+previous container if its policy and identity remain compatible. A Docker
+command refused by the work budget before subprocess creation is also a
+pre-execution failure; the distinct recovery budget may restore the exact
+predecessor. A subprocess timeout or other uncertain submission failure
+is not proof that the candidate did not execute. Restarting the predecessor
 changes its start timestamp; a retry requires a fresh approval subject.
 Once the candidate may have executed, stop it and retain the candidate
 image reference, archive and `recovery-required` record. Never restart

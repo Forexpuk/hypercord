@@ -127,3 +127,5 @@
 - Sync the STAGE history parent directory on both initial creation and retry before replacing an expired or revoked lease. Regression confirms two successive injected sync failures preserve the previous lease and a subsequent successful retry retains exact old bytes. 145 infrastructure, 26 root-container STAGE and 25 release automation tests passed.
 
 - Recheck the STAGE lease identity and expiration after the final observation before returning review acceptance. Clarify immutable alias retry behavior: existing agreed aliases are rescanned, not rebuilt. 146 infrastructure, 27 root-container STAGE and 25 release automation tests passed.
+
+- Distinguish Docker budget admission refusal before process creation from a possibly submitted candidate operation. Recover the exact predecessor only in the former case, preserving existing fencing for all uncertain execution failures. 148 infrastructure and 25 release automation tests passed; the targeted real isolated Docker recovery regression passed using a cached application image. Full exact-head E2E remains required.

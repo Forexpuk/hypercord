@@ -330,6 +330,30 @@ def main():
             assert aborted["phase"] == "aborted" and aborted["backup"]
             assert prod.observe(image, healthy=True)["container_id"] == original["container_id"]
 
+            # Inject budget expiry after the final approval check, while using
+            # the real Docker wrapper and a real isolated predecessor container.
+            import rollout as engine
+            subject = prepare(stage, prod, lease_id, image)
+            sign_approval(prod, subject, prod_key)
+            real_current_approval = transaction.require_current_approval
+            expired = [False]
+            def expire_before_launch(target, approved_subject, expected_digest):
+                real_current_approval(target, approved_subject, expected_digest)
+                if target.image_digest() == good:
+                    expired[0] = True
+                    # The outer promotion command_deadline restores this
+                    # context, and recovery installs its own bounded deadline.
+                    engine._COMMAND_DEADLINE.set(time.monotonic())
+            with patch.object(transaction, "require_current_approval", side_effect=expire_before_launch):
+                rejected(lambda: promote(stage, prod, lease_id, image), "budget exhausted")
+            assert expired[0], "Final candidate launch boundary was not reached"
+            boundary_record = private_record(prod.state_path)
+            assert boundary_record["phase"] == "aborted" and boundary_record["backup"]
+            assert prod.image_digest() == image
+            assert prod.observe(image, healthy=True)["container_id"] == original["container_id"]
+            assert dev.container(image)["Id"] == dev_id and stage.container(good)["Id"] == stage_id
+            print("PASS: pre-launch budget refusal restored exact predecessor without candidate execution")
+
             subject = prepare(stage, prod, lease_id, image)
             sign_approval(prod, subject, prod_key)
             request = make_request(private_record(stage.directory / "candidate.json"), lease_id, image,

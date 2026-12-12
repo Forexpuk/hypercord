@@ -68,6 +68,10 @@ class Refusal(RuntimeError):
     pass
 
 
+class DockerLaunchRefused(Refusal):
+    """The Docker command was refused before calling subprocess.run."""
+
+
 def require(condition, reason):
     if not condition:
         raise Refusal(reason)
@@ -78,9 +82,15 @@ def docker(*args, env=None, stdout=subprocess.PIPE, timeout=120):
     clean = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/root" if os.geteuid() == 0 else os.environ.get("HOME", "/root")}
     if env:
         clean.update(env)
+    try:
+        limit = bounded_timeout(timeout)
+    except Refusal as exc:
+        # Only admission failures before subprocess creation carry this type.
+        # A timeout or error from subprocess.run is not proof of no execution.
+        raise DockerLaunchRefused(str(exc)) from exc
     result = subprocess.run(
         ["docker", "--host", "unix:///var/run/docker.sock", *args],
-        env=clean, stdout=stdout, stderr=subprocess.PIPE, timeout=bounded_timeout(timeout), check=False,
+        env=clean, stdout=stdout, stderr=subprocess.PIPE, timeout=limit, check=False,
     )
     if result.returncode:
         # Docker/Compose diagnostics can contain runtime environment values.
