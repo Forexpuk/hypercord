@@ -13,7 +13,7 @@ import (
 	"hypercord/server/internal/store"
 )
 
-type recordedPush struct {
+type deferredRecordedPush struct {
 	token string
 	title string
 	body  string
@@ -22,7 +22,7 @@ type recordedPush struct {
 
 type mockDeferredPushSender struct {
 	mu     sync.Mutex
-	sent   []recordedPush
+	sent   []deferredRecordedPush
 	err    error
 	onSend func()
 	wg     *sync.WaitGroup
@@ -31,7 +31,7 @@ type mockDeferredPushSender struct {
 
 func (m *mockDeferredPushSender) Send(_ context.Context, token, title, body, kind string) error {
 	m.mu.Lock()
-	m.sent = append(m.sent, recordedPush{token: token, title: title, body: body, kind: kind})
+	m.sent = append(m.sent, deferredRecordedPush{token: token, title: title, body: body, kind: kind})
 	m.count++
 	err := m.err
 	onSend := m.onSend
@@ -46,10 +46,10 @@ func (m *mockDeferredPushSender) Send(_ context.Context, token, title, body, kin
 	return err
 }
 
-func (m *mockDeferredPushSender) snapshot() []recordedPush {
+func (m *mockDeferredPushSender) snapshot() []deferredRecordedPush {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]recordedPush, len(m.sent))
+	out := make([]deferredRecordedPush, len(m.sent))
 	copy(out, m.sent)
 	return out
 }

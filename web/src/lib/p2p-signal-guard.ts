@@ -123,15 +123,23 @@ export function appendBoundedIceCandidate(
   return true;
 }
 
+export function isRemoteSeqFresh(
+  store: Record<string, number>,
+  key: string,
+  seq: number,
+): boolean {
+  if (!key || !Number.isSafeInteger(seq) || seq <= 0) return false;
+  const prev = store[key] || 0;
+  return seq > prev;
+}
+
 export function trackBoundedRemoteSeq(
   store: Record<string, number>,
   key: string,
   seq: number,
   maxEntries = MAX_TRACKED_REMOTE_SEQS,
 ): boolean {
-  if (!key || !Number.isFinite(seq)) return false;
-  const prev = store[key] || 0;
-  if (seq <= prev) return false;
+  if (!isRemoteSeqFresh(store, key, seq)) return false;
   if (!(key in store)) {
     const keys = Object.keys(store);
     if (keys.length >= maxEntries) {
@@ -140,6 +148,100 @@ export function trackBoundedRemoteSeq(
   }
   store[key] = seq;
   return true;
+}
+
+export interface IncomingSignalAuthParams {
+  roomKeys: Record<string, string>;
+  selfDeviceId: string;
+  callId: string;
+  fromDeviceId: string;
+  seq: number;
+  blob: string;
+  nonce: string;
+  seqStore: Record<string, number>;
+  decrypt: (
+    roomKeyB64: string,
+    callId: string,
+    fromDeviceId: string,
+    seq: number,
+    blob: string,
+    nonce: string,
+  ) => Record<string, unknown>;
+  maxEntries?: number;
+}
+
+export interface AuthenticatedIncomingSignal {
+  msg: Record<string, unknown>;
+  epoch: number;
+}
+
+/**
+ * Authenticates an incoming encrypted call signal before committing replay
+ * state. Failed AEAD decryptions, malformed payloads, or invalid sequence
+ * numbers leave `seqStore` untouched so unauthenticated packets cannot
+ * advance or evict remote sequence tracking.
+ */
+export function authenticateAndTrackIncomingSignal(
+  params: IncomingSignalAuthParams,
+): AuthenticatedIncomingSignal | null {
+  const {
+    roomKeys,
+    selfDeviceId,
+    callId,
+    fromDeviceId,
+    seq,
+    blob,
+    nonce,
+    seqStore,
+    decrypt,
+    maxEntries = MAX_TRACKED_REMOTE_SEQS,
+  } = params;
+
+  if (!callId || !fromDeviceId || fromDeviceId === selfDeviceId || !blob || !nonce) {
+    return null;
+  }
+
+  const epochs = Object.keys(roomKeys)
+    .map(Number)
+    .filter((n) => Number.isFinite(n))
+    .sort((a, b) => b - a);
+  if (epochs.length === 0) {
+    return null;
+  }
+
+  const key = `${callId}:${fromDeviceId}`;
+  // Read-only replay preflight: avoid unnecessary decrypt work on stale/invalid seqs
+  // while leaving `seqStore` untouched until AEAD authentication succeeds.
+  if (!isRemoteSeqFresh(seqStore, key, seq)) {
+    return null;
+  }
+
+  let msg: Record<string, unknown> | null = null;
+  let matchedEpoch = 0;
+  for (const ep of epochs) {
+    const rkB64 = roomKeys[String(ep)];
+    if (!rkB64) continue;
+    try {
+      const dec = decrypt(rkB64, callId, fromDeviceId, seq, blob, nonce);
+      if (typeof dec === "object" && dec !== null && !Array.isArray(dec)) {
+        msg = dec;
+        matchedEpoch = ep;
+        break;
+      }
+    } catch {
+      // Try earlier retained epochs without mutating replay state.
+    }
+  }
+
+  if (!msg) {
+    return null;
+  }
+
+  if (!trackBoundedRemoteSeq(seqStore, key, seq, maxEntries)) {
+    return null;
+  }
+
+  return { msg, epoch: matchedEpoch };
 }
 
 export class IncomingFileP2PRateLimiter {

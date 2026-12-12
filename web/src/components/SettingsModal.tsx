@@ -167,6 +167,7 @@ export function SettingsModal({
   onMembersChanged,
   onReissueRoomKey,
   onRegisterPqcKey,
+  onSignPasskeyRegistrationChallenge,
   pqcSeed,
   onLogout,
   onSaveProfile,
@@ -189,6 +190,12 @@ export function SettingsModal({
   onMembersChanged?: () => Promise<void> | void;
   onReissueRoomKey: () => Promise<void>;
   onRegisterPqcKey?: (seed64: Uint8Array, publicKey: Uint8Array) => Promise<void>;
+  onSignPasskeyRegistrationChallenge?: (
+    challenge: string,
+    credentialId: Uint8Array,
+    clientDataJSON: Uint8Array,
+    registrationPayload: Uint8Array,
+  ) => string;
   pqcSeed?: string;
   onLogout: () => void;
   onSaveProfile: (statusText: string, statusColor: string, displayName: string, bio: string, avatarColor: string, avatarUrl: string) => Promise<void>;
@@ -1462,7 +1469,7 @@ export function SettingsModal({
                   <div className="text-sm font-semibold text-white">Эпоха #{currentEpoch || 1}</div>
                 </div>
 
-                <SecurityV2Panel token={token} role={role} pqcSeed={pqcSeed} onRegisterPqcKey={onRegisterPqcKey} />
+                <SecurityV2Panel token={token} role={role} pqcSeed={pqcSeed} onRegisterPqcKey={onRegisterPqcKey} onSignPasskeyRegistrationChallenge={onSignPasskeyRegistrationChallenge} />
 
                 <div className="border-t border-zinc-800 pt-4">
                   <div className="mb-3 flex items-center justify-between">

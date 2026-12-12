@@ -38,15 +38,15 @@ func (p *fixtureBoardPort) Clear(board, actor string) (map[string]any, error) {
 }
 
 func TestWhiteboardToolHandlersUseOnlyInjectedPort(t *testing.T) {
-	// No Core store or Hub in this handler-level test. The actual HTTP/WS
-	// integration and authorization gates are separately exercised in API E2E.
+	// No Core store or Hub in this handler-level test. Use the bootstrap actor
+	// to isolate port delegation; permission checks have dedicated tests below.
 	s := &Server{tools: make(map[string]ToolDef)}
 	port := &fixtureBoardPort{}
 	s.registerWhiteboardTools(port)
 	if len(s.tools) != 5 || len(s.toolOrder) != 5 {
 		t.Fatal("whiteboard registrations changed")
 	}
-	actor := &Actor{UserID: "fixture-actor"}
+	actor := &Actor{UserID: "fixture-actor", IsBootstrap: true}
 	for _, tc := range []struct {
 		name, scope string
 		args        map[string]any
@@ -75,5 +75,23 @@ func TestWhiteboardToolHandlersUseOnlyInjectedPort(t *testing.T) {
 	tool := s.tools["whiteboard_clear"]
 	if result, err := tool.Handler(context.Background(), actor, map[string]any{"board_id": "fixture"}); result != nil || !errors.Is(err, port.err) {
 		t.Fatal("port error lost")
+	}
+}
+
+func TestWhiteboardMutationsFailClosedWithoutPermissionStore(t *testing.T) {
+	s := &Server{tools: make(map[string]ToolDef)}
+	port := &fixtureBoardPort{}
+	s.registerWhiteboardTools(port)
+	actor := &Actor{UserID: "fixture-actor"}
+
+	tool := s.tools["whiteboard_upsert_element"]
+	_, err := tool.Handler(context.Background(), actor, map[string]any{
+		"id": "must-not-write", "board_id": "fixture", "kind": "rect", "data": map[string]any{"x": 1},
+	})
+	if !errors.Is(err, errForbidden) {
+		t.Fatalf("mutation without a permission store must fail closed, got %v", err)
+	}
+	if len(port.calls) != 0 {
+		t.Fatalf("whiteboard port was called without authorization: %v", port.calls)
 	}
 }

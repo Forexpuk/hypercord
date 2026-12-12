@@ -156,6 +156,7 @@ class WebSoundManager {
 export const soundManager = new WebSoundManager();
 
 export interface HyperCordAndroidBridge {
+  isWebAuthnSupported?: () => boolean;
   showNotification?: (title: string, body: string, kind?: string) => void;
   setSession?: (token: string, userId: string, baseUrl: string) => void;
   clearSession?: () => void;

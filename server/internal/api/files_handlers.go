@@ -8,12 +8,39 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"hypercord/server/internal/store"
 )
+
+func (s *Server) acquireUploadLock(uploadID string) (*sync.RWMutex, func()) {
+	s.uploadLocksMu.Lock()
+	if s.uploadLocks == nil {
+		s.uploadLocks = make(map[string]*uploadLockEntry)
+	}
+	entry := s.uploadLocks[uploadID]
+	if entry == nil {
+		entry = &uploadLockEntry{}
+		s.uploadLocks[uploadID] = entry
+	}
+	entry.refs++
+	s.uploadLocksMu.Unlock()
+
+	var once sync.Once
+	return &entry.mu, func() {
+		once.Do(func() {
+			s.uploadLocksMu.Lock()
+			entry.refs--
+			if entry.refs <= 0 {
+				delete(s.uploadLocks, uploadID)
+			}
+			s.uploadLocksMu.Unlock()
+		})
+	}
+}
 
 const maxUploadChunkBytes int64 = 4 << 20
 
@@ -68,6 +95,8 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
 	uploadID := uuid.NewString()
 	now := time.Now().Unix()
 	var exp *int64
@@ -84,7 +113,23 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:      now,
 		ExpiresAt:      exp,
 	}
+	// Prepare a fresh, empty directory before committing the reservation.
+	// Filesystem setup failures must not require compensating database deletes.
+	uploadsRoot := filepath.Join(s.store.DataDir, "uploads")
+	if err := os.MkdirAll(uploadsRoot, 0o700); err != nil {
+		writeErr(w, http.StatusInternalServerError, "fs error")
+		return
+	}
+	uploadDir := filepath.Join(uploadsRoot, uploadID)
+	if err := os.Mkdir(uploadDir, 0o700); err != nil {
+		writeErr(w, http.StatusInternalServerError, "fs error")
+		return
+	}
 	if err := s.store.CreateBlobWithinQuota(blob, s.cfg.StorageQuotaBytes); err != nil {
+		// No upload ID was published. Remove only the new empty directory.
+		if cleanupErr := os.Remove(uploadDir); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
+			s.log.Warn("remove unused upload directory failed", "blob_id", uploadID, "err", cleanupErr)
+		}
 		if errors.Is(err, store.ErrUploadLimitReached) {
 			writeErr(w, http.StatusTooManyRequests, "file count or active upload limit reached")
 		} else if errors.Is(err, store.ErrQuotaExceeded) {
@@ -92,11 +137,6 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		} else {
 			writeErr(w, http.StatusInternalServerError, "db error")
 		}
-		return
-	}
-	if err := os.MkdirAll(filepath.Join(s.store.DataDir, "uploads", uploadID), 0o700); err != nil {
-		_ = s.store.DeleteBlob(uploadID)
-		writeErr(w, http.StatusInternalServerError, "fs error")
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"upload_id": uploadID})
@@ -129,12 +169,12 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	uploadDir := filepath.Join(s.store.DataDir, "uploads", uploadID)
-	if err := os.MkdirAll(uploadDir, 0o700); err != nil {
+	uploadsRoot := filepath.Join(s.store.DataDir, "uploads")
+	if err := os.MkdirAll(uploadsRoot, 0o700); err != nil {
 		writeErr(w, http.StatusInternalServerError, "fs error")
 		return
 	}
-	tmp, err := os.CreateTemp(uploadDir, fmt.Sprintf(".%d-*.part", n))
+	tmp, err := os.CreateTemp(uploadsRoot, fmt.Sprintf(".staging-%s-%d-*.part", uploadID, n))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "fs error")
 		return
@@ -159,6 +199,25 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := tmp.Close(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "write error")
+		return
+	}
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
+	uploadLock, releaseUploadLock := s.acquireUploadLock(uploadID)
+	uploadLock.RLock()
+	defer func() {
+		uploadLock.RUnlock()
+		releaseUploadLock()
+	}()
+	current, curErr := s.store.GetBlob(uploadID)
+	if curErr != nil || current.Status != "uploading" || current.UploaderUserID != userID ||
+		(current.ExpiresAt != nil && *current.ExpiresAt < time.Now().Unix()) {
+		writeErr(w, http.StatusConflict, "upload is no longer accepting chunks")
+		return
+	}
+	uploadDir := filepath.Join(uploadsRoot, uploadID)
+	if err := os.MkdirAll(uploadDir, 0o700); err != nil {
+		writeErr(w, http.StatusInternalServerError, "fs error")
 		return
 	}
 	chunkPath := filepath.Join(uploadDir, fmt.Sprintf("%d.part", n))
@@ -210,12 +269,20 @@ func (s *Server) handleUploadStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	uploadID := r.PathValue("upload_id")
 	if !validBlobID(uploadID) {
 		writeErr(w, http.StatusBadRequest, "invalid upload_id")
 		return
 	}
+	uploadLock, releaseUploadLock := s.acquireUploadLock(uploadID)
+	uploadLock.Lock()
+	defer func() {
+		uploadLock.Unlock()
+		releaseUploadLock()
+	}()
 	b, err := s.store.GetBlob(uploadID)
 	if err == nil && b.ExpiresAt != nil && *b.ExpiresAt < time.Now().Unix() {
 		writeErr(w, http.StatusNotFound, "blob not found")
@@ -356,27 +423,35 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"files": blobs})
 }
 
-func (s *Server) removeUploadArtifacts(blobID string) {
+func (s *Server) removeUploadArtifacts(blobID string) bool {
 	if !validBlobID(blobID) {
 		s.log.Warn("skip upload cleanup for invalid blob identifier", "blob_id", blobID)
-		return
+		return false
 	}
 	if err := os.RemoveAll(filepath.Join(s.store.DataDir, "uploads", blobID)); err != nil {
 		s.log.Warn("remove upload chunks failed", "blob_id", blobID, "err", err)
+		return false
 	}
+	return true
 }
 
-func (s *Server) removeBlobArtifacts(blobID string) {
+func (s *Server) removeBlobArtifacts(blobID string) bool {
 	if !validBlobID(blobID) {
 		s.log.Warn("skip blob cleanup for invalid identifier", "blob_id", blobID)
-		return
+		return false
 	}
 	blobPath := filepath.Join(s.store.DataDir, "blobs", blobID[:2], blobID)
+	blobRemoved := true
 	if err := os.Remove(blobPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		s.log.Warn("remove blob file failed", "blob_id", blobID, "err", err)
+		blobRemoved = false
 	}
-	s.removeUploadArtifacts(blobID)
-	_ = os.Remove(filepath.Dir(blobPath))
+	uploadsRemoved := s.removeUploadArtifacts(blobID)
+	if blobRemoved && uploadsRemoved {
+		_ = os.Remove(filepath.Dir(blobPath))
+		return true
+	}
+	return false
 }
 
 func (s *Server) handleDeleteAllFiles(w http.ResponseWriter, r *http.Request) {
@@ -385,24 +460,38 @@ func (s *Server) handleDeleteAllFiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "admin only")
 		return
 	}
+	// Delete-all is a global lifecycle barrier: it must wait for all in-flight
+	// chunk commits/completions and prevent new uploads until disk cleanup ends.
+	s.uploadLifecycleMu.Lock()
+	defer s.uploadLifecycleMu.Unlock()
 	ids, err := s.store.DeleteAllBlobs()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db error")
 		return
 	}
 	for _, id := range ids {
-		s.removeBlobArtifacts(id)
+		if s.removeBlobArtifacts(id) {
+			_ = s.store.CompletePendingBlobDeletion(id)
+		}
 	}
 	s.hub.BroadcastEvent("file.deleted", map[string]any{"all": true}, "")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": len(ids)})
 }
 
 func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
 	blobID := r.PathValue("blob_id")
 	if !validBlobID(blobID) {
 		writeErr(w, http.StatusBadRequest, "invalid blob_id")
 		return
 	}
+	uploadLock, releaseUploadLock := s.acquireUploadLock(blobID)
+	uploadLock.Lock()
+	defer func() {
+		uploadLock.Unlock()
+		releaseUploadLock()
+	}()
 	b, err := s.store.GetBlob(blobID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "file not found")
@@ -423,7 +512,9 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "db error")
 		return
 	}
-	s.removeBlobArtifacts(blobID)
+	if s.removeBlobArtifacts(blobID) {
+		_ = s.store.CompletePendingBlobDeletion(blobID)
+	}
 	s.hub.BroadcastEvent("file.deleted", map[string]any{"blob_id": blobID}, "")
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

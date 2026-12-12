@@ -121,6 +121,12 @@ jobs:
           dependency-graph: disabled
           cache-disabled: true
 
+      - name: Collect release Android runtime licence candidates
+        shell: bash
+        run: |
+          (cd android && ./gradlew --dependency-verification=strict :app:exportReleaseRuntimeNoticeInputs --no-configuration-cache --no-daemon --stacktrace)
+          python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/release.json --lock android/app/gradle.lockfile --supplements android/third-party-notices --verification android/gradle/verification-metadata.xml --out android/app/build/generated/licenseAssets/release/hypercord-licenses
+
       - name: Validate signing secrets and materialize temporary keystore
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -147,6 +153,9 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew --dependency-verification=strict :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify packaged release Android licence notices
+        run: python3 scripts/collect_android_notices.py verify --apk android/app/build/outputs/apk/release/app-release.apk --out android/app/build/generated/licenseAssets/release/hypercord-licenses
 
       - name: Verify APK signature and prepare release artifact
         shell: bash
@@ -202,7 +211,11 @@ jobs:
           --no-restore
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:HyperCordExportLicenseInputs=true
           -o artifacts/windows
+
+      - name: Collect exact Windows publish package notice candidates
+        run: python scripts/collect_windows_notices.py --assets windows/obj/project.assets.json --lock windows/packages.lock.json --runtime-inputs windows/obj/hypercord-runtime-notice-inputs.txt --out artifacts/windows/HyperCord-windows-notices.zip
 
       - name: Prepare Windows release artifact (optional Authenticode signing)
         env:
@@ -212,6 +225,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force release | Out-Null
           Copy-Item artifacts/windows/HyperCord.exe release/HyperCord-win-x64.exe
+          Copy-Item artifacts/windows/HyperCord-windows-notices.zip release/HyperCord-windows-notices.zip
           if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64) -and -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)) {
             $pfxPath = Join-Path $env:RUNNER_TEMP "hypercord-code-sign.pfx"
             try {
@@ -232,7 +246,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hypercord-windows-release
-          path: release/HyperCord-win-x64.exe
+          path: |
+            release/HyperCord-win-x64.exe
+            release/HyperCord-windows-notices.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -262,11 +278,22 @@ jobs:
         working-directory: linux
         run: cargo build --release --features tauri-gui --locked
 
+      - name: Collect Rust candidate notices and ELF dependency metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo metadata --manifest-path linux/Cargo.toml --locked --format-version 1 --features tauri-gui --filter-platform x86_64-unknown-linux-gnu > "$RUNNER_TEMP/cargo-license-metadata.json"
+          python3 scripts/collect_cargo_notices.py --metadata "$RUNNER_TEMP/cargo-license-metadata.json" --out linux/target/release/licenses --supplements linux/third-party-notices --lock linux/Cargo.lock
+          readelf -d linux/target/release/hypercord-linux > linux/target/release/licenses/ELF_DYNAMIC.txt
+          test -s linux/target/release/licenses/RUST_THIRD_PARTY_NOTICES.txt
+          test -s linux/target/release/licenses/CARGO_LICENSE_INVENTORY.json
+
       - name: Package Linux release archive
         shell: bash
         run: |
           mkdir -p release
-          tar -C linux/target/release -czf release/HyperCord-linux-x86_64.tar.gz hypercord-linux
+          tar -C linux/target/release -czf release/HyperCord-linux-x86_64.tar.gz hypercord-linux licenses
+          tar -tzf release/HyperCord-linux-x86_64.tar.gz | grep -Fx licenses/RUST_THIRD_PARTY_NOTICES.txt
 
       - name: Upload Linux release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -307,6 +334,20 @@ jobs:
           CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ../release/hypercord-monitor-migrate-linux-amd64 ./cmd/monitor-migrate
           CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o ../release/hypercord-monitor-migrate-linux-arm64 ./cmd/monitor-migrate
 
+      - name: Preserve Go toolchain notices for the CLI release
+        working-directory: server
+        shell: bash
+        run: |
+          goroot="$(go env GOROOT)"
+          cp "$goroot/LICENSE" ../release/hypercord-go-LICENSE.txt
+          cp "$goroot/PATENTS" ../release/hypercord-go-PATENTS.txt
+          test -s ../release/hypercord-go-LICENSE.txt
+          test -s ../release/hypercord-go-PATENTS.txt
+          go run ./tools/collect-notices -out ../release/hypercord-go-THIRD_PARTY_NOTICES.txt \
+            ../release/hypercord-mcp-linux-amd64 ../release/hypercord-mcp-linux-arm64 \
+            ../release/hypercord-mcp-windows-amd64.exe ../release/hypercord-mcp-darwin-arm64 \
+            ../release/hypercord-monitor-migrate-linux-amd64 ../release/hypercord-monitor-migrate-linux-arm64
+
       - name: Upload MCP and monitor migration CLI binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -318,6 +359,9 @@ jobs:
             release/hypercord-mcp-darwin-arm64
             release/hypercord-monitor-migrate-linux-amd64
             release/hypercord-monitor-migrate-linux-arm64
+            release/hypercord-go-LICENSE.txt
+            release/hypercord-go-PATENTS.txt
+            release/hypercord-go-THIRD_PARTY_NOTICES.txt
           if-no-files-found: error
           retention-days: 14
 
@@ -398,11 +442,13 @@ jobs:
           cd release || exit
           sha256sum HyperCord-android.apk > HyperCord-android.apk.sha256
           sha256sum HyperCord-win-x64.exe > HyperCord-win-x64.exe.sha256
+          sha256sum HyperCord-windows-notices.zip > HyperCord-windows-notices.zip.sha256
           sha256sum HyperCord-linux-x86_64.tar.gz > HyperCord-linux-x86_64.tar.gz.sha256
           sha256sum hypercord-sbom.cdx.json > hypercord-sbom.cdx.json.sha256
           sha256sum \
             HyperCord-android.apk \
             HyperCord-win-x64.exe \
+            HyperCord-windows-notices.zip \
             HyperCord-linux-x86_64.tar.gz \
             hypercord-mcp-linux-amd64 \
             hypercord-mcp-linux-arm64 \
@@ -410,6 +456,9 @@ jobs:
             hypercord-mcp-darwin-arm64 \
             hypercord-monitor-migrate-linux-amd64 \
             hypercord-monitor-migrate-linux-arm64 \
+            hypercord-go-LICENSE.txt \
+            hypercord-go-PATENTS.txt \
+            hypercord-go-THIRD_PARTY_NOTICES.txt \
             hypercord-sbom.cdx.json > SHA256SUMS
 
       - name: Scan release binaries and packaged files with YARA-X
@@ -479,6 +528,7 @@ jobs:
           subject-path: |
             release/HyperCord-android.apk
             release/HyperCord-win-x64.exe
+            release/HyperCord-windows-notices.zip
             release/HyperCord-linux-x86_64.tar.gz
             release/hypercord-mcp-linux-amd64
             release/hypercord-mcp-linux-arm64
@@ -486,8 +536,12 @@ jobs:
             release/hypercord-mcp-darwin-arm64
             release/hypercord-monitor-migrate-linux-amd64
             release/hypercord-monitor-migrate-linux-arm64
+            release/hypercord-go-LICENSE.txt
+            release/hypercord-go-PATENTS.txt
+            release/hypercord-go-THIRD_PARTY_NOTICES.txt
             release/HyperCord-android.apk.sha256
             release/HyperCord-win-x64.exe.sha256
+            release/HyperCord-windows-notices.zip.sha256
             release/HyperCord-linux-x86_64.tar.gz.sha256
             release/hypercord-sbom.cdx.json
 
@@ -530,7 +584,9 @@ jobs:
           make_latest: false
           files: |
             release/HyperCord-win-x64.exe
+            release/HyperCord-windows-notices.zip
             release/HyperCord-win-x64.exe.sha256
+            release/HyperCord-windows-notices.zip.sha256
 
       - name: Update Linux latest release alias
         uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
@@ -561,6 +617,7 @@ jobs:
           files: |
             release/HyperCord-android.apk
             release/HyperCord-win-x64.exe
+            release/HyperCord-windows-notices.zip
             release/HyperCord-linux-x86_64.tar.gz
             release/hypercord-mcp-linux-amd64
             release/hypercord-mcp-linux-arm64
@@ -568,8 +625,12 @@ jobs:
             release/hypercord-mcp-darwin-arm64
             release/hypercord-monitor-migrate-linux-amd64
             release/hypercord-monitor-migrate-linux-arm64
+            release/hypercord-go-LICENSE.txt
+            release/hypercord-go-PATENTS.txt
+            release/hypercord-go-THIRD_PARTY_NOTICES.txt
             release/HyperCord-android.apk.sha256
             release/HyperCord-win-x64.exe.sha256
+            release/HyperCord-windows-notices.zip.sha256
             release/HyperCord-linux-x86_64.tar.gz.sha256
             release/hypercord-sbom.cdx.json
             release/hypercord-sbom.cdx.json.sha256
@@ -678,6 +739,37 @@ jobs:
               --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 \
               "ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST"
           done
+
+      - name: Record Alpine source provenance for both candidate platforms
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          image="ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST"
+          mkdir -p "$RUNNER_TEMP/trivy-license-cache"
+          for arch in amd64 arm64; do
+            mkdir -p "alpine-release-inventory/$arch"
+            docker pull --platform "linux/$arch" "$image"
+            docker run --rm \
+              -v "$DOCKER_CONFIG:/root/.docker:ro" \
+              -v "$RUNNER_TEMP/trivy-license-cache:/root/.cache" \
+              -v "$GITHUB_WORKSPACE/alpine-release-inventory:/reports" \
+              aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+              image --platform "linux/$arch" --image-src remote --scanners license --pkg-types os,library \
+              --format json --output "/reports/$arch/trivy.json" "$image"
+            bash scripts/capture-alpine-source-inventory.sh "$image" "$arch" \
+              "alpine-release-inventory/$arch/trivy.json" "alpine-release-inventory/$arch"
+          done
+
+      - name: Upload candidate Alpine source inventories
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-alpine-source-inventory
+          path: alpine-release-inventory/
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Promote scanned digest to version and commit tags
         env:

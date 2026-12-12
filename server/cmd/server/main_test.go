@@ -5,8 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"hypercord/server/internal/store"
 )
 
 func TestCleanupExpiredArtifactsRemovesBlobAndChunksAndRejectsTraversal(t *testing.T) {
@@ -86,5 +88,100 @@ func TestCleanupExpiredSharedMediaArtifactsRemovesOnlyValidMediaIDs(t *testing.T
 	}
 	if _, err := os.Stat(filepath.Join(stuckPath, "keep")); err != nil {
 		t.Fatalf("failed cleanup destroyed retryable filesystem data: %v", err)
+	}
+}
+
+func TestReconcilePendingBlobDeletionsStopsOnQueueCompletionError(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	id := uuid.NewString()
+	if err := st.CreateBlob(store.Blob{BlobID: id, UploaderUserID: "u1", Size: 1, Status: "complete", ChunkCount: 1, CreatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteBlob(id); err != nil {
+		t.Fatal(err)
+	}
+	blobDir := filepath.Join(dir, "blobs", id[:2])
+	if err := os.MkdirAll(blobDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(blobDir, id), []byte("blob"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`CREATE TRIGGER reject_blob_deletion_queue_clear BEFORE DELETE ON blob_deletion_queue BEGIN SELECT RAISE(FAIL, 'injected queue delete failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		reconcilePendingBlobDeletions(st, slog.Default())
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reconciliation spun after a persistent queue completion error")
+	}
+	pending, err := st.ListPendingBlobDeletions(10)
+	if err != nil || len(pending) != 1 || pending[0] != id {
+		t.Fatalf("failed queue completion should remain retryable: %v err=%v", pending, err)
+	}
+	if _, err := os.Stat(filepath.Join(blobDir, id)); !os.IsNotExist(err) {
+		t.Fatalf("filesystem cleanup did not remove blob: %v", err)
+	}
+
+	if _, err := st.DB.Exec(`DROP TRIGGER reject_blob_deletion_queue_clear`); err != nil {
+		t.Fatal(err)
+	}
+	reconcilePendingBlobDeletions(st, slog.Default())
+	pending, err = st.ListPendingBlobDeletions(10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("retry should clear queue after database recovers: %v err=%v", pending, err)
+	}
+}
+
+func TestCleanupInterruptedChunkStagingPreservesUnrelatedArtifacts(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "uploads")
+	if err := cleanupInterruptedChunkStaging(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.NewString()
+	stale := filepath.Join(root, ".staging-"+id+"-0-12345.part")
+	preserve := []string{filepath.Join(root, ".staging-unrelated.part"), filepath.Join(root, "keep.part"), filepath.Join(root, ".staging-"+id+"-bad-123.part")}
+	for _, name := range append([]string{stale}, preserve...) {
+		if err := os.WriteFile(name, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active := filepath.Join(root, id)
+	if err := os.Mkdir(active, 0700); err != nil {
+		t.Fatal(err)
+	}
+	chunk := filepath.Join(active, "0.part")
+	if err := os.WriteFile(chunk, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preserve = append(preserve, chunk)
+	if err := cleanupInterruptedChunkStaging(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("staging remains: %v", err)
+	}
+	for _, name := range preserve {
+		if _, err := os.Stat(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cleanupInterruptedChunkStaging(dir); err != nil {
+		t.Fatal(err)
 	}
 }

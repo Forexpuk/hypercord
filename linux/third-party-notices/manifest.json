@@ -1,0 +1,102 @@
+{
+  "packages": [
+    {
+      "crate_sha256": "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1",
+      "files": [
+        {
+          "git_blob": "cd496ba72eb37e83a44958358d1f89a8a28cbc15",
+          "path": "dropbox--rust-alloc-no-stdlib/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae",
+          "upstream_path": "LICENSE"
+        }
+      ],
+      "name": "alloc-stdlib",
+      "path_in_vcs": "alloc-stdlib",
+      "repository": "dropbox/rust-alloc-no-stdlib",
+      "revision": "0a81fd6928ea3b33c8cd484aa4575d50ffb98012",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.3.0"
+    },
+    {
+      "crate_sha256": "5e2c5bd4158e66d1e215c49b837e11d62f3267b30c92f1d171c4d3105e3dc4d4",
+      "files": [
+        {
+          "git_blob": "d38093a7a564c64ad15e459f2e0a1f86a443c8b3",
+          "path": "openbytedev--dlopen2/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE",
+          "sha256": "39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2",
+          "upstream_path": "LICENSE"
+        }
+      ],
+      "name": "dlopen2",
+      "path_in_vcs": "dlopen2",
+      "repository": "OpenByteDev/dlopen2",
+      "revision": "cc80e4a0a90d499b677fdf7743699b4b3a43a989",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.8.2"
+    },
+    {
+      "crate_sha256": "0fbbb781877580993a8707ec48672673ec7b81eeba04cfd2310bd28c08e47c8f",
+      "files": [
+        {
+          "git_blob": "d38093a7a564c64ad15e459f2e0a1f86a443c8b3",
+          "path": "openbytedev--dlopen2/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE",
+          "sha256": "39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2",
+          "upstream_path": "LICENSE"
+        }
+      ],
+      "name": "dlopen2_derive",
+      "path_in_vcs": "dlopen2-derive",
+      "repository": "OpenByteDev/dlopen2",
+      "revision": "cc80e4a0a90d499b677fdf7743699b4b3a43a989",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.4.3"
+    },
+    {
+      "crate_sha256": "0b76d3d67eb285f611b14654cd097f52eb7e83acc2b59913147f8ac695b61149",
+      "files": [
+        {
+          "git_blob": "50e79e21ccd1454f00695108ae01eaff9569689a",
+          "path": "tauri-apps--libappindicator-rs/d9cfa26a20f9f1f91869d0253acd7d5adeda9999/LICENSE-MIT",
+          "sha256": "eb227437252b2a7a9c1fc342c93ade1f3d7ce38cc6dd754f613db07d53ceff0b",
+          "upstream_path": "LICENSE-MIT"
+        },
+        {
+          "git_blob": "16fe87b06e802f094b3fbb0894b137bca2b16ef1",
+          "path": "tauri-apps--libappindicator-rs/d9cfa26a20f9f1f91869d0253acd7d5adeda9999/LICENSE-APACHE",
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "upstream_path": "LICENSE-APACHE"
+        }
+      ],
+      "name": "libappindicator-sys",
+      "path_in_vcs": "sys",
+      "repository": "tauri-apps/libappindicator-rs",
+      "revision": "d9cfa26a20f9f1f91869d0253acd7d5adeda9999",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "0.10.0"
+    },
+    {
+      "crate_sha256": "7ace389bb5d5ac6379af1e50981a7860e254157c8d333627473a2c9d23134047",
+      "files": [
+        {
+          "git_blob": "b08530d59433b3060f4fad8751ac2610c0b0aff3",
+          "path": "tauri-apps--tauri/9379ff12ec0d87b969bb3e845acc5e34f19f5b31/LICENSE-MIT",
+          "sha256": "9dd42ea92cff2ede5cd477cbfcce051b2d0115c0ac7f368ee88cb545055dff1d",
+          "upstream_path": "LICENSE-MIT"
+        },
+        {
+          "git_blob": "f433b1a53f5b830a205fd2df78e2b34974656c7b",
+          "path": "tauri-apps--tauri/9379ff12ec0d87b969bb3e845acc5e34f19f5b31/LICENSE-APACHE-2.0",
+          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+          "upstream_path": "LICENSE-APACHE-2.0"
+        }
+      ],
+      "name": "tauri-plugin",
+      "path_in_vcs": "crates/tauri-plugin",
+      "repository": "tauri-apps/tauri",
+      "revision": "9379ff12ec0d87b969bb3e845acc5e34f19f5b31",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "version": "2.8.0"
+    }
+  ],
+  "schema_version": 1
+}
