@@ -414,6 +414,74 @@ func TestUpdateActiveModuleSameOrReducedAuthorityInvalidatesSubscriptions(t *tes
 	}
 }
 
+func TestUpdateOptionalDependencyAvailability(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		optional       bool
+		active         bool
+		version        string
+		consumerActive bool
+		wantErr        bool
+	}{
+		{"inactive_optional", true, false, "2.0.0", true, false},
+		{"inactive_optional_consumer_already_disabled", true, false, "2.0.0", false, false},
+		{"active_optional_compatible", true, true, "1.5.0", true, false},
+		{"active_optional_incompatible", true, true, "2.0.0", true, true},
+		{"inactive_required_incompatible", false, false, "2.0.0", true, true},
+		{"active_required_incompatible", false, true, "2.0.0", true, true},
+		{"inactive_required_compatible", false, false, "1.5.0", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			admin := Actor{UserID: "u-admin", Role: "admin"}
+			store := newMemStore()
+			reg := NewRegistry(store, nil)
+			if err := reg.Bootstrap(ctx); err != nil {
+				t.Fatal(err)
+			}
+			dep := Manifest{ID: "community.optional-library", Name: "Optional library", Version: tc.version, Kind: KindServer, APIVersion: CoreAPIVersion, Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}}}
+			consumer := Manifest{ID: "community.library-consumer", Name: "Library consumer", Version: "1.0.0", Kind: KindServer, APIVersion: CoreAPIVersion, Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}}}
+			if _, err := reg.Install(ctx, dep, admin); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.active {
+				if _, err := reg.SetEnabled(ctx, dep.ID, false, admin); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := reg.Install(ctx, consumer, admin); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.consumerActive {
+				if _, err := reg.SetEnabled(ctx, consumer.ID, false, admin); err != nil {
+					t.Fatal(err)
+				}
+			}
+			updated := consumer
+			updated.Version = "1.1.0"
+			updated.Dependencies = []Dependency{{ID: dep.ID, VersionRange: "^1.0.0", Optional: tc.optional}}
+			state, err := reg.Update(ctx, consumer.ID, updated, admin)
+			if tc.wantErr {
+				if !errors.Is(err, ErrMissingDep) {
+					t.Fatalf("expected dependency version rejection, got %v", err)
+				}
+				current, err := reg.Get(consumer.ID)
+				if err != nil || current.Version != consumer.Version || current.Enabled != tc.consumerActive {
+					t.Fatalf("rejected update mutated state: %+v %v", current, err)
+				}
+			} else {
+				if err != nil || state.Enabled || state.Version != updated.Version {
+					t.Fatalf("expected accepted disabled update, got %+v %v", state, err)
+				}
+				persisted, err := store.GetModule(consumer.ID)
+				if err != nil || persisted.Enabled || persisted.Version != updated.Version {
+					t.Fatalf("persisted update: %+v %v", persisted, err)
+				}
+			}
+		})
+	}
+}
+
 func TestUpdateAuthorityExpansionBlockedByActiveRequiredDependent(t *testing.T) {
 	ctx := context.Background()
 	admin := Actor{UserID: "u-admin", Role: "admin"}

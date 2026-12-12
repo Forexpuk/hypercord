@@ -1753,11 +1753,15 @@ func (r *Registry) checkDependenciesLocked(m Manifest, requireEnabled bool) erro
 			}
 			return fmt.Errorf("%w: %s requires missing module %s", ErrMissingDep, m.ID, dep.ID)
 		}
-		if requireEnabled && (!target.state.Enabled || target.state.Status != "active") {
+		if !target.state.Enabled || target.state.Status != "active" {
+			// An unavailable optional dependency is not part of the active graph,
+			// even when validating an update that leaves the consumer disabled.
 			if dep.Optional {
 				continue
 			}
-			return fmt.Errorf("%w: %s requires enabled module %s", ErrMissingDep, m.ID, dep.ID)
+			if requireEnabled {
+				return fmt.Errorf("%w: %s requires enabled module %s", ErrMissingDep, m.ID, dep.ID)
+			}
 		}
 		if dep.VersionRange != "" {
 			sat, err := SatisfiesVersionRange(target.state.Version, dep.VersionRange)
