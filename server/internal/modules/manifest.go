@@ -191,7 +191,7 @@ type ModuleState struct {
 	Version     string         `json:"version"`
 	Builtin     bool           `json:"builtin"`
 	Enabled     bool           `json:"enabled"`
-	Status      string         `json:"status"` // "active" | "disabled" | "error"
+	Status      string         `json:"status"` // "active" | "disabled" | "error" | "failed" (disabled with cleanup error)
 	LastError   string         `json:"last_error,omitempty"`
 	Manifest    Manifest       `json:"manifest"`
 	Settings    map[string]any `json:"settings"`

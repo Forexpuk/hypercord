@@ -22,3 +22,9 @@ Regression coverage:
 Use one fixed key per worker in the existing concurrent KV test rather than generating up to 1,200 distinct keys. This isolates lifecycle concurrency from the unrelated storage quota. The six workers, per-worker iteration limit, error checks and post-transition assertions remain unchanged. Production code and quota enforcement are unchanged. The prior fixture's potential quota exhaustion is established by its key count and existing quota configuration, not by an observed intermittent failure.
 
 Verification on `996268ca441f3c5684a1e510424cbb1836b44a1c`, pre-documentation tree `b7bd86712e012f2ce69a29c2a48a0ee2044fb3c9`: 100/100 repetitions of the existing targeted test passed with the Go race detector, the full modules package race tests passed, and Go vet and formatting passed. The change does not establish deterministic overlap of the worker and disable operations; that separate review concern remains open. No full server suite, live E2E, or new hosted gate pass is claimed. This limited test correction was implemented directly.
+
+## Cleanup-failure wire contract
+
+Document the existing server status `failed` in the Go and TypeScript ModuleState contracts as a disabled module with a cleanup error. Retain all previous status values. No runtime logic, permission checks, serialization, or lifecycle transitions change.
+
+Verification on `00ba6eb7a7c8b721e530dfa52ca2501bdd480674`, pre-documentation tree `a199cfd8619cec9489bc3c135e50fef0d6d67835`: the new exact union type assertion failed TypeScript compilation before the correction and passed afterward. Locked offline npm install, full Web tests (628 Vitest and 57 Node), TypeScript, Go vet for modules, and diff checks passed. This is a type-contract correction; no new runtime E2E or hosted gate pass is claimed. Other lifecycle review findings remain open. The limited correction was implemented directly.

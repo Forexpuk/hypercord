@@ -171,7 +171,8 @@ export interface ModuleState {
   version: string;
   builtin: boolean;
   enabled: boolean;
-  status: "active" | "disabled" | "error";
+  /** "failed" denotes a disabled module whose cleanup reported an error. */
+  status: "active" | "disabled" | "error" | "failed";
   /** "server" for backend-installed modules (default), "local" for per-user browser/desktop client plugins. */
   install_scope?: "server" | "local";
   last_error?: string;
