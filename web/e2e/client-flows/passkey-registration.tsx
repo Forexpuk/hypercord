@@ -22,6 +22,7 @@ export async function runPasskeyRegistrationFlow(): Promise<string[]> {
   }));
   const attestationObject = new Uint8Array([0xa1, 0x01, 0x02]);
   let registrationProofRequired = true;
+  let registrationBeginStatus = 200;
   let beginCalls = 0;
   let createCalls = 0;
   let finishCalls = 0;
@@ -75,6 +76,10 @@ export async function runPasskeyRegistrationFlow(): Promise<string[]> {
       if (url === "/api/users/me/pqc-key" && method === "GET") return response({registered: false});
       if (url === "/api/auth/passkeys/register/begin" && method === "POST") {
         beginCalls++;
+        const beginBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        if (beginBody.registration_proof_version !== 2) {
+          throw new Error("Passkey registration must negotiate account-key proof before invoking the authenticator");
+        }
         return response({
           challenge,
           rp: {id: window.location.hostname, name: "HyperCord"},
@@ -83,7 +88,7 @@ export async function runPasskeyRegistrationFlow(): Promise<string[]> {
           excludeCredentials: [],
           registration_proof_required: registrationProofRequired,
           timeout: 120000,
-        });
+        }, registrationBeginStatus);
       }
       if (url === "/api/auth/passkeys/register/finish" && method === "POST") {
         finishCalls++;
@@ -151,7 +156,16 @@ export async function runPasskeyRegistrationFlow(): Promise<string[]> {
       throw new Error("The client invoked the authenticator or signer against a server without step-up support");
     }
 
-    return ["passkey-registration-account-proof-binds-exact-credential", "passkey-registration-old-server-fail-closed"];
+    registrationBeginStatus = 426;
+    await wait(() => button() !== null && button()!.disabled === false, "passkey button re-enables before stale-client negotiation test");
+    button()!.click();
+    await wait(() => text().includes("Update HyperCord before registering a Passkey"), "server rejects stale client before issuing a challenge");
+    const upgradeCounts = counts();
+    if (upgradeCounts.beginCalls !== 3 || upgradeCounts.createCalls !== 1 || upgradeCounts.finishCalls !== 1 || upgradeCounts.signCalls !== 1) {
+      throw new Error("The client invoked the authenticator after the server rejected its proof-version negotiation");
+    }
+
+    return ["passkey-registration-account-proof-binds-exact-credential", "passkey-registration-old-server-fail-closed", "passkey-registration-stale-client-rejected-before-authenticator"];
   } finally {
     root.unmount();
     host.remove();

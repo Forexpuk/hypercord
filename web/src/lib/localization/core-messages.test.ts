@@ -4,7 +4,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(673);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(674);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
       "call.common.decline",
       "call.common.hide",
@@ -621,6 +621,7 @@ describe("Embedded Core settings catalog", () => {
       "settings.securityV2.passkey.add",
       "settings.securityV2.passkey.added",
       "settings.securityV2.passkey.cancelled",
+      "settings.securityV2.passkey.clientUpdateRequired",
       "settings.securityV2.passkey.delete",
       "settings.securityV2.passkey.deleteHttp",
       "settings.securityV2.passkey.details",

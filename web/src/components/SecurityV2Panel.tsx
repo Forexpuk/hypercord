@@ -10,7 +10,7 @@ import { formatCoreDateTime, formatCoreMessage, type CoreMessageLookup } from "@
 import { isWebAuthnAvailable, parsePasskeyCreationOptions } from "@/lib/webauthn";
 
 type HttpMessageKey = "settings.securityV2.recovery.http" | "settings.securityV2.passkey.http" | "settings.securityV2.passkey.deleteHttp" | "settings.securityV2.pqc.http";
-type PlainMessageKey = "settings.securityV2.recovery.error" | "settings.securityV2.passkey.unsupported" | "settings.securityV2.passkey.cancelled" | "settings.securityV2.passkey.noAttestationObject" | "settings.securityV2.passkey.serverUpdateRequired" | "settings.securityV2.passkey.proofUnavailable" | "settings.securityV2.passkey.added" | "settings.securityV2.passkey.error" | "settings.securityV2.pqc.saved" | "settings.securityV2.pqc.registered" | "settings.securityV2.pqc.error";
+type PlainMessageKey = "settings.securityV2.recovery.error" | "settings.securityV2.passkey.unsupported" | "settings.securityV2.passkey.cancelled" | "settings.securityV2.passkey.noAttestationObject" | "settings.securityV2.passkey.serverUpdateRequired" | "settings.securityV2.passkey.clientUpdateRequired" | "settings.securityV2.passkey.proofUnavailable" | "settings.securityV2.passkey.added" | "settings.securityV2.passkey.error" | "settings.securityV2.pqc.saved" | "settings.securityV2.pqc.registered" | "settings.securityV2.pqc.error";
 type OperationMessage = {key: PlainMessageKey} | {key: HttpMessageKey; status: number};
 function renderOperationMessage(t: CoreMessageLookup, message: OperationMessage): string {
   return "status" in message ? formatCoreMessage(t, message.key, {status: message.status}) : t(message.key);
@@ -186,8 +186,13 @@ export function SecurityV2Panel({
     try {
       const beginRes = await fetch("/api/auth/passkeys/register/begin", {
         method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({registration_proof_version: 2}),
       });
+      if (beginRes.status === 426) {
+        setPasskeyMsg({key: "settings.securityV2.passkey.clientUpdateRequired"});
+        return;
+      }
       if (!beginRes.ok) {
         setPasskeyMsg({key: "settings.securityV2.passkey.http", status: beginRes.status});
         return;
