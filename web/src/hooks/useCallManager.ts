@@ -63,6 +63,7 @@ import {
   type CallTopology,
 } from "@/lib/sfu-client";
 import { sendWsEvent } from "@/lib/ws-send";
+import { VOICE_MEDIA_KEY_BYTES, canAcceptDynamicVoiceKey } from "@/lib/voice-key-guard";
 import { formatDuration, type SessionData, type VoiceParticipant, type VoiceRoomsMap } from "@/lib/app-types";
 import type { Member } from "@/lib/chat-types";
 import type { ClientSettings } from "@/components/SettingsModal";
@@ -3281,33 +3282,50 @@ export function useCallManager({
     };
   }, [activeVoiceChannelId, callStatus, remoteStreams]);
 
-  const applyDynamicVoiceMediaKey = useCallback((rawKey: Uint8Array, revokeOldKeys: boolean, epoch = 0) => {
-    if (!mediaE2EEForCallRef.current || rawKey.byteLength !== 32) return;
-    // HC-01 fix: always persist a copy in activeVoiceMediaKeyRef so late worker init
-    // uses the active dynamic key and never reverts to static room key.
-    if (activeVoiceMediaKeyRef.current) {
-      activeVoiceMediaKeyRef.current.key.fill(0);
+  const applyDynamicVoiceMediaKey = useCallback((rawKey: Uint8Array, revokeOldKeys: boolean, epoch = 0): boolean => {
+    if (!mediaE2EEForCallRef.current || rawKey.byteLength !== VOICE_MEDIA_KEY_BYTES) {
+      return false;
     }
-    activeVoiceMediaKeyRef.current = {
-      epoch: epoch || voiceKeyEpochRef.current || 1,
-      key: new Uint8Array(rawKey),
-    };
+
     const worker = e2eeWorkerRef.current;
-    if (!worker) return;
-    const requestId = safeUUID();
-    mediaE2eeKeyRequestIdRef.current = requestId;
-    const mediaKey = deriveSubkey(rawKey, "hc_voice_media_e2ee", MEDIA_E2EE_PROTOCOL_VERSION);
-    const keyBytes = Array.from(mediaKey);
-    mediaKey.fill(0);
-    worker.postMessage({
-      kind: "setKey",
-      keyBytes,
-      requestId,
-      graceMs: revokeOldKeys ? 0 : 10000,
-      revokeOldKeys,
-    });
-    keyBytes.fill(0);
-    workerKeyInitializedRef.current = true;
+    let mediaKey: Uint8Array | null = null;
+    let keyBytes: number[] | null = null;
+    try {
+      // Prepare and dispatch the worker key before replacing the active key. A
+      // derivation/dispatch failure must not leave the local epoch pointing at a
+      // key the media worker never installed.
+      if (worker) {
+        const requestId = safeUUID();
+        mediaKey = deriveSubkey(rawKey, "hc_voice_media_e2ee", MEDIA_E2EE_PROTOCOL_VERSION);
+        keyBytes = Array.from(mediaKey);
+        worker.postMessage({
+          kind: "setKey",
+          keyBytes,
+          requestId,
+          graceMs: revokeOldKeys ? 0 : 10000,
+          revokeOldKeys,
+        });
+        mediaE2eeKeyRequestIdRef.current = requestId;
+        workerKeyInitializedRef.current = true;
+      }
+
+      // HC-01 fix: retain a private copy for late worker initialization so it
+      // never reverts to the static room key.
+      if (activeVoiceMediaKeyRef.current) {
+        activeVoiceMediaKeyRef.current.key.fill(0);
+      }
+      activeVoiceMediaKeyRef.current = {
+        epoch: epoch || voiceKeyEpochRef.current || 1,
+        key: new Uint8Array(rawKey),
+      };
+      return true;
+    } catch (error) {
+      logger.warn("RTC", "Failed to install dynamic voice media key", String(error));
+      return false;
+    } finally {
+      mediaKey?.fill(0);
+      keyBytes?.fill(0);
+    }
   }, []);
 
   const distributeVoiceKeyToPeers = useCallback(
@@ -3326,10 +3344,13 @@ export function useCallManager({
         // Strictly monotonic epoch (unix seconds floor, bumped if already >= now) prevents
         // leader-change epoch rollback (e.g., newcomer starting at epoch 1 being dropped by peers at epoch >= 1).
         const nextEpoch = Math.max(voiceKeyEpochRef.current + 1, Math.floor(Date.now() / 1000));
-        voiceKeyEpochRef.current = nextEpoch;
-        keyToSend = randomBytes(32);
+        keyToSend = randomBytes(VOICE_MEDIA_KEY_BYTES);
         epochToSend = nextEpoch;
-        applyDynamicVoiceMediaKey(keyToSend, revokeOld, nextEpoch);
+        if (!applyDynamicVoiceMediaKey(keyToSend, revokeOld, nextEpoch)) {
+          keyToSend.fill(0);
+          return;
+        }
+        voiceKeyEpochRef.current = nextEpoch;
       } else {
         keyToSend = new Uint8Array(activeVoiceMediaKeyRef.current.key);
         epochToSend = activeVoiceMediaKeyRef.current.epoch;
@@ -3618,9 +3639,10 @@ export function useCallManager({
             if (removedAny && e2eeParts.length === 1 && e2eeParts[0].device_id === sess.deviceId) {
               // Immediately revoke the old session key when all other peers have left.
               const nextEpoch = Math.max(voiceKeyEpochRef.current + 1, Math.floor(Date.now() / 1000));
-              voiceKeyEpochRef.current = nextEpoch;
-              const freshKey = randomBytes(32);
-              applyDynamicVoiceMediaKey(freshKey, true, nextEpoch);
+              const freshKey = randomBytes(VOICE_MEDIA_KEY_BYTES);
+              if (applyDynamicVoiceMediaKey(freshKey, true, nextEpoch)) {
+                voiceKeyEpochRef.current = nextEpoch;
+              }
               freshKey.fill(0);
             } else if (e2eeParts.length >= 2) {
               const sortedDevs = e2eeParts.map((p) => p.device_id).sort();
@@ -3696,6 +3718,7 @@ export function useCallManager({
             (epoch === voiceKeyEpochRef.current && activeVoiceMediaKeyRef.current)) {
           return;
         }
+        const expectedCallGeneration = callGenRef.current;
         void (async () => {
           let membersList = membersRef?.current || [];
           let senderMember = membersList.find((member) => member.user_id === fromUserId);
@@ -3745,14 +3768,31 @@ export function useCallManager({
             sess.bundle.mlkem_seed ? b64uDecode(sess.bundle.mlkem_seed) : undefined,
             { roomScope: `voice:${cid}`, epoch, recipientType: "user", recipientId: sess.userId },
           );
-          if (cid !== activeVoiceChannelIdRef.current || epoch < voiceKeyEpochRef.current ||
-              (epoch === voiceKeyEpochRef.current && activeVoiceMediaKeyRef.current)) {
+          const verdict = canAcceptDynamicVoiceKey({
+            channelId: cid,
+            activeChannelId: activeVoiceChannelIdRef.current,
+            mediaE2EEActive: mediaE2EEForCallRef.current,
+            expectedCallGeneration,
+            currentCallGeneration: callGenRef.current,
+            expectedUserId: sess.userId,
+            expectedDeviceId: sess.deviceId,
+            currentUserId: sessionRef.current?.userId ?? null,
+            currentDeviceId: sessionRef.current?.deviceId ?? null,
+            epoch,
+            currentEpoch: voiceKeyEpochRef.current,
+            hasActiveKey: Boolean(activeVoiceMediaKeyRef.current),
+            rawKeyByteLength: unsealed.byteLength,
+          });
+          if (!verdict.ok) {
             unsealed.fill(0);
             return;
           }
-          voiceKeyEpochRef.current = epoch;
-          applyDynamicVoiceMediaKey(unsealed, revokeOld, epoch);
+          const applied = applyDynamicVoiceMediaKey(unsealed, revokeOld, epoch);
           unsealed.fill(0);
+          if (!applied) {
+            return;
+          }
+          voiceKeyEpochRef.current = epoch;
         })().catch((err) => {
           logger.warn("RTC", "Rejected unauthenticated or invalid dynamic voice E2EE media key", String(err));
         });

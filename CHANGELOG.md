@@ -1,5 +1,7 @@
 # Changelog
 
+Security maintenance: [Dynamic voice media-key acceptance and installation fencing](changelogs/2026-12-12-voice-key-acceptance-guard.md) (no product release).
+
 Legal maintenance: [Interim copyright reservation](changelogs/2026-12-12-interim-copyright-reservation.md) (no product release or licence adoption).
 
 Storage maintenance: [Upload lifecycle barriers for chunk commit, completion, and deletion](changelogs/2026-12-12-upload-lifecycle-barriers.md) (no product release).
