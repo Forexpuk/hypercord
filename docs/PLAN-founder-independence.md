@@ -1,0 +1,52 @@
+# Founder independence — implementation ledger
+
+Status: draft for PR #157. No founder agreement has been signed and no public licence has been adopted by this change.
+
+Goal: give nexxrt and Forexpuk symmetric, independent, royalty-free commercial rights to an expressly agreed common codebase, without future permission or work obligations, while retaining public HCL restrictions for third parties.
+
+Acceptance criteria:
+- [x] Separate reciprocal copyright and limited patent permissions, independent products and finances, survival of grants, scope-limited product sublicensing.
+- [x] Distinguish the existing production upstream administered by nexxrt from Forexpuk's feature-development fork; preserve the current deployment and repository ownership.
+- [x] Record that domain and VPS administration stays with the respective owners, with actual oral permission for Forexpuk; no guaranteed access or infrastructure obligations. Independent hosting does not require the other Founder's consent.
+- [x] Record Forexpuk's selected option B in the unsigned draft: development-fork changes remain with their respective rights holders; only agreed official upstream integration and recorded scoped consent admit them to the reciprocal pool. Initial fork-only changes are excluded. Both Founders must approve the exact final text before execution.
+- [x] Explicit initial rights inventory and future admissions; separate consent from third-party contributors; no automatic transfer of private developments.
+- [x] Reconcile HCL Sections 2–5, 6, 8, 10, 12–14 and new Section 16, retain all existing public restrictions and MIT plugin scope.
+- [x] Separate founder grant effectiveness from later public HCL publication, while keeping public adoption contingent on execution.
+- [x] Preserve prior third-party licence work, notices and tests; add textual consistency regressions.
+- [x] Verify CI and Security at revision 83b1ff6: CI run 48779410776 and Security run 48779338548 passed.
+- [x] Add advance permission for qualifying product business sales/change of control, including written assumption, product-specific successor rights, anti-circumvention and non-retroactivity.
+- [x] Define unilateral withdrawal, objective notice/cutoff, frozen reciprocal pool, continuing routine governance and preservation of vested grants.
+- [x] Record shared official brand rights and freedom to establish a distinct independent brand, subject to actual rights held.
+- [x] Implement and verify exact-scope upstream transfer evidence tooling and regression tests (no automatic legal admission). Local verification: 92 tests passed (27 licensing, 8 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests); HCL copies byte-identical; MIT unchanged. Actual upstream adoption and first real authorised transfer remain deferred.
+- [x] Verify CI and Security at d352314: CI 48786286692 and Security 48786203017 succeeded.
+- [x] Final cross-document consistency pass: qualifying integration with advance consent vests rights without a second approval; late records do not move the separation cutoff; ordinary PR evidence is sufficient, CLI optional; independent use of an existing repository, accurate dual-repository attribution and hosted Founder Product notices clarified.
+- [x] Reproduce and correct the Git ancestry false positive: a side-parent commit reachable through an ours merge was accepted by the old CLI. The new first-parent range check rejects it and preserves support for genuine two-parent merges and squash/cherry-pick-equivalent deltas.
+- [x] Local final audit verification: 97 tests passed (30 licensing, 10 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests); HCL copies byte-identical; MIT unchanged.
+- [x] Independent follow-up consistency review on top of d12757c: clarify scoped successor/customer permissions versus public HCL terms, official branding use in the development fork, and the inability of reserved decisions to expand approval requirements for independent activities. Re-ran 98 targeted local tests (31 licensing, 10 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests); all passed; HCL copies byte-identical; MIT unchanged.
+- [x] Follow-up cross-document check: allow prospective written resumption and repeat withdrawal without retroactive pool expansion; freeze the notice conditions of vested grants to the approved licence revision; clarify the distinct Section 9 admission of already-integrated material. Combined local verification: 99 targeted tests passed (32 licensing, 10 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests).
+- [ ] Verify CI and Security at the final follow-up revision.
+- [ ] Complete rights schedule, identify parties, choose law/forum, obtain both signatures and affected rights-holder consent, and review legal enforceability before public adoption.
+- [ ] Resolve existing third-party licence audit release blockers independently.
+
+Out of scope: signing for either Founder, changing repository ownership/branch protections, releasing software, altering runtime code, changing pre-existing contracts or user-data rights.
+
+Owner scope decision: defer existing-IP inventory, separate deployment, and legal execution. Current work is the upstream admission evidence procedure and shared/independent branding only. The unresolved rights schedule, consent and legal review remain adoption prerequisites, not current work. Do not equate green textual tests with legal effectiveness.
+
+## Final cross-document scenario review
+
+| Scenario | Intended draft outcome |
+| --- | --- |
+| Valid advance grants, agreed upstream integration, later reviewer refuses acknowledgement | Rights vest at actual integration; either Founder can retain evidence. |
+| Fork-only merge, publication, unauthorised copying, or omitted rights holder | No special founder grant. |
+| Partial integration | Only the authorised integrated scope enters the pool. |
+| Qualifying merge before separation, evidence recorded afterwards | Earlier grant survives; evidence does not move the cutoff. |
+| Integration at or after separation | Ordinary admission closed; a new express grant and both Founders' agreement are necessary. |
+| Joint cooperation resumes, then a Founder withdraws again | Written prospective resumption only; no automatic admission of intervening work; the next cutoff preserves all valid grants. |
+| Later HCL amendments | Do not enlarge notice obligations or diminish vested separate grants without express consent. |
+| Repository or host access revoked | Vested IP rights remain; no right to continued access. |
+| Independent product, pricing, hosting, brand or qualifying business transfer | No second-Founder veto within the effective grant and separately owned or cleared rights. |
+| Change of common licence, official designation, shared marks, common assets or new project-wide commercial permission | Reserved consent remains necessary; no change to independent grants. |
+| Ordinary public recipient | HCL commercial limitations remain; MIT plugin boundary unchanged. |
+| Unsigned agreement or uncleared material | No special permission under this draft. |
+
+The intended result is a stable draft pending current-revision CI/Security, not a finding of legal enforceability or completed rights clearance. No live upstream admission or deployment was performed. The owner has deferred existing-IP inventory, separate deployment and execution. Preserve the agreed scope and do not request new reviews from nexxrt or change infrastructure solely for this draft.
