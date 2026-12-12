@@ -1632,6 +1632,25 @@ export function CustomModuleDialog({
 }
 
 /* ---------------- 5. MESSAGE SEARCH DIALOG ---------------- */
+// Render literal search text as React nodes. Keep the existing matching
+// semantics; this is only an excerpt of the already selected result.
+function messageSearchExcerpt(text: string, query: string): React.ReactNode {
+  const term = query.trim();
+  const compact = text.replace(/\s+/gu, " ").trim();
+  if (!term || term.length > 180) return compact;
+  const escaped = Array.from(term, char => "\\^$.*+?()[]{}|".includes(char) ? "\\" + char : char).join("");
+  const hit = new RegExp(escaped, "iu").exec(compact);
+  if (!hit) return compact;
+  const from = Math.max(0, hit.index - 38);
+  const end = Math.min(compact.length, Math.max(from + 180, hit.index + hit[0].length));
+  // Do not split a Unicode code point at a snippet boundary.
+  const before = compact.slice(0, hit.index);
+  const after = compact.slice(hit.index + hit[0].length);
+  const prefix = Array.from(before).slice(-38).join("");
+  const suffix = Array.from(after).slice(0, Math.max(0, end - hit.index - hit[0].length)).join("");
+  return <>{prefix.length < before.length ? "…" : ""}{prefix}<mark>{hit[0]}</mark>{suffix}{suffix.length < after.length ? "…" : ""}</>;
+}
+
 export function MessageSearchDialog({
   open,
   onClose,
@@ -1657,7 +1676,8 @@ export function MessageSearchDialog({
     if (open) {
       setQuery("");
       setKind("all");
-      setTimeout(() => inputRef.current?.focus(), 20);
+      const timer = setTimeout(() => inputRef.current?.focus({preventScroll: true}), 20);
+      return () => clearTimeout(timer);
     }
   }, [open]);
 
@@ -1745,18 +1765,19 @@ export function MessageSearchDialog({
                 <button
                   key={m.message_id}
                   type="button"
-                  className="item"
+                  className="message-ref-open"
                   onClick={() => {
                     onClose();
                     onJumpToMessage(m);
                   }}
                 >
-                  <span className="item-icon"><TIcon id={m.file_blob_id ? "file" : "hash"} /></span>
-                  <span className="item-text">
-                    <strong>{author}</strong>
-                    <small>{m.file_name ? `📎 ${m.file_name}${legacyPreview && legacyPreview !== `Файл: ${m.file_name}` ? ` — ${preview}` : ""}` : preview}</small>
+                  <span className="message-ref-body">
+                    <span className="message-ref-meta">
+                      <strong>{author}</strong>
+                      <span className="message-ref-source">{time}</span>
+                    </span>
+                    <small className="message-ref-excerpt">{messageSearchExcerpt(m.file_name ? `📎 ${m.file_name}${legacyPreview && legacyPreview !== `Файл: ${m.file_name}` ? ` — ${preview}` : ""}` : preview, query)}</small>
                   </span>
-                  <span className="metadata">{time}</span>
                 </button>
               );
             })}

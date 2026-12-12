@@ -54,6 +54,11 @@ export async function runSearchLocalizationFlow(): Promise<string[]> {
     setQuery("REPORT");
     await wait(() => rows().length === 2 && summary() === "Found: 2", "case-insensitive results and count");
     if (rows()[0].querySelector("small")?.textContent !== "📎 report 日本語.txt" || !rows()[1].textContent?.includes("Report {name} 日本語")) throw new Error("Search order or user text changed");
+    if(rows()[0].querySelector("mark")?.textContent!=="report" || rows()[1].querySelector("mark")?.textContent!=="Report") throw new Error("Missing case-insensitive literal highlight");
+    setQuery("{name}");
+    await wait(()=>rows().length===1 && rows()[0].querySelector("mark")?.textContent==="{name}","literal metacharacter highlight");
+    setQuery("REPORT");
+    await wait(()=>rows().length===2,"restore query");
     filters()[2].click();
     await wait(() => rows().length === 1 && summary() === "Found: 1", "attachment filter");
     original.focus(); choose("ja");

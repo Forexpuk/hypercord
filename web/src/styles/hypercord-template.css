@@ -2267,3 +2267,62 @@ html #settings-dialog .profile-form-actions .secondary:hover{background:#ffffff0
  html #settings-dialog .profile-identity small{font-size:11px}
  html #settings-dialog .profile-form-actions :is(.primary,.secondary){min-height:44px}
 }
+
+/* RC9 search and attachment chrome. Product-specific local search scope,
+   explicit navigation, channel filtering and decrypted file preview stay. */
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog){
+ color:#f4f4f4;background:rgb(31 31 31/.92);
+ backdrop-filter:blur(32px) saturate(25%);-webkit-backdrop-filter:blur(32px) saturate(25%);
+ border-radius:23px
+}
+html dialog#files-dialog.studio-window.example-dialog{max-width:calc(100vw - 16px)}
+html dialog#files-dialog.studio-window.example-dialog:not([data-layout-width]){width:min(744px,calc(100vw - 24px))}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog)>.modal{
+ border:1px solid #ffffff19;border-top-color:#ffffff30;border-radius:inherit;
+ background:transparent;backdrop-filter:none;box-shadow:none
+}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog)::backdrop{background:#00000032;backdrop-filter:none}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog) .modal-head h3{font-size:21px;line-height:1.2;font-weight:600;letter-spacing:-.4px}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog) .modal-heading>.item-icon{display:none}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog) .modal-head .x{width:30px;height:30px;border-radius:50%;background:#ffffff0a;color:#c9c9c9;flex:none}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog) .modal-head .x svg{width:14px;height:14px;stroke-width:1.7}
+html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog) .modal-foot{background:transparent;border:0}
+html dialog#message-search-dialog.studio-window.example-dialog .modal-body{min-height:0;display:flex;flex-direction:column;overflow:hidden}
+html #message-search-dialog :is(#message-search-form,.filter-row){flex:none}
+html #message-search-dialog .filter-row{min-height:28px;align-items:center}
+html dialog#message-search-dialog.studio-window.example-dialog .pattern{border:1px solid #ffffff1b;background:#ffffff0d;box-shadow:none;border-radius:8px}
+html dialog#message-search-dialog.studio-window.example-dialog .pattern:focus-within{background:#ffffff14;outline:2px solid #9dbbe1;outline-offset:1px}
+html dialog#message-search-dialog.studio-window.example-dialog #message-search-results{
+ flex:1 1 auto;min-height:0;max-height:min(440px,51dvh);
+ overflow:auto;overscroll-behavior:contain;display:grid;align-content:start;gap:2px;scrollbar-gutter:stable
+}
+html dialog#message-search-dialog[data-layout-height].studio-window.example-dialog #message-search-results{max-height:none}
+html #message-search-dialog .message-ref-open{width:100%;display:flex;align-items:flex-start;gap:7px;min-width:0;background:none;border:0;border-radius:8px;padding:7px 8px;text-align:left;color:#f4f4f4}
+html #message-search-dialog .message-ref-open:is(:hover,:focus-visible){background:#ffffff0b}
+html #message-search-dialog .message-ref-open:focus-visible{outline:2px solid #9dbbe1;outline-offset:-2px}
+html #message-search-dialog .message-ref-body{min-width:0;display:grid;gap:2px;flex:1}
+html #message-search-dialog .message-ref-meta{display:flex;align-items:baseline;gap:4px 8px;min-width:0;flex-wrap:wrap;font-size:11px;color:#b1b1b5}
+html #message-search-dialog .message-ref-meta strong{font-weight:620;font-size:12px;color:#f4f4f4;overflow-wrap:anywhere}
+html #message-search-dialog .message-ref-excerpt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:12px;line-height:1.45;overflow-wrap:anywhere;color:#f4f4f4}
+html #message-search-dialog .message-ref-excerpt mark{color:inherit;background:#ffffff20;border-radius:3px;padding:0 1px}
+html #files-dialog .attachment-search{display:flex;gap:8px;align-items:center;min-width:0}
+html dialog#files-dialog.studio-window.example-dialog .attachment-search .pattern{flex:1;min-width:0;margin:0;padding:0 10px;min-height:32px;border-radius:8px;background:#ffffff06;border:1px solid #ffffff1b;box-shadow:none}
+html dialog#files-dialog.studio-window.example-dialog .attachment-search .pattern:focus-within{background:#ffffff09;outline:2px solid #9dbbe1;outline-offset:1px}
+html #files-dialog .attachment-search input{font-size:12.5px;min-width:0}
+html #files-dialog .attachment-sort{position:relative;display:grid;place-items:center;flex:none;width:36px;height:34px;border-radius:8px;color:#ececef}
+html #files-dialog .attachment-sort:hover{background:#ffffff0d}
+html #files-dialog .attachment-sort svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+html #files-dialog .attachment-sort #file-sort{position:absolute;inset:0;width:100%;height:100%;max-width:none;opacity:0;cursor:pointer;color-scheme:dark}
+html #files-dialog .attachment-sort:has(select:focus-visible){outline:2px solid #9dbbe1;outline-offset:-2px}
+html #files-dialog .attachment-sort select:focus-visible{outline:none}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active){
+ html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog){background:#202020;backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+@media(forced-colors:active){
+ html dialog.studio-window.example-dialog:is(#message-search-dialog,#files-dialog){background:Canvas;color:CanvasText;border:1px solid CanvasText}
+ html #message-search-dialog :is(.message-ref-open,.message-ref-meta,.message-ref-meta strong,.message-ref-excerpt){color:CanvasText}
+ html #message-search-dialog .message-ref-open:focus-visible{outline-color:Highlight}
+ html #message-search-dialog .message-ref-excerpt mark{background:Highlight;color:HighlightText}
+ html #files-dialog .attachment-sort{color:CanvasText;border:1px solid CanvasText}
+ html #files-dialog .attachment-sort:has(select:focus-visible){outline-color:Highlight}
+}

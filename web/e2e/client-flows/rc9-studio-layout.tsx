@@ -1,10 +1,11 @@
 import React, { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ProfileDialog } from "../../src/components/template/TemplateDialogs";
+import { ProfileDialog, MessageSearchDialog } from "../../src/components/template/TemplateDialogs";
+import { TemplateSvgDefs } from "../../src/components/template/TemplateIcons";
 import { TemplateFilesDialog } from "../../src/components/template/TemplateFilesDialog";
 import { ADMIN_SESSION } from "../../src/components/template/__tests__/workspace-fixture";
 import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
-import { createCoreMessageLookup } from "../../src/lib/localization/core-messages";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "../../src/lib/localization/core-messages";
 import { LAYOUT_SIZES_STORAGE_KEY, useResizableLayout } from "../../src/hooks/useResizableLayout";
 import type { ChatMessage } from "../../src/lib/chat-types";
 
@@ -129,4 +130,44 @@ export async function mountRC9StudioResizeFixture() {
         presenceStatus="online" onSaveProfile={async()=>{}} onLogout={()=>{}} onOpenSecurity={()=>{}}/></>;
   }
   root.render(<CoreMessageProvider value={createCoreMessageLookup("en",{})}><Fixture/></CoreMessageProvider>);
+}
+
+// Render the production dialogs with deterministic data and real browser
+// controls. No file traffic or account secrets are involved.
+export async function mountRC9VisualDialogs() {
+  const host=document.createElement("section"),style=document.createElement("style");
+  const css=await fetch("/signed-widget-test-theme.css");
+  if(!css.ok)throw Error("Missing actual stylesheet");
+  style.textContent=await css.text();
+  document.head.appendChild(style);document.body.appendChild(host);
+  host.style.cssText="position:fixed;inset:0;background:#1b1b1b";
+  const root=createRoot(host);
+  const messages:ChatMessage[]=Array.from({length:42},(_,i)=>({
+    seq:i+1,message_id:"visual-search-"+i,channel_id:"room",sender_user_id:"u-bob",
+    sender_device_id:"fixture",key_epoch:1,created_at:1700000000+i*60,
+    text:"Проверка интерфейса и файлов — "+i,
+    ...(i%3===0?{file_blob_id:"visual-file-"+i,file_name:"Проверка "+String(i).padStart(2,"0")+(i%2===0?".txt":".zip"),file_size:100+i}:{}),
+  }));
+  const channels=[{channel_id:"room",name:"общий",kind:"text" as const},{channel_id:"other",name:"Other",kind:"text" as const}];
+  const actions:string[]=[];
+  function Fixture(){
+    const ref=useRef<HTMLDivElement>(null);
+    const [mode,setMode]=useState<"search"|"files"|null>(null);
+    useResizableLayout(ref,"rc9-visual-dialogs");
+    return <CoreMessageProvider value={createCoreMessageLookup("ru",{ru:LEGACY_RUSSIAN})}>
+      <TemplateSvgDefs/>
+      <div ref={ref} style={{padding:16}}>
+        <button id="visual-search-trigger" onClick={()=>setMode("search")}>Search</button>
+        <button id="visual-files-trigger" onClick={()=>setMode("files")}>Files</button>
+      </div>
+      <MessageSearchDialog open={mode==="search"} onClose={()=>setMode(null)} scopeLabel="Текущий канал: #общий" messages={messages} members={[]}
+        onJumpToMessage={m=>actions.push("jump:"+m.message_id)}/>
+      <TemplateFilesDialog open={mode==="files"} onClose={()=>setMode(null)} messages={messages} channels={channels} members={[]} activeChannelId="room"
+        onFetchDecryptedFile={async m=>new TextEncoder().encode("Preview for "+m.file_name)}
+        onSaveFileAs={m=>{actions.push("download:"+m.message_id);}}
+        onJumpToMessage={m=>actions.push("jump:"+m.message_id)} onUploadFile={async()=>{}}/>
+    </CoreMessageProvider>;
+  }
+  root.render(<Fixture/>);
+  return {actions};
 }

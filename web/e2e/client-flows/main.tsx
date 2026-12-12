@@ -54,7 +54,7 @@ import { runRailLocalizationFlow } from "./rail-localization";
 import { runTransientLocalizationFlow } from "./transient-localization";
 import { runRC9PresentationFlow } from "./rc9-presentation";
 import { mountRC9VisualWorkspace } from "./rc9-visual-workspace";
-import { runRC9StudioLayoutFlow, mountRC9StudioResizeFixture } from "./rc9-studio-layout";
+import { runRC9StudioLayoutFlow, mountRC9StudioResizeFixture, mountRC9VisualDialogs } from "./rc9-studio-layout";
 import { runRC9ComposerLayoutFlow } from "./rc9-composer-layout";
 import { runRC9IncomingCallFlow, mountRC9IncomingDragFixture } from "./rc9-incoming-call";
 import { runRC9CallIslandFlow, mountRC9IslandDragFixture } from "./rc9-call-island";
@@ -90,6 +90,7 @@ declare global {
     runRC9PresentationE2E?: (pointerFixture?: boolean) => Promise<string[]>;
     runRC9StudioLayoutE2E?: (savedHeight?: boolean) => Promise<string[]>;
     mountRC9VisualWorkspace?: typeof mountRC9VisualWorkspace;
+    mountRC9VisualDialogs?: typeof mountRC9VisualDialogs;
     mountRC9StudioResizeFixture?: () => Promise<void>;
     mountRC9IslandDragFixture?: (accountId?: string, team?: boolean) => Promise<void>;
     unmountClientFlowsFixture?: () => void;
@@ -155,6 +156,7 @@ function App() {
     window.runRC9PresentationE2E = runRC9PresentationFlow;
     window.runRC9StudioLayoutE2E = runRC9StudioLayoutFlow;
     window.mountRC9VisualWorkspace = mountRC9VisualWorkspace;
+    window.mountRC9VisualDialogs = mountRC9VisualDialogs;
     window.mountRC9StudioResizeFixture = mountRC9StudioResizeFixture;
     window.mountRC9IslandDragFixture = mountRC9IslandDragFixture;
     window.runClientFlowsE2E = async () => {

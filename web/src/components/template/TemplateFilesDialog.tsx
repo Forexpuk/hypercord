@@ -294,19 +294,36 @@ export function TemplateFilesDialog({
         </header>
 
         <div className="modal-body">
-          <label className="pattern">
-            <TIcon id="search" />
-            <input
-              ref={searchInputRef}
-              id="file-search"
-              data-testid="files-search-input"
-              type="search"
-              aria-label={t("dialogs.files.search")}
-              placeholder={t("dialogs.files.placeholder")}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
+          <div className="attachment-search">
+            <label className="pattern">
+              <TIcon id="search" />
+              <input
+                ref={searchInputRef}
+                id="file-search"
+                data-testid="files-search-input"
+                type="search"
+                aria-label={t("dialogs.files.search")}
+                placeholder={t("dialogs.files.placeholder")}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </label>
+
+            <label className="attachment-sort" title={t(`dialogs.files.sort.${sortBy}`)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h13M4 11h9M4 16h6m4 0 3 3 3-3m-3 3V9" /></svg>
+              <select
+                className="control-select"
+                id="file-sort"
+                aria-label={t("dialogs.files.sort")}
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as FileSortMode)}
+              >
+                <option value="recent">{t("dialogs.files.sort.recent")}</option>
+                <option value="name">{t("dialogs.files.sort.name")}</option>
+                <option value="size">{t("dialogs.files.sort.size")}</option>
+              </select>
+            </label>
+          </div>
 
           <div className="filter-row" aria-label={t("dialogs.files.filter")}>
             {(
@@ -529,17 +546,6 @@ export function TemplateFilesDialog({
             {formatCoreMessage(t, "dialogs.files.count", {count: fileMessages.length})}
           </p>
           <div className="actions">
-            <select
-              className="control-select"
-              id="file-sort"
-              aria-label={t("dialogs.files.sort")}
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as FileSortMode)}
-            >
-              <option value="recent">{t("dialogs.files.sort.recent")}</option>
-              <option value="name">{t("dialogs.files.sort.name")}</option>
-              <option value="size">{t("dialogs.files.sort.size")}</option>
-            </select>
             <button
               type="button"
               className="secondary"
