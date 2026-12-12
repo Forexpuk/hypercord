@@ -1,0 +1,11 @@
+# Independent public licence adoption
+
+Separate the public HCL adoption conditions in Section 14 from execution of the Founders Agreement and adoption of Governance. Retain both authors' fresh approval, rights-holder clearance, an immutable public rights record, exclusions and lawful distribution. Preserve public restrictions, all separate founder grant conditions, prior valid grants and MIT scope. Align contribution and notice documentation; ordinary upstream contributions before execution do not automatically enter the reciprocal pool. No licence is activated; no signatures, clearance or legal advice are asserted. No runtime or deployment changes.
+
+Verification: changed adoption-contract regression failed on the previous terms; 32/32 licensing tests and 162/162 repository script tests passed after the change. Verified exact preservation of HCL outside Section 14, byte-identical HCL copies, unchanged MIT, and unchanged operative Founders Agreement and Governance text. Hosted CI and Security remain required.
+
+## Consistency review follow-up
+
+Aligned the implementation ledger and draft Governance contribution rules with the independent public-adoption policy already present in this PR. The ordinary-contribution path still requires the applicable public grant and lawful integration permission; no reciprocal grant is implied. The complete draft Section 14 text is now pinned by a regression digest alongside the explicit prerequisite assertions. This is a technical review guard, not approval of any licence text.
+
+The added cross-document consistency test failed before the documentation correction. A temporary contradictory prerequisite using different wording was rejected by the new Section 14 guard; all original licence bytes were restored. The 33 licensing tests passed after correction, and all 163 repository script tests passed on integration head `dec098e3a35309fa1019d7f2da1538a206bfd803` (tree `c5b009a7f6fef4995a762e6a477182aa77210593`). All three HCL copies, the Founders Agreement and CONTRIBUTING.md are unchanged relative to the original PR head. No runtime E2E, legal approval, execution, rights clearance, or actual publication is claimed. Fresh required hosted checks remain mandatory.
