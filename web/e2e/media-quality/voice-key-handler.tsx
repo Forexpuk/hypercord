@@ -56,8 +56,15 @@ export async function verifyVoiceKeyHandler() {
   const originalDecrypt = SubtleCrypto.prototype.decrypt;
   const originalPins = localStorage.getItem(TRUSTED_ACCOUNT_KEYS_STORAGE_KEY);
   const installations: number[][] = [];
+  const acknowledgments: Promise<void>[] = [];
+  const removeAckListeners = new Set<() => void>();
   let dispatchAttempts = 0;
   const counts = () => ({ installations: installations.length, attempts: dispatchAttempts });
+  async function awaitInstallation(index: number) {
+    const acknowledgment = acknowledgments[index];
+    assert(acknowledgment, "dynamic key was not dispatched");
+    await bounded(acknowledgment, "worker did not acknowledge dynamic key installation");
+  }
   let failNext = false;
   let pending: { reached: ReturnType<typeof deferred>; release: ReturnType<typeof deferred> } | undefined;
   const gates = new Set<NonNullable<typeof pending>>();
@@ -91,13 +98,38 @@ export async function verifyVoiceKeyHandler() {
     // Do not contact any external ICE service; this fixture has no live SFU.
     window.RTCPeerConnection = class extends OriginalPC { constructor(config?: RTCConfiguration) { super({ ...config, iceServers: [], iceCandidatePoolSize: 0 }); } };
     Worker.prototype.postMessage = function (message: unknown, options?: Transferable[] | StructuredSerializeOptions) {
-      const m = message as { kind?: string; graceMs?: number; keyBytes?: number[] };
-      if (m.kind === "setKey" && m.graceMs !== undefined) {
-        dispatchAttempts++;
-        if (failNext) { failNext = false; throw new Error("fixture dispatch failure"); }
-        installations.push(Array.from(m.keyBytes ?? []));
+      const m = message as { kind?: string; graceMs?: number; keyBytes?: number[]; requestId?: string };
+      const args = options === undefined ? [message] : [message, options];
+      if (m.kind !== "setKey" || m.graceMs === undefined) {
+        Reflect.apply(originalPost, this, args);
+        return;
       }
-      Reflect.apply(originalPost, this, options === undefined ? [message] : [message, options]);
+      dispatchAttempts++;
+      if (failNext) { failNext = false; throw new Error("fixture dispatch failure"); }
+      assert(m.requestId, "dynamic key dispatch lacks request ID");
+      const worker = this;
+      const requestId = m.requestId;
+      const keyBytes = Array.from(m.keyBytes ?? []);
+      const acknowledgment = deferred();
+      const remove = () => {
+        worker.removeEventListener("message", onMessage);
+        removeAckListeners.delete(remove);
+      };
+      const onMessage = (event: MessageEvent) => {
+        if (event.data?.kind !== "keyReady" || event.data?.requestId !== requestId) return;
+        remove();
+        installations.push(keyBytes);
+        acknowledgment.resolve();
+      };
+      worker.addEventListener("message", onMessage);
+      removeAckListeners.add(remove);
+      try {
+        Reflect.apply(originalPost, worker, args);
+        acknowledgments.push(acknowledgment.promise);
+      } catch (error) {
+        remove();
+        throw error;
+      }
     };
     SubtleCrypto.prototype.decrypt = async function (...args: Parameters<SubtleCrypto["decrypt"]>) {
       const gate = pending; pending = undefined;
@@ -113,6 +145,7 @@ export async function verifyVoiceKeyHandler() {
     await finishDelivery(delayed);
     assert(counts().installations === 0 && counts().attempts === 0, "old call completion dispatched a key");
     await finishDelivery(await startDelivery(2, 2));
+    await awaitInstallation(0);
     assert(counts().installations === 1 && equals(installations[0], expected(2)), "fresh generation/lower epoch was not accepted");
     failNext = true;
     await finishDelivery(await startDelivery(3, 3));
@@ -131,10 +164,12 @@ export async function verifyVoiceKeyHandler() {
     assert(raw.every((byte) => byte === 2), "dispatch failure replaced retained key"); raw.fill(0);
     snapshot(false);
     await finishDelivery(await startDelivery(3, 3));
+    await awaitInstallation(1);
     assert(counts().installations === 2 && equals(installations[1], expected(3)), "retry did not install the new key");
     return { staleGenerationRejected: true, dispatchFailurePreservedKeyAndEpoch: true, retryInstalled: true };
   } finally {
     for (const gate of gates) gate.release.resolve();
+    for (const remove of removeAckListeners) remove();
     if (current) flushSync(() => hook().cleanupCall(false));
     root.unmount(); host.remove();
     window.RTCPeerConnection = OriginalPC; Worker.prototype.postMessage = originalPost; SubtleCrypto.prototype.decrypt = originalDecrypt;
