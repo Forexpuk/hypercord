@@ -16,74 +16,63 @@ jobs:
       contents: read
       attestations: write
       id-token: write
-    env:
-      SOURCE_SHA: c8feb46943b6612e21afc57002b5b4ac1d276b42
-      SOURCE_TREE: 88198414ba448981d92ef4df667cdd850d307c6d
-      FIXTURE_PREDICATE: https://hypercord.invalid/attestations/nonrelease-source-fixture/v1
     steps:
-      - name: Checkout historical source without executing it
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: c8feb46943b6612e21afc57002b5b4ac1d276b42
           persist-credentials: false
-          fetch-depth: 0
-      - name: Create nonrelease synthetic subject and source binding
+      - name: Record synthetic current-source binding with isolated generator
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_REF" == refs/heads/test/provenance-fixture-20261212 ]]
-          [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" && "$SOURCE_SHA" != "$GITHUB_SHA" ]]
-          [[ "$(git rev-parse --verify HEAD)" == "$SOURCE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$SOURCE_TREE" ]]
-          [[ -z "$(git status --porcelain --untracked-files=all --ignore-submodules=none)" ]]
-          git merge-base --is-ancestor "$SOURCE_SHA" "$GITHUB_SHA"
-          cd "$RUNNER_TEMP"
-          printf 'NONRELEASE TEST ONLY\nworkflow=%s\nsource=%s\nrun=%s\nattempt=%s\n' "$GITHUB_SHA" "$SOURCE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > hc-nonrelease-fixture.txt
-          jq -n --arg source "$SOURCE_SHA" --arg tree "$SOURCE_TREE" --arg workflow "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" '{schema:1,fixture:true,source_sha:$source,source_tree:$tree,workflow_sha:$workflow,run_id:$run,run_attempt:$attempt}' > hc-nonrelease-predicate.json
-      - name: Attest only the synthetic file with ordinary provenance
-        id: standard
+          export RELEASE_SHA="$GITHUB_SHA" RELEASE_TREE="$(git rev-parse HEAD^{tree})"
+          bash scripts/tests/nonrelease-source-binding-fixture/record-release-source-binding.sh client-manifest > "$RUNNER_TEMP/good-binding.json"
+          jq '.source_sha = "0000000000000000000000000000000000000000"' "$RUNNER_TEMP/good-binding.json" > "$RUNNER_TEMP/wrong-binding.json"
+          for kind in good missing wrong; do
+            printf 'NONRELEASE SOURCE BINDING FIXTURE ONLY\nworkflow=%s\nrun=%s\nattempt=%s\ncase=%s\n' "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$kind" > "$RUNNER_TEMP/$kind.txt"
+          done
+      - name: Attest only synthetic test files with SLSA
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/hc-nonrelease-fixture.txt
+          subject-path: |
+            ${{ runner.temp }}/good.txt
+            ${{ runner.temp }}/missing.txt
+            ${{ runner.temp }}/wrong.txt
           push-to-registry: false
-      - name: Attest explicit historical source binding
-        id: binding
+      - name: Attest correct test source binding
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/hc-nonrelease-fixture.txt
-          predicate-type: https://hypercord.invalid/attestations/nonrelease-source-fixture/v1
-          predicate-path: ${{ runner.temp }}/hc-nonrelease-predicate.json
+          subject-path: ${{ runner.temp }}/good.txt
+          predicate-type: https://hypercord.invalid/attestations/nonrelease-current-binding-fixture/v1
+          predicate-path: ${{ runner.temp }}/good-binding.json
           push-to-registry: false
           create-storage-record: false
-      - name: Verify actual certificates and exact signed predicate
+      - name: Attest deliberately mismatched test binding
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/wrong.txt
+          predicate-type: https://hypercord.invalid/attestations/nonrelease-current-binding-fixture/v1
+          predicate-path: ${{ runner.temp }}/wrong-binding.json
+          push-to-registry: false
+          create-storage-record: false
+      - name: Verify via actual online attestation lookup using isolated release verifier
         env:
           GH_TOKEN: ${{ github.token }}
-          STANDARD_BUNDLE: ${{ steps.standard.outputs.bundle-path }}
-          BINDING_BUNDLE: ${{ steps.binding.outputs.bundle-path }}
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP"
           gh --version | head -1
-          subject=hc-nonrelease-fixture.txt
-          invocation="https://github.com/Forexpuk/hypercord/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
-          common=(--repo Forexpuk/hypercord --source-ref "$GITHUB_REF" --deny-self-hosted-runners --signer-workflow Forexpuk/hypercord/.github/workflows/provenance-fixture.yml --signer-digest "$GITHUB_SHA")
-          gh attestation verify "$subject" "${common[@]}" --source-digest "$GITHUB_SHA" --predicate-type https://slsa.dev/provenance/v1 --bundle "$STANDARD_BUNDLE" --format json > standard-verified.json
-          jq -e --arg uri "$invocation" 'type == "array" and length > 0 and any(.[]; .verificationResult.signature.certificate.runInvocationURI == $uri)' standard-verified.json >/dev/null
-          gh attestation verify "$subject" "${common[@]}" --source-digest "$GITHUB_SHA" --predicate-type "$FIXTURE_PREDICATE" --bundle "$BINDING_BUNDLE" --format json > binding-verified.json
-          jq -e --arg uri "$invocation" --slurpfile expected hc-nonrelease-predicate.json 'type == "array" and length > 0 and any(.[]; .verificationResult.signature.certificate.runInvocationURI == $uri and .verificationResult.statement.predicate == $expected[0])' binding-verified.json >/dev/null
-          # Negative controls use the exact same real signed bundles.
-          if gh attestation verify "$subject" "${common[@]}" --source-digest "$SOURCE_SHA" --predicate-type https://slsa.dev/provenance/v1 --bundle "$STANDARD_BUNDLE" >/dev/null 2>&1; then
-            echo 'Ordinary provenance unexpectedly authenticated historical checkout SHA'; exit 1
-          fi
-          if gh attestation verify "$subject" --repo Forexpuk/hypercord --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --signer-workflow Forexpuk/hypercord/.github/workflows/release.yml --signer-digest "$GITHUB_SHA" --deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1 --bundle "$STANDARD_BUNDLE" >/dev/null 2>&1; then
-            echo 'Nonrelease fixture unexpectedly accepted as release signer'; exit 1
-          fi
-          printf 'changed\n' >> "$subject"
-          if gh attestation verify "$subject" "${common[@]}" --source-digest "$GITHUB_SHA" --predicate-type "$FIXTURE_PREDICATE" --bundle "$BINDING_BUNDLE" >/dev/null 2>&1; then
-            echo 'Modified subject accepted'; exit 1
-          fi
-          if jq -e --arg uri "${invocation}0" 'any(.[]; .verificationResult.signature.certificate.runInvocationURI == $uri)' binding-verified.json >/dev/null; then
+          verifier=scripts/tests/nonrelease-source-binding-fixture/verify-release-provenance.sh
+          bash "$verifier" "$RUNNER_TEMP/good.txt" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          for kind in missing wrong; do
+            if bash "$verifier" "$RUNNER_TEMP/$kind.txt" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"; then
+              echo "Missing or wrong source binding accepted ($kind)"; exit 1
+            fi
+          done
+          if bash "$verifier" "$RUNNER_TEMP/good.txt" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$((GITHUB_RUN_ATTEMPT+1))"; then
             echo 'Wrong invocation accepted'; exit 1
           fi
-          jq -e --arg uri "$invocation" --slurpfile expected hc-nonrelease-predicate.json 'any(.[]; .verificationResult.signature.certificate.runInvocationURI == $uri and .verificationResult.statement.predicate == ($expected[0] | .source_sha = .workflow_sha))' binding-verified.json >/dev/null && exit 1
-          echo 'PASS: actual nonrelease SLSA and custom predicate, distinct checkout/workflow SHA, exact certificate invocation and negative controls'
+          printf 'changed\n' >> "$RUNNER_TEMP/good.txt"
+          if bash "$verifier" "$RUNNER_TEMP/good.txt" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"; then
+            echo 'Changed subject accepted'; exit 1
+          fi
+          echo 'PASS: actual online dual-predicate verifier accepted exact source and refused missing binding, wrong signed source, wrong attempt and modified subject'
