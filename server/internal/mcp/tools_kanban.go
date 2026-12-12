@@ -174,6 +174,9 @@ func (s *Server) registerKanbanTools() {
 				posPtr = &pos
 			}
 
+			if err := s.requireActorPermission(actor, func(p store.UserPermissions) bool { return p.CanManageKanban }, "manage_kanban"); err != nil {
+				return nil, err
+			}
 			t, err := s.kanban.CreateTask(actor.UserID, kanban.CreateTaskInput{
 				Title:       title,
 				Description: desc,
@@ -254,6 +257,9 @@ func (s *Server) registerKanbanTools() {
 				in.Position = &pos
 			}
 
+			if err := s.requireActorPermission(actor, func(p store.UserPermissions) bool { return p.CanManageKanban }, "manage_kanban"); err != nil {
+				return nil, err
+			}
 			cur, err := s.kanban.UpdateTask(actor.UserID, taskID, in)
 			if err != nil {
 				return nil, mapKanbanErr(err)
@@ -290,6 +296,9 @@ func (s *Server) registerKanbanTools() {
 				return nil, err
 			} else if has {
 				posPtr = &pos
+			}
+			if err := s.requireActorPermission(actor, func(p store.UserPermissions) bool { return p.CanManageKanban }, "manage_kanban"); err != nil {
+				return nil, err
 			}
 			cur, err := s.kanban.MoveTask(actor.UserID, taskID, col, posPtr)
 			if err != nil {
@@ -330,6 +339,9 @@ func (s *Server) registerKanbanTools() {
 			if !hasID && hasUser {
 				ref = username
 			}
+			if err := s.requireActorPermission(actor, func(p store.UserPermissions) bool { return p.CanManageKanban }, "manage_kanban"); err != nil {
+				return nil, err
+			}
 			cur, err := s.kanban.AssignTask(actor.UserID, taskID, ref)
 			if err != nil {
 				return nil, mapKanbanErr(err)
@@ -353,6 +365,9 @@ func (s *Server) registerKanbanTools() {
 		Handler: func(ctx context.Context, actor *Actor, args map[string]any) (any, error) {
 			taskID, err := reqString(args, "task_id")
 			if err != nil {
+				return nil, err
+			}
+			if err := s.requireActorPermission(actor, func(p store.UserPermissions) bool { return p.CanManageKanban }, "manage_kanban"); err != nil {
 				return nil, err
 			}
 			if err := s.kanban.DeleteTask(actor.UserID, taskID); err != nil {

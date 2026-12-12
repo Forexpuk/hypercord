@@ -6,7 +6,7 @@
 
 ## 1. Архитектура и виды плагинов
 
-Целевые архитектурные границы и условия приёмки описаны в [ARCHITECTURE_BOUNDARIES.md](../docs/ARCHITECTURE_BOUNDARIES.md). Ограничения `builtin` и скомпилированные обработчики ниже отражают текущую реализацию API 2.0, а не допустимые исключения в целевой архитектуре.
+Целевые архитектурные границы и правила проверки описаны в [`scripts/architecture/boundaries.json`](../scripts/architecture/boundaries.json) и [`scripts/architecture/check-boundaries.mjs`](../scripts/architecture/check-boundaries.mjs). Ограничения `builtin` и скомпилированные обработчики ниже отражают текущую реализацию API 2.0, а не допустимые исключения в целевой архитектуре.
 
 HyperCord поддерживает три вида модулей (`kind`) и две области установки (`install_scope`):
 
@@ -101,6 +101,8 @@ node plugins/sdk/validate-manifest.mjs plugins/templates
   - `X-HyperCord-Timestamp: <unix_seconds>`
   - `X-HyperCord-Signature: sha256=<hex(HMAC_SHA256(webhook_secret, timestamp + "." + raw_body))>`
 - Пример проверки подписи смотрите в [`templates/server-template/server.mjs`](templates/server-template/server.mjs).
+- Ошибка чтения секретов модуля блокирует отправку вебхука. Успешное чтение без `webhook_secret` сохраняет прежний режим без подписи.
+- Успешный ответ вебхука: HTTP 2xx, тело не более 256 КиБ (262144 байта), пустое/состоящее только из пробельных символов либо один JSON-объект в UTF-8. Массивы, скаляры, `null`, обычный текст, некорректный JSON/UTF-8 и дополнительные данные после объекта отклоняются. Для совместимости замените текстовые ответы на пустое тело или, например, `{"ok":true}`. Неуспешный HTTP-статус также считается ошибкой.
 
 ---
 
@@ -125,3 +127,22 @@ node plugins/sdk/validate-manifest.mjs plugins/templates
    ```
    Не передавайте манифест пользователю, пока валидатор не вернёт код выхода `0` (`OK`).
 4. **Приложите краткую инструкцию установки:** готовый JSON-манифест + если это `server`/`hybrid` с вебхуком, перечислите переменные окружения (`WEBHOOK_SECRET`) и команду запуска обработчика.
+
+
+---
+
+## Plugin licensing and commercial distribution
+
+The plugin developer guide (this file), SDK, fixtures, and starter templates in plugins/sdk/ and plugins/templates/ are proposed to be licensed under the MIT License in [LICENSE](LICENSE). Other paths under plugins/ are not covered by this MIT grant. If adopted, you may copy and adapt these materials in paid or closed-source plugins, provided you retain the MIT copyright and permission notice.
+
+Code under packages/ is first-party HyperCord software and is proposed to be covered by the HyperCord Community License (HCL). It is not included in the proposed MIT grant. Any future plugin package under another path must have an explicit licence notice.
+
+Independent plugins are not automatically subject to HCL merely because they use the documented HyperCord SDK, APIs, events, or extension points.
+
+- Independent plugins may be commercial, closed-source, or open-source under their own licence.
+- No royalty, revenue share, or prior approval from the HyperCord project is required for an independent plugin.
+- Plugin authors must choose and communicate their own licence and comply with licences for all included third-party materials.
+- A plugin that copies, adapts, or redistributes HCL-covered HyperCord code must comply with HCL for that code.
+- Copying or adapting the proposed MIT-licensed SDK and starter templates does not, by itself, make a plugin subject to HCL.
+
+Both licence notices in this pull request are drafts. They are not effective until both equal project co-authors and all additional relevant rights holders have approved them. See the repository-root LICENSE, AUTHORS.md, NOTICE.md, and TRADEMARKS.md.
