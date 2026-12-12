@@ -96,7 +96,7 @@ export interface UseWebSocketConnectionParams {
   syncVisibleReadReceipts: () => void;
   restoreOutboxForUser: (userId: string, deviceId?: string) => void;
   flushOutbox: (ws: WebSocket | null) => void;
-  markMessageDelivered: (msgId: string, seq?: number) => void;
+  markMessageDelivered: (msgId: string, seq?: number, channelId?: string) => void;
   reconcileDeliveredMessages?: (persisted: Array<{ message_id: string; seq?: number }>) => void;
   markMessageFailed: (msgId: string) => void;
   handleIncomingTyping: (channelId: string, userId: string, active: boolean) => void;
@@ -108,10 +108,10 @@ export interface UseWebSocketConnectionParams {
   onWsReconnected?: () => void;
   handleModuleWsEvent?: (eventType: string, payload: Record<string, unknown>) => void;
   isSoundpadEnabledRef?: React.MutableRefObject<boolean>;
-  setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
+  setMessages: (update: React.SetStateAction<ChatMessage[]>, channelId?: string) => void;
   setMembers: React.Dispatch<React.SetStateAction<Member[]>>;
   setHasMoreByChannel: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-  setHasNewerByChannel: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  setHasNewerByChannel: (update: React.SetStateAction<Record<string, boolean>>, channelId?: string) => void;
   setUnreadBelow: React.Dispatch<React.SetStateAction<number>>;
   setUnreadByChannel: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   setReadUpToByChannelPeer: React.Dispatch<React.SetStateAction<Record<string, Record<string, number>>>>;
@@ -550,7 +550,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                     sess.userId === session.userId && sess.deviceId === session.deviceId) {
                   wsHandlersRef.current.invalidateDirectPreview?.({ message: m });
                 }
-                wsHandlersRef.current.markMessageDelivered(m.message_id, m.seq);
+                wsHandlersRef.current.markMessageDelivered(m.message_id, m.seq, m.channel_id);
                 if (m.sender_user_id !== sess.userId) {
                   wsHandlersRef.current.clearPeerTyping(m.channel_id, m.sender_user_id);
                 }
@@ -564,7 +564,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                   cachedChannelMessages.length >= MAX_CHAT_MESSAGES_PER_CHANNEL &&
                   m.seq > (cachedChannelMessages[cachedChannelMessages.length - 1]?.seq || 0);
                 if (deferOffscreenMessage) {
-                  setHasNewerByChannel((prev) => ({ ...prev, [m.channel_id]: true }));
+                  setHasNewerByChannel((prev) => ({ ...prev, [m.channel_id]: true }), m.channel_id);
                 } else {
                   if (
                     cachedChannelMessages.length >= MAX_CHAT_MESSAGES_PER_CHANNEL &&
@@ -577,6 +577,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                       ...m,
                       delivery_status: "sent",
                     }),
+                    m.channel_id,
                   );
                 }
                 if (sess.kekB64) {

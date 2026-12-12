@@ -68,11 +68,21 @@ export function useDirectMessagePreviews({
       current.loader.invalidate(event);
     }
   }, [scope, idsKey, sessionRef]);
+  const beginDirectPreviewHistory = useCallback((channelId: string) => {
+    const current = loaderRef.current;
+    if (current && current.scope === scope && current.idsKey === idsKey && sessionScope(sessionRef.current) === scope) {
+      const commit = current.loader.beginHistory(channelId);
+      return (result: DirectPreview) => {
+        if (loaderRef.current === current && sessionScope(sessionRef.current) === scope) commit(result);
+      };
+    }
+    return (_result: DirectPreview) => {};
+  }, [scope, idsKey, sessionRef]);
   const values = useMemo(() => {
     if (!snapshot || snapshot.scope !== scope) return EMPTY;
     if (snapshot.idsKey === idsKey) return snapshot.values;
     const ids = new Set<string>(JSON.parse(idsKey));
     return new Map([...snapshot.values].filter(([id]) => ids.has(id)));
   }, [snapshot, scope, idsKey]);
-  return { directMessagePreviews: values, invalidateDirectPreview };
+  return { directMessagePreviews: values, invalidateDirectPreview, beginDirectPreviewHistory };
 }

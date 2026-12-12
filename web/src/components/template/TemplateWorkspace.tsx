@@ -178,7 +178,7 @@ export interface TemplateWorkspaceProps {
   msgRefs?: React.MutableRefObject<Record<string, HTMLDivElement | null>>;
   onFeedScroll?: () => void;
   unreadBelow?: number;
-  onLoadLatest?: () => Promise<boolean>;
+  onLoadLatest?: (signal: AbortSignal) => Promise<boolean>;
   onLatestReached?: () => void;
   hasMore: boolean;
   loadingOlder: boolean;
@@ -518,6 +518,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const [showLatest, setShowLatest] = useState(false);
   const latestCancelRef = useRef<() => void>(() => {});
   const latestRequestRef = useRef(0);
+  const latestPendingRef = useRef<AbortController | null>(null);
+  const latestPendingCleanupRef = useRef<() => void>(() => {});
   const [latestLoading, setLatestLoading] = useState(false);
   const [latestError, setLatestError] = useState(false);
   const [latestReady, setLatestReady] = useState<number | null>(null);
@@ -638,13 +640,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     } catch {}
   }, [rosterCollapsed]);
 
-  // Track wide desktop breakpoint (1120px) for accurate aria-expanded / aria-controls (HC-17)
-  useEffect(() => {
-    if (typeof window === "undefined") return;
+  // Focus mode needs the drawer even on wide screens. Only the wide team
+  // layout replaces it with a persistent pane. Synchronize before paint so
+  // a mount-time effect cannot undo the first genuine user interaction.
+  useLayoutEffect(() => {
     const mq = window.matchMedia("(min-width:1120px)");
     const update = () => {
       setIsWideDesktop(mq.matches);
-      if (mq.matches) {
+      if (mq.matches && uiPrefs.layout === "team") {
         setMembersDrawerOpen(false);
         setDmDrawerOpen(false);
       }
@@ -652,7 +655,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     update();
     mq.addEventListener("change", update);
     return () => mq.removeEventListener("change", update);
-  }, []);
+  }, [uiPrefs.layout]);
 
   const closeCtxMenu = useCallback((restoreFocus = false) => {
     setCtxMenuState((prev) => {
@@ -791,7 +794,13 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   useEffect(() => attachSmoothWheelScroll(document, scrollLevel), [scrollLevel, activeChannelId]);
   useLayoutEffect(() => {
     setLatestLoading(false); setLatestReady(null); setLatestError(false);
-    return () => { latestRequestRef.current++; latestCancelRef.current(); };
+    return () => {
+      latestRequestRef.current++;
+      latestPendingRef.current?.abort();
+      latestPendingRef.current = null;
+      latestPendingCleanupRef.current();
+      latestCancelRef.current();
+    };
   }, [scrollLevel, activeChannelId, session.userId, session.deviceId, session.token]);
   const startLatestGlide = () => {
     const feed = feedRef.current;
@@ -802,27 +811,53 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   };
   useLayoutEffect(() => {
     if (latestReady === null || latestReady !== latestRequestRef.current) return;
+    latestPendingRef.current = null;
+    latestPendingCleanupRef.current();
     setLatestReady(null);
     setLatestLoading(false);
     if (latestMissing) { setLatestError(true); return; }
     startLatestGlide();
   }, [latestReady, latestMissing, messages, scrollLevel, onLatestReached]);
   const navigateLatest = async () => {
-    if (latestLoading) return;
+    if (latestLoading || latestPendingRef.current) return;
     setLatestError(false);
     if (!latestMissing) { startLatestGlide(); return; }
     if (!onLoadLatest) return;
     const request = ++latestRequestRef.current;
     latestCancelRef.current();
+    const controller = new AbortController();
+    latestPendingRef.current = controller;
+    const doc = feedRef.current?.ownerDocument ?? document;
+    const events = ["pointerdown", "touchstart", "keydown", "wheel"] as const;
+    const cleanup = () => {
+      for (const event of events) doc.removeEventListener(event, interrupt, true);
+    };
+    const interrupt = () => {
+      if (latestPendingRef.current !== controller) return;
+      latestRequestRef.current++;
+      controller.abort();
+      latestPendingRef.current = null;
+      cleanup();
+      setLatestReady(null);
+      setLatestLoading(false);
+      setLatestError(false);
+    };
+    latestPendingCleanupRef.current = cleanup;
+    for (const event of events) doc.addEventListener(event, interrupt, {capture: true, passive: true});
     setLatestLoading(true);
-    try {
-      const loaded = await onLoadLatest();
+    const fail = () => {
       if (request !== latestRequestRef.current) return;
+      latestPendingRef.current = null;
+      cleanup();
+      setLatestLoading(false);
+      setLatestError(true);
+    };
+    try {
+      const loaded = await onLoadLatest(controller.signal);
+      if (request !== latestRequestRef.current || controller.signal.aborted) return;
       if (loaded) setLatestReady(request);
-      else { setLatestLoading(false); setLatestError(true); }
-    } catch {
-      if (request === latestRequestRef.current) { setLatestLoading(false); setLatestError(true); }
-    }
+      else fail();
+    } catch { fail(); }
   };
   useEffect(() => {
     const feed = feedRef.current;

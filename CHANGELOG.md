@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 history, preview and roster review follow-ups](changelogs/2026-12-12-design-system-rc9-review-followups.md).
+
 UI: [RC9 incoming call island and playback ordering](changelogs/2026-12-12-design-system-rc9-incoming-call.md).
 
 UI: [RC9 active call island and measured audio activity](changelogs/2026-12-12-design-system-rc9-call-island.md).

@@ -137,9 +137,17 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     if (requests.length !== beforeLive || subtitle("u-bob")?.textContent !== "LIVE_PREVIEW_WITHOUT_HTTP") {
       throw new Error("Live preview issued redundant history read or regressed");
     }
-    chat.invalidateDirectPreview({ messageId: "cold-bob-11" });
+    const beforeHistory = requests.length;
+    const historyLoad = chat.loadChannelMessages("cold-bob");
+    await wait(() => !!pending("cold-bob") && pending("cold-bob")!.path.endsWith("limit=50"), "full HTTP history read");
+    answer(pending("cold-bob")!, { messages: [wire("cold-bob", 13, "u-bob", "HTTP_NEWEST_PREVIEW")], has_more:false });
+    if(!await historyLoad) throw Error("Full history load failed");
+    await wait(() => subtitle("u-bob")?.textContent === "HTTP_NEWEST_PREVIEW", "HTTP newest page advances preview");
+    if(requests.length!==beforeHistory+1) throw Error("HTTP page generated redundant preview request");
+    chat.setMessages(prev => prev.filter(m => m.message_id !== "cold-bob-13"));
+    chat.invalidateDirectPreview({ messageId: "cold-bob-13" });
     await wait(() => !!pending("cold-bob"), "deleted preview reloaded");
-    if (host.textContent?.includes("LIVE_PREVIEW_WITHOUT_HTTP")) throw new Error("Deleted snapshot remained visible");
+    if (subtitle("u-bob")?.textContent === "HTTP_NEWEST_PREVIEW") throw new Error("Deleted snapshot remained visible");
     answer(pending("cold-bob")!, { messages: [] });
     await wait(() => subtitle("u-bob")?.textContent === "No messages", "delete refresh shows authoritative empty");
     await nextFrame();

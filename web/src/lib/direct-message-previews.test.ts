@@ -141,6 +141,43 @@ describe("bounded session preview loader", () => {
     expect(visible.get("a")).toEqual({status: "denied"});
     loader.close();
   });
+  it("accepts authoritative newest HTTP history without an extra read and handles an empty page", async () => {
+    let visible: ReadonlyMap<string, DirectPreview> = new Map();
+    const load = vi.fn(async (id:string):Promise<DirectPreview> => ready(id,5));
+    const loader=createDirectPreviewLoader({channelIds:["a"],load,onChange:values=>{visible=values;}});
+    loader.start();await flush();
+    loader.beginHistory("a")(ready("a",6));
+    expect(visible.get("a")).toEqual(ready("a",6));
+    loader.beginHistory("a")({status:"empty"});
+    expect(visible.get("a")).toEqual({status:"empty"});
+    loader.beginHistory("unauthorized")(ready("unauthorized"));
+    expect(visible.has("unauthorized")).toBe(false);
+    expect(load).toHaveBeenCalledTimes(1);
+    loader.close();
+  });
+  it("reconciles instead of overwriting newer live events or resurrecting deleted snapshots",async()=>{
+    let visible:ReadonlyMap<string,DirectPreview>=new Map();
+    const load=vi.fn(async(id:string):Promise<DirectPreview>=>ready(id,5));
+    const loader=createDirectPreviewLoader({channelIds:["a"],load,onChange:values=>{visible=values;}});
+    loader.start();await flush();
+    const old=loader.beginHistory("a");
+    loader.invalidate({message:message("a",9)});
+    load.mockResolvedValueOnce(ready("a",9));
+    old(ready("a",6));
+    expect(visible.get("a")).toEqual(ready("a",9));
+    await flush();
+    expect(visible.get("a")).toEqual(ready("a",9));
+    expect(load).toHaveBeenCalledTimes(2);
+    const deleted=loader.beginHistory("a");
+    load.mockResolvedValue({status:"empty"});
+    loader.invalidate({messageId:"m-a-9"});
+    deleted(ready("a",9));
+    expect(visible.get("a")).toBeUndefined();
+    await flush();
+    expect(load.mock.calls.length).toBe(4);
+    expect(visible.get("a")).toEqual({status:"empty"});
+    loader.close();
+  });
   it("refreshes only a matching authorized conversation after a settled message event", async () => {
     const load = vi.fn(async (id: string) => ready(id, 1));
     const loader = createDirectPreviewLoader({ channelIds: ["a", "b"], load, onChange: vi.fn() });

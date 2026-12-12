@@ -119,6 +119,14 @@ export async function runScrollPreferencesFlow(): Promise<string[]> {
       const stopped = feed().scrollTop;
       for (let i = 0; i < 4; i++) await nextFrame();
       if (feed().scrollTop !== stopped) throw new Error("Wheel glide survived keyboard interruption");
+      instant(feed(),0);
+      wheel(feed());
+      await nextFrame();
+      // The older-history anchor restoration writes an absolute position.
+      instant(feed(),600);
+      const restored = feed().scrollTop;
+      for(let i=0;i<4;i++) await nextFrame();
+      if(feed().scrollTop!==restored) throw new Error("Queued wheel frame overwrote restored history anchor");
     }
     instant(feed(), 0);
     await wait(() => !!query("#hc-jump-latest"), "latest button visible above history");

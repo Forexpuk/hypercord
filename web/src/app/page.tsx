@@ -621,7 +621,7 @@ export default function HyperCordPage() {
         msgRefs={chat.msgRefs}
         onFeedScroll={chat.handleFeedScroll}
         unreadBelow={chat.unreadBelow}
-        onLoadLatest={() => chat.loadChannelMessages(activeChannelId, 0, undefined, "older", true)}
+        onLoadLatest={signal => chat.loadChannelMessages(activeChannelId, 0, undefined, "older", true, signal)}
         onLatestReached={chat.completeLatestNavigation}
         hasMore={Boolean(chat.hasMoreByChannel[activeChannelId])}
         loadingOlder={chat.loadingOlder}

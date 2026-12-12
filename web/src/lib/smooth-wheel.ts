@@ -26,7 +26,7 @@ export function attachSmoothWheelScroll(doc: Document, level: ScrollLevel): () =
   if (level === "off") return () => {};
   const reduced = doc.defaultView?.matchMedia(MOTION);
   if (!reduced) return () => {};
-  type AxisGlide = { position: number; target: number };
+  type AxisGlide = { position: number; target: number; lastApplied: number };
   const glides = new Map<HTMLElement, { x?: AxisGlide; y?: AxisGlide }>();
   let frame = 0;
   let stamp = 0;
@@ -46,13 +46,20 @@ export function attachSmoothWheelScroll(doc: Document, level: ScrollLevel): () =
       for (const axis of ["x", "y"] as const) {
         const glide = state[axis];
         if (!glide) continue;
+        const actual = axis === "x" ? el.scrollLeft : el.scrollTop;
+        // A history anchor, native scroll or other operation has moved this
+        // axis since our last write. Never overwrite the restored position.
+        if (Math.abs(actual - glide.lastApplied) > 0.5) { delete state[axis]; continue; }
         const limit = axis === "x" ? el.scrollWidth - el.clientWidth : el.scrollHeight - el.clientHeight;
         glide.target = Math.max(0, Math.min(limit, glide.target));
         const gap = glide.target - glide.position;
         glide.position = Math.abs(gap) < 0.9 ? glide.target : glide.position + gap * decay;
       }
+      if (!state.x && !state.y) { glides.delete(el); continue; }
       // A vertical glide must never reset the horizontal position, including RTL scrollLeft.
       instantScroll(el, state.x?.position ?? el.scrollLeft, state.y?.position ?? el.scrollTop);
+      if (state.x) state.x.lastApplied = el.scrollLeft;
+      if (state.y) state.y.lastApplied = el.scrollTop;
       for (const axis of ["x", "y"] as const) {
         if (state[axis]?.position === state[axis]?.target) delete state[axis];
       }
@@ -82,13 +89,14 @@ export function attachSmoothWheelScroll(doc: Document, level: ScrollLevel): () =
         const glide = glides.get(el);
         const axis = horizontal ? "x" : "y";
         const position = horizontal ? el.scrollLeft : el.scrollTop;
+        if (glide?.[axis] && Math.abs(position - glide[axis]!.lastApplied) > 0.5) delete glide[axis];
         const from = glide?.[axis]?.target ?? position;
         const factor = mode === 1 ? Math.max(18, parseFloat(css.lineHeight) || 18) : mode === 2 ? Math.max(48, viewport * 0.86) : 1;
         const dest = Math.max(0, Math.min(limit, from + delta * factor));
         if (Math.abs(dest - from) > 0.5) {
           event.preventDefault();
           const state = glide ?? {};
-          state[axis] = { position: state[axis]?.position ?? position, target: dest };
+          state[axis] = { position: state[axis]?.position ?? position, target: dest, lastApplied: position };
           glides.set(el, state);
           if (!frame) { stamp = 0; frame = requestAnimationFrame(animate); }
           return;

@@ -9,7 +9,7 @@ export type DirectPreviewMessage = Pick<ChatMessage,
 export type DirectPreview =
   | { status: "ready"; message: DirectPreviewMessage }
   | { status: "empty" | "unavailable" | "denied" };
-export type PreviewInvalidation = { channelId: string } | { messageId: string } | { message: ChatMessage };
+export type PreviewInvalidation = { channelId: string } | { messageId: string } | { message: ChatMessage } | { revalidateChannelId: string };
 
 export function directPreviewChannelIds(channels: readonly Channel[], self: string): string[] {
   return [...new Set(channels.filter(c => {
@@ -119,7 +119,8 @@ export function createDirectPreviewLoader({
         return;
       }
     }
-    const ids = "message" in event ? [event.message.channel_id] : "channelId" in event ? [event.channelId] : [
+    const revalidation = "revalidateChannelId" in event;
+    const ids = revalidation ? [event.revalidateChannelId] : "message" in event ? [event.message.channel_id] : "channelId" in event ? [event.channelId] : [
       ...inFlight.keys(),
       ...[...snapshots].filter(([, value]) => value.status === "ready" && value.message.message_id === event.messageId).map(([id]) => id),
     ];
@@ -128,15 +129,37 @@ export function createDirectPreviewLoader({
       if (!authorized.has(id)) continue;
       revisions.set(id, (revisions.get(id) ?? 0) + 1);
       // Do not re-expose an older cached message while rechecking a denial.
-      if (snapshots.get(id)?.status !== "denied") snapshots.delete(id);
+      if (!revalidation && snapshots.get(id)?.status !== "denied") snapshots.delete(id);
       queued.add(id);
       changed = true;
     }
     if (changed) { publish(); drain(); }
   };
+  const beginHistory = (channelId: string): ((result: DirectPreview) => void) => {
+    if (closed || !authorized.has(channelId)) return () => {};
+    const revision = revisions.get(channelId) ?? 0;
+    const previous = snapshots.get(channelId);
+    let used = false;
+    return result => {
+      if (used || closed) return;
+      used = true;
+      // The authorized latest HTTP page is itself a preview source. An
+      // intervening event or preview response makes its ordering ambiguous.
+      if ((revisions.get(channelId) ?? 0) !== revision || snapshots.get(channelId) !== previous ||
+          result.status === "unavailable") {
+        invalidate({ revalidateChannelId: channelId });
+        return;
+      }
+      revisions.set(channelId, revision + 1);
+      queued.delete(channelId);
+      snapshots.set(channelId, result);
+      publish();
+    };
+  };
   return {
     start: drain,
     invalidate,
+    beginHistory,
     close() {
       closed = true;
       queued.clear();

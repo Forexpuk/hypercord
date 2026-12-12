@@ -40,10 +40,11 @@ export async function runRC9LatestHistoryFlow(): Promise<string[]> {
     };
   });
   let requests: string[] = [];
+  const signals: (AbortSignal | null | undefined)[] = [];
   let respond: ((value: Record<string, unknown>) => void) | null = null;
   let reject: ((reason: Error) => void) | null = null;
-  const apiFetch = (path: string) => {
-    requests.push(path);
+  const apiFetch = (path: string, opts?: RequestInit) => {
+    requests.push(path); signals.push(opts?.signal);
     return new Promise<Record<string, unknown>>((resolve, fail) => { respond = resolve; reject = fail; });
   };
   let chat!: ReturnType<typeof useChatMessages>;
@@ -70,7 +71,7 @@ export async function runRC9LatestHistoryFlow(): Promise<string[]> {
         messages={chat.channelMsgs} cachedMessages={chat.messages} hasNewerByChannel={chat.hasNewerByChannel}
         feedRef={chat.feedRef} feedContentRef={chat.feedContentRef} msgRefs={chat.msgRefs}
         onFeedScroll={chat.handleFeedScroll} unreadBelow={chat.unreadBelow}
-        onLoadLatest={() => chat.loadChannelMessages(active, 0, undefined, "older", true)}
+        onLoadLatest={signal => chat.loadChannelMessages(active, 0, undefined, "older", true, signal)}
         onLatestReached={chat.completeLatestNavigation}
       />
     </CoreMessageProvider>;
@@ -118,20 +119,47 @@ export async function runRC9LatestHistoryFlow(): Promise<string[]> {
     await wait(() => button()?.textContent?.includes("Retry loading latest messages") === true, "mutation invalidates snapshot");
     if (!chat.messages.some(m => m.text === "Edited during request")) throw new Error("In-flight edit overwritten");
     await load(3);
+    const composer = query<HTMLTextAreaElement>("#draft");
+    composer.focus();
+    composer.dispatchEvent(new KeyboardEvent("keydown", {key:"x", bubbles:true}));
+    await wait(() => !button()?.disabled && signals[2]?.aborted === true, "typing cancels pending latest");
+    respond!({ messages: latest, has_more: true });
+    await frame(); await frame();
+    if (document.activeElement !== composer || !chat.messages.some(m => m.message_id === "old-0") || !chat.hasNewerByChannel["dm-bob"]) {
+      throw new Error("Cancelled latest request changed history or focus");
+    }
+    await load(4);
+    chat.setMessages(prev => [...prev, {...general[0], message_id:"other-arrival",seq:123}], "general");
+    chat.setHasNewerByChannel(prev => ({...prev,general:true}), "general");
     respond!({ messages: latest, has_more: true });
     await wait(() => !!query('[data-message-id="latest-550"]') && bottom() && !button() && chat.isAtBottomRef.current && chat.unreadBelow === 0, "server newest rendered and follow synchronized");
     if (chat.messages.some(m => m.message_id.startsWith("old-")) || !chat.messages.some(m => m.message_id === "local-pending") ||
         !chat.messages.some(m => m.channel_id === "general") || !chat.messages.some(m => m.text === "Newest 550") ||
         !chat.hasMoreByChannel["dm-bob"]) throw new Error("Newest window/decryption or pending preservation incorrect");
-    // Switching channels while a request is pending must not navigate the destination.
-    chat.setHasNewerByChannel({ "dm-bob": true });
-    await wait(() => !!button(), "known newer marker");
-    await load(4);
+    if (!chat.messages.some(m => m.message_id === "other-arrival")) throw new Error("Other channel arrival lost");
+    const savedWindow = chat.messages;
+    const pendingOnly = Array.from({length:500},(_,i) => ({...pending,message_id:"pending-capacity-"+i,created_at:pending.created_at+i}));
+    chat.setMessages([...general,...pendingOnly]);
+    chat.setHasNewerByChannel({"dm-bob":true});
+    await wait(() => chat.channelMsgs.length===500 && !!button(), "pending-only cache full");
+    await load(5);
+    respond!({messages:latest,has_more:true});
+    await wait(() => button()?.textContent?.includes("Retry loading latest messages")===true,"newest page does not fit");
+    if (!chat.hasNewerByChannel["dm-bob"] || chat.channelMsgs.length!==500 || chat.channelMsgs.some(m=>m.seq>0)) throw new Error("Uninstallable newest page discarded pending or cleared newer marker");
+    chat.setMessages(savedWindow);
+    // Switching channels while a request is pending must not navigate the destination
+    // or carry a previous channel's unread-below label.
+    chat.setHasNewerByChannel({ "dm-bob": true, general: true });
+    chat.setUnreadBelow(11);
+    await wait(() => !!button() && Number(chat.unreadBelow)===11, "known newer marker");
+    await load(6);
     chooseChannel("general");
     await wait(() => !!query('[data-message-id="general-1"]') && feed().scrollTop === 0 && !chat.isAtBottomRef.current, "channel switch restores old position");
     respond!({ messages: latest, has_more: true });
     await frame(); await frame();
-    if (feed().scrollTop !== 0 || chat.isAtBottomRef.current || button()?.disabled) throw new Error("Stale navigation touched new channel");
+    if (feed().scrollTop !== 0 || chat.isAtBottomRef.current || button()?.disabled || Number(chat.unreadBelow)!==0 || button()?.textContent?.includes("New messages: 11")) throw new Error("Stale navigation or unread count touched new channel");
+    chat.setHasNewerByChannel(prev => ({...prev,general:false}));
+    await frame();
     // The off profile completes synchronously even within the restore suppression interval.
     await wait(() => !!button(), "cached latest action visible");
     const count = requests.length;
