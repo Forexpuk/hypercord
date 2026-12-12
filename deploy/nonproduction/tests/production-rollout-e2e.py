@@ -137,6 +137,9 @@ def restore_periodic(target, evidence, marker, root, suffix):
 def main():
     image = sys.argv[1]
     assert DIGEST.fullmatch(image)
+    # The promotion preflight requires the exact pinned offline backup utility
+    # to be present before it can stop the production writer.
+    docker("pull", BACKUP_IMAGE, timeout=300)
     suffix = secrets.token_hex(8)
     source = "a"*40
     good_source = "b"*40
@@ -257,17 +260,31 @@ def main():
             assert not prod.state_path.exists()
             assert prod.observe(image, healthy=True) == original
 
-            # Pre-execution backup failure restores only the same container.
+            # Missing backup utility and invalid backup storage must fail before
+            # the pending record is written or the production container is stopped.
+            original_inspect = transaction.inspect
+            def unavailable_backup_image(kind, reference):
+                if kind == "image" and reference == BACKUP_IMAGE:
+                    raise Refusal("backup utility image unavailable")
+                return original_inspect(kind, reference)
+            with patch.object(transaction, "inspect", side_effect=unavailable_backup_image):
+                rejected(lambda: promote(stage, prod, lease_id, image), "backup utility image unavailable")
+            assert not prod.state_path.exists()
+            assert prod.observe(image, healthy=True)["container_id"] == original["container_id"]
+
             backups = app / "backups"
             backups.write_text("synthetic obstruction")
             try:
-                promote(stage, prod, lease_id, image)
-            except OSError:
-                pass
-            else:
-                raise AssertionError("Backup failure accepted")
+                rejected(lambda: promote(stage, prod, lease_id, image), "Untrusted production backup directory")
             finally:
                 backups.unlink()
+            assert not prod.state_path.exists()
+            assert prod.observe(image, healthy=True)["container_id"] == original["container_id"]
+
+            # A backup execution failure after the writer is stopped restores
+            # only the exact previous container; no candidate is started.
+            with patch.object(transaction, "backup", side_effect=Refusal("synthetic backup failure")):
+                rejected(lambda: promote(stage, prod, lease_id, image), "synthetic backup failure")
             record = private_record(prod.state_path)
             assert record["phase"] == "aborted"
             observed = prod.observe(image, healthy=True)

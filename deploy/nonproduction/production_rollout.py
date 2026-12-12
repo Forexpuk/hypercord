@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import uuid
 
 from candidate_evidence import Invalid
-from rollout import (DIGEST, IMAGE, Refusal, backup, docker, inspect, load_target,
+from rollout import (BACKUP_IMAGE, DIGEST, IMAGE, Refusal, backup, docker, inspect, load_target,
                      owned, private_record, require, retain_deployment_record, save, stage_lease, target_lock)
 from stage_acceptance import PRINCIPAL, sha256_file, verify_review_locked
 
@@ -288,6 +288,40 @@ def full_subject(stage, prod, lease_id, predecessor, *, healthy=True):
     return subject
 
 
+def preflight_backup(prod):
+    """Verify backup storage and the pinned utility before production downtime."""
+    backup_dir = prod.directory / "backups"
+    if backup_dir.exists() or backup_dir.is_symlink():
+        st = backup_dir.lstat()
+        require(stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid()
+                and not st.st_mode & 0o077, "Untrusted production backup directory")
+        storage = backup_dir
+    else:
+        storage = prod.directory
+
+    if prod.lab:
+        min_free_mib = 1
+    else:
+        from operations_readiness import operations_directory
+        from periodic_backup import validate_policy
+        policy_path = operations_directory() / "backup-policy.json"
+        policy = validate_policy(private_record(policy_path))
+        min_free_mib = policy["contours"]["production"]["min_free_mib"]
+
+    def require_backup_space():
+        fs = os.statvfs(storage)
+        require(fs.f_bavail * fs.f_frsize // 1024**2 >= min_free_mib,
+                "Insufficient approved production backup free space")
+
+    require_backup_space()
+    # Pull the digest-pinned utility while the current production server is
+    # still healthy. Never discover a missing backup image after stopping it.
+    if not prod.lab:
+        docker("pull", BACKUP_IMAGE, timeout=300)
+    inspect("image", BACKUP_IMAGE)
+    require_backup_space()
+
+
 def require_separate_signing_key(signature, other_policy):
     # OpenSSH finds the key embedded in the signature even when the other
     # allowed-signers entry uses a different principal or signature namespace.
@@ -413,6 +447,10 @@ def promote(stage, prod, lease_id, predecessor, *, wait=180, expected_request=No
             require(signed_approval(stage, prod, subject) == approval_digest, "Production approval changed")
 
         prod.compose("config", "--quiet")
+        fresh(healthy=True)
+        preflight_backup(prod)
+        # The pinned utility pull may take time; recheck STAGE, PROD and the
+        # independent approval immediately before fencing the deployment.
         fresh(healthy=True)
         record = {"schema": 1, "phase": "pending", "promotion_id": uuid.uuid4().hex,
                   "subject": subject, "approval_sha256": approval_digest, "backup": None}
