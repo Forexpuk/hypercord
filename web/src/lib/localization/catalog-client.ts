@@ -148,9 +148,16 @@ export class LocalizationCatalogClient {
     sha256Hex?: Sha256HexFn;
   } = {}) {
     this.fetchImpl = opts.fetchImpl ?? ((input, init) => fetch(input, init));
-    this.storage = opts.storage === undefined
-      ? (typeof window !== "undefined" ? window.localStorage : null)
-      : opts.storage;
+    let storage = opts.storage ?? null;
+    if (opts.storage === undefined && typeof window !== "undefined") {
+      try {
+        storage = window.localStorage;
+      } catch {
+        // Persistent storage can be unavailable under browser policy.
+        // The online catalog and embedded English do not require a cache.
+      }
+    }
+    this.storage = storage;
     this.sha256Hex = opts.sha256Hex ?? defaultSha256Hex;
   }
 

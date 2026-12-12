@@ -1,6 +1,6 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   LocalizationCatalogClient,
   type ServerLanguagePackMeta,
@@ -77,6 +77,20 @@ async function createSyncedClient(inv: ServerLocalizationInventory): Promise<Loc
 }
 
 describe("LocalizationRuntimeProvider (LOC-05)", () => {
+  it("renders embedded English when browser policy denies localStorage", () => {
+    const browser = Object.defineProperty({}, "localStorage", {
+      get() { throw new DOMException("Storage disabled by browser policy", "SecurityError"); },
+    });
+    vi.stubGlobal("window", browser);
+    try {
+      const html = renderToStaticMarkup(<LocalizationRuntimeProvider><Probe /></LocalizationRuntimeProvider>);
+      expect(html).toContain('data-locale="en"');
+      expect(html).toContain("Voice channel");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("provides embedded English by default when mounted without an authenticated client", () => {
     const html = renderToStaticMarkup(
       <LocalizationRuntimeProvider storage={null}>

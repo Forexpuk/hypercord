@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   LocalizationCatalogClient,
   type FetchLike,
@@ -60,6 +60,43 @@ function makePack(locale: string, messages: Record<string, string>, direction: "
 }
 
 describe("LOC-04 LocalizationCatalogClient", () => {
+  it("keeps online catalog loading available when browser storage is denied", async () => {
+    const getter = vi.fn(() => { throw new DOMException("Storage disabled", "SecurityError"); });
+    vi.stubGlobal("window", Object.defineProperty({}, "localStorage", { get: getter }));
+    try {
+      const ja = makePack("ja", { "settings.title": "設定" });
+      const fetchImpl: FetchLike = async (url) => new Response(url.endsWith("/inventory")
+        ? JSON.stringify({ revision: 1, server_default: "ja", packs: [ja.meta], user_preference: "" })
+        : ja.raw);
+      const client = new LocalizationCatalogClient({ fetchImpl, sha256Hex });
+      client.setSession("https://example.test", "alice", "test-session");
+      expect((await client.sync()).activeCatalog?.["settings.title"]).toBe("設定");
+      client.clearForLogout();
+      expect(client.getState().resolution.effectiveLocale).toBe("en");
+      expect(getter).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not access browser storage when explicit storage or null is supplied", async () => {
+    const getter = vi.fn(() => { throw new DOMException("Storage disabled", "SecurityError"); });
+    vi.stubGlobal("window", Object.defineProperty({}, "localStorage", { get: getter }));
+    try {
+      const storage = new MemoryStorage();
+      const fetchImpl: FetchLike = async () => new Response(JSON.stringify({ revision: 1, server_default: "en", packs: [], user_preference: "" }));
+      for (const supplied of [storage, null]) {
+        const client = new LocalizationCatalogClient({ fetchImpl, sha256Hex, storage: supplied });
+        client.setSession("https://example.test", "alice", "test-session");
+        expect((await client.sync()).revision).toBe(1);
+      }
+      expect(storage.keys().length).toBeGreaterThan(0);
+      expect(getter).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("isolates two accounts and two instances and clears cache on logout", async () => {
     const storage = new MemoryStorage();
     const ja = makePack("ja", { "settings.title": "設定" });
