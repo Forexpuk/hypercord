@@ -106,7 +106,8 @@ jobs:
           IMAGE_DIGEST="$(jq -er '.publication.candidate.index_digest' "$RUNNER_TEMP/publication.json")"
           RELEASE_TAG="$(jq -er '.publication.candidate.release_tag' "$RUNNER_TEMP/publication.json")"
           RELEASE_SHA="$(jq -er '.publication.candidate.source_sha' "$RUNNER_TEMP/publication.json")"
-          bash deploy/nonproduction/verify-release-provenance.sh "oci://$IMAGE@$IMAGE_DIGEST" "$RELEASE_SHA"
+          bash deploy/nonproduction/verify-release-provenance.sh "oci://$IMAGE@$IMAGE_DIGEST" "$RELEASE_SHA" --invocation \
+            "$(jq -er '.publication.candidate.oci_build_invocation' "$RUNNER_TEMP/publication.json")"
           bash deploy/nonproduction/publish-image-aliases.sh
 
   publish-clients:

@@ -13,19 +13,35 @@ verify=(gh attestation verify "$subject"
   --signer-digest "$source_sha"
   --predicate-type https://slsa.dev/provenance/v1
   --deny-self-hosted-runners)
+# URI grammar is shared with the versioned candidate record. Resolve only
+# from successful cryptographic verification, never from a predicate claim.
+uri_pattern='https://github\.com/Forexpuk/hypercord/actions/runs/[1-9][0-9]{0,18}/attempts/[1-9][0-9]{0,18}'
 if [[ "$subject" == oci://* ]]; then
   [[ "$subject" =~ ^oci://ghcr\.io/nexxrt/hypercord@sha256:[0-9a-f]{64}$ ]]
-  if [[ $# == 2 ]]; then
-    # Reused OCI digests retain the original build provenance. The current
-    # runtime acceptance run is not necessarily the original build run.
-    "${verify[@]}"
+  if [[ $# == 3 && "$3" == --resolve-invocation ]]; then
+    # Multiple certificates for one invocation are fine. Distinct or missing
+    # identities do not establish an unambiguous original build invocation.
+    "${verify[@]}" --format json | jq -ers --arg pattern "\\A${uri_pattern}\\z" '
+      if length != 1 or (.[0] | type) != "array" then error("Invalid verified result") else
+        .[0] | map(.verificationResult.signature.certificate.runInvocationURI) |
+        if length == 0 or any(.[]; type != "string" or (test($pattern) | not)) then
+          error("Missing or invalid build invocation")
+        else unique | if length == 1 then .[0] else error("Ambiguous build invocation") end end
+      end
+    '
     exit 0
   fi
+  if [[ $# == 4 && "$3" == --invocation ]]; then
+    invocation="$4"
+    [[ "$invocation" =~ ^${uri_pattern}$ ]]
+  else
+    [[ $# == 4 && "$3" =~ ^[1-9][0-9]{0,18}$ && "$4" =~ ^[1-9][0-9]{0,18}$ ]]
+    invocation="https://github.com/Forexpuk/hypercord/actions/runs/$3/attempts/$4"
+  fi
+else
+  [[ $# == 4 && "$3" =~ ^[1-9][0-9]{0,18}$ && "$4" =~ ^[1-9][0-9]{0,18}$ ]]
+  invocation="https://github.com/Forexpuk/hypercord/actions/runs/$3/attempts/$4"
 fi
-[[ $# == 4 && "$3" =~ ^[1-9][0-9]{0,18}$ && "$4" =~ ^[1-9][0-9]{0,18}$ ]]
-invocation="https://github.com/Forexpuk/hypercord/actions/runs/$3/attempts/$4"
-# Only consume the output of successful cryptographic verification. The
-# certificate's invocation URI is GitHub-issued; a predicate claim is not.
 if ! "${verify[@]}" --format json | jq -es --arg invocation "$invocation" '
   length == 1 and (.[0] | type == "array" and
     any(.[]; .verificationResult.signature.certificate.runInvocationURI == $invocation))

@@ -144,7 +144,7 @@ class StageLeaseHistoryTests(unittest.TestCase):
         target_dir.mkdir(parents=True, exist_ok=True)
         (target_dir / "runtime.env").write_text("TEST=1\n")
         (target_dir / "runtime.env").chmod(0o600)
-        (target_dir / "candidate.json").write_text('{"schema":1,"repository":"Forexpuk/hypercord","run_id":1,"run_attempt":1,"source_sha":"' + "c" * 40 + '","release_tag":"v1.0.0","index_digest":"sha256:' + "b" * 64 + '","runtime_tested_platform":"amd64","platforms":{"amd64":{"manifest":"sha256:' + "1" * 64 + '","image":"sha256:' + "2" * 64 + '"},"arm64":{"manifest":"sha256:' + "3" * 64 + '","image":"sha256:' + "4" * 64 + '"}}}')
+        (target_dir / "candidate.json").write_text('{"schema":2,"repository":"Forexpuk/hypercord","run_id":1,"run_attempt":1,"oci_build_invocation":"https://github.com/Forexpuk/hypercord/actions/runs/1/attempts/1","source_sha":"' + "c" * 40 + '","release_tag":"v1.0.0","index_digest":"sha256:' + "b" * 64 + '","runtime_tested_platform":"amd64","platforms":{"amd64":{"manifest":"sha256:' + "1" * 64 + '","image":"sha256:' + "2" * 64 + '"},"arm64":{"manifest":"sha256:' + "3" * 64 + '","image":"sha256:' + "4" * 64 + '"}}}')
         (target_dir / "candidate.json").chmod(0o600)
         (target_dir / "stage-policy.json").write_text('{"schema":1,"issuer":"test","suite_sha":"' + "f" * 40 + '","configuration_digest":"sha256:' + "5" * 64 + '","dependencies_digest":"sha256:' + "6" * 64 + '","client_artifacts_digest":"sha256:' + "7" * 64 + '"}')
         (target_dir / "stage-policy.json").chmod(0o600)

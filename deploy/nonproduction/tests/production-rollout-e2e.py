@@ -52,7 +52,8 @@ def sign_approval(prod, subject, key, *, reviewer="production-reviewer", expires
 def stage_accept(stage, image, source, predecessor, signer):
     state = private_record(stage.directory / "deployment.json")
     save(stage.directory / "candidate.json", {
-        "schema": 1, "repository": "Forexpuk/hypercord", "run_id": 1, "run_attempt": 1,
+        "schema": 2, "repository": "Forexpuk/hypercord", "run_id": 1, "run_attempt": 1,
+        "oci_build_invocation": "https://github.com/Forexpuk/hypercord/actions/runs/1/attempts/1",
         "source_sha": source, "release_tag": "v" + transaction.image_version(inspect("image", image))[0],
         "index_digest": image,
         "runtime_tested_platform": "amd64",
@@ -352,9 +353,9 @@ def main():
                     rejected(lambda: maintenance.take_snapshot("development", dev, maintenance_policy), "Unresolved deployment")
                 fenced = private_record(dev.directory / "deployment.json")
                 assert fenced["phase"] == "recovery-required" and fenced["recovery_reason"] == "maintenance-stop-unconfirmed"
-                snapshot = private_record(dev.directory / "snapshots" / (fenced["maintenance_id"] + ".json"))
-                assert snapshot["phase"] == "recovery-required" and snapshot["backup"] is None
-                assert snapshot["recovery_reason"] == fenced["recovery_reason"]
+                maintenance_snapshot = private_record(dev.directory / "snapshots" / (fenced["maintenance_id"] + ".json"))
+                assert maintenance_snapshot["phase"] == "recovery-required" and maintenance_snapshot["backup"] is None
+                assert maintenance_snapshot["recovery_reason"] == fenced["recovery_reason"]
                 retained = private_record(dev.directory / "deployment-history" / (fenced["prior_maintenance_record_id"] + ".json"))
                 assert retained["record"] == dev_before
                 assert maintenance_mutations == [("stop", dev_id)]

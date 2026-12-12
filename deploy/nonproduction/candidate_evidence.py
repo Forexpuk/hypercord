@@ -16,6 +16,7 @@ JOB = "Container / Test the exact published release candidate"
 WORKFLOW = ".github/workflows/release.yml"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 SHA = re.compile(r"[0-9a-f]{40}")
+BUILD_INVOCATION = re.compile(r"https://github\.com/Forexpuk/hypercord/actions/runs/[1-9][0-9]{0,18}/attempts/[1-9][0-9]{0,18}")
 ARCHES = ("amd64", "arm64")
 MAX_ARCHIVE = 64 * 1024
 
@@ -48,17 +49,25 @@ def number(value):
     return int(value)
 
 
+def validate_build_invocation(value):
+    require(isinstance(value, str) and BUILD_INVOCATION.fullmatch(value),
+            "Invalid verified OCI build invocation")
+    return value
+
+
 def validate_record(record, run_id, attempt, source):
     require(set(record) == {"schema", "repository", "run_id", "run_attempt", "source_sha",
-                           "release_tag", "index_digest", "platforms", "runtime_tested_platform"},
+                           "release_tag", "index_digest", "platforms", "runtime_tested_platform",
+                           "oci_build_invocation"},
             "Unexpected candidate fields")
-    require(type(record["schema"]) is int and record["schema"] == 1
+    require(type(record["schema"]) is int and record["schema"] == 2
             and record["repository"] == REPO and type(record["run_id"]) is int
             and record["run_id"] == run_id and type(record["run_attempt"]) is int
             and record["run_attempt"] == attempt and record["source_sha"] == source
             and SHA.fullmatch(record["source_sha"]), "Candidate source or run mismatch")
     require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", record["release_tag"]),
             "Invalid release version")
+    validate_build_invocation(record["oci_build_invocation"])
     require(DIGEST.fullmatch(record["index_digest"]), "Invalid candidate digest")
     require(set(record["platforms"]) == set(ARCHES)
             and record["runtime_tested_platform"] == "amd64", "Invalid platform coverage")
@@ -188,7 +197,8 @@ def record_from_env():
             and env["GITHUB_SHA"] == env["RELEASE_SHA"], "Untrusted record context")
     run_id, attempt = number(env["GITHUB_RUN_ID"]), number(env["GITHUB_RUN_ATTEMPT"])
     record = {
-        "schema": 1, "repository": REPO, "run_id": run_id, "run_attempt": attempt,
+        "schema": 2, "repository": REPO, "run_id": run_id, "run_attempt": attempt,
+        "oci_build_invocation": env["OCI_BUILD_INVOCATION"],
         "source_sha": env["RELEASE_SHA"], "release_tag": env["RELEASE_TAG"],
         "index_digest": env["INDEX_DIGEST"], "runtime_tested_platform": "amd64",
         "platforms": {arch: {"manifest": env[arch.upper() + "_MANIFEST"],

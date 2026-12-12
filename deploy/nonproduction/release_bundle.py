@@ -9,7 +9,7 @@ import re
 import stat
 import sys
 
-from candidate_evidence import DIGEST, SHA, REPO, Invalid, number, object_json, require
+from candidate_evidence import DIGEST, SHA, REPO, Invalid, number, object_json, require, validate_build_invocation, validate_record
 
 PAYLOADS = (
     "HyperCord-android.apk", "HyperCord-win-x64.exe", "HyperCord-windows-notices.zip",
@@ -56,7 +56,8 @@ def inspect_files(directory, *, manifest_present):
 
 
 def subject(candidate):
-    return {"schema": 1, "repository": REPO, "run_id": candidate["run_id"],
+    return {"schema": 2, "repository": REPO, "run_id": candidate["run_id"],
+            "oci_build_invocation": validate_build_invocation(candidate["oci_build_invocation"]),
             "run_attempt": candidate["run_attempt"], "source_sha": candidate["source_sha"],
             "release_tag": candidate["release_tag"], "index_digest": candidate["index_digest"]}
 
@@ -71,6 +72,7 @@ def record(directory, candidate):
 
 
 def verify(directory, candidate, approved_digest):
+    validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate["source_sha"])
     require(DIGEST.fullmatch(approved_digest), "Invalid approved bundle manifest digest")
     path = directory / MANIFEST
     identity = file_identity(path)
@@ -101,7 +103,8 @@ def main():
                 and DIGEST.fullmatch(env["INDEX_DIGEST"]), "Invalid release bundle build context")
         candidate = {"run_id": number(env["GITHUB_RUN_ID"]), "run_attempt": number(env["GITHUB_RUN_ATTEMPT"]),
                      "source_sha": env["RELEASE_SHA"], "release_tag": env["RELEASE_TAG"],
-                     "index_digest": env["INDEX_DIGEST"]}
+                     "index_digest": env["INDEX_DIGEST"],
+                     "oci_build_invocation": validate_build_invocation(env["OCI_BUILD_INVOCATION"])}
         print("Release bundle manifest:", record(args.directory, candidate))
     else:
         verify(args.directory, object_json(args.candidate.read_bytes()), args.manifest_digest)

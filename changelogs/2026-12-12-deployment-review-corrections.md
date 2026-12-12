@@ -158,3 +158,7 @@
 ## Fresh OCI attestation invocation
 - Require a newly built OCI digest's verified attestation certificate to match the exact build run and attempt; fail closed on invalid fresh/reuse disposition. Preserve immutable reuse and its existing source/signer provenance checks, without rewriting the original invocation.
 - 160 infrastructure, 27 release automation, six focused provenance tests, actionlint, Bash syntax and diff check passed. Ten previous-code regression failures reproduced. Actual hosted attestation verification and the versioned historical-source protocol remain pending.
+
+## Versioned OCI build invocation custody
+- Candidate and client manifest schema 2 retain the verified OCI build invocation independently of the acceptance attempt, with exact downstream re-verification and no legacy fallback. Reuse refuses conflicting returned certificate invocation identities. Coordinate runner/host schema upgrade and obtain fresh approval before activation; no historical source enabled.
+- 163 infrastructure and 27 release automation tests passed; actual disposable DEV/STAGE rollout/restore and SSH/sudo boundary E2E passed. Corrected an earlier PROD E2E test variable shadowing bug; corrected full PROD and stop-uncertainty reruns remain unverified due to intermittent pinned utility pull failures. Hosted attestation compatibility and full exact-head gates remain pending.

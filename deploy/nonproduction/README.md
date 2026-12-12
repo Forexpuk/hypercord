@@ -741,8 +741,13 @@ signer SHA, SLSA provenance predicate, and GitHub-hosted runner policy using
 `gh attestation verify`. For a fresh build, the verified certificate must
 also identify the exact current release run and attempt. A reused digest
 must retain its original provenance; its build invocation is not replaced
-with the current acceptance run. An absent or invalid fresh/reuse
-disposition refuses verification. Fresh builds are pushed only under a distinct
+with the current acceptance run. Resolve the invocation only from verified
+certificate results, requiring one distinct canonical invocation in the
+returned set (not proof that no other attestation exists outside the CLI
+lookup limit). Missing, malformed or conflicting returned identities refuse
+reuse. Once recorded, downstream checks require that exact invocation;
+there is no two-argument digest-only provenance fallback. An absent or
+invalid fresh/reuse disposition refuses verification. Fresh builds are pushed only under a distinct
 `candidate-<source-sha>-<run-id>-<attempt>` tag. The reusable
 `candidate-verified-<source-sha>` tag is created only after provenance
 verification, both amd64/arm64 vulnerability scans and permanent-alias
@@ -765,8 +770,23 @@ and trusted private custody; it does not independently query GitHub.
 The existing client/CLI builds, SBOM, checksums, YARA-X and configured
 VirusTotal hash checks prepare an exact bundle. Every component artifact is
 named by the release attempt. `release-manifest.json` binds source, version,
-run/attempt, OCI index digest and every expected asset's SHA-256 and size,
-including notes and checksums. The manifest and files are attested and
+run/attempt, OCI index digest, verified `oci_build_invocation` and every
+expected asset's SHA-256 and size, including notes and checksums.
+Candidate and client-manifest records now use schema 2. The runtime record
+carries the build invocation separately from the acceptance run/attempt;
+the signed STAGE lease covers the complete candidate record, and promotion
+and retained publication evidence carry that record unchanged. All runner
+OCI consumers verify the exact recorded invocation. The host still relies
+on the authenticated operator custody and signed approval, not a local
+GitHub query. The outer lease, promotion and receipt schemas are unchanged.
+Schema 1 candidate/bundle records are historical evidence only, not current
+promotion authorization. Before installing this coordinated contract,
+reconcile any in-flight acceptance, promotion or publication under the old
+contract; preserve all old records and archives. Upgrade the runner and
+root-owned host validator together before enabling deployment; obtain a new
+verified schema 2 candidate, client manifest where applicable, and new
+independent acceptance/approval rather than editing legacy records. Do not
+activate until real hosted provenance compatibility is verified. The manifest and files are attested and
 uploaded as `release-bundle-<run-id>-<attempt>`, retained for 30 days.
 No missing, extra, symlinked or mismatched file is accepted. Partial reruns
 that cannot retrieve all same-attempt artifacts require a complete retry;

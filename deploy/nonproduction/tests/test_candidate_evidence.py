@@ -15,6 +15,7 @@ import deploy_candidate as client
 SOURCE = "a" * 40
 RUN = 123456
 ATTEMPT = 2
+BUILD = "https://github.com/Forexpuk/hypercord/actions/runs/123455/attempts/1"
 
 
 def digest(char):
@@ -23,7 +24,8 @@ def digest(char):
 
 def candidate():
     return {
-        "schema": 1, "repository": evidence.REPO, "run_id": RUN, "run_attempt": ATTEMPT,
+        "schema": 2, "repository": evidence.REPO, "run_id": RUN, "run_attempt": ATTEMPT,
+        "oci_build_invocation": BUILD,
         "source_sha": SOURCE, "release_tag": "v1.2.3", "index_digest": digest("b"),
         "runtime_tested_platform": "amd64",
         "platforms": {"amd64": {"manifest": digest("c"), "image": digest("d")},
@@ -138,6 +140,28 @@ class CandidateEvidenceTests(unittest.TestCase):
                 self.verify()
             self.record[key] = original
 
+    def test_versioned_candidate_requires_verified_build_identity(self):
+        self.assertEqual(self.verify()["oci_build_invocation"], BUILD)
+        for value in (None, 123, "", "--resolve-invocation", BUILD + "\n", BUILD + "/",
+                      BUILD.replace("Forexpuk", "Other"), BUILD.replace("/attempts/1", "/attempts/01")):
+            with self.subTest(value=value):
+                self.record["oci_build_invocation"] = value
+                self.update_archive()
+                with self.assertRaises(evidence.Invalid):
+                    self.verify()
+        self.record.pop("oci_build_invocation")
+        self.record["schema"] = 1
+        self.update_archive()
+        with self.assertRaises(evidence.Invalid):
+            self.verify()
+        self.record["oci_build_invocation"] = BUILD
+        self.update_archive()
+        with self.assertRaises(evidence.Invalid):
+            self.verify()
+        self.record["schema"] = 2
+        self.update_archive()
+        self.assertEqual(self.verify()["oci_build_invocation"], BUILD)
+
     def test_replaced_attempt_during_verification(self):
         reads = 0
 
@@ -202,7 +226,7 @@ class CandidateEvidenceTests(unittest.TestCase):
             "GITHUB_REPOSITORY": evidence.REPO, "GITHUB_REF": "refs/heads/main",
             "GITHUB_SHA": SOURCE, "RELEASE_SHA": SOURCE, "GITHUB_RUN_ID": str(RUN),
             "GITHUB_RUN_ATTEMPT": str(ATTEMPT), "RELEASE_TAG": "v1.2.3",
-            "INDEX_DIGEST": digest("b"), "AMD64_MANIFEST": digest("c"),
+            "INDEX_DIGEST": digest("b"), "OCI_BUILD_INVOCATION": BUILD, "AMD64_MANIFEST": digest("c"),
             "AMD64_IMAGE": digest("d"), "ARM64_MANIFEST": digest("e"),
             "ARM64_IMAGE": digest("f"), "TESTED_IMAGE": digest("d"),
         }

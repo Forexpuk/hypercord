@@ -96,6 +96,21 @@ class BundleTests(unittest.TestCase):
                 path.write_bytes(original)
                 self.verify()
 
+    def test_bundle_binds_oci_build_invocation_and_version(self):
+        self.assertEqual(self.verify()["oci_build_invocation"], self.subject["oci_build_invocation"])
+        with self.assertRaises(ce.Invalid):
+            self.verify(subject=dict(self.subject, schema=1))
+        other = dict(self.subject, oci_build_invocation="https://github.com/Forexpuk/hypercord/actions/runs/99/attempts/1")
+        with self.assertRaises(ce.Invalid):
+            self.verify(subject=other)
+        path = self.directory / rb.MANIFEST
+        legacy = json.loads(path.read_text())
+        legacy["schema"] = 1
+        legacy.pop("oci_build_invocation")
+        path.write_text(json.dumps(legacy))
+        with self.assertRaises(ce.Invalid):
+            self.verify(approved=rb.file_identity(path)["sha256"])
+
     def test_wrong_approval_or_attempt(self):
         for subject in (dict(self.subject, run_attempt=3), dict(self.subject, source_sha="0"*40),
                         dict(self.subject, index_digest=digest("9"))):
