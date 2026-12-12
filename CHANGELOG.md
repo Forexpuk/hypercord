@@ -1,5 +1,11 @@
 # Changelog
 
+Security: [Offline DM push audience and metadata minimization](changelogs/2026-12-12-offline-dm-push-acl.md).
+
+Security: [Module webhook fail-closed dispatch and response validation](changelogs/2026-12-12-module-webhook-validation.md).
+
+Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-12-12-webauthn-passkeys-hardening.md) (exact-session enrollment proof and stale-client version negotiation, isolated challenge budgets and single-use ceremony lifecycle, strict attestation validation, resilient legacy credential descriptors, complete Webpack client-license inventory, race-safe Android Digital Asset Links gating and patched Android test dependency).
+
 Architecture maintenance: [Stage 0 boundary specification and import guard](changelogs/2026-12-07-architecture-boundaries-stage0.md) (no product release).
 
 ## [2.3.0](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/compare/v2.2.1...v2.3.0) (2026-12-07)

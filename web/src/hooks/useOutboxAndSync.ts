@@ -5,7 +5,7 @@ import type { ChatMessage } from "@/lib/chat-types";
 import type { OutboxItem, SessionData } from "@/lib/app-types";
 import { b64uDecode, decryptMessage } from "@/lib/crypto";
 import { upsertOrderedChatMessage } from "@/lib/chat-message-order";
-import { filterOutboxForUser } from "@/lib/session-cleanup";
+import { filterOutboxForSession } from "@/lib/session-cleanup";
 
 const OUTBOX_ACK_TIMEOUT_MS = 15000;
 
@@ -179,6 +179,20 @@ export function useOutboxAndSync({
 
   const sendOutboxItemOverWs = useCallback(
     (ws: WebSocket | null, item: OutboxItem) => {
+      const activeSession = sessionRef.current;
+      if (
+        !activeSession ||
+        activeSession.userId !== item.sender_user_id ||
+        activeSession.deviceId !== item.sender_device_id
+      ) {
+        if (ackTimersRef.current[item.message_id]) {
+          clearTimeout(ackTimersRef.current[item.message_id]);
+          delete ackTimersRef.current[item.message_id];
+        }
+        const cleaned = outboxRef.current.filter((it) => it.message_id !== item.message_id);
+        if (cleaned.length !== outboxRef.current.length) persistOutbox(cleaned);
+        return;
+      }
       if (deliveredIdsRef.current.has(item.message_id)) {
         const cleaned = outboxRef.current.filter((it) => it.message_id !== item.message_id);
         if (cleaned.length !== outboxRef.current.length) persistOutbox(cleaned);
@@ -229,7 +243,7 @@ export function useOutboxAndSync({
         }
       }
     },
-    [persistOutbox, setMessages],
+    [persistOutbox, sessionRef, setMessages],
   );
 
   const flushOutbox = useCallback(
@@ -269,15 +283,26 @@ export function useOutboxAndSync({
   );
 
   const restoreOutboxForUser = useCallback(
-    (userId: string) => {
+    (userId: string, deviceId?: string) => {
       try {
         const raw = localStorage.getItem("hc_outbox_v1");
         if (!raw) return;
         const parsed = JSON.parse(raw);
-        const filtered = filterOutboxForUser(sanitizeOutboxItems(parsed), userId);
+        const activeSession = sessionRef.current;
+        const resolvedDeviceId = deviceId || (activeSession?.userId === userId ? activeSession.deviceId : "");
+        const sessionMatches =
+          Boolean(activeSession) &&
+          activeSession?.userId === userId &&
+          activeSession?.deviceId === resolvedDeviceId;
+        const availableEpochs = sessionMatches ? activeSession?.bundle.room_keys : undefined;
+        const filtered = filterOutboxForSession(
+          sanitizeOutboxItems(parsed),
+          userId,
+          resolvedDeviceId,
+          availableEpochs,
+        );
         persistOutbox(filtered);
         if (filtered.length > 0) {
-          const activeSession = sessionRef.current;
           setMessages((prev) => {
             const existing = new Set(prev.map((m) => m.message_id));
             const restored: ChatMessage[] = [];
@@ -285,8 +310,8 @@ export function useOutboxAndSync({
               if (existing.has(item.message_id) || deliveredIdsRef.current.has(item.message_id)) continue;
               let text = "[Encrypted pending message]";
               let replyTo: string | undefined;
-              const roomKeyB64 = activeSession?.userId === userId
-                ? activeSession.bundle.room_keys[String(item.key_epoch)]
+              const roomKeyB64 = sessionMatches
+                ? activeSession?.bundle.room_keys[String(item.key_epoch)]
                 : undefined;
               if (roomKeyB64) {
                 try {

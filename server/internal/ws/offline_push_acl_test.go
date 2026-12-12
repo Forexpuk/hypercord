@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"hypercord/server/internal/store"
 )
@@ -20,23 +19,18 @@ type recordedPush struct {
 }
 
 type recordingPushSender struct {
-	mu     sync.Mutex
-	sent   []recordedPush
-	notify chan struct{}
+	mu   sync.Mutex
+	sent []recordedPush
 }
 
 func newRecordingPushSender() *recordingPushSender {
-	return &recordingPushSender{notify: make(chan struct{}, 32)}
+	return &recordingPushSender{}
 }
 
 func (r *recordingPushSender) Send(_ context.Context, fcmToken, title, body, kind string) error {
 	r.mu.Lock()
 	r.sent = append(r.sent, recordedPush{token: fcmToken, title: title, body: body, kind: kind})
 	r.mu.Unlock()
-	select {
-	case r.notify <- struct{}{}:
-	default:
-	}
 	return nil
 }
 
@@ -48,17 +42,19 @@ func (r *recordingPushSender) snapshot() []recordedPush {
 	return out
 }
 
-func (r *recordingPushSender) waitCount(t *testing.T, want int) {
+// Drain the actual queued send jobs without a scheduling delay. Worker
+// concurrency and cancellation are covered separately by hub_test.go.
+func drainOfflinePushJobs(t *testing.T, hub *Hub, ctx context.Context) {
 	t.Helper()
-	deadline := time.After(3 * time.Second)
 	for {
-		if len(r.snapshot()) >= want {
-			return
-		}
 		select {
-		case <-r.notify:
-		case <-deadline:
-			t.Fatalf("timed out waiting for %d push deliveries; got %d", want, len(r.snapshot()))
+		case job := <-hub.pushQueue:
+			if job == nil {
+				t.Fatal("unexpected nil push job")
+			}
+			job(ctx)
+		default:
+			return
 		}
 	}
 }
@@ -128,12 +124,10 @@ func TestNotifyOfflineMessageEnforcesDMExclusionAndMinimization(t *testing.T) {
 	hub.SetPushSender(ps)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	hub.StartPushWorkers(ctx)
-	defer hub.StopPushWorkers()
+	hub.pushCtx = ctx
 
 	hub.notifyOfflineMessage(ctx, "u-alice", dmID, false)
-	ps.waitCount(t, 1)
-	time.Sleep(30 * time.Millisecond)
+	drainOfflinePushJobs(t, hub, ctx)
 
 	sent := ps.snapshot()
 	if len(sent) != 1 {
@@ -179,12 +173,10 @@ func TestNotifyOfflineMessageRestrictedTextAndFailClosedControls(t *testing.T) {
 	hub.SetPushSender(ps)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	hub.StartPushWorkers(ctx)
-	defer hub.StopPushWorkers()
+	hub.pushCtx = ctx
 
 	hub.notifyOfflineMessage(ctx, "u-alice", textID, false)
-	ps.waitCount(t, 2)
-	time.Sleep(30 * time.Millisecond)
+	drainOfflinePushJobs(t, hub, ctx)
 
 	sent := ps.snapshot()
 	if len(sent) != 2 {
@@ -226,8 +218,7 @@ func TestNotifyOfflineMessageRestrictedTextAndFailClosedControls(t *testing.T) {
 		t.Fatal(err)
 	}
 	hub.notifyOfflineMessage(ctx, "u-alice", openID, false)
-	ps.waitCount(t, 3)
-	time.Sleep(30 * time.Millisecond)
+	drainOfflinePushJobs(t, hub, ctx)
 
 	finalSent := ps.snapshot()
 	if len(finalSent) != 3 || finalSent[2].token != "fcm-outsider" {
