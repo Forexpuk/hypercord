@@ -9,10 +9,15 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import java.io.ByteArrayOutputStream
+import java.net.URL
+import java.security.MessageDigest
+import javax.net.ssl.HttpsURLConnection
 import android.util.Rational
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -47,6 +52,10 @@ class MainActivity : AppCompatActivity() {
     private var isTrustedAppPage = false
     @Volatile
     private var webAuthnEnabled = false
+    @Volatile
+    private var webAuthnAssociationOrigin: String? = null
+    @Volatile
+    private var webAuthnAssociationVerified = false
     @Volatile
     private var nativeDownloadToken: String? = null
     @Volatile
@@ -125,6 +134,8 @@ class MainActivity : AppCompatActivity() {
                 // JavascriptInterface calls run on a background thread. Keep this state
                 // updated on the WebView thread instead of reading WebView.url in the bridge.
                 isTrustedAppPage = AndroidUrlPolicy.isTrustedAppPage(url, configuredServerUrl)
+                webAuthnAssociationOrigin = if (isTrustedAppPage) trustedHttpsOrigin(url) else null
+                webAuthnAssociationVerified = false
                 nativeDownloadToken = null
                 super.onPageStarted(view, url, favicon)
             }
@@ -143,7 +154,10 @@ class MainActivity : AppCompatActivity() {
                         null,
                     )
                     deliverPendingSharedText(view)
+                    verifyWebAuthnDomainAssociation(url.orEmpty(), view)
                 } else {
+                    webAuthnAssociationOrigin = null
+                    webAuthnAssociationVerified = false
                     nativeDownloadToken = null
                 }
                 super.onPageFinished(view, url)
@@ -261,6 +275,97 @@ class MainActivity : AppCompatActivity() {
         } catch (_: RuntimeException) {
             webAuthnEnabled = false
         }
+    }
+
+    private fun trustedHttpsOrigin(rawUrl: String?): String? {
+        if (rawUrl.isNullOrBlank()) return null
+        val uri = Uri.parse(rawUrl)
+        if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) return null
+        val port = if (uri.port != -1 && uri.port != 443) ":${uri.port}" else ""
+        return "https://${uri.host}$port"
+    }
+
+    private fun verifyWebAuthnDomainAssociation(rawUrl: String, view: WebView) {
+        val origin = trustedHttpsOrigin(rawUrl) ?: return
+        if (webAuthnAssociationOrigin != origin) return
+
+        Thread {
+            val verified = webAuthnEnabled && fetchAndVerifyDigitalAssetLinks(origin)
+            runOnUiThread {
+                if (isTrustedAppPage && webAuthnAssociationOrigin == origin) {
+                    webAuthnAssociationVerified = verified
+                    view.evaluateJavascript(
+                        "window.dispatchEvent(new Event('hc-webauthn-support-changed'));",
+                        null,
+                    )
+                }
+            }
+        }.start()
+    }
+
+    private fun fetchAndVerifyDigitalAssetLinks(origin: String): Boolean {
+        val fingerprints = currentAppSigningFingerprints()
+        if (fingerprints.isEmpty()) return false
+        val connection = try {
+            URL("$origin/.well-known/assetlinks.json").openConnection() as? HttpsURLConnection ?: return false
+        } catch (_: Exception) {
+            return false
+        }
+        return try {
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 5_000
+            connection.requestMethod = "GET"
+            connection.setRequestProperty("Accept", "application/json")
+            if (connection.responseCode != 200) return false
+            if (connection.contentType?.substringBefore(';')?.trim()?.lowercase() != "application/json") return false
+
+            val body = ByteArrayOutputStream()
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(1024)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > 16 * 1024) return false
+                    body.write(buffer, 0, count)
+                }
+            }
+            DigitalAssetLinksVerifier.isAssociated(
+                body.toString(Charsets.UTF_8.name()),
+                packageName,
+                fingerprints,
+            )
+        } catch (_: Exception) {
+            false
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentAppSigningFingerprints(): Set<String> {
+        val signatures: Array<Signature> = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                    .signingInfo?.apkContentsSigners ?: emptyArray()
+            } else {
+                packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+                    .signatures ?: emptyArray()
+            }
+        } catch (_: Exception) {
+            return emptySet()
+        }
+        return signatures.mapNotNull { signature ->
+            try {
+                MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
+                    .joinToString(":") { byte -> "%02X".format(byte.toInt() and 0xFF) }
+            } catch (_: Exception) {
+                null
+            }
+        }.toSet()
     }
 
     private fun loadConfiguredServerUrl(): String {
@@ -383,6 +488,8 @@ class MainActivity : AppCompatActivity() {
         isScreenVisible = false
         isTrustedAppPage = false
         webAuthnEnabled = false
+        webAuthnAssociationOrigin = null
+        webAuthnAssociationVerified = false
         nativeDownloadToken = null
         super.onDestroy()
     }
@@ -390,7 +497,7 @@ class MainActivity : AppCompatActivity() {
     inner class AndroidBridge {
         @JavascriptInterface
         fun isWebAuthnSupported(): Boolean {
-            return isTrustedAppPage && webAuthnEnabled
+            return isTrustedAppPage && webAuthnEnabled && webAuthnAssociationVerified
         }
 
         @JavascriptInterface
