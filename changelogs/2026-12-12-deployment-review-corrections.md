@@ -142,3 +142,7 @@
 ## Public health verifier argument regression
 - Assert exact candidate platform image ID (distinct from the OCI index and predecessor), no verifier call before candidate execution, and exact target/image on receipt retry. No runtime changes.
 - 153 infrastructure tests and 25 release automation tests passed; both isolated incorrect-input mutations failed as expected. Full disposable Docker promotion and restore E2E passed on the cached 1.1.0 fixture image, with named resources removed. Hosted exact-head and VPS acceptance remain pending.
+
+## Release source checkout continuity
+- Export the admitted Git tree identity and check the exact clean commit/tree in seven direct release jobs and all sixteen source-consuming reusable CI/Security job definitions. Preserve the existing same-dispatch-SHA policy, ordinary CI behavior and fail-closed aggregate gates.
+- 27 release automation, 153 infrastructure, 32 licensing, 14 version metadata and one file-mode test passed. Both new coverage regressions failed on their respective previous implementations. Actionlint, offline pinned zizmor at the configured threshold, parsed workflow preservation and diff check passed. Hosted reusable workflow execution and historical-source attestation migration remain pending.

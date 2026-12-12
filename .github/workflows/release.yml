@@ -28,6 +28,7 @@ jobs:
     outputs:
       release_tag: ${{ steps.resolve.outputs.release_tag }}
       release_sha: ${{ steps.resolve.outputs.release_sha }}
+      release_tree: ${{ steps.resolve.outputs.release_tree }}
     steps:
       - name: Refuse legacy direct production deployment
         env:
@@ -67,7 +68,11 @@ jobs:
           # Reusable CI and Security run on the immutable dispatch SHA. A tag
           # at another commit would build a different, untested source tree.
           [[ "$release_sha" == "$GITHUB_SHA" ]] || { echo '::error::Release tag must match the dispatch commit tested by CI and Security.'; exit 1; }
-          printf 'release_tag=%s\nrelease_sha=%s\n' "$release_tag" "$release_sha" >> "$GITHUB_OUTPUT"
+          release_tree="$(git rev-parse --verify "$release_sha^{tree}")"
+          [[ "$release_tree" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid release tree identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release admission checkout is not clean.'; exit 1; }
+          printf 'release_tag=%s\nrelease_sha=%s\nrelease_tree=%s\n' "$release_tag" "$release_sha" "$release_tree" >> "$GITHUB_OUTPUT"
 
       - name: Validate canonical version and release tag
         run: |
@@ -94,6 +99,9 @@ jobs:
     name: Required CI
     needs: [validate-tag]
     uses: ./.github/workflows/ci.yml
+    with:
+      release_sha: ${{ needs.validate-tag.outputs.release_sha }}
+      release_tree: ${{ needs.validate-tag.outputs.release_tree }}
     permissions:
       actions: read
       contents: read
@@ -102,6 +110,9 @@ jobs:
     name: Required security checks
     needs: [validate-tag]
     uses: ./.github/workflows/security.yml
+    with:
+      release_sha: ${{ needs.validate-tag.outputs.release_sha }}
+      release_tree: ${{ needs.validate-tag.outputs.release_tree }}
     permissions:
       actions: read
       contents: read
@@ -118,6 +129,18 @@ jobs:
         with:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Release checkout differs from the admitted source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
 
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -207,6 +230,18 @@ jobs:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
 
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Release checkout differs from the admitted source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
+
       - name: Set up .NET 10 LTS
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -277,6 +312,18 @@ jobs:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
 
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Release checkout differs from the admitted source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
+
       - name: Install Linux WebKitGTK and tray build dependencies
         shell: bash
         run: |
@@ -327,6 +374,18 @@ jobs:
         with:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Release checkout differs from the admitted source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -396,6 +455,18 @@ jobs:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Release checkout differs from the admitted source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
 
       - name: Download signed Android artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -598,6 +669,18 @@ jobs:
         with:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Release checkout differs from the admitted source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
 
       - name: Prepare isolated Docker credentials directory
         shell: bash
@@ -831,6 +914,18 @@ jobs:
         with:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Release checkout differs from the admitted source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
 
       - name: Verify trusted provenance and pull exact candidate without build or tag resolution
         id: candidate

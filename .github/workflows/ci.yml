@@ -9,6 +9,13 @@ on:
     types: [checks_requested]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      release_sha:
+        required: true
+        type: string
+      release_tree:
+        required: true
+        type: string
 
 permissions:
   actions: read
@@ -28,6 +35,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Validate canonical version across all projects
         run: python3 scripts/version.py check
@@ -110,6 +131,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -168,6 +203,20 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -255,6 +304,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -304,6 +367,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -348,6 +425,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Set up .NET 10 LTS
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -399,6 +490,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Install Linux WebKitGTK and tray build dependencies
         shell: bash
@@ -452,6 +557,20 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
+          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Validate Compose configuration
         shell: bash

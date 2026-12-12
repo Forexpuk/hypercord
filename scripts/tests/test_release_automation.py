@@ -41,7 +41,15 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             good = subprocess.run(['bash', '-c', script], cwd=repo, env=dict(env, GITHUB_SHA=release_sha), capture_output=True, text=True)
             self.assertEqual(good.returncode, 0, good.stderr + good.stdout)
             self.assertIn(f'release_sha={release_sha}', output.read_text())
+            self.assertIn(f'release_tree={git("rev-parse", "HEAD^{tree}")}', output.read_text())
             output.unlink()
+            unexpected = repo / 'unexpected-source.txt'
+            unexpected.write_text('unexpected source input\n')
+            dirty = subprocess.run(['bash', '-c', script], cwd=repo,
+                env=dict(env, GITHUB_SHA=release_sha), capture_output=True, text=True)
+            self.assertNotEqual(dirty.returncode, 0, dirty.stdout)
+            self.assertFalse(output.exists(), 'A dirty admission checkout must not authorize source outputs')
+            unexpected.unlink()
             bad = subprocess.run(['bash', '-c', script], cwd=repo, env=dict(env, GITHUB_SHA=later_sha), capture_output=True, text=True)
             self.assertNotEqual(bad.returncode, 0, bad.stdout)
             self.assertFalse(output.exists(), 'A mismatched tag must not produce authorized release outputs')
@@ -59,6 +67,141 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                 env=dict(env, GITHUB_SHA=release_sha, REQUESTED_TAG='v01.2.3'), capture_output=True, text=True)
             self.assertNotEqual(noncanonical.returncode, 0)
             self.assertFalse(output.exists())
+
+    def test_release_jobs_verify_exact_source_tree_before_build(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        expected_jobs = {'android-release', 'windows-release', 'linux-release', 'mcp-cli-release',
+                         'prepare-publication', 'container-publish', 'candidate-runtime'}
+        jobs = dict(re.findall(r'^  ([a-z][a-z0-9-]+):\n(.*?)(?=^  [a-z][a-z0-9-]+:\n|\Z)',
+                               workflow.split('jobs:\n', 1)[1], re.M | re.S))
+        selected = {name for name, body in jobs.items()
+                    if 'ref: ${{ needs.validate-tag.outputs.release_sha }}' in body}
+        self.assertEqual(selected, expected_jobs)
+        self.assertIn('release_tree: ${{ steps.resolve.outputs.release_tree }}', jobs['validate-tag'])
+        scripts = set()
+        for name in sorted(expected_jobs):
+            with self.subTest(job=name):
+                steps = re.split(r'^      - name: ', jobs[name], flags=re.M)[1:]
+                checkout = next(i for i, step in enumerate(steps)
+                                if 'ref: ${{ needs.validate-tag.outputs.release_sha }}' in step)
+                guard = steps[checkout + 1]
+                self.assertTrue(guard.startswith('Verify exact release checkout\n'), guard)
+                self.assertIn('RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}', guard)
+                self.assertIn('RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}', guard)
+                self.assertIn('shell: bash', guard)
+                body = guard.split('        run: |\n', 1)[1]
+                scripts.add('\n'.join(line[10:] for line in body.splitlines() if line.strip()))
+        self.assertEqual(len(scripts), 1)
+        script = scripts.pop()
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=repo, text=True,
+                                               stderr=subprocess.DEVNULL).strip()
+            git('init', '-q')
+            source = repo / 'source.txt'
+            source.write_text('original\n')
+            git('add', 'source.txt')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'release')
+            sha, tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
+            source.write_text('later\n')
+            git('add', 'source.txt')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'later')
+            later, later_tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
+            def check(expected_sha=sha, expected_tree=tree, *, accepted=False):
+                result = subprocess.run(['bash', '-c', script], cwd=repo,
+                                        env=dict(os.environ, RELEASE_SHA=expected_sha, RELEASE_TREE=expected_tree),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+            check()
+            git('checkout', '--detach', sha)
+            check(accepted=True)
+            check(later, tree)
+            check(sha, later_tree)
+            check('', tree)
+            check(sha, 'not-a-tree')
+            source.write_text('modified\n')
+            check()
+            git('add', 'source.txt')
+            check()
+            git('restore', '--staged', '--worktree', 'source.txt')
+            extra = repo / 'unexpected.txt'
+            extra.write_text('unexpected\n')
+            check()
+            extra.unlink()
+            check(accepted=True)
+
+    def test_reusable_release_checks_bind_all_source_jobs(self):
+        release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        workflows = {'ci': {'version', 'server', 'web', 'server-e2e', 'android', 'windows', 'linux', 'container'},
+                     'security': {'workflow-audit', 'secrets', 'dependencies', 'licenses', 'yara',
+                                  'codeql', 'codeql-windows', 'codeql-gate'}}
+        scripts = set()
+        for name, expected_jobs in workflows.items():
+            with self.subTest(workflow=name):
+                caller = release.split(f'    uses: ./.github/workflows/{name}.yml\n', 1)[1].split('\n\n', 1)[0]
+                self.assertIn('    with:\n      release_sha: ${{ needs.validate-tag.outputs.release_sha }}\n'
+                              '      release_tree: ${{ needs.validate-tag.outputs.release_tree }}', caller)
+                workflow = (ROOT / f'.github/workflows/{name}.yml').read_text(encoding='utf-8')
+                self.assertIn('  workflow_call:\n    inputs:\n      release_sha:\n        required: true\n'
+                              '        type: string\n      release_tree:\n        required: true\n'
+                              '        type: string', workflow)
+                jobs = dict(re.findall(r'^  ([a-z][a-z0-9-]+):\n(.*?)(?=^  [a-z][a-z0-9-]+:\n|\Z)',
+                                       workflow.split('jobs:\n', 1)[1], re.M | re.S))
+                checkout_jobs = {job for job, body in jobs.items() if 'uses: actions/checkout@' in body}
+                self.assertEqual(checkout_jobs - {'pull-request-title'}, expected_jobs)
+                self.assertEqual(workflow.count('      - name: Verify admitted release source\n'), len(expected_jobs))
+                for job in sorted(expected_jobs):
+                    body = jobs[job]
+                    self.assertRegex(body, r'uses: actions/checkout@[^\n]+\n        with:\n'
+                                     r'(?:          [^\n]+\n)+\n      - name: Verify admitted release source\n')
+                    guard = body.split('      - name: Verify admitted release source\n', 1)[1].split('\n\n', 1)[0]
+                    self.assertIn("if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}", guard)
+                    self.assertIn('RELEASE_SHA: ${{ inputs.release_sha }}', guard)
+                    self.assertIn('RELEASE_TREE: ${{ inputs.release_tree }}', guard)
+                    self.assertIn('shell: bash', guard)
+                    script = guard.split('        run: |\n', 1)[1]
+                    scripts.add('\n'.join(line[10:] for line in script.splitlines() if line.strip()))
+                if 'pull-request-title' in jobs:
+                    self.assertNotIn('Verify admitted release source', jobs['pull-request-title'])
+                    self.assertIn("if: ${{ github.event_name == 'pull_request' }}", jobs['pull-request-title'])
+        self.assertEqual(len(scripts), 1)
+        script = scripts.pop()
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=repo, text=True,
+                                               stderr=subprocess.DEVNULL).strip()
+            git('init', '-q')
+            source = repo / 'source.txt'
+            source.write_text('original\n')
+            git('add', 'source.txt')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'release')
+            sha, tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
+            env = dict(os.environ, GITHUB_REPOSITORY='Forexpuk/hypercord', GITHUB_REF='refs/heads/main',
+                       GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA=sha, RELEASE_SHA=sha, RELEASE_TREE=tree,
+                       GITHUB_WORKFLOW_REF='Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main')
+            def check(accepted=False, **changes):
+                result = subprocess.run(['bash', '-c', script], cwd=repo, env=dict(env, **changes),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+            check(accepted=True)
+            for changes in ({'RELEASE_SHA': ''}, {'RELEASE_TREE': ''}, {'RELEASE_SHA': 'a' * 40},
+                            {'RELEASE_TREE': 'a' * 40}, {'GITHUB_SHA': 'a' * 40},
+                            {'GITHUB_REF': 'refs/heads/feature'}, {'GITHUB_EVENT_NAME': 'push'},
+                            {'GITHUB_WORKFLOW_REF': 'Forexpuk/hypercord/.github/workflows/ci.yml@refs/heads/main'}):
+                with self.subTest(changes=changes):
+                    check(**changes)
+            source.write_text('modified\n')
+            check()
+            git('restore', '--worktree', 'source.txt')
+            (repo / 'unexpected.txt').write_text('unexpected\n')
+            check()
+            (repo / 'unexpected.txt').unlink()
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'later')
+            check()
+            git('checkout', '--detach', sha)
+            check(accepted=True)
 
     def test_manager_tracks_only_returned_dispatch_run(self):
         workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')

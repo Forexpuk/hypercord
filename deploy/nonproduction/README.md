@@ -709,8 +709,16 @@ a candidate dispatch. The returned run ID is recorded for diagnosis even
 if subsequent admission fails. The preflight is not atomic with dispatch,
 so the exact run identity checks remain mandatory. The release validates
 its actual checkout, canonical tag and optional expected source before
-running reusable CI/Security jobs. The current provenance contract still
-requires release source SHA to equal the main workflow dispatch SHA.
+running reusable CI/Security jobs. Admission supplies the exact commit and
+Git tree identities to both reusable workflows and every release source job.
+The eight source-consuming jobs in each reusable workflow verify the release
+caller, event SHA, checked-out commit and tree, and clean tracked/nonignored
+worktree before executing their existing checks. Seven release build,
+bundle and runtime jobs verify the admitted commit/tree and checkout
+cleanliness immediately after checkout. Normal CI/Security events retain
+their original checkout and checks; the additional release-only step is
+skipped for them. The current provenance contract still requires release
+source SHA to equal the main workflow dispatch SHA.
 If main advances beyond the reserved tag, the release fails closed. Historical
 source support remains a separate protocol migration; never move the immutable
 version tag or weaken the source/signer identity checks to retry it.
