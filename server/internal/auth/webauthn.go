@@ -46,13 +46,14 @@ var webAuthnCOSEDecMode, webAuthnCOSEDecModeErr = (cbor.DecOptions{
 
 // WebAuthnChallenge tracks an in-flight registration or authentication ceremony.
 type WebAuthnChallenge struct {
-	Challenge string
-	UserID    string
-	DeviceID  string // Bound for registration step-up; empty for unauthenticated login ceremonies.
-	Purpose   string // "register" or "login"
-	Origin    string
-	RPID      string
-	ExpiresAt time.Time
+	Challenge   string
+	UserID      string
+	DeviceID    string // Bound for registration step-up; empty for unauthenticated login ceremonies.
+	SessionHash string // Bound to the exact authenticated session for registration ceremonies.
+	Purpose     string // "register" or "login"
+	Origin      string
+	RPID        string
+	ExpiresAt   time.Time
 }
 
 // WebAuthnRegistrationProofMessage binds passkey enrollment to the account's existing
@@ -74,22 +75,23 @@ func (m *Manager) NewWebAuthnChallenge(userID, purpose, origin, rpID string) (We
 	if purpose != "login" {
 		return WebAuthnChallenge{}, errors.New("registration challenges must be bound to an authenticated device")
 	}
-	return m.newWebAuthnChallenge(userID, "", purpose, origin, rpID)
+	return m.newWebAuthnChallenge(userID, "", "", purpose, origin, rpID)
 }
 
 // NewWebAuthnRegistrationChallenge issues a registration challenge bound to the exact
-// authenticated device. The client must additionally sign WebAuthnRegistrationProofMessage
+// authenticated device and session. The client must additionally sign WebAuthnRegistrationProofMessage
 // with the account authentication key before the credential can be stored.
-func (m *Manager) NewWebAuthnRegistrationChallenge(userID, deviceID, origin, rpID string) (WebAuthnChallenge, error) {
-	if strings.TrimSpace(userID) == "" || strings.TrimSpace(deviceID) == "" {
-		return WebAuthnChallenge{}, errors.New("registration challenge requires user and device")
+func (m *Manager) NewWebAuthnRegistrationChallenge(userID, deviceID, sessionHash, origin, rpID string) (WebAuthnChallenge, error) {
+	if strings.TrimSpace(userID) == "" || strings.TrimSpace(deviceID) == "" || strings.TrimSpace(sessionHash) == "" {
+		return WebAuthnChallenge{}, errors.New("registration challenge requires user, device, and session")
 	}
-	return m.newWebAuthnChallenge(userID, deviceID, "register", origin, rpID)
+	return m.newWebAuthnChallenge(userID, deviceID, sessionHash, "register", origin, rpID)
 }
 
-func (m *Manager) newWebAuthnChallenge(userID, deviceID, purpose, origin, rpID string) (WebAuthnChallenge, error) {
+func (m *Manager) newWebAuthnChallenge(userID, deviceID, sessionHash, purpose, origin, rpID string) (WebAuthnChallenge, error) {
 	if strings.TrimSpace(userID) == "" || (purpose != "register" && purpose != "login") ||
-		(purpose == "register" && strings.TrimSpace(deviceID) == "") || (purpose == "login" && deviceID != "") {
+		(purpose == "register" && (strings.TrimSpace(deviceID) == "" || strings.TrimSpace(sessionHash) == "")) ||
+		(purpose == "login" && (deviceID != "" || sessionHash != "")) {
 		return WebAuthnChallenge{}, errors.New("invalid WebAuthn challenge context")
 	}
 	b := make([]byte, 32)
@@ -97,13 +99,14 @@ func (m *Manager) newWebAuthnChallenge(userID, deviceID, purpose, origin, rpID s
 		return WebAuthnChallenge{}, err
 	}
 	ch := WebAuthnChallenge{
-		Challenge: base64.RawURLEncoding.EncodeToString(b),
-		UserID:    userID,
-		DeviceID:  deviceID,
-		Purpose:   purpose,
-		Origin:    strings.TrimRight(strings.TrimSpace(origin), "/"),
-		RPID:      strings.ToLower(strings.TrimSpace(rpID)),
-		ExpiresAt: time.Now().Add(WebAuthnChallengeTTL),
+		Challenge:   base64.RawURLEncoding.EncodeToString(b),
+		UserID:      userID,
+		DeviceID:    deviceID,
+		SessionHash: sessionHash,
+		Purpose:     purpose,
+		Origin:      strings.TrimRight(strings.TrimSpace(origin), "/"),
+		RPID:        strings.ToLower(strings.TrimSpace(rpID)),
+		ExpiresAt:   time.Now().Add(WebAuthnChallengeTTL),
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -120,6 +123,31 @@ func (m *Manager) newWebAuthnChallenge(userID, deviceID, purpose, origin, rpID s
 		return WebAuthnChallenge{}, ErrChallengeCapacity
 	}
 	m.webAuthnChallenges[ch.Challenge] = ch
+	return ch, nil
+}
+
+// ConsumeWebAuthnRegistrationChallenge atomically validates and consumes a registration
+// challenge only for the exact account, device, and authenticated session that created it.
+// A mismatched session cannot burn another session's pending ceremony.
+func (m *Manager) ConsumeWebAuthnRegistrationChallenge(challenge, userID, deviceID, sessionHash string) (WebAuthnChallenge, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.webAuthnChallenges == nil {
+		return WebAuthnChallenge{}, errors.New("unknown webauthn challenge")
+	}
+	ch, ok := m.webAuthnChallenges[challenge]
+	if !ok {
+		return WebAuthnChallenge{}, errors.New("unknown webauthn challenge")
+	}
+	if !ch.ExpiresAt.After(time.Now()) {
+		delete(m.webAuthnChallenges, challenge)
+		return WebAuthnChallenge{}, errors.New("webauthn challenge expired")
+	}
+	if ch.Purpose != "register" || ch.UserID != userID || ch.DeviceID != deviceID ||
+		ch.SessionHash == "" || ch.SessionHash != sessionHash {
+		return WebAuthnChallenge{}, errors.New("webauthn registration challenge authority mismatch")
+	}
+	delete(m.webAuthnChallenges, challenge)
 	return ch, nil
 }
 

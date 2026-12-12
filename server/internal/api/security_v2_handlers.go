@@ -335,15 +335,20 @@ func requestOriginAndRPID(r *http.Request) (origin, rpID string) {
 
 func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
 	ip := auth.ClientIP(r)
-	if !s.auth.CheckRateLimit(ip) || !s.auth.AllowChallenge(ip) {
+	if !s.auth.CheckRateLimit(ip) {
 		writeAuthFailureRateLimit(w)
 		return
 	}
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	deviceID, _ := r.Context().Value(ctxDeviceID).(string)
+	sessionHash, _ := r.Context().Value(ctxSessionHash).(string)
 	u, err := s.store.GetUserByID(userID)
-	if err != nil || u.Disabled || u.IsBot || len(u.AuthPubkey) != 32 || strings.TrimSpace(deviceID) == "" {
+	if err != nil || u.Disabled || u.IsBot || len(u.AuthPubkey) != 32 || strings.TrimSpace(deviceID) == "" || strings.TrimSpace(sessionHash) == "" {
 		writeErr(w, http.StatusForbidden, "passkeys unavailable for this account or device")
+		return
+	}
+	if !s.auth.AllowPasskeyRegistrationChallenge(ip) {
+		writeAuthFailureRateLimit(w)
 		return
 	}
 	origin, rpID := requestOriginAndRPID(r)
@@ -352,7 +357,7 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusInternalServerError, "passkey lookup failed")
 		return
 	}
-	ch, err := s.auth.NewWebAuthnRegistrationChallenge(userID, deviceID, origin, rpID)
+	ch, err := s.auth.NewWebAuthnRegistrationChallenge(userID, deviceID, sessionHash, origin, rpID)
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, "challenge capacity reached")
 		return
@@ -373,7 +378,7 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		"exclude_credentials": excludeCredentialIDs,
 		"authenticatorSelection": map[string]string{
 			"userVerification": "required",
-			"residentKey":      "preferred",
+			"residentKey":      "discouraged",
 		},
 		"attestation":                 "none",
 		"registration_proof_required": true,
@@ -384,6 +389,7 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	deviceID, _ := r.Context().Value(ctxDeviceID).(string)
+	sessionHash, _ := r.Context().Value(ctxSessionHash).(string)
 	role, _ := r.Context().Value(ctxRole).(string)
 	var req struct {
 		Challenge         string `json:"challenge"`
@@ -400,8 +406,10 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		writeJSONDecodeError(w, err)
 		return
 	}
-	ch, err := s.auth.ConsumeWebAuthnChallenge(strings.TrimSpace(req.Challenge), "register")
-	if err != nil || ch.UserID != userID || ch.DeviceID == "" || ch.DeviceID != deviceID {
+	ch, err := s.auth.ConsumeWebAuthnRegistrationChallenge(
+		strings.TrimSpace(req.Challenge), userID, deviceID, sessionHash,
+	)
+	if err != nil {
 		writeErr(w, http.StatusUnauthorized, "invalid or expired passkey challenge")
 		return
 	}

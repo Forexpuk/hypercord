@@ -177,6 +177,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 		} `json:"excludeCredentials"`
 		AuthenticatorSelection struct {
 			UserVerification string `json:"userVerification"`
+			ResidentKey      string `json:"residentKey"`
 		} `json:"authenticatorSelection"`
 		Attestation               string   `json:"attestation"`
 		RegistrationProofRequired bool     `json:"registration_proof_required"`
@@ -185,7 +186,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	if err := json.Unmarshal(rrBegin.Body.Bytes(), &beginResp); err != nil {
 		t.Fatal(err)
 	}
-	if beginResp.RP.ID != "hc.nexxrt.com" || len(beginResp.ExcludeCredentials) != 0 || len(beginResp.LegacyExcludeCredentials) != 0 || beginResp.AuthenticatorSelection.UserVerification != "required" || beginResp.Attestation != "none" || !beginResp.RegistrationProofRequired {
+	if beginResp.RP.ID != "hc.nexxrt.com" || len(beginResp.ExcludeCredentials) != 0 || len(beginResp.LegacyExcludeCredentials) != 0 || beginResp.AuthenticatorSelection.UserVerification != "required" || beginResp.AuthenticatorSelection.ResidentKey != "discouraged" || beginResp.Attestation != "none" || !beginResp.RegistrationProofRequired {
 		t.Fatalf("registration options do not follow the WebAuthn contract: %+v", beginResp)
 	}
 
@@ -231,11 +232,19 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 		"type": "webauthn.create", "challenge": missingBegin.Challenge, "origin": "https://hc.nexxrt.com",
 	})
 	missingCredentialBytes := []byte("missing-authenticator")
+	missingPubKeySPKIBytes, err := x509.MarshalPKIXPublicKey(&ecPriv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingPubKeySPKI := base64.RawURLEncoding.EncodeToString(missingPubKeySPKIBytes)
 	rrMissingData := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", adminTok, map[string]any{
-		"challenge":        missingBegin.Challenge,
-		"auth_signature":   signV16PasskeyRegistrationProof(adminPrivateKey, adminID, "dev-alice", missingBegin.Challenge, missingCredentialBytes, missingClientData, v16LegacyPasskeyRegistrationPayload("", 0, "")),
-		"cred_id":          base64.RawURLEncoding.EncodeToString(missingCredentialBytes),
-		"client_data_json": base64.RawURLEncoding.EncodeToString(missingClientData),
+		"challenge":          missingBegin.Challenge,
+		"auth_signature":     signV16PasskeyRegistrationProof(adminPrivateKey, adminID, "dev-alice", missingBegin.Challenge, missingCredentialBytes, missingClientData, v16LegacyPasskeyRegistrationPayload(missingPubKeySPKI, -7, "")),
+		"cred_id":            base64.RawURLEncoding.EncodeToString(missingCredentialBytes),
+		"pubkey_spki":        missingPubKeySPKI,
+		"alg":                -7,
+		"authenticator_data": "",
+		"client_data_json":   base64.RawURLEncoding.EncodeToString(missingClientData),
 	}, originHdr)
 	if rrMissingData.Code != http.StatusBadRequest {
 		t.Fatalf("registration without authenticator proof must return 400, got %d: %s", rrMissingData.Code, rrMissingData.Body.String())
@@ -342,7 +351,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	wrongKeyAttestationObject := buildV16WebAuthnAttestationObject(t, wrongKeyAuthData)
 	rrWrongKeyFinish := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", adminTok, map[string]any{
 		"challenge":          wrongKeyBegin.Challenge,
-		"auth_signature":     signV16PasskeyRegistrationProof(memberPrivateKey, memberID, "dev-bob", wrongKeyBegin.Challenge, wrongKeyCredential, wrongKeyClientData, wrongKeyAttestationObject),
+		"auth_signature":     signV16PasskeyRegistrationProof(memberPrivateKey, adminID, "dev-alice", wrongKeyBegin.Challenge, wrongKeyCredential, wrongKeyClientData, wrongKeyAttestationObject),
 		"cred_id":            base64.RawURLEncoding.EncodeToString(wrongKeyCredential),
 		"client_data_json":   base64.RawURLEncoding.EncodeToString(wrongKeyClientData),
 		"attestation_object": base64.RawURLEncoding.EncodeToString(wrongKeyAttestationObject),
@@ -857,5 +866,69 @@ func TestV16KanbanV2AttachmentsPollVotesAndPushInstallationIsolation(t *testing.
 	}
 	if !foundAlice || !foundBob {
 		t.Fatalf("cross-user installation_id hijack! alice=%v bob=%v toks=%+v", foundAlice, foundBob, toks)
+	}
+}
+
+func TestV16PasskeyRegistrationChallengeIsBoundToExactSession(t *testing.T) {
+	_, h, st, adminID, adminTok, _, _, adminPrivateKey, _, _ := setupV16APIServer(t)
+	secondSessionToken, secondSessionHash, err := auth.NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession(secondSessionHash, adminID, "dev-alice", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	originHdr := map[string]string{"Origin": "https://hc.nexxrt.com"}
+	begin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	var options struct {
+		Challenge string `json:"challenge"`
+	}
+	if begin.Code != http.StatusOK || json.Unmarshal(begin.Body.Bytes(), &options) != nil {
+		t.Fatalf("registration begin failed: %d %s", begin.Code, begin.Body.String())
+	}
+
+	credentialID := []byte("same-device-different-session")
+	clientData, err := json.Marshal(map[string]string{
+		"type": "webauthn.create", "challenge": options.Challenge, "origin": "https://hc.nexxrt.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentialKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authData := buildV16WebAuthnRegistrationData(t, "hc.nexxrt.com", credentialID, v16ES256COSEKey(t, &credentialKey.PublicKey), 0)
+	attestation := buildV16WebAuthnAttestationObject(t, authData)
+	proof := signV16PasskeyRegistrationProof(
+		adminPrivateKey, adminID, "dev-alice", options.Challenge, credentialID, clientData, attestation,
+	)
+	finish := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", secondSessionToken, map[string]any{
+		"challenge":          options.Challenge,
+		"auth_signature":     proof,
+		"cred_id":            base64.RawURLEncoding.EncodeToString(credentialID),
+		"client_data_json":   base64.RawURLEncoding.EncodeToString(clientData),
+		"attestation_object": base64.RawURLEncoding.EncodeToString(attestation),
+	}, originHdr)
+	if finish.Code != http.StatusUnauthorized {
+		t.Fatalf("a different session on the same account/device must not complete this registration challenge: %d %s", finish.Code, finish.Body.String())
+	}
+	if _, err := st.GetWebAuthnCredentialByID(base64.RawURLEncoding.EncodeToString(credentialID)); err == nil {
+		t.Fatal("passkey was persisted from a different session than the one that began registration")
+	}
+
+	// A rejected cross-session attempt must not consume the legitimate session's challenge.
+	finish = doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", adminTok, map[string]any{
+		"challenge":          options.Challenge,
+		"auth_signature":     proof,
+		"cred_id":            base64.RawURLEncoding.EncodeToString(credentialID),
+		"client_data_json":   base64.RawURLEncoding.EncodeToString(clientData),
+		"attestation_object": base64.RawURLEncoding.EncodeToString(attestation),
+	}, originHdr)
+	if finish.Code != http.StatusCreated {
+		t.Fatalf("the originating session must still be able to complete its unconsumed challenge: %d %s", finish.Code, finish.Body.String())
+	}
+	if _, err := st.GetWebAuthnCredentialByID(base64.RawURLEncoding.EncodeToString(credentialID)); err != nil {
+		t.Fatalf("the originating session could not persist its passkey: %v", err)
 	}
 }

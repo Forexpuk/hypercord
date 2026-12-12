@@ -235,8 +235,13 @@ func TestWebAuthnComprehensiveSecurityGuards(t *testing.T) {
 	if err := VerifyWebAuthnRegistrationAuthData(buildWebAuthnRegistrationAuthData("hc.nexxrt.com", webAuthnFlagUserPresent, 0, edCredentialID, buildWebAuthnEd25519COSEKey(t, edPub)), "hc.nexxrt.com"); err == nil {
 		t.Fatal("registration without UV must fail closed")
 	}
-	if err := VerifyWebAuthnRegistrationAuthData(buildWebAuthnAuthData("hc.nexxrt.com", webAuthnFlagUserPresent|webAuthnFlagUserVerified, 0), "hc.nexxrt.com"); err == nil {
-		t.Fatal("registration without AT must fail closed")
+	registrationWithoutAT := append([]byte(nil), edRegistrationData...)
+	registrationWithoutAT[32] &^= webAuthnFlagAttestedCredentialData
+	if err := VerifyWebAuthnRegistrationAuthData(registrationWithoutAT, "hc.nexxrt.com"); err == nil {
+		t.Fatal("full-size registration data without AT must fail closed")
+	}
+	if err := VerifyWebAuthnRegistrationAuthData(edRegistrationData, "hc.nexxrt.com"); err != nil {
+		t.Fatalf("full-size registration data with AT must pass: %v", err)
 	}
 	if _, err := VerifyWebAuthnRegistrationCredential(buildWebAuthnRegistrationAuthData("hc.nexxrt.com", webAuthnFlagUserPresent|webAuthnFlagUserVerified, 0, edCredentialID, []byte{0xff}), "hc.nexxrt.com", edCredentialID, edSPKI, -8); err == nil {
 		t.Fatal("malformed COSE key must fail closed")
@@ -384,9 +389,9 @@ func TestWebAuthnComprehensiveSecurityGuards(t *testing.T) {
 
 	// Account-key step-up is bound to the exact device and one-time WebAuthn challenge.
 	stepUpManager := NewManager()
-	stepUpChallenge, err := stepUpManager.NewWebAuthnRegistrationChallenge("u-step-up", "device-a", "https://hc.nexxrt.com", "hc.nexxrt.com")
-	if err != nil || stepUpChallenge.DeviceID != "device-a" {
-		t.Fatalf("registration challenge was not bound to its device: %+v err=%v", stepUpChallenge, err)
+	stepUpChallenge, err := stepUpManager.NewWebAuthnRegistrationChallenge("u-step-up", "device-a", "session-hash-a", "https://hc.nexxrt.com", "hc.nexxrt.com")
+	if err != nil || stepUpChallenge.DeviceID != "device-a" || stepUpChallenge.SessionHash != "session-hash-a" {
+		t.Fatalf("registration challenge was not bound to its device and session: %+v err=%v", stepUpChallenge, err)
 	}
 	stepUpPub, stepUpPriv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -422,17 +427,20 @@ func TestWebAuthnComprehensiveSecurityGuards(t *testing.T) {
 	if VerifyEd25519(stepUpPub, wrongPayloadMessage, stepUpSignature) {
 		t.Fatal("account authentication-key proof must be bound to the exact registration payload")
 	}
-	consumedStepUp, err := stepUpManager.ConsumeWebAuthnChallenge(stepUpChallenge.Challenge, "register")
-	if err != nil || consumedStepUp.DeviceID != "device-a" {
-		t.Fatalf("step-up challenge could not be consumed with its device binding: %+v err=%v", consumedStepUp, err)
+	if _, err := stepUpManager.ConsumeWebAuthnRegistrationChallenge(stepUpChallenge.Challenge, "u-step-up", "device-a", "session-hash-b"); err == nil {
+		t.Fatal("registration challenge must reject a different authenticated session")
 	}
-	if _, err := stepUpManager.ConsumeWebAuthnChallenge(stepUpChallenge.Challenge, "register"); err == nil {
+	consumedStepUp, err := stepUpManager.ConsumeWebAuthnRegistrationChallenge(stepUpChallenge.Challenge, "u-step-up", "device-a", "session-hash-a")
+	if err != nil || consumedStepUp.DeviceID != "device-a" || consumedStepUp.SessionHash != "session-hash-a" {
+		t.Fatalf("step-up challenge could not be consumed with its device/session binding: %+v err=%v", consumedStepUp, err)
+	}
+	if _, err := stepUpManager.ConsumeWebAuthnRegistrationChallenge(stepUpChallenge.Challenge, "u-step-up", "device-a", "session-hash-a"); err == nil {
 		t.Fatal("registration step-up challenge replay must fail")
 	}
 
 	// 4. Challenge purpose mismatch & pruning in pruneLocked.
 	am := NewManager()
-	ch, err := am.NewWebAuthnRegistrationChallenge("u-1", "device-a", "https://hc.nexxrt.com", "hc.nexxrt.com")
+	ch, err := am.NewWebAuthnRegistrationChallenge("u-1", "device-a", "session-hash-a", "https://hc.nexxrt.com", "hc.nexxrt.com")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -458,11 +466,38 @@ func TestWebAuthnComprehensiveSecurityGuards(t *testing.T) {
 // FuzzParseWebAuthnAttestationObject exercises the bounded CBOR parser with arbitrary input.
 // Malformed or oversized objects must return an error rather than panic or allocate without bound.
 func FuzzParseWebAuthnAttestationObject(f *testing.F) {
-	validNone, err := cbor.Marshal(map[string]any{
-		"fmt": "none", "attStmt": map[string]any{}, "authData": make([]byte, 37),
+	edPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		f.Fatal(err)
+	}
+	encodedCOSEKey, err := cbor.Marshal(map[int64]any{
+		1: int64(1), 3: int64(-8), -1: int64(6), -2: []byte(edPub),
 	})
 	if err != nil {
 		f.Fatal(err)
+	}
+	credentialID := []byte("fuzz-credential")
+	validAuthData := buildWebAuthnRegistrationAuthData(
+		"hc.nexxrt.com",
+		webAuthnFlagUserPresent|webAuthnFlagUserVerified,
+		1,
+		credentialID,
+		encodedCOSEKey,
+	)
+	validNone, err := cbor.Marshal(map[string]any{
+		"fmt": "none", "attStmt": map[string]any{}, "authData": validAuthData,
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	clientData, err := json.Marshal(map[string]string{
+		"type": "webauthn.create", "challenge": "fuzz", "origin": "https://hc.nexxrt.com",
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	if _, alg, signCount, err := VerifyWebAuthnAttestationObject(validNone, clientData, "hc.nexxrt.com", credentialID); err != nil || alg != -8 || signCount != 1 {
+		f.Fatalf("positive fuzz seed must pass the complete attestation verifier: alg=%d signCount=%d err=%v", alg, signCount, err)
 	}
 	f.Add(validNone)
 	f.Add([]byte{})
@@ -470,13 +505,11 @@ func FuzzParseWebAuthnAttestationObject(f *testing.F) {
 	f.Add(bytes.Repeat([]byte{0xff}, 16*1024+1))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > 16*1024 {
-			t.Skip()
+			if _, _, _, err := VerifyWebAuthnAttestationObject(data, clientData, "hc.nexxrt.com", credentialID); err == nil {
+				t.Fatal("attestation object larger than 16 KiB must be rejected")
+			}
+			return
 		}
-		_, _, _, _ = VerifyWebAuthnAttestationObject(
-			data,
-			[]byte(`{"type":"webauthn.create","challenge":"fuzz","origin":"https://hc.nexxrt.com"}`),
-			"hc.nexxrt.com",
-			[]byte("fuzz-credential"),
-		)
+		_, _, _, _ = VerifyWebAuthnAttestationObject(data, clientData, "hc.nexxrt.com", credentialID)
 	})
 }
