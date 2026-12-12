@@ -1068,6 +1068,7 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 	disabledGen := entry.generation
 	entry.state.Enabled = false
 	entry.state.Status = "disabled"
+	entry.state.LastError = ""
 	entry.state.UpdatedAt = now
 	handler := entry.handler
 	pub := PublicState(entry.state)

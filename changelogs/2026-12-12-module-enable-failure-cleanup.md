@@ -28,3 +28,9 @@ Verification on `996268ca441f3c5684a1e510424cbb1836b44a1c`, pre-documentation tr
 Document the existing server status `failed` in the Go and TypeScript ModuleState contracts as a disabled module with a cleanup error. Retain all previous status values. No runtime logic, permission checks, serialization, or lifecycle transitions change.
 
 Verification on `00ba6eb7a7c8b721e530dfa52ca2501bdd480674`, pre-documentation tree `a199cfd8619cec9489bc3c135e50fef0d6d67835`: the new exact union type assertion failed TypeScript compilation before the correction and passed afterward. Locked offline npm install, full Web tests (628 Vitest and 57 Node), TypeScript, Go vet for modules, and diff checks passed. This is a type-contract correction; no new runtime E2E or hosted gate pass is claimed. Other lifecycle review findings remain open. The limited correction was implemented directly.
+
+## Cleanup retry error state
+
+Clear the previous runtime error when the persisted disable transition starts, so a successful cleanup retry reports disabled without a stale error. The existing failure path records the current hook error instead. Persistence-first ordering, hook invocation, status transitions and admission checks are otherwise unchanged. The separate concurrent lifecycle cleanup findings remain open.
+
+Verification on `1787ebe77bf92cd1f40d961a0a5d121ee647f208`, pre-documentation tree `9631169ce15b1a85acf421e4dc66b618b8c138cf`: the new sequential cleanup retry regression failed on the old revision because the successful third attempt retained the second error. The fixed version passed 100/100 repetitions with the Go race detector, the full modules package race tests, Go vet and diff checks. The regression checks returned, stored runtime and broadcast state after two different hook errors followed by success. No full server suite, concurrent cleanup acceptance, live E2E or hosted gate pass is claimed. This limited correction was implemented directly.

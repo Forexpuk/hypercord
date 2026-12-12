@@ -113,6 +113,66 @@ func TestSetEnabledDisableHookFailureDoesNotResurrectAuthority(t *testing.T) {
 	}
 }
 
+func TestDisableRetryClearsPreviousCleanupError(t *testing.T) {
+	ctx := context.Background()
+	admin := Actor{UserID: "u-admin", Role: "admin"}
+	reg := NewRegistry(newMemStore(), nil)
+	if err := reg.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mod := Manifest{ID: "community.cleanup-retry", Name: "Cleanup retry", Version: "1.0.0", Kind: KindServer, APIVersion: CoreAPIVersion, Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}}}
+	attempts := 0
+	reg.RegisterBuiltinHandler(mod.ID, &fencingTestHandler{onDisable: func(context.Context) error {
+		attempts++
+		switch attempts {
+		case 1:
+			return errors.New("first cleanup error")
+		case 2:
+			return errors.New("second cleanup error")
+		default:
+			return nil
+		}
+	}})
+	if _, err := reg.Install(ctx, mod, admin); err != nil {
+		t.Fatal(err)
+	}
+	var published []ModuleState
+	reg.SetBroadcaster(func(eventType string, payload map[string]any) {
+		if eventType == "module.updated" {
+			if state, ok := payload["module"].(ModuleState); ok {
+				published = append(published, state)
+			}
+		}
+	})
+	for _, want := range []string{"first cleanup error", "second cleanup error", ""} {
+		state, err := reg.SetEnabled(ctx, mod.ID, false, admin)
+		status := "disabled"
+		if want != "" {
+			status = "failed"
+			if err == nil || err.Error() != want {
+				t.Fatalf("cleanup error = %v, want %q", err, want)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		current, err := reg.Get(mod.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(published) != attempts {
+			t.Fatalf("expected one update per attempt, got %d", len(published))
+		}
+		for _, observed := range []ModuleState{state, current, published[len(published)-1]} {
+			if observed.Enabled || observed.Status != status || observed.LastError != want {
+				t.Fatalf("cleanup result: status=%q last_error=%q enabled=%v; want %q %q false", observed.Status, observed.LastError, observed.Enabled, status, want)
+			}
+		}
+	}
+	if attempts != 3 {
+		t.Fatalf("cleanup calls = %d, want 3", attempts)
+	}
+}
+
 func TestSetEnabledUnsubscribesBeforeOnDisableHook(t *testing.T) {
 	ctx := context.Background()
 	admin := Actor{UserID: "u-admin", Role: "admin"}
