@@ -6,6 +6,7 @@ import json
 import subprocess
 import tempfile
 import os
+import re
 import textwrap
 import unittest
 from pathlib import Path
@@ -102,7 +103,7 @@ class ReleaseScannerPolicyTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         workflow = (ROOT / '.github/workflows/security.yml').read_text()
-        cls.job = workflow.split('  secrets:\n', 1)[1].split('  dependencies:\n', 1)[0]
+        cls.job = re.split(r'^  [a-z][a-z0-9-]+:\n', workflow.split('  secrets:\n', 1)[1], maxsplit=1, flags=re.M)[0]
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

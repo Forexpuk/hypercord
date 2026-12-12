@@ -190,3 +190,7 @@
 ## Trusted release scanner policy
 - Gitleaks and YARA-X run trusted policy against separately verified source; release Gitleaks refuses unapproved ignore file and inline suppressions. Exact public RFC vector exception and one redacted historical synthetic OCI fixture finding, with no broad exemptions. Other Security jobs unchanged and historical admission still closed.
 - 171 infrastructure, 43 release/signing/OCI, 35 licensing and seven Gitleaks tests, actual Gitleaks source/history and YARA-X scans, hosted separate checkout and ordinary-event fixtures passed. Full hosted release scan, remaining Security policy separation and VPS acceptance remain unverified.
+
+## Independent clean-source scanner gate
+- Require a separate clean-source Trivy vulnerability/misconfiguration check in Security alongside existing resolved-dependency scans. Explicit source scanner configuration, read-only source mounts and separate report directories; preserve license cache access, existing check/artifact names and historical source refusal.
+- 171 infrastructure, 45 release/signing/OCI, 35 licensing and seven Gitleaks tests passed. Actual hosted clean scan, two 944-component SBOMs and source-only license report passed. Local scanner passed, but auxiliary cross-report `bom-ref` comparison failed because the pinned writer generates UUID references; no semantic equality claim. Full resolved license scan and real release remain unverified.

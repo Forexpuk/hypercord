@@ -710,11 +710,11 @@ if subsequent admission fails. The preflight is not atomic with dispatch,
 so the exact run identity checks remain mandatory. The release validates
 its actual checkout, canonical tag and optional expected source before
 running reusable CI/Security jobs. Admission supplies the selected source
-commit/tree and trusted workflow commit/tree separately. All 16 reusable
+commit/tree and trusted workflow commit/tree separately. All 17 reusable
 jobs explicitly select their assigned identity: the static workflow audit
 and SARIF severity gate check out the workflow commit; the Gitleaks and
 YARA-X jobs check out trusted policy and verify a separate selected source
-checkout for releases; the other 12 jobs check out the source commit. The release runtime acceptance job checks out
+checkout for releases; the other 13 jobs check out the source commit. The release runtime acceptance job checks out
 the workflow commit and verifies the actual image against the selected
 source. Android and Windows unsigned build jobs check out the source and
 have no signing environment or signing secrets; fresh signing runners check
@@ -743,8 +743,19 @@ scanner script and rules on the selected source root, without running a
 source-provided scanner script. The direct-event checkout and inline
 suppression behavior are preserved. The historical baseline includes one
 exact synthetic loopback OCI fixture finding, not a general credential
-exception. The remaining dependency/license and CodeQL source-policy
-boundaries require separate migration.
+exception. Security additionally requires an independent clean-source Trivy
+vulnerability and misconfiguration gate before any dependency build scripts
+can modify its workspace. The existing resolved-dependency scan and license
+inventory remain required, and all source filesystem Trivy commands use
+explicit scanner flags with implicit source configuration and ignore-file
+loading disabled. The clean scan and dependency SBOM run as the runner UID,
+mount source read-only and keep generated reports outside the checkout;
+license inventory retains access to its resolved read-only dependency caches.
+The release SBOM also disables implicit source policy. This adds a separate
+clean-source scan to preserve independent evidence, not a replacement for
+resolved-dependency coverage. Resolved dependency and CodeQL jobs still run
+source build tools; their remaining policy/execution isolation and historical
+source attribution require separate migration.
 The current admission and all job guards still require the selected source
 and workflow identities, including trees, to be equal. Remaining mixed
 source/security policy, historical source admission and original OCI signer

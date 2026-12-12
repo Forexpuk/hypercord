@@ -699,7 +699,7 @@ jobs:
             --mount "type=bind,src=$RUNNER_TEMP/source-sbom,dst=/reports" \
             -w /work \
             aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
-            fs --cache-dir /cache/trivy --no-progress --include-dev-deps --scanners vuln --pkg-types os,library \
+            fs --config "" --ignorefile "" --cache-dir /cache/trivy --no-progress --include-dev-deps --scanners vuln --pkg-types os,library \
             --format cyclonedx --output /reports/hypercord-sbom.cdx.json /work
 
       - name: Record source SBOM identity

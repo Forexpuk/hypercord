@@ -256,6 +256,58 @@ jobs:
           fi
           exit "$status"
 
+  source-policy:
+    name: Source / Clean vulnerability and misconfiguration scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha || '' }}
+          persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
+      - name: Scan clean selected source and development dependencies with Trivy
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-cache,dst=/cache" \
+            -w /work \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            fs --config "" --ignorefile "" --cache-dir /cache/trivy --no-progress --include-dev-deps --scanners vuln,misconfig \
+            --pkg-types os,library --severity CRITICAL,HIGH \
+            --ignore-unfixed --exit-code 1 /work
+
+
   dependencies:
     name: Dependencies / Vulnerability and SBOM
     runs-on: ubuntu-latest
@@ -322,32 +374,38 @@ jobs:
       - name: Scan all source and development dependencies with Trivy
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/trivy-cache"
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE:/work" \
-            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-cache,dst=/cache" \
             -w /work \
             aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
-            fs --include-dev-deps --scanners vuln,misconfig \
+            fs --config "" --ignorefile "" --cache-dir /cache/trivy --no-progress --include-dev-deps --scanners vuln,misconfig \
             --pkg-types os,library --severity CRITICAL,HIGH \
             --ignore-unfixed --exit-code 1 /work
 
       - name: Generate CycloneDX SBOM including development dependencies
         shell: bash
         run: |
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE:/work" \
-            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dependency-reports"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-cache,dst=/cache" \
+            --mount "type=bind,src=$RUNNER_TEMP/dependency-reports,dst=/reports" \
             -w /work \
             aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
-            fs --include-dev-deps --scanners vuln --pkg-types os,library \
-            --format cyclonedx --output /work/hypercord-sbom.cdx.json /work
+            fs --config "" --ignorefile "" --cache-dir /cache/trivy --no-progress --include-dev-deps --scanners vuln --pkg-types os,library \
+            --format cyclonedx --output /reports/hypercord-sbom.cdx.json /work
 
       - name: Upload source SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hypercord-source-sbom
-          path: hypercord-sbom.cdx.json
+          path: ${{ runner.temp }}/dependency-reports/hypercord-sbom.cdx.json
           if-no-files-found: error
           retention-days: 14
 
@@ -449,31 +507,36 @@ jobs:
           cargo install cargo-license --version 0.7.0 --locked
 
       - name: Generate Cargo dependency licence inventory
-        run: cargo license --all-features --json --manifest-path linux/Cargo.toml --color never > cargo-license-report.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/license-reports"
+          cargo license --all-features --json --manifest-path linux/Cargo.toml --color never > "$RUNNER_TEMP/license-reports/cargo-license-report.json"
 
       - name: Scan Go, npm, Gradle, NuGet and OS package licences with Trivy
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/trivy-license-cache" "$HOME/.gradle/caches" "$HOME/.nuget/packages"
+          mkdir -p "$RUNNER_TEMP/trivy-license-cache" "$RUNNER_TEMP/license-reports" "$HOME/.gradle/caches" "$HOME/.nuget/packages"
           docker run --rm \
-            -v "$GITHUB_WORKSPACE:/work" \
-            -v "$HOME/go/pkg/mod:/root/go/pkg/mod:ro" \
-            -v "$HOME/.gradle/caches:/root/.gradle/caches:ro" \
-            -v "$HOME/.nuget/packages:/root/.nuget/packages:ro" \
-            -v "$RUNNER_TEMP/trivy-license-cache:/root/.cache" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$HOME/go/pkg/mod,dst=/root/go/pkg/mod,readonly" \
+            --mount "type=bind,src=$HOME/.gradle/caches,dst=/root/.gradle/caches,readonly" \
+            --mount "type=bind,src=$HOME/.nuget/packages,dst=/root/.nuget/packages,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-license-cache,dst=/root/.cache" \
+            --mount "type=bind,src=$RUNNER_TEMP/license-reports,dst=/reports" \
             -w /work \
             aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
-            fs --scanners license --include-dev-deps --pkg-types os,library \
-            --format json --output /work/trivy-license-report.json /work
+            fs --config "" --ignorefile "" --no-progress --scanners license --include-dev-deps --pkg-types os,library \
+            --format json --output /reports/trivy-license-report.json /work
 
       - name: Upload third-party licence inventory reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hypercord-third-party-license-inventory
           path: |
-            trivy-license-report.json
-            cargo-license-report.json
+            ${{ runner.temp }}/license-reports/trivy-license-report.json
+            ${{ runner.temp }}/license-reports/cargo-license-report.json
           if-no-files-found: error
           retention-days: 30
 
@@ -777,7 +840,7 @@ jobs:
   security-gate:
     name: Security / security-gate
     if: ${{ always() }}
-    needs: [workflow-audit, secrets, dependencies, licenses, yara, codeql, codeql-windows, codeql-gate]
+    needs: [workflow-audit, secrets, source-policy, dependencies, licenses, yara, codeql, codeql-windows, codeql-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -785,6 +848,7 @@ jobs:
         env:
           WORKFLOW_AUDIT_RESULT: ${{ needs.workflow-audit.result }}
           SECRETS_RESULT: ${{ needs.secrets.result }}
+          SOURCE_POLICY_RESULT: ${{ needs.source-policy.result }}
           DEPENDENCIES_RESULT: ${{ needs.dependencies.result }}
           LICENSES_RESULT: ${{ needs.licenses.result }}
           YARA_RESULT: ${{ needs.yara.result }}
@@ -795,7 +859,7 @@ jobs:
         run: |
           failed=0
           for result in \
-            "$WORKFLOW_AUDIT_RESULT" "$SECRETS_RESULT" "$DEPENDENCIES_RESULT" \
+            "$WORKFLOW_AUDIT_RESULT" "$SECRETS_RESULT" "$SOURCE_POLICY_RESULT" "$DEPENDENCIES_RESULT" \
             "$LICENSES_RESULT" "$YARA_RESULT" "$CODEQL_RESULT" "$CODEQL_WINDOWS_RESULT" "$CODEQL_GATE_RESULT"; do
             if [[ "$result" != "success" ]]; then
               printf 'Required security job result: %s\n' "$result"

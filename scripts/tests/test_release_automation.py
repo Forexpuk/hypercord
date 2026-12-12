@@ -168,7 +168,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
     def test_reusable_release_checks_bind_all_source_jobs(self):
         release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         workflows = {'ci': {'version', 'server', 'web', 'server-e2e', 'android', 'windows', 'linux', 'container'},
-                     'security': {'workflow-audit', 'secrets', 'dependencies', 'licenses', 'yara',
+                     'security': {'workflow-audit', 'secrets', 'source-policy', 'dependencies', 'licenses', 'yara',
                                   'codeql', 'codeql-windows', 'codeql-gate'}}
         scripts = set()
         for name, expected_jobs in workflows.items():
@@ -244,6 +244,55 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                 check(CHECKOUT_ROLE=role, WORKFLOW_SHA=later, GITHUB_SHA=later, GITHUB_WORKFLOW_SHA=later)
             git('checkout', '--detach', sha)
             check(accepted=True)
+
+    def test_clean_trivy_gate_is_independent_of_dependency_execution(self):
+        workflow = (ROOT / '.github/workflows/security.yml').read_text()
+        jobs = dict(re.findall(r'^  ([a-z][a-z0-9-]+):\n(.*?)(?=^  [a-z][a-z0-9-]+:\n|\Z)',
+                               workflow.split('jobs:\n',1)[1], re.M | re.S))
+        clean = jobs['source-policy']
+        self.assertIn('ref: ${{ inputs.release_sha || \'\' }}', clean)
+        self.assertIn('Verify admitted release source', clean)
+        self.assertIn('permissions:\n      contents: read', clean)
+        self.assertNotIn('npm ci', clean)
+        self.assertNotIn('gradlew', clean)
+        self.assertNotIn('go mod download', clean)
+        self.assertIn('fs --config "" --ignorefile ""', clean)
+        self.assertIn('dst=/work,readonly', clean)
+        self.assertIn('--scanners vuln,misconfig', clean)
+        self.assertIn('--severity CRITICAL,HIGH', clean)
+        self.assertIn('--ignore-unfixed --exit-code 1 /work', clean)
+        self.assertIn('source-policy', jobs['security-gate'].split('    runs-on:',1)[0])
+        self.assertIn('SOURCE_POLICY_RESULT: ${{ needs.source-policy.result }}', jobs['security-gate'])
+        self.assertIn('"$SOURCE_POLICY_RESULT"', jobs['security-gate'])
+        for name in ('dependencies','licenses'):
+            with self.subTest(job=name):
+                body = jobs[name]
+                self.assertIn('fs --config "" --ignorefile ""', body)
+                self.assertIn('dst=/work,readonly', body)
+                self.assertIn('dst=/reports', body)
+                self.assertNotIn('--output /work/', body)
+        release = (ROOT / '.github/workflows/release.yml').read_text()
+        sbom = release.split('  source-sbom:\n',1)[1].split('  prepare-publication:',1)[0]
+        self.assertIn('fs --config "" --ignorefile ""', sbom)
+
+    def test_security_gate_requires_clean_source_scan_success(self):
+        workflow = (ROOT / '.github/workflows/security.yml').read_text()
+        gate = workflow.split('  security-gate:\n',1)[1]
+        shell = '\n'.join(line[10:] for line in gate.split('        run: |\n',1)[1].splitlines())
+        fields = re.findall(r'^          ([A-Z_]+_RESULT):', gate, re.M)
+        self.assertIn('SOURCE_POLICY_RESULT', fields)
+        env = dict(os.environ, **dict.fromkeys(fields, 'success'))
+        def check(values, accepted):
+            result = subprocess.run(['bash','-c',shell], env=values, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode == 0, accepted, result.stdout+result.stderr)
+        check(env, True)
+        for field in fields:
+            for outcome in ('failure','cancelled','skipped',''):
+                with self.subTest(field=field, outcome=outcome):
+                    check(dict(env, **{field:outcome}), False)
+        missing = dict(env)
+        missing.pop('SOURCE_POLICY_RESULT')
+        check(missing, False)
 
     def test_release_secret_and_yara_scans_use_separate_trusted_policy(self):
         workflow = (ROOT / '.github/workflows/security.yml').read_text()
