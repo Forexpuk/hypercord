@@ -1,5 +1,7 @@
 # Changelog
 
+Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-12-12-webauthn-passkeys-hardening.md) (device-bound enrollment proof, strict attestation validation and fail-closed Android Digital Asset Links gating).
+
 Architecture maintenance: [Stage 0 boundary specification and import guard](changelogs/2026-12-07-architecture-boundaries-stage0.md) (no product release).
 
 ## [2.3.0](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/compare/v2.2.1...v2.3.0) (2026-12-07)
