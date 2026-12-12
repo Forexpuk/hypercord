@@ -151,7 +151,8 @@ func (m *Manager) ConsumeWebAuthnRegistrationChallenge(challenge, userID, device
 	return ch, nil
 }
 
-// ConsumeWebAuthnChallenge retrieves and invalidates a WebAuthn challenge atomically.
+// ConsumeWebAuthnChallenge consumes an unexpired WebAuthn challenge only when its purpose
+// matches. A request on another ceremony endpoint must not burn a live challenge.
 func (m *Manager) ConsumeWebAuthnChallenge(challenge, expectedPurpose string) (WebAuthnChallenge, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -162,13 +163,14 @@ func (m *Manager) ConsumeWebAuthnChallenge(challenge, expectedPurpose string) (W
 	if !ok {
 		return WebAuthnChallenge{}, errors.New("unknown webauthn challenge")
 	}
-	delete(m.webAuthnChallenges, challenge)
 	if !ch.ExpiresAt.After(time.Now()) {
+		delete(m.webAuthnChallenges, challenge)
 		return WebAuthnChallenge{}, errors.New("webauthn challenge expired")
 	}
 	if ch.Purpose != expectedPurpose {
 		return WebAuthnChallenge{}, errors.New("webauthn challenge purpose mismatch")
 	}
+	delete(m.webAuthnChallenges, challenge)
 	return ch, nil
 }
 

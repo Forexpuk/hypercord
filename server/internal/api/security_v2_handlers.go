@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -335,10 +336,6 @@ func requestOriginAndRPID(r *http.Request) (origin, rpID string) {
 
 func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
 	ip := auth.ClientIP(r)
-	if !s.auth.CheckRateLimit(ip) {
-		writeAuthFailureRateLimit(w)
-		return
-	}
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	deviceID, _ := r.Context().Value(ctxDeviceID).(string)
 	sessionHash, _ := r.Context().Value(ctxSessionHash).(string)
@@ -349,6 +346,21 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 	}
 	if !s.auth.AllowPasskeyRegistrationChallenge(ip) {
 		writeAuthFailureRateLimit(w)
+		return
+	}
+	var req struct {
+		RegistrationProofVersion int `json:"registration_proof_version"`
+	}
+	if err := decodeJSONBody(w, r, &req, 1024); err != nil {
+		if errors.Is(err, io.EOF) {
+			writeErr(w, http.StatusUpgradeRequired, "client update required for secure passkey registration")
+		} else {
+			writeJSONDecodeError(w, err)
+		}
+		return
+	}
+	if req.RegistrationProofVersion != 2 {
+		writeErr(w, http.StatusUpgradeRequired, "client update required for secure passkey registration")
 		return
 	}
 	origin, rpID := requestOriginAndRPID(r)

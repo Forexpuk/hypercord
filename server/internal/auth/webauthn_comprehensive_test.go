@@ -450,6 +450,10 @@ func TestWebAuthnComprehensiveSecurityGuards(t *testing.T) {
 	if _, err := am.ConsumeWebAuthnChallenge(ch.Challenge, "login"); err == nil {
 		t.Fatal("challenge purpose mismatch must fail")
 	}
+	if retained, err := am.ConsumeWebAuthnRegistrationChallenge(ch.Challenge, "u-1", "device-a", "session-hash-a"); err != nil || retained.Challenge != ch.Challenge {
+		t.Fatalf("login endpoint attempt must not consume a pending registration challenge: %+v err=%v", retained, err)
+	}
+
 	ch2, _ := am.NewWebAuthnChallenge("u-1", "login", "https://hc.nexxrt.com", "hc.nexxrt.com")
 	am.mu.Lock()
 	expired := am.webAuthnChallenges[ch2.Challenge]

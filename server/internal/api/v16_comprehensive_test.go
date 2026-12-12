@@ -100,6 +100,10 @@ func doJSONReq(h http.Handler, method, path, tok string, body any, headers map[s
 	return rr
 }
 
+func v16PasskeyRegistrationBeginBody() map[string]any {
+	return map[string]any{"registration_proof_version": 2}
+}
+
 func buildV16WebAuthnRegistrationData(t *testing.T, rpID string, credentialID []byte, coseKey map[int64]any, signCount uint32) []byte {
 	t.Helper()
 	encodedKey, err := cbor.Marshal(coseKey)
@@ -162,7 +166,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	}
 
 	// 1. Register ES256 Passkey for alice.
-	rrBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	rrBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
 	if rrBegin.Code != http.StatusOK {
 		t.Fatalf("register/begin failed: %d %s", rrBegin.Code, rrBegin.Body.String())
 	}
@@ -221,7 +225,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	}
 
 	// Registration without authenticator proof must fail closed; authenticator data is not optional.
-	rrMissingBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	rrMissingBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
 	var missingBegin struct {
 		Challenge string `json:"challenge"`
 	}
@@ -251,12 +255,19 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	}
 
 	// Re-issue challenge (prior was single-use consumed) and register valid ES256 credential.
-	rrBegin = doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	rrBegin = doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
 	if rrBegin.Code != http.StatusOK {
 		t.Fatalf("register/begin retry failed: %d %s", rrBegin.Code, rrBegin.Body.String())
 	}
 	if err := json.Unmarshal(rrBegin.Body.Bytes(), &beginResp); err != nil {
 		t.Fatal(err)
+	}
+	// The unauthenticated login endpoint must not consume an enrollment challenge.
+	rrWrongPurpose := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/login/finish", "", map[string]any{
+		"challenge": beginResp.Challenge,
+	}, originHdr)
+	if rrWrongPurpose.Code != http.StatusUnauthorized {
+		t.Fatalf("login finish must reject a registration challenge: %d %s", rrWrongPurpose.Code, rrWrongPurpose.Body.String())
 	}
 	clientDataCreate, _ = json.Marshal(map[string]any{
 		"type":      "webauthn.create",
@@ -277,7 +288,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	}
 
 	// CBOR null is not the empty map required by fmt=none and must never be persisted.
-	rrNullBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	rrNullBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
 	var nullBegin struct {
 		Challenge string `json:"challenge"`
 	}
@@ -310,7 +321,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	}
 
 	// A stolen bearer token alone must not be sufficient to enroll an attacker-controlled key.
-	rrStolenBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	rrStolenBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
 	var stolenBegin struct {
 		Challenge string `json:"challenge"`
 	}
@@ -336,7 +347,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	}
 
 	// A valid proof from another account must not authorize enrollment on this account.
-	rrWrongKeyBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	rrWrongKeyBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
 	var wrongKeyBegin struct {
 		Challenge string `json:"challenge"`
 	}
@@ -364,7 +375,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	}
 
 	// The account-key proof must bind the exact attestation bytes, not just the challenge.
-	rrSubstitutionBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	rrSubstitutionBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
 	var substitutionBegin struct {
 		Challenge string `json:"challenge"`
 	}
@@ -395,7 +406,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	}
 
 	// 1a. A second registration challenge must exclude the already enrolled credential.
-	rrExclude := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	rrExclude := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
 	var excludeResp struct {
 		ExcludeCredentials []struct {
 			Type string `json:"type"`
@@ -495,7 +506,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	edPub, edPriv, _ := ed25519.GenerateKey(rand.Reader)
 	edCredentialBytes := []byte("cred-bob-ed")
 	edCredentialID := base64.RawURLEncoding.EncodeToString(edCredentialBytes)
-	rrEdBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", memberTok, nil, originHdr)
+	rrEdBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", memberTok, v16PasskeyRegistrationBeginBody(), originHdr)
 	if rrEdBegin.Code != http.StatusOK {
 		t.Fatalf("Ed25519 register/begin failed: %d %s", rrEdBegin.Code, rrEdBegin.Body.String())
 	}
@@ -605,7 +616,7 @@ func TestV16PasskeyLegacyCredentialIDEncodingCompatibility(t *testing.T) {
 	}
 
 	// Registration must also reject a canonical alias of an existing legacy ID.
-	registerBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	registerBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
 	var registerOptions struct {
 		Challenge string `json:"challenge"`
 	}
@@ -869,6 +880,75 @@ func TestV16KanbanV2AttachmentsPollVotesAndPushInstallationIsolation(t *testing.
 	}
 }
 
+func TestV16PasskeyRegistrationBeginRequiresProofCapableClient(t *testing.T) {
+	_, h, _, _, adminTok, _, _, _, _, _ := setupV16APIServer(t)
+	originHdr := map[string]string{"Origin": "https://hc.nexxrt.com"}
+
+	// A cached client that does not understand the account-key proof protocol must be
+	// rejected before it receives a challenge or calls navigator.credentials.create.
+	legacyClient := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	if legacyClient.Code != http.StatusUpgradeRequired {
+		t.Fatalf("legacy client without proof capability must receive 426 before registration: %d %s", legacyClient.Code, legacyClient.Body.String())
+	}
+	unsupportedVersion := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, map[string]any{"registration_proof_version": 1}, originHdr)
+	if unsupportedVersion.Code != http.StatusUpgradeRequired {
+		t.Fatalf("unsupported proof version must receive 426 before registration: %d %s", unsupportedVersion.Code, unsupportedVersion.Body.String())
+	}
+
+	currentClient := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	if currentClient.Code != http.StatusOK {
+		t.Fatalf("proof-capable client registration begin failed: %d %s", currentClient.Code, currentClient.Body.String())
+	}
+	var response struct {
+		RegistrationProofRequired bool `json:"registration_proof_required"`
+	}
+	if err := json.Unmarshal(currentClient.Body.Bytes(), &response); err != nil || !response.RegistrationProofRequired {
+		t.Fatalf("proof-capable client must receive proof-required options: %+v err=%v", response, err)
+	}
+}
+
+func TestV16PasswordLoginChallengeBudgetDoesNotConsumePasskeyRegistrationBudget(t *testing.T) {
+	_, h, _, _, adminTok, _, _, _, _, _ := setupV16APIServer(t)
+	originHdr := map[string]string{"Origin": "https://hc.nexxrt.com"}
+	const loginPerIPLimit = 10
+	for i := 0; i < loginPerIPLimit; i++ {
+		response := doJSONReq(h, http.MethodPost, "/api/auth/challenge", "", map[string]any{
+			"username": "alice", "device_id": "dev-alice",
+		}, nil)
+		if response.Code != http.StatusOK {
+			t.Fatalf("password-login challenge %d unexpectedly failed: %d %s", i+1, response.Code, response.Body.String())
+		}
+	}
+	registration := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	if registration.Code != http.StatusOK {
+		t.Fatalf("password-login challenge traffic must not exhaust the independent passkey-registration budget: %d %s", registration.Code, registration.Body.String())
+	}
+}
+
+func TestV16PasskeyRegistrationBudgetDoesNotConsumePasswordLoginChallengeBudget(t *testing.T) {
+	_, h, _, _, adminTok, _, _, _, _, _ := setupV16APIServer(t)
+	originHdr := map[string]string{"Origin": "https://hc.nexxrt.com"}
+	const registrationPerIPLimit = 10
+	for i := 0; i < registrationPerIPLimit; i++ {
+		response := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+		if response.Code != http.StatusOK {
+			t.Fatalf("passkey registration challenge %d unexpectedly failed: %d %s", i+1, response.Code, response.Body.String())
+		}
+	}
+	blocked := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	if blocked.Code != http.StatusTooManyRequests {
+		t.Fatalf("registration budget must reject request over per-IP limit: %d %s", blocked.Code, blocked.Body.String())
+	}
+
+	// Registration traffic must not consume AllowChallenge's independent login budget.
+	loginChallenge := doJSONReq(h, http.MethodPost, "/api/auth/challenge", "", map[string]any{
+		"username": "alice", "device_id": "dev-alice",
+	}, nil)
+	if loginChallenge.Code != http.StatusOK {
+		t.Fatalf("successful passkey registrations must not exhaust the password-login challenge budget: %d %s", loginChallenge.Code, loginChallenge.Body.String())
+	}
+}
+
 func TestV16PasskeyRegistrationChallengeIsBoundToExactSession(t *testing.T) {
 	_, h, st, adminID, adminTok, _, _, adminPrivateKey, _, _ := setupV16APIServer(t)
 	secondSessionToken, secondSessionHash, err := auth.NewToken()
@@ -879,7 +959,7 @@ func TestV16PasskeyRegistrationChallengeIsBoundToExactSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	originHdr := map[string]string{"Origin": "https://hc.nexxrt.com"}
-	begin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	begin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
 	var options struct {
 		Challenge string `json:"challenge"`
 	}
