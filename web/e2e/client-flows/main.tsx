@@ -35,6 +35,7 @@ import { runWorkspaceComposerLocalizationFlow } from "./workspace-composer-local
 import { runWorkspaceDmLocalizationFlow } from "./workspace-dm-localization";
 import { runWorkspaceSlashLocalizationFlow } from "./workspace-slash-localization";
 import { runWorkspaceRosterLocalizationFlow } from "./workspace-roster-localization";
+import { runRC9ParticipantAudioFlow } from "./rc9-participant-audio";
 import { runRC9PeerContextFlow } from "./rc9-peer-context";
 import { runRC9ColdPreviewFlow } from "./rc9-cold-previews";
 import { runRC9LatestHistoryFlow } from "./rc9-latest-history";
@@ -74,6 +75,7 @@ declare global {
     runRC9LatestHistoryE2E?: () => Promise<string[]>;
     runRC9ColdPreviewE2E?: () => Promise<string[]>;
     runRC9PeerContextE2E?: () => Promise<string[]>;
+    runRC9ParticipantAudioE2E?: () => Promise<string[]>;
     unmountClientFlowsFixture?: () => void;
   }
 }
@@ -128,6 +130,7 @@ function App() {
     window.runRC9LatestHistoryE2E = runRC9LatestHistoryFlow;
     window.runRC9ColdPreviewE2E = runRC9ColdPreviewFlow;
     window.runRC9PeerContextE2E = runRC9PeerContextFlow;
+    window.runRC9ParticipantAudioE2E = runRC9ParticipantAudioFlow;
     window.runClientFlowsE2E = async () => {
       const { checks, response: cryptoWireResponse } = await runCryptoWireExchange();
       checks.push(...await runModuleContributionFlow());
@@ -169,6 +172,7 @@ function App() {
       checks.push(...await runRC9LatestHistoryFlow());
       checks.push(...await runRC9ColdPreviewFlow());
       checks.push(...await runRC9PeerContextFlow());
+      checks.push(...await runRC9ParticipantAudioFlow());
       checks.push(...await runWorkspaceReceiptLocalizationFlow());
       checks.push(...await runWorkspaceReplyMediaLocalizationFlow());
       checks.push(...await runWorkspaceBodyLocalizationFlow());

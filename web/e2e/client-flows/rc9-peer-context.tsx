@@ -138,6 +138,22 @@ export async function runRC9PeerContextFlow(): Promise<string[]> {
     await context(voiceRow());
     await wait(() => slider()?.value === "37", "shared local audio prefs in directory");
     await close();
+    setStreams([]);
+    await wait(() => !audio("bob-a"), "temporarily absent audio");
+    voiceRow().focus();
+    voiceRow().dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, clientX: innerWidth - 10, clientY: innerHeight - 10,
+    }));
+    await wait(() => !!menu() && !slider(), "context before stream arrives");
+    const focusBeforeResize = document.activeElement;
+    setStreams(sources);
+    await wait(() => {
+      const rect = menu()?.getBoundingClientRect();
+      return !!slider() && !!rect && rect.bottom <= innerHeight - 7 && rect.right <= innerWidth - 7;
+    }, "context reclamped after audio arrives");
+    if (document.activeElement !== focusBeforeResize) throw new Error("Context resize stole keyboard focus");
+    await close();
+
     // In a text-channel mobile-style members modal the menu must be on the top layer.
     setActive("general");
     await wait(() => !!query("#members-toggle"), "general workspace");

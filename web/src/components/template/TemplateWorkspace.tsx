@@ -47,6 +47,8 @@ import {
 import { isExternalFileDrag } from "@/lib/drag-drop-guard";
 import { computeGroupReceiptSeq, isMessageGroupedWithPrev } from "@/lib/message-receipts";
 import { chooseDirectPreview, type DirectPreview } from "@/lib/direct-message-previews";
+import { DEFAULT_AUDIO_PREF, type AudioChange, type StreamOwners } from "@/lib/participant-audio-preferences";
+import type { StreamAudioPreference } from "@/lib/workspace-peer-controls";
 import { findDirectChannel, latestCachedDirectMessages, peerAudioStreamIds, audioPreference, updatePeerAudio } from "@/lib/workspace-peer-controls";
 import { formatMessagePreview, getChatMessageContent, resolveCallPeerDisplayName } from "@/lib/chat-message-content";
 import {
@@ -225,6 +227,9 @@ export interface TemplateWorkspaceProps {
   remoteStreams: { id: string; stream: MediaStream }[];
   remoteStreamMeta: Record<string, { userId: string; deviceId: string; kind?: string }>;
   streamAudioPrefs: Record<string, { volume: number; muted: boolean }>;
+  peerAudioPrefs?: ReadonlyMap<string, StreamAudioPreference>;
+  setPeerAudioPreference?: (peerId: string, change: AudioChange) => void;
+  audioStreamOwners?: StreamOwners;
   setStreamAudioPrefs?: React.Dispatch<React.SetStateAction<Record<string, { volume: number; muted: boolean }>>>;
   streamStats: StreamStatsState;
   packetLossPct: number;
@@ -408,6 +413,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     remoteStreamMeta,
     streamAudioPrefs,
     setStreamAudioPrefs,
+    peerAudioPrefs,
+    setPeerAudioPreference,
+    audioStreamOwners,
     streamStats,
     packetLossPct,
     audioDiagnostics,
@@ -663,16 +671,30 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     if (menu.hasAttribute("popover") && typeof menu.showPopover === "function" && !menu.matches(":popover-open")) {
       menu.showPopover();
     }
-    const rect = menu.getBoundingClientRect();
-    const vv = window.visualViewport;
-    const vx = vv?.offsetLeft ?? 0;
-    const vy = vv?.offsetTop ?? 0;
-    const vw = vv?.width ?? window.innerWidth;
-    const vh = vv?.height ?? window.innerHeight;
-    const left = Math.max(vx + 8, Math.min(ctxMenuState.x, vx + vw - rect.width - 8));
-    const top = Math.max(vy + 8, Math.min(ctxMenuState.y, vy + vh - rect.height - 8));
-    setCtxMenuCoords({ left, top });
+    const clamp = () => {
+      const rect = menu.getBoundingClientRect();
+      const vv = window.visualViewport;
+      const vx = vv?.offsetLeft ?? 0;
+      const vy = vv?.offsetTop ?? 0;
+      const vw = vv?.width ?? window.innerWidth;
+      const vh = vv?.height ?? window.innerHeight;
+      const left = Math.max(vx + 8, Math.min(ctxMenuState.x, vx + vw - rect.width - 8));
+      const top = Math.max(vy + 8, Math.min(ctxMenuState.y, vy + vh - rect.height - 8));
+      setCtxMenuCoords(prev => prev?.left === left && prev?.top === top ? prev : { left, top });
+    };
+    clamp();
     (menu.querySelector<HTMLElement>(".ctx-user-audio input") ?? menu.querySelector<HTMLButtonElement>("button"))?.focus({ preventScroll: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(clamp);
+    observer?.observe(menu);
+    window.addEventListener("resize", clamp);
+    window.visualViewport?.addEventListener("resize", clamp);
+    window.visualViewport?.addEventListener("scroll", clamp);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", clamp);
+      window.visualViewport?.removeEventListener("resize", clamp);
+      window.visualViewport?.removeEventListener("scroll", clamp);
+    };
   }, [ctxMenuState]);
 
   const draft = getChannelDraft(composerState, activeChannelId);
@@ -1650,10 +1672,16 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     remoteStreams, remoteStreamMeta,
   ) : [];
   const contextAudio = contextAudioIds.map(id => audioPreference(streamAudioPrefs, id));
-  const contextVolume = contextAudio.length ? Math.round(contextAudio.reduce((sum, p) => sum + p.volume, 0) / contextAudio.length * 100) : 100;
-  const contextMuted = contextAudio.length > 0 && contextAudio.every(p => p.muted);
+  const peerPref = contextPeer ? peerAudioPrefs?.get(contextPeer.user_id) ?? DEFAULT_AUDIO_PREF : DEFAULT_AUDIO_PREF;
+  const contextVolume = contextAudio.length ? Math.round(contextAudio.reduce((sum, p) => sum + p.volume, 0) / contextAudio.length * 100) : Math.round(peerPref.volume * 100);
+  const contextMuted = contextAudio.length ? contextAudio.every(p => p.muted) : peerPref.muted;
   const contextIsUser = ctxMenuState?.kind === "user" || ctxMenuState?.kind === "dm";
-  const contextHasAudio = Boolean(contextPeer && contextAudioIds.length > 0 && setStreamAudioPrefs);
+  const contextHasAudio = Boolean(contextPeer && (setPeerAudioPreference || (contextAudioIds.length > 0 && setStreamAudioPrefs)));
+  const changeContextAudio = (change: AudioChange) => {
+    if (!contextPeer) return;
+    if (setPeerAudioPreference) setPeerAudioPreference(contextPeer.user_id, change);
+    else setStreamAudioPrefs?.(prev => updatePeerAudio(prev, contextAudioIds, change));
+  };
   const contextIsPanel = ctxMenuState?.kind === "user" || (ctxMenuState?.kind === "dm" && contextHasAudio);
   const contextPortal = contextIsUser ? ctxMenuState?.trigger?.closest("dialog[open]") : null;
 
@@ -1661,9 +1689,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     if (!contextIsUser || !ctxMenuState) return;
     if (!contextPeer || (ctxMenuState.trigger && !ctxMenuState.trigger.isConnected)) closeCtxMenu(false);
   }, [contextIsUser, ctxMenuState, contextPeer, closeCtxMenu, activeChannelId]);
-  useEffect(() => {
+  // Close the previous channel/account's context before paint, not in a
+  // passive mount effect that can erase the first genuine user interaction.
+  useLayoutEffect(() => {
     closeCtxMenu(false);
-  }, [activeChannelId, closeCtxMenu]);
+  }, [activeChannelId, session.userId, session.deviceId, session.token, closeCtxMenu]);
   useEffect(() => {
     if (!contextPortal) return;
     const close = () => closeCtxMenu(false);
@@ -2698,6 +2728,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             remoteStreamMeta={remoteStreamMeta}
             participantContextProps={participantContextProps}
             streamAudioPrefs={streamAudioPrefs}
+            audioStreamOwners={audioStreamOwners}
+            peerAudioPrefs={peerAudioPrefs}
             setStreamAudioPrefs={setStreamAudioPrefs}
             streamStats={streamStats}
             packetLossPct={packetLossPct}
@@ -3592,18 +3624,18 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             }
           }}
         >
-          {contextIsUser && contextPeer && contextAudioIds.length > 0 && setStreamAudioPrefs && (
+          {contextIsUser && contextHasAudio && (
             <div className="ctx-user-audio" role="group" aria-label={t("workspace.context.peerAudio")}>
               <label className="ctx-volume-label">
                 <span>{t("workspace.context.peerVolume")}</span><span className="ctx-volume-value">{contextVolume}%</span>
                 <input type="range" min={0} max={100} step={1} value={contextVolume}
                   aria-label={t("workspace.context.peerVolume")}
                   style={{ "--ctx-volume": contextVolume + "%" } as React.CSSProperties}
-                  onChange={e => { const volume = Number(e.target.value) / 100; setStreamAudioPrefs(prev => updatePeerAudio(prev, contextAudioIds, { volume })); }} />
+                  onChange={e => changeContextAudio({ volume: Number(e.target.value) / 100 })} />
               </label>
               <button type="button" className="ctx-peer-mute" aria-pressed={contextMuted}
                 title={t("workspace.context.localOnly")}
-                onClick={() => setStreamAudioPrefs(prev => updatePeerAudio(prev, contextAudioIds, { muted: !contextMuted }))}>
+                onClick={() => changeContextAudio({ muted: !contextMuted })}>
                 {t(contextMuted ? "workspace.context.peerUnmute" : "workspace.context.peerMute")}
               </button>
             </div>

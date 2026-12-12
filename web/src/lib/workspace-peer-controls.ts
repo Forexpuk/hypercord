@@ -30,7 +30,7 @@ export function latestCachedDirectMessages(
     // Pending local messages have no server sequence; use their actual timestamp.
     const newer = !prev || (msg.seq > 0 && prev.seq > 0
       ? msg.seq > prev.seq
-      : msg.created_at > prev.created_at || (msg.created_at === prev.created_at && msg.seq >= prev.seq));
+      : msg.created_at > prev.created_at || (msg.created_at === prev.created_at && (msg.seq <= 0 || prev.seq > 0 && msg.seq >= prev.seq)));
     if (newer) result.set(msg.channel_id, msg);
   }
   return result;

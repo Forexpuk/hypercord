@@ -24,6 +24,16 @@ describe("RC9 direct-message projection", () => {
     expect(latestCachedDirectMessages([dm], messages, "self", { "dm-b": true }).size).toBe(0);
     expect(latestCachedDirectMessages([dm], messages, "other", {}).size).toBe(0);
   });
+  it("prefers pending conversation order over a tied confirmed timestamp", () => {
+    const confirmed = message(8, { created_at: 20 });
+    const pending = message(0, { sender_user_id: "self", created_at: 20, delivery_status: "sending" });
+    const later = { ...pending, message_id: "later-pending" };
+    expect(latestCachedDirectMessages([dm], [confirmed, pending], "self", {}).get("dm-b")).toBe(pending);
+    expect(latestCachedDirectMessages([dm], [pending, confirmed], "self", {}).get("dm-b")).toBe(pending);
+    expect(latestCachedDirectMessages([dm], [pending, later], "self", {}).get("dm-b")).toBe(later);
+    const confirmedLater = message(9, { created_at: 19 });
+    expect(latestCachedDirectMessages([dm], [confirmed, confirmedLater], "self", {}).get("dm-b")).toBe(confirmedLater);
+  });
   it("allows a newer pending local message to appear without inventing a sequence", () => {
     const own = message(0, { sender_user_id: "self", created_at: 20, delivery_status: "sending" });
     expect(latestCachedDirectMessages([dm], [message(8), own, message(6)], "self", {}).get("dm-b")).toBe(own);

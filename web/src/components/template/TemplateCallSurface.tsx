@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { StreamAudioPreference } from "@/lib/workspace-peer-controls";
 import type { Member } from "@/lib/chat-types";
 import type { Channel, VoiceParticipant } from "@/lib/app-types";
 import type {
@@ -93,9 +94,9 @@ function RemoteAudioElement({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (el.srcObject !== stream) el.srcObject = stream;
     el.muted = muted;
     el.volume = Math.max(0, Math.min(1, volume));
+    if (el.srcObject !== stream) el.srcObject = stream;
     const onPlaying = () => onPlaybackState(streamId, "playing");
     const onPause = () => {
       if (!muted) onPlaybackState(streamId, "paused");
@@ -147,6 +148,7 @@ function RemoteAudioElement({
       autoPlay
       playsInline
       aria-hidden="true"
+      muted={muted}
       data-remote-audio={streamId}
       style={{ position: "fixed", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
     />
@@ -177,6 +179,8 @@ export interface TemplateCallSurfaceProps {
   remoteStreamMeta: Record<string, { userId: string; deviceId: string; kind?: string }>;
   participantContextProps?: (userId: string) => React.HTMLAttributes<HTMLElement>;
   streamAudioPrefs: Record<string, { volume: number; muted: boolean }>;
+  audioStreamOwners?: ReadonlyMap<string, string>;
+  peerAudioPrefs?: ReadonlyMap<string, StreamAudioPreference>;
   setStreamAudioPrefs?: React.Dispatch<React.SetStateAction<Record<string, { volume: number; muted: boolean }>>>;
   streamStats: StreamStatsState;
   packetLossPct: number;
@@ -253,6 +257,8 @@ export function TemplateCallSurface({
   remoteStreamMeta,
   participantContextProps,
   streamAudioPrefs,
+  audioStreamOwners,
+  peerAudioPrefs,
   setStreamAudioPrefs,
   streamStats,
   packetLossPct,
@@ -1175,6 +1181,7 @@ export function TemplateCallSurface({
                         type="range"
                         min={0}
                         max={100}
+                        disabled={audioStreamOwners !== undefined && (!audioStreamOwners.has(rs.id) || peerAudioPrefs?.get(audioStreamOwners.get(rs.id)!)?.muted === true)}
                         value={Math.round((pref.muted ? 0 : pref.volume) * 100)}
                         onChange={(e) => {
                           const v = Number(e.target.value) / 100;

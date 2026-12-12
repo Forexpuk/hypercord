@@ -35,6 +35,10 @@ try:
             cold_checks = page.evaluate("window.runRC9ColdPreviewE2E()")
             assert len(cold_checks) == 4, cold_checks
             print(f"Chromium cold previews {width}x{height}: {cold_checks}", flush=True)
+            audio_checks = page.evaluate("window.runRC9ParticipantAudioE2E()")
+            assert len(audio_checks) == 4, audio_checks
+            assert not page.evaluate("window.__clientFlowsErrors"), page.evaluate("window.__clientFlowsErrors")
+            print(f"Chromium participant audio {width}x{height}: {audio_checks}", flush=True)
             page.close()
         browser.close()
 finally:

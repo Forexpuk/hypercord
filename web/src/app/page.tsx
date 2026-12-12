@@ -206,6 +206,7 @@ export default function HyperCordPage() {
   const myPresenceStatusRef = useRef<"online" | "idle" | "dnd">("online");
 
   const call = useCallManager({
+    accountId: auth.session?.userId ?? null,
     sessionRef: auth.sessionRef,
     wsRef,
     currentRoomKey: auth.currentRoomKey,
@@ -679,6 +680,9 @@ export default function HyperCordPage() {
         remoteStreams={call.remoteStreams}
         remoteStreamMeta={call.remoteStreamMeta}
         streamAudioPrefs={call.streamAudioPrefs}
+        peerAudioPrefs={call.peerAudioPrefs}
+        setPeerAudioPreference={call.setPeerAudioPreference}
+        audioStreamOwners={call.audioStreamOwners}
         setStreamAudioPrefs={call.setStreamAudioPrefs}
         streamStats={call.streamStats}
         packetLossPct={call.packetLossPct}
