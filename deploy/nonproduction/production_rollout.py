@@ -532,9 +532,18 @@ def _promote(stage, prod, lease_id, predecessor, *, wait, expected_request, reco
         check_deadline()
         save(prod.state_path, record)
         candidate_started = False
+        stop_unconfirmed = False
         try:
             check_deadline()
-            prod.compose("stop", "server")
+            stop_unconfirmed = True
+            try:
+                prod.compose("stop", "server")
+            except DockerLaunchRefused:
+                # Only a refusal before subprocess creation proves that no
+                # stop was submitted. All other failures remain uncertain.
+                stop_unconfirmed = False
+                raise
+            stop_unconfirmed = False
             fresh(healthy=False)
             record["backup"] = backup(prod, pull_policy="never")
             save(prod.state_path, record)
@@ -573,7 +582,14 @@ def _promote(stage, prod, lease_id, predecessor, *, wait, expected_request, reco
             # consumed the full budget. Never asynchronously interrupt state saves.
             with command_deadline(min(recovery_deadline, time.monotonic() + PROMOTION_RECOVERY_SECONDS)):
                 record["phase"] = "recovery-required"
-                if candidate_started:
+                if stop_unconfirmed:
+                    # The daemon may still be stopping the predecessor after
+                    # the client exits. Neither Running nor a healthy response
+                    # establishes completion of the outstanding operation.
+                    # Leave the reference untouched and require reconciliation.
+                    record["recovery_reason"] = "predecessor-stop-unconfirmed"
+                    save(prod.state_path, record)
+                elif candidate_started:
                     # A candidate may have migrated data. Keep the candidate ref
                     # and archive; no previous-binary restart or data restore.
                     try:

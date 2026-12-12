@@ -534,8 +534,16 @@ If a failure occurs before candidate execution, restart only the exact
 previous container if its policy and identity remain compatible. A Docker
 command refused by the work budget before subprocess creation is also a
 pre-execution failure; the distinct recovery budget may restore the exact
-predecessor. A subprocess timeout or other uncertain submission failure
-is not proof that the candidate did not execute. Restarting the predecessor
+predecessor. If the predecessor stop was submitted but did not return
+successfully, preserve its original reference and a `recovery-required`
+record with `recovery_reason: predecessor-stop-unconfirmed`. Do not infer
+completion from a running, healthy or stopped observation, do not restart
+it automatically, and do not capture a backup or start the candidate.
+Operator reconciliation must establish completion of the outstanding stop
+before recovery. This deliberately favors correctness over automatic
+availability when the daemon's operation is uncertain. A subprocess timeout
+or other uncertain candidate submission failure is not proof that the
+candidate did not execute. Restarting the predecessor
 changes its start timestamp; a retry requires a fresh approval subject.
 Once the candidate may have executed, stop it and retain the candidate
 image reference, archive and `recovery-required` record. Never restart

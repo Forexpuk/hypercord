@@ -144,6 +144,8 @@ def restore_periodic(target, evidence, marker, root, suffix):
 def main():
     image = sys.argv[1]
     assert DIGEST.fullmatch(image)
+    assert sys.argv[2:] in ([], ["--stop-uncertainty"]), "Unknown fixture scenario"
+    stop_uncertainty = sys.argv[2:] == ["--stop-uncertainty"]
     # The promotion preflight requires the exact pinned offline backup utility
     # to be present before it can stop the production writer.
     docker("pull", BACKUP_IMAGE, timeout=300)
@@ -291,6 +293,38 @@ def main():
                 backups.unlink()
             assert not prod.state_path.exists()
             assert prod.observe(image, healthy=True)["container_id"] == original["container_id"]
+
+            if stop_uncertainty:
+                # Lose the acknowledgement of a real stop on this disposable
+                # fixture. Do not clear the fence to continue other scenarios.
+                real_compose = Production.compose
+                mutations = []
+                def lose_stop_ack(target, *args, **kwargs):
+                    if target is prod and args[0] in ("stop", "up"):
+                        mutations.append(args[0])
+                    result = real_compose(target, *args, **kwargs)
+                    if target is prod and args == ("stop", "server"):
+                        assert not inspect("container", original["container_id"])["State"]["Running"]
+                        raise subprocess.TimeoutExpired(["fixture", "stop"], 1)
+                    return result
+                with patch.object(Production, "compose", lose_stop_ack):
+                    try:
+                        promote(stage, prod, lease_id, image)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    else:
+                        raise AssertionError("Unconfirmed stop accepted")
+                state = private_record(prod.state_path)
+                assert state["phase"] == "recovery-required"
+                assert state["recovery_reason"] == "predecessor-stop-unconfirmed"
+                assert state["backup"] is None and mutations == ["stop"]
+                assert prod.image_digest() == image
+                assert not inspect("container", original["container_id"])["State"]["Running"]
+                assert prod.container()["Id"] == original["container_id"]
+                rejected(lambda: prod.ensure_available(original), "Unresolved production promotion")
+                assert dev.container(image)["Id"] == dev_id and stage.container(good)["Id"] == stage_id
+                print("PASS: real isolated predecessor stop with injected lost acknowledgement; recovery fence retained, no automatic restart or candidate, DEV/STAGE unchanged")
+                return
 
             # A backup execution failure after the writer is stopped restores
             # only the exact previous container; no candidate is started.

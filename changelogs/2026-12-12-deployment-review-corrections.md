@@ -134,3 +134,5 @@
 
 - Require canonical production HTTPS health and expected version before recording ready and on exact receipt retry. Independently verify from the runner before evidence upload; require the successful step during publication. Preserve existing post-execution recovery fencing.
 - 152 infrastructure and 25 release automation tests, actual local TLS verification, and targeted isolated Docker failure/retry prefixes passed. Full exact-head E2E and live route acceptance remain required.
+
+- Preserve the original production reference and recovery-required fence after an unconfirmed predecessor stop; do not automatically restart or begin backup/promotion while the daemon outcome is uncertain. Distinguish confirmed stop and pre-submission refusal from an ambiguous failure. All 153 infrastructure and 25 release automation tests passed; the new isolated Docker scenario uses a real completed stop with injected lost acknowledgement, and is included in CI. Full exact-head E2E and real daemon late-completion timing remain unverified.

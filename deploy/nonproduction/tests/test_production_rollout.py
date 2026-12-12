@@ -182,6 +182,73 @@ class PromotionBudgetTests(unittest.TestCase):
             self.assertEqual(rollout.private_record(prod.state_path)["phase"],
                              "recovery-required" if submitted else "aborted")
 
+    def test_unconfirmed_stop_never_reports_recovered_or_restarts(self):
+        import rollout
+        import subprocess
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        predecessor = "sha256:" + "a" * 64
+        previous = {"container_id": "c" * 64, "image_id": predecessor,
+                    "policy_generation": {}, "runtime_shape": {}}
+        subject = {"production": previous, "candidate_digest": "sha256:" + "b" * 64,
+                   "candidate_image": "sha256:" + "d" * 64}
+        for running in (True, False):
+            for outcome in ("timeout", "nonzero", "prelaunch"):
+                with self.subTest(running=running, outcome=outcome), tempfile.TemporaryDirectory() as directory:
+                    prod = Mock()
+                    prod.lab = True
+                    prod.control = prod.directory = prod.deploy_dir = Path(directory)
+                    prod.project = "fixture"
+                    prod.state_path = prod.control / "promotion.json"
+                    prod.image_digest.return_value = predecessor
+                    prod.container.return_value = {"Id": previous["container_id"], "Image": predecessor,
+                                                   "State": {"Running": running}}
+                    prod.policy_generation.return_value = previous["policy_generation"]
+                    prod.observe.return_value = previous
+                    prod.compose.side_effect = lambda *a, **kw: transaction.Production.compose(prod, *a, **kw)
+                    launched = []
+                    def run(args, **kwargs):
+                        launched.append(args)
+                        if "stop" in args:
+                            if outcome == "timeout":
+                                raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+                            return SimpleNamespace(returncode=1, stdout=b"")
+                        return SimpleNamespace(returncode=0, stdout=b"ok")
+                    clock = [100.0]
+                    def preflight(*args):
+                        if outcome == "prelaunch":
+                            # Simulate refusal in the actual wrapper, not a
+                            # submitted stop. Advance only at its budget check.
+                            original = prod.compose.side_effect
+                            def compose(*a, **kw):
+                                if a[0] == "stop":
+                                    clock[0] += rollout.PROMOTION_WORK_SECONDS
+                                return original(*a, **kw)
+                            prod.compose.side_effect = compose
+                    with patch.object(rollout.time, "monotonic", side_effect=lambda: clock[0]), \
+                            patch.object(rollout.subprocess, "run", side_effect=run), \
+                            patch.object(transaction, "target_lock", side_effect=lambda _: nullcontext()), \
+                            patch.object(transaction, "full_subject", return_value=subject), \
+                            patch.object(transaction, "signed_approval", return_value="approved"), \
+                            patch.object(transaction, "preflight_backup", side_effect=preflight), \
+                            patch.object(transaction, "backup") as backup, \
+                            patch.object(transaction, "require_forward_version"), \
+                            patch.object(transaction, "inspect", return_value={"Id": subject["candidate_image"]}):
+                        with self.assertRaises((Refusal, subprocess.TimeoutExpired)):
+                            transaction.promote(Mock(), prod, "fixture", predecessor)
+                        backup.assert_not_called()
+                    state = rollout.private_record(prod.state_path)
+                    if outcome == "prelaunch":
+                        self.assertEqual(state["phase"], "aborted")
+                        self.assertFalse(any("stop" in cmd for cmd in launched))
+                    else:
+                        self.assertEqual(state["phase"], "recovery-required")
+                        self.assertEqual(state["recovery_reason"], "predecessor-stop-unconfirmed")
+                        self.assertFalse(any("start" in cmd or "up" in cmd for cmd in launched))
+                        prod.observe.assert_not_called()
+                    self.assertIsNone(state["backup"])
+                    self.assertEqual(prod.image_digest(), predecessor)
+
     def test_recovery_has_separate_budget_after_work_expires(self):
         self.exercise_recovery_budget(expire_recovery=False)
 
@@ -215,15 +282,19 @@ class PromotionBudgetTests(unittest.TestCase):
             prod.observe.side_effect = observe
             def stop(*args, **kwargs):
                 if args[0] == "stop":
+                    # Acknowledged stop consumes the work budget; a later
+                    # admission check, not an uncertain stop, refuses work.
                     clock[0] += rollout.PROMOTION_WORK_SECONDS
-                    rollout.bounded_timeout(120)
             prod.compose.side_effect = stop
+            def subject_with_budget(*args, **kwargs):
+                rollout.check_deadline()
+                return subject
             def docker(*args, **kwargs):
                 self.assertEqual(args, ("start", previous["container_id"]))
                 self.assertEqual(rollout.bounded_timeout(10000), rollout.PROMOTION_RECOVERY_SECONDS)
             with patch.object(rollout.time, "monotonic", side_effect=lambda: clock[0]), \
                     patch.object(transaction, "target_lock", side_effect=lambda _: nullcontext()), \
-                    patch.object(transaction, "full_subject", return_value=subject), \
+                    patch.object(transaction, "full_subject", side_effect=subject_with_budget), \
                     patch.object(transaction, "signed_approval", return_value="approved"), \
                     patch.object(transaction, "preflight_backup"), \
                     patch.object(transaction, "require_forward_version"), \
