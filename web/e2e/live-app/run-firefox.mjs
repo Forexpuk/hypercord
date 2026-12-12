@@ -15,8 +15,9 @@ assert.equal(upstream.protocol, "http:");
 assert.equal(upstream.hostname, "127.0.0.1");
 const setupToken = process.env.HC_TEST_SETUP_TOKEN;
 // Only an explicit test-runner argument selects the focused call scenario.
-assert.ok(process.argv.length === 2 || (process.argv.length === 3 && process.argv[2] === "--rc9-call"), "unknown live browser test mode");
+assert.ok(process.argv.length === 2 || (process.argv.length === 3 && ["--rc9-call","--rc9-sfu","--rc9-sfu-new-leader"].includes(process.argv[2])), "unknown live browser test mode");
 const callOnly = process.argv[2] === "--rc9-call";
+const sfuOnly = ["--rc9-sfu","--rc9-sfu-new-leader"].includes(process.argv[2]);
 assert.ok(setupToken, "test setup token required");
 // Four additional reload logins each need a fresh 30-second TOTP step.
 // Keep the original four-minute run budget plus those four steps; the Go
@@ -175,7 +176,7 @@ async function createBrowser() {
     const options = {args:["-headless"]};
     // Only the isolated call test uses synthetic media devices. Normal
     // authentication/history coverage keeps its existing browser settings.
-    if (callOnly) options.prefs = {
+    if (callOnly || sfuOnly) options.prefs = {
       "media.navigator.permission.disabled": true,
       "media.navigator.streams.fake": true,
       "media.peerconnection.enabled": true,
@@ -478,7 +479,7 @@ async function liveSignedWidgetFlow(username, encryptionPassword, totpSecret){
   assert.deepEqual(after,before,"static web export changed during independent package install");
   checks.push("all "+before.length+" static export files unchanged by signed package installation");
 }
-async function enrollPeer(token, encryptionPassword) {
+async function enrollPeer(token, encryptionPassword, username = "browser-e2e-peer") {
   const inviteResponse=await fetch(new URL("/api/invites",base),{
     method:"POST",headers:{authorization:"Bearer "+token},signal:AbortSignal.timeout(5000),
   });
@@ -490,7 +491,7 @@ async function enrollPeer(token, encryptionPassword) {
   assert.equal(await sessionFor(peer),null,"peer profile inherited primary session");
   await clickText("Инвайт");
   await type('input[placeholder="HC-XXXX-XXXX"]',invite);
-  await type('input[autocomplete="username"]',"browser-e2e-peer");
+  await type('input[autocomplete="username"]',username);
   await type('input[autocomplete="new-password"]',encryptionPassword);
   await type('label.hc-auth-field:nth-of-type(4) input',encryptionPassword);
   await click(".hc-auth-primary");
@@ -508,6 +509,100 @@ async function enrollPeer(token, encryptionPassword) {
 // Real built application, two independent authenticated clients, real WS
 // signaling and real browser RTP. Restrict ICE to local host candidates so
 // the synthetic test never relies on public STUN/TURN infrastructure.
+async function observeNativeMedia() {
+    // Keep actual peer connections and all native methods. Only configuration
+    // of ICE servers is constrained; the observer records actual RTP stats.
+    await evaluate(`
+      const Native = window.RTCPeerConnection;
+      window.__rc9CallPeers = [];
+      window.__rc9CallTracks = new Set();
+      window.__rc9MediaWorker = {keyReady:0,encodeOK:0,decodeOK:0,ringSize:0,fatal:0,events:[]};
+      const NativeWorker = window.Worker;
+      window.Worker = class extends NativeWorker {
+        constructor(url, options) {
+          super(url, options);
+          if (new URL(url, location.href).pathname !== "/e2ee-worker.js") return;
+          // Observe only non-secret worker lifecycle/counter messages. Never
+          // inspect outgoing keys, ciphertext or encoded media bytes.
+          this.addEventListener("message", ({data})=>{
+            const state=window.__rc9MediaWorker;
+            if(data?.kind==="keyReady") state.keyReady++;
+            if(data?.kind==="stats") {
+              state.encodeOK=Number(data.encodeOK||0);
+              state.decodeOK=Number(data.decodeOK||0);
+              state.ringSize=Number(data.ringSize||0);
+            }
+            if(data?.kind==="transformError"&&data.fatal) state.fatal++;
+            if(["keyReady","transformError","keySyncNeeded","firstFrameTransformed"].includes(data?.kind)) {
+              state.events.push({time:Math.round(performance.now()),kind:data.kind,operation:data.operation,
+                code:data.code,fatal:Boolean(data.fatal)});
+              if(state.events.length>40) state.events.shift();
+            }
+          });
+        }
+      };
+      window.RTCPeerConnection = class extends Native {
+        constructor(options) {
+          super({...options,iceServers:[],iceCandidatePoolSize:0});
+          window.__rc9CallPeers.push(this);
+        }
+      };
+      return true;
+    `);
+}
+async function nativeMediaStats() {
+  const statsScript = `
+    const done = arguments[arguments.length-1];
+    (async()=>{
+      const pcs = window.__rc9CallPeers.filter(pc=>pc.connectionState!=="closed");
+      const counts={inAudio:0,outAudio:0,inVideo:0,outVideo:0,connected:false,
+        video: false,audio:false,enabledAudio: false,localTracks:0,
+        activePeers:pcs.length,transformedSenders:0,transformedReceivers:0,inAudioStreams:[],playingAudioStreams:0,
+        playingReceivers:[],worker:{...window.__rc9MediaWorker}};
+      for(const pc of pcs) {
+        counts.connected ||= pc.connectionState==="connected";
+        for(const report of (await pc.getStats()).values()){
+          const kind=report.kind||report.mediaType;
+          if(report.type==="inbound-rtp"&&kind==="audio") {counts.inAudio+=report.packetsReceived||0; counts.inAudioStreams.push(report.packetsReceived||0);}
+          if(report.type==="outbound-rtp"&&kind==="audio") counts.outAudio+=report.packetsSent||0;
+          if(report.type==="inbound-rtp"&&kind==="video") counts.inVideo+=report.framesDecoded||0;
+          if(report.type==="outbound-rtp"&&kind==="video") counts.outVideo+=report.framesEncoded||0;
+        }
+        for(const sender of pc.getSenders()){
+          if(sender.track?.readyState==="live") {
+            counts.localTracks++;
+            window.__rc9CallTracks.add(sender.track);
+            if(sender.transform instanceof RTCRtpScriptTransform) counts.transformedSenders++;
+          }
+          if(sender.track?.kind==="audio"&&sender.track.enabled) counts.enabledAudio=true;
+        }
+        const inbound=new Set(pc.getReceivers().map(receiver=>receiver.track));
+        for(const receiver of pc.getReceivers()) {
+          if(receiver.track?.readyState==="live" && receiver.transform instanceof RTCRtpScriptTransform)
+            counts.transformedReceivers++;
+        }
+        counts.video ||= Array.from(document.querySelectorAll("video")).some(el=>
+          el.videoWidth>0&&el.videoHeight>0&&!el.paused&&el.srcObject?.getVideoTracks().some(track=>inbound.has(track)));
+        const playing=Array.from(document.querySelectorAll("audio[data-remote-audio]")).filter(el=>
+          !el.paused&&!el.muted&&el.srcObject?.getAudioTracks().some(track=>inbound.has(track)));
+        counts.playingAudioStreams += playing.length;
+        for(const receiver of pc.getReceivers()){
+          if(receiver.track?.kind!=="audio"||!playing.some(el=>el.srcObject.getAudioTracks().includes(receiver.track))) continue;
+          for(const report of (await receiver.getStats()).values()){
+            if(report.type==="inbound-rtp"&&(report.kind||report.mediaType)==="audio"){
+              counts.playingReceivers.push({track:receiver.track.id,packets:report.packetsReceived||0,
+                samples:report.totalSamplesReceived??null,energy:report.totalAudioEnergy??null,
+                transformed:receiver.transform instanceof RTCRtpScriptTransform});
+            }
+          }
+        }
+        counts.audio ||= counts.playingAudioStreams>0;
+      }
+      done(counts);
+    })().catch(error=>done({error:String(error)}));
+  `;
+  return command("/execute/async","POST",{script:statsScript,args:[]});
+}
 async function liveCallFlow(primary, peer, token, peerToken) {
   const identities = await Promise.all([sessionFor(primary), sessionFor(peer)]);
   const epochs = async bearer => {
@@ -521,20 +616,7 @@ async function liveCallFlow(primary, peer, token, peerToken) {
   });
   for (const [index,browser] of [primary,peer].entries()) {
     activeBrowser = browser;
-    // Keep actual peer connections and all native methods. Only configuration
-    // of ICE servers is constrained; the observer records actual RTP stats.
-    await evaluate(`
-      const Native = window.RTCPeerConnection;
-      window.__rc9CallPeers = [];
-      window.__rc9CallTracks = new Set();
-      window.RTCPeerConnection = class extends Native {
-        constructor(options) {
-          super({...options,iceServers:[],iceCandidatePoolSize:0});
-          window.__rc9CallPeers.push(this);
-        }
-      };
-      return true;
-    `);
+    await observeNativeMedia();
     const dm = '[data-view="dm:' + identities[1-index].userId + '"]';
     await click(dm);
     await wait("DM selected", () => evaluate("return document.querySelector(arguments[0])?.getAttribute('aria-current')==='true' && Boolean(document.querySelector('.dm-call-actions button'))",[dm]));
@@ -556,50 +638,12 @@ async function liveCallFlow(primary, peer, token, peerToken) {
   assert.equal(await evaluate("return window.__rc9CallPeers.length"),0,"callee opens peer connection before accepting");
   assert.equal(await evaluate("return document.querySelector(arguments[0]+' .call-incoming-accept:last-child').getAttribute('aria-label')",[incoming]),"С видео (E2EE)","callee must explicitly consent to encrypted video");
   await click(incoming+" .call-incoming-accept:last-child");
-  const statsScript = `
-    const done = arguments[arguments.length-1];
-    (async()=>{
-      const pcs = window.__rc9CallPeers.filter(pc=>pc.connectionState!=="closed");
-      const counts={inAudio:0,outAudio:0,inVideo:0,outVideo:0,connected:false,
-        video: false,audio:false,enabledAudio: false,localTracks:0,
-        activePeers:pcs.length,transformedSenders:0,transformedReceivers:0};
-      for(const pc of pcs) {
-        counts.connected ||= pc.connectionState==="connected";
-        for(const report of (await pc.getStats()).values()){
-          const kind=report.kind||report.mediaType;
-          if(report.type==="inbound-rtp"&&kind==="audio") counts.inAudio+=report.packetsReceived||0;
-          if(report.type==="outbound-rtp"&&kind==="audio") counts.outAudio+=report.packetsSent||0;
-          if(report.type==="inbound-rtp"&&kind==="video") counts.inVideo+=report.framesDecoded||0;
-          if(report.type==="outbound-rtp"&&kind==="video") counts.outVideo+=report.framesEncoded||0;
-        }
-        for(const sender of pc.getSenders()){
-          if(sender.track?.readyState==="live") {
-            counts.localTracks++;
-            window.__rc9CallTracks.add(sender.track);
-            if(sender.transform instanceof RTCRtpScriptTransform) counts.transformedSenders++;
-          }
-          if(sender.track?.kind==="audio"&&sender.track.enabled) counts.enabledAudio=true;
-        }
-        const inbound=new Set(pc.getReceivers().map(receiver=>receiver.track));
-        for(const receiver of pc.getReceivers()) {
-          if(receiver.track?.readyState==="live" && receiver.transform instanceof RTCRtpScriptTransform)
-            counts.transformedReceivers++;
-        }
-        counts.video ||= Array.from(document.querySelectorAll("video")).some(el=>
-          el.videoWidth>0&&el.videoHeight>0&&!el.paused&&el.srcObject?.getVideoTracks().some(track=>inbound.has(track)));
-        counts.audio ||= Array.from(document.querySelectorAll("audio[data-remote-audio]")).some(el=>
-          !el.paused&&!el.muted&&el.srcObject?.getAudioTracks().some(track=>inbound.has(track)));
-      }
-      done(counts);
-    })().catch(error=>done({error:String(error)}));
-  `;
-  const stats = () => command("/execute/async","POST",{script:statsScript,args:[]});
   const evidence=[];
   for(const browser of [primary,peer]) {
     activeBrowser=browser;
     let last;
     const state=await wait("connected UI with bidirectional audio and decoded video",async()=>{
-      last=await stats();
+      last=await nativeMediaStats();
       const shown=await evaluate("return document.querySelector('#call-inline')?.dataset.callState==='connected' && !document.querySelector('#call-inline').hidden && document.querySelector('#call-inline')?.textContent.includes('Media E2EE v4')");
       return shown&&last.connected&&last.activePeers===1&&last.localTracks===2&&
         last.transformedSenders===2&&last.transformedReceivers===2&&
@@ -612,17 +656,17 @@ async function liveCallFlow(primary, peer, token, peerToken) {
   }
   checks.push("two authenticated clients negotiate Media E2EE v4 with bidirectional real RTP and decoded remote video in the actual RC9 surface");
   activeBrowser=primary;
-  const before=await stats();
+  const before=await nativeMediaStats();
   await click('[data-view="general"]');
   await wait("connected compact island without automatic PiP",()=>evaluate("return document.querySelector('#call-hidden-bar')?.dataset.connected==='true' && !document.querySelector('#demo-call-dialog')?.open && document.querySelector('#call-inline')?.hidden"));
   await wait("live media continues while island is visible",async()=>{
-    const now=await stats();
+    const now=await nativeMediaStats();
     return now.connected&&now.audio&&now.inAudio>before.inAudio&&now.inVideo>before.inVideo;
   });
   await click("#call-hidden-bar .call-island-mic");
-  await wait("island mutes the live microphone track",async()=>!(await stats()).enabledAudio&&await evaluate("return document.querySelector('#call-hidden-bar .call-island-mic')?.getAttribute('aria-pressed')==='true'"));
+  await wait("island mutes the live microphone track",async()=>!(await nativeMediaStats()).enabledAudio&&await evaluate("return document.querySelector('#call-hidden-bar .call-island-mic')?.getAttribute('aria-pressed')==='true'"));
   await click("#call-hidden-bar .call-island-mic");
-  await wait("island unmutes the live microphone track",async()=>(await stats()).enabledAudio);
+  await wait("island unmutes the live microphone track",async()=>(await nativeMediaStats()).enabledAudio);
   await click("#call-hidden-bar-jump");
   await wait("return to connected inline call",()=>evaluate("return !document.querySelector('#call-inline')?.hidden && !document.querySelector('#call-hidden-bar')"));
   checks.push("navigation preserves real media; compact island controls actual sender microphone and returns to call");
@@ -633,6 +677,137 @@ async function liveCallFlow(primary, peer, token, peerToken) {
   }
   checks.push("actual hangup closes peer connections, stops capture tracks and clears both RC9 surfaces");
   console.log(JSON.stringify({mediaEvidence:evidence}));
+}
+async function liveSFUFlow(primary, peer, token, peerToken, encryptionPassword) {
+  activeBrowser=primary;
+  const {peer:third,peerToken:thirdToken}=await enrollPeer(token,encryptionPassword,"browser-e2e-third");
+  const participants=[primary,peer,third];
+  const tokens=[token,peerToken,thirdToken];
+  // Exercise both legitimate membership orders deterministically. Device
+  // identities are generated by normal enrollment, never changed by the test.
+  const ordered=await Promise.all(participants.map(async browser=>({
+    browser,device:(await sessionFor(browser)).deviceId
+  })));
+  ordered.sort((a,b)=>a.device<b.device?-1:a.device>b.device?1:0);
+  assert.equal(new Set(ordered.map(entry=>entry.device)).size,3);
+  const newcomerLeader=process.argv[2]==="--rc9-sfu-new-leader";
+  const [first,second,late]=(newcomerLeader?[ordered[1],ordered[2],ordered[0]]:ordered).map(entry=>entry.browser);
+  console.log("SFU membership order: "+(newcomerLeader?"late client becomes leader":"late client preserves leader"));
+  await wait("all three accounts have the same room key epoch", async()=>{
+    const epochs=await Promise.all(tokens.map(async bearer=>{
+      const response=await api("/api/room/keys",bearer);
+      if(!response.ok) return 0;
+      return Math.max(0,...(await response.json()).keys.map(key=>Number(key.epoch)));
+    }));
+    return epochs[0]>0 && epochs.every(epoch=>epoch===epochs[0]);
+  });
+  const join='[data-voice-join="voice-general"]';
+  const e2eeSelector='#settings-panel-media label.pref:first-of-type input[type="checkbox"]';
+  for(const browser of participants) {
+    activeBrowser=browser;
+    await observeNativeMedia();
+    await openAccountSettings();
+    await click("#settings-tab-media");
+    assert.equal(await evaluate("return document.querySelector(arguments[0])?.checked",[e2eeSelector]),false);
+    await click(e2eeSelector);
+    await wait("voice client enables media E2EE",()=>evaluate("return document.querySelector(arguments[0])?.checked",[e2eeSelector]));
+    await click('[data-testid="settings-dialog-close-btn"]');
+  }
+  async function joinRoom(browser) {
+    activeBrowser=browser;
+    await click(join);
+    await wait("voice room joined in actual UI",()=>evaluate("return document.querySelector(arguments[0])?.dataset.joined==='true' && !document.querySelector('#call-inline')?.hidden",[join]));
+  }
+  async function roomMedia(browser, count, previous) {
+    activeBrowser=browser;
+    let last;
+    return wait("connected SFU room with "+count+" participants and actual remote audio",async()=>{
+      last=await nativeMediaStats();
+      const shown=await evaluate("return !document.querySelector('#call-inline')?.hidden && document.querySelector('#call-inline')?.textContent.includes('Go-SFU') && document.querySelector('#call-inline')?.textContent.includes('Media E2EE v4 активно') && document.querySelectorAll('#call-group-tiles .call-group-member').length===arguments[0]",[count]);
+      const receivers=last.playingReceivers||[];
+      const progressing=!previous || (last.outAudio>previous.outAudio &&
+        last.worker.decodeOK>previous.worker.decodeOK && last.worker.encodeOK>previous.worker.encodeOK &&
+        receivers.every(r=>{
+          const old=previous.playingReceivers.find(p=>p.track===r.track);
+          return old && r.packets>old.packets && r.samples>old.samples && r.energy>old.energy;
+        }));
+      return shown && last.connected && last.activePeers===1 && last.localTracks===1 &&
+        last.enabledAudio && last.transformedSenders===1 && last.transformedReceivers>=count-1 &&
+        receivers.length===count-1 && new Set(receivers.map(r=>r.track)).size===count-1 &&
+        receivers.every(r=>r.transformed && r.packets>10 && r.samples>0 && r.energy>0) &&
+        last.outAudio>10 && last.playingAudioStreams===count-1 &&
+        last.worker.keyReady>=2 && last.worker.encodeOK>0 && last.worker.decodeOK>0 &&
+        last.worker.fatal===0 && progressing ? last : false;
+    },45000).catch(async error=>{
+      console.log(JSON.stringify({last}));
+      for(const [index,client] of participants.entries()) {
+        activeBrowser=client;
+        console.log(JSON.stringify({participant:index,stats:await nativeMediaStats(),ui:await evaluate("return {notice:document.querySelector('#notice')?.textContent,call:document.querySelector('#call-inline')?.textContent?.slice(0,600),peers:window.__rc9CallPeers.map(p=>({state:p.connectionState,ice:p.iceConnectionState,signaling:p.signalingState})),audio:[...document.querySelectorAll('audio[data-remote-audio]')].map(a=>({muted:a.muted,paused:a.paused,tracks:a.srcObject?.getAudioTracks().length}))}")}));
+      }
+      activeBrowser=browser;
+      throw error;
+    });
+  }
+  await joinRoom(first);
+  await joinRoom(second);
+  const two=[];
+  for(const browser of [first,second]) two.push(await roomMedia(browser,2));
+  checks.push("two authenticated clients join actual encrypted SFU voice room and play forwarded RTP");
+  await joinRoom(late);
+  const three=[];
+  for(const browser of participants) three.push(await roomMedia(browser,3));
+  checks.push("third client joins live SFU room; all three receive two forwarded remote audio streams");
+  activeBrowser=first;
+  const before=await nativeMediaStats();
+  await click('[data-view="general"]');
+  await wait("SFU compact island without automatic PiP",()=>evaluate("return document.querySelector('#call-hidden-bar')?.dataset.connected==='true' && !document.querySelector('#demo-call-dialog')?.open && document.querySelector('#call-inline')?.hidden"));
+  await wait("SFU media progresses in compact island",async()=>{
+    const state=await nativeMediaStats();
+    return state.connected&&state.playingAudioStreams===2&&state.inAudio>before.inAudio&&state.outAudio>before.outAudio;
+  });
+  await click("#call-hidden-bar .call-island-mic");
+  await wait("SFU island mutes microphone track",async()=>!(await nativeMediaStats()).enabledAudio&&await evaluate("return document.querySelector('#call-hidden-bar .call-island-mic')?.getAttribute('aria-pressed')==='true'"));
+  await click("#call-hidden-bar .call-island-mic");
+  await wait("SFU island restores microphone track",async()=>(await nativeMediaStats()).enabledAudio);
+  await click("#call-hidden-bar-jump");
+  await roomMedia(first,3);
+  checks.push("SFU compact island preserves media and controls actual microphone");
+  async function leaveRoom(browser) {
+    activeBrowser=browser;
+    await click("#call-finish");
+    await wait("voice room leave closes PC and stops capture",()=>evaluate("return document.querySelector(arguments[0])?.dataset.joined==='false' && document.querySelector('#call-inline')?.hidden && !document.querySelector('#call-hidden-bar') && !document.querySelector('audio[data-remote-audio]') && window.__rc9CallPeers.length>0 && window.__rc9CallPeers.every(pc=>pc.connectionState==='closed') && window.__rc9CallTracks.size===1 && [...window.__rc9CallTracks].every(track=>track.readyState==='ended')",[join]));
+  }
+  const preLeave=[];
+  for(const browser of [first,second]) {
+    activeBrowser=browser;
+    preLeave.push(await nativeMediaStats());
+  }
+  await leaveRoom(late);
+  const remaining=[];
+  for(const [index,browser] of [first,second].entries()){
+    activeBrowser=browser;
+    await wait("remaining SFU client installs a new key and retires old keys",async()=>{
+      const state=await nativeMediaStats();
+      return state.worker.keyReady>preLeave[index].worker.keyReady && state.worker.ringSize===1;
+    },30000);
+    const baseline=await roomMedia(browser,2);
+    remaining.push(await roomMedia(browser,2,baseline));
+  }
+  checks.push("third client leaves; remaining clients install a new key, retire old keys and receive newly decoded remote audio");
+  await leaveRoom(second);
+  await leaveRoom(first);
+  for(const browser of participants) {
+    activeBrowser=browser;
+    await wait("server voice roster empty on all clients",()=>evaluate("return document.querySelector(arguments[0])?.dataset.occupied==='false'",[join]));
+  }
+  checks.push("all clients leave, release capture and observe empty server voice roster");
+  const summarize=states=>states.map(state=>({
+    incomingAudio:state.playingReceivers.map(({packets,samples,energy,transformed})=>({packets,samples,energy,transformed})),
+    outgoingAudio:state.outAudio,playingStreams:state.playingAudioStreams,
+    keyReady:state.worker.keyReady,encodeOK:state.worker.encodeOK,decodeOK:state.worker.decodeOK,
+    ringSize:state.worker.ringSize,fatal:state.worker.fatal
+  }));
+  console.log(JSON.stringify({sfuEvidence:{two:summarize(two),three:summarize(three),remaining:summarize(remaining)}}));
 }
 async function runLiveApp() {
   const encryptionPassword = "browser-e2e-encryption-password";
@@ -664,9 +839,10 @@ async function runLiveApp() {
   assert.equal((await api("/api/users/me/permissions",token)).status,200,"authenticated API denied");
   assert.equal(await evaluate("return localStorage.getItem('hc_web_session')===null && sessionStorage.getItem('hc_web_session')===null"),true,"browser persisted a bearer session token");
   checks.push("real setup and TOTP login with memory-only bearer session");
-  if (callOnly) {
+  if (callOnly || sfuOnly) {
     const {peer, peerToken}=await enrollPeer(token,encryptionPassword);
-    await liveCallFlow(primary, peer, token, peerToken);
+    if (sfuOnly) await liveSFUFlow(primary,peer,token,peerToken,encryptionPassword);
+    else await liveCallFlow(primary, peer, token, peerToken);
     console.log(JSON.stringify({browser:"Firefox",checks,ok:true}));
     return;
   }

@@ -41,6 +41,18 @@ func startE2EServer(t *testing.T) (*httptest.Server, string) {
 
 func startE2EServerWithMonitor(t *testing.T, migrated bool) (*httptest.Server, string) {
 	t.Helper()
+	return startE2EServerWithOptions(t, migrated, false)
+}
+
+func startE2EServerWithOptions(t *testing.T, migrated, localSFU bool) (*httptest.Server, string) {
+	t.Helper()
+	if localSFU {
+		// Avoid inheriting deployment mux ports or public NAT addresses.
+		t.Setenv("SFU_UDP_PORT", "0")
+		t.Setenv("SFU_UDP_MIN_PORT", "0")
+		t.Setenv("SFU_UDP_MAX_PORT", "0")
+		t.Setenv("SFU_NAT_1TO1_IP", "none")
+	}
 	dir := t.TempDir()
 	st, err := store.Open(dir)
 	if err != nil {
@@ -85,6 +97,11 @@ func startE2EServerWithMonitor(t *testing.T, migrated bool) (*httptest.Server, s
 	am := auth.NewManager()
 	hub := ws.NewHub(st, log)
 	srv := api.NewServer(cfg, st, am, hub, log)
+	if localSFU {
+		// Isolated in-process SFU uses real host ICE, no public STUN/TURN.
+		hub.SetSFUICEServers(nil)
+		t.Cleanup(hub.CloseSFU)
+	}
 	if migrated {
 		row, err := st.GetModule("builtin.server-monitor")
 		if err != nil || !row.Enabled || !strings.Contains(row.ManifestJSON, `"builtin_view":"server-monitor"`) {
