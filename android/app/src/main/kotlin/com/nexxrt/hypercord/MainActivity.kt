@@ -296,16 +296,16 @@ class MainActivity : AppCompatActivity() {
         Thread {
             val verified = webAuthnEnabled && fetchAndVerifyDigitalAssetLinks(origin)
             runOnUiThread {
-                if (!isDestroyed && generation == webAuthnAssociationGeneration &&
-                    isTrustedAppPage && webAuthnAssociationOrigin == origin &&
-                    trustedHttpsOrigin(view.url) == origin
-                ) {
-                    webAuthnAssociationVerified = verified
-                    view.evaluateJavascript(
-                        "window.dispatchEvent(new Event('hc-webauthn-support-changed'));",
-                        null,
-                    )
-                }
+                if (isDestroyed) return@runOnUiThread
+                if (generation != webAuthnAssociationGeneration) return@runOnUiThread
+                if (!isTrustedAppPage || webAuthnAssociationOrigin != origin) return@runOnUiThread
+                if (trustedHttpsOrigin(view.url) != origin) return@runOnUiThread
+
+                webAuthnAssociationVerified = verified
+                view.evaluateJavascript(
+                    "window.dispatchEvent(new Event('hc-webauthn-support-changed'));",
+                    null,
+                )
             }
         }.start()
     }
