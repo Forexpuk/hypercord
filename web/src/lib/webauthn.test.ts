@@ -35,6 +35,7 @@ describe("WebAuthn server option contract", () => {
     expect(options.pubKeyCredParams.map((item) => item.alg)).toEqual([-7, -8]);
     expect(options.excludeCredentials).toEqual([]);
     expect(options.authenticatorSelection?.userVerification).toBe("required");
+    expect(options.authenticatorSelection?.residentKey).toBe("discouraged");
     expect(options.attestation).toBe("none");
   });
 
@@ -88,7 +89,7 @@ describe("WebAuthn server option contract", () => {
     expect(request.allowCredentials?.[0].id).toBeInstanceOf(Uint8Array);
   });
 
-  it("normalizes legacy padded and non-canonical credential IDs without allowing byte aliases", () => {
+  it("normalizes legacy padded and non-canonical credential IDs and deduplicates byte aliases", () => {
     const legacyNonCanonical = parsePasskeyRequestOptions(
       { challenge, rpId: "hc.nexxrt.com", allowCredentials: ["AB"] },
       "hc.nexxrt.com",
@@ -107,10 +108,30 @@ describe("WebAuthn server option contract", () => {
     );
     expect(Array.from(legacyStandardBase64.allowCredentials?.[0].id as Uint8Array)).toEqual([251, 255]);
 
-    expect(() => parsePasskeyRequestOptions(
-      { challenge, rpId: "hc.nexxrt.com", allowCredentials: ["AA", "AB"] },
+    const aliasesWithHealthyCredential = parsePasskeyRequestOptions(
+      { challenge, rpId: "hc.nexxrt.com", allowCredentials: ["AA", "AB", "AQ"] },
       "hc.nexxrt.com",
-    )).toThrow(/повторяющийся Passkey/);
+    );
+    expect(aliasesWithHealthyCredential.allowCredentials).toHaveLength(2);
+    expect(Array.from(aliasesWithHealthyCredential.allowCredentials?.[0].id as Uint8Array)).toEqual([0]);
+    expect(Array.from(aliasesWithHealthyCredential.allowCredentials?.[1].id as Uint8Array)).toEqual([1]);
+
+    const creationWithAliasesAndInvalidLegacyRow = parsePasskeyCreationOptions(
+      creationOptions({ excludeCredentials: ["not a credential id", "AA", "AB", "AQ"] }),
+      "hc.nexxrt.com",
+    );
+    expect(creationWithAliasesAndInvalidLegacyRow.excludeCredentials).toHaveLength(2);
+
+    const requestWithInvalidLegacyRow = parsePasskeyRequestOptions(
+      { challenge, rpId: "hc.nexxrt.com", allowCredentials: ["not a credential id", "AQ"] },
+      "hc.nexxrt.com",
+    );
+    expect(requestWithInvalidLegacyRow.allowCredentials).toHaveLength(1);
+    expect(Array.from(requestWithInvalidLegacyRow.allowCredentials?.[0].id as Uint8Array)).toEqual([1]);
+    expect(() => parsePasskeyRequestOptions(
+      { challenge, rpId: "hc.nexxrt.com", allowCredentials: ["not a credential id"] },
+      "hc.nexxrt.com",
+    )).toThrow(/кодирование/);
   });
 
   it("signs passkey enrollment with a device-bound, domain-separated account-key proof", () => {

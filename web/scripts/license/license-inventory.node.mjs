@@ -102,7 +102,7 @@ test("missing licence metadata and notice files are explicitly reported", (t) =>
   assert.equal(entry.notice_files_missing, true);
 });
 
-test("webpack plugin records nested identifiers deterministically", (t) => {
+test("webpack plugin records the full compilation module graph deterministically", (t) => {
   const output = path.join(os.tmpdir(), "hypercord-modules-" + process.pid + ".json");
   t.after(() => rmSync(output, { force: true }));
   process.env.HYPERCORD_WEB_CLIENT_MODULES = output;
@@ -110,16 +110,14 @@ test("webpack plugin records nested identifiers deterministically", (t) => {
   let callback;
   const compiler = { hooks: { done: { tap(name, handler) { assert.equal(name, "HyperCordClientModuleInventory"); callback = handler; } } } };
   new ClientModuleInventoryPlugin().apply(compiler);
-  callback({ toJson(options) {
-    assert.equal(options.children, true);
-    return {
-      modules: [
-        { identifier: "/repo/node_modules/a/index.js", modules: [{ identifier: "/repo/node_modules/b/index.js" }] },
-        { identifier: "/repo/node_modules/a/index.js" },
-      ],
-      children: [{ modules: [{ identifier: "/repo/node_modules/c/index.js" }] }],
-    };
-  }});
+  const module = (identifier, nested = []) => ({ identifier: () => identifier, modules: nested });
+  callback({
+    compilation: { modules: new Set([
+      module("/repo/node_modules/a/index.js", [module("/repo/node_modules/b/index.js")]),
+      module("/repo/node_modules/a/index.js"),
+    ]) },
+    stats: [{ compilation: { modules: new Set([module("/repo/node_modules/c/index.js")]) } }],
+  });
   assert.deepEqual(JSON.parse(readFileSync(output, "utf8")).moduleIdentifiers,
     ["/repo/node_modules/a/index.js", "/repo/node_modules/b/index.js", "/repo/node_modules/c/index.js"]);
 });

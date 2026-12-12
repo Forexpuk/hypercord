@@ -79,19 +79,27 @@ function parseCredentialDescriptors(
     throw new Error(`Сервер не вернул корректный список Passkey: ${field}.`);
   }
   const seen = new Set<string>();
-  return value.map((item, index) => {
+  let firstInvalidDescriptorError: unknown;
+  const descriptors = value.map((item, index) => {
     const descriptor: Record<string, unknown> = typeof item === "string"
       ? {type: "public-key", id: item}
       : asRecord(item, `${field}[${index}]`);
     if (descriptor.type !== "public-key") {
       throw new Error(`Некорректный тип Passkey: ${field}[${index}].`);
     }
-    const encodedId = requiredString(descriptor.id, `${field}[${index}].id`);
-    const id = decodeCredentialDescriptorId(encodedId, `${field}[${index}].id`);
-    const canonicalId = b64uEncode(id);
-    if (seen.has(canonicalId)) {
-      throw new Error(`Сервер вернул повторяющийся Passkey: ${field}[${index}].`);
+    let id: Uint8Array;
+    try {
+      id = decodeCredentialDescriptorId(descriptor.id, `${field}[${index}].id`);
+    } catch (error) {
+      // Older databases accepted arbitrary credential-ID strings. An unusable legacy row must
+      // not prevent the browser from offering other valid credentials for this account.
+      firstInvalidDescriptorError ??= error;
+      return null;
     }
+    const canonicalId = b64uEncode(id);
+    // Older databases may contain multiple textual encodings for the same credential ID.
+    // Keep one descriptor so a single legacy alias cannot disable every other usable key.
+    if (seen.has(canonicalId)) return null;
     seen.add(canonicalId);
 
     const result: PublicKeyCredentialDescriptor = {
@@ -106,7 +114,12 @@ function parseCredentialDescriptors(
       if (transports.length > 0) result.transports = transports;
     }
     return result;
-  });
+  }).filter((descriptor): descriptor is PublicKeyCredentialDescriptor => descriptor !== null);
+  if (!allowEmpty && descriptors.length === 0) {
+    if (firstInvalidDescriptorError instanceof Error) throw firstInvalidDescriptorError;
+    throw new Error(`Сервер не вернул ни одного пригодного Passkey: ${field}.`);
+  }
+  return descriptors;
 }
 
 function parseTimeout(value: unknown): number {
@@ -180,7 +193,10 @@ export function parsePasskeyCreationOptions(
     ),
     authenticatorSelection: {
       userVerification: "required",
-      residentKey: "preferred",
+      // Preserve the previous non-discoverable credential behavior. Requesting discoverable
+      // credentials can replace an existing credential for the same RP/user on some authenticators
+      // before the server has committed the new registration.
+      residentKey: "discouraged",
     },
     attestation: "none",
     timeout: parseTimeout(options.timeout),
