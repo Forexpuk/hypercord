@@ -9,8 +9,8 @@ export async function runGifLocalizationFlow(): Promise<string[]> {
   const root = createRoot(host);
   const url = URL.createObjectURL(new Blob([new Uint8Array([71,73,70,56,57,97])], {type:"image/gif"}));
   const catalogs = {ru: LEGACY_RUSSIAN, ja: {"dialogs.gif.search": "GIF検索", "dialogs.gif.send": "送信: {title}", "dialogs.gif.error": "GIFを読み込めません"}};
-  const requests: Array<{path: string; resolve: (value: Record<string,unknown>)=>void; reject: (error: unknown)=>void}> = [];
-  const apiFetch = (path: string) => new Promise<Record<string,unknown>>((resolve,reject)=>requests.push({path,resolve,reject}));
+  const requests: Array<{path: string; signal?: AbortSignal; resolve: (value: Record<string,unknown>)=>void; reject: (error: unknown)=>void}> = [];
+  const apiFetch = (path: string, opts?: RequestInit) => new Promise<Record<string,unknown>>((resolve,reject)=>requests.push({path,signal:opts?.signal??undefined,resolve,reject}));
   let choose:(locale:string)=>void=()=>{}; const selected:string[]=[];const uploads:File[]=[];
   function Fixture(){
     const [locale,setLocale]=useState("en");const [open,setOpen]=useState(false);choose=setLocale;
@@ -29,6 +29,7 @@ export async function runGifLocalizationFlow(): Promise<string[]> {
     // API invocation precedes the React commit of the loading state.
     await wait(()=>!!dlg().textContent?.includes("Loading…"),"initial loading presentation");
     const original=query();setQuery("  猫 & dog  ");await wait(()=>requests.length===2,"search request");
+    if(requests[0].signal?.aborted!==true || requests[1].signal?.aborted!==false)throw new Error("Superseded GIF request not cancelled");
     if(requests[1].path!=="/api/giphy?q="+encodeURIComponent("猫 & dog"))throw new Error("Query encoding changed");
     original.focus();choose("ja");await wait(()=>query().getAttribute("aria-label")==="GIF検索","Japanese search");
     if(query()!==original||original.value!=="  猫 & dog  "||document.activeElement!==original)throw new Error("Locale changed query or focus");
@@ -37,7 +38,7 @@ export async function runGifLocalizationFlow(): Promise<string[]> {
     if(first.getAttribute("aria-label")!=="送信: 猫 {title}"||rows()[1].textContent!=="GIF 2"||dlg().textContent?.includes("Stale")||requests.length!==2)throw new Error("Result identity or locale changed API behavior");
     choose("en");await wait(()=>first.getAttribute("aria-label")==="Send GIF: 猫 {title}","English result");
     if(rows()[0]!==first||requests.length!==2)throw new Error("Locale recreated results or refetched");
-    setQuery("error");await wait(()=>requests.length===3,"error request");requests[2].reject("fixture fallback");await wait(()=>error()==="Could not load the GIF catalog","English fallback error");
+    setQuery("error");await wait(()=>rows().length===0,"old results retired before new response");await wait(()=>requests.length===3,"error request");requests[2].reject("fixture fallback");await wait(()=>error()==="Could not load the GIF catalog","English fallback error");
     choose("ja");await wait(()=>error()==="GIFを読み込めません","live localized fallback error");
     setQuery("server");await wait(()=>requests.length===4,"server error request");requests[3].reject(new Error("External {title} 日本語"));await wait(()=>error()==="External {title} 日本語","raw external error");
     choose("ru");await wait(()=>query().placeholder==="Найти GIF…","Russian labels");if(error()!=="External {title} 日本語")throw new Error("External error changed");

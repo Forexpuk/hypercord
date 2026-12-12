@@ -47,7 +47,7 @@ import {
 import { isExternalFileDrag } from "@/lib/drag-drop-guard";
 import { computeGroupReceiptSeq, isMessageGroupedWithPrev } from "@/lib/message-receipts";
 import { chooseDirectPreview, type DirectPreview } from "@/lib/direct-message-previews";
-import { nextMessageExpiryDelay } from "@/lib/message-expiry";
+import { isMessageExpired, nextMessageExpiryDelay } from "@/lib/message-expiry";
 import { DEFAULT_AUDIO_PREF, type AudioChange, type StreamOwners } from "@/lib/participant-audio-preferences";
 import type { StreamAudioPreference } from "@/lib/workspace-peer-controls";
 import { findDirectChannel, latestCachedDirectMessages, peerAudioStreamIds, audioPreference, updatePeerAudio } from "@/lib/workspace-peer-controls";
@@ -72,6 +72,7 @@ import {
 } from "./TemplateAvatar";
 import { TIcon, TemplateSvgDefs, WINTER_CAP_PATH, WINTER_FLAKES } from "./TemplateIcons";
 import { TemplateCallSurface } from "./TemplateCallSurface";
+import { TemplateEmojiDialog } from "./TemplateEmojiDialog";
 import { TemplateFilesDialog } from "./TemplateFilesDialog";
 import { TemplateSettingsDialog, type UnifiedSettingsTab } from "./TemplateSettingsDialog";
 import {
@@ -109,7 +110,6 @@ const DEFAULT_UI_PREFS: TemplateUIPrefs = {
   quietByDefault: false,
   sounds: true,
 };
-const QUICK_EMOJIS = ["👍", "❤️", "😂", "🔥", "🎉", "👀", "🙏", "🚀", "💯", "🤔", "😎", "💩"];
 
 const IMAGE_URL_EXTS = [".gif", ".webp", ".png", ".jpg", ".jpeg"];
 function isSafeExternalImageURL(raw: string): boolean {
@@ -560,6 +560,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const [statusPopupOpen, setStatusPopupOpen] = useState(false);
   const [functionsPopupOpen, setFunctionsPopupOpen] = useState(false);
   const [emojiPopupOpen, setEmojiPopupOpen] = useState(false);
+  const [reactionTarget, setReactionTarget] = useState<string | null>(null);
+  const emojiRangeRef = useRef<{value:string;start:number;end:number}|null>(null);
+  const emojiInsertedRef = useRef<{value:string;caret:number}|null>(null);
+  const reactionTriggerRef = useRef<HTMLElement|null>(null);
   const [callDetached, setCallDetached] = useState(false);
   const [callPipHidden, setCallPipHidden] = useState(true);
   const [noticeText, setNoticeText] = useState<WorkspaceNotice | null>(null);
@@ -751,6 +755,26 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   }, [ctxMenuState]);
 
   const draft = getChannelDraft(composerState, activeChannelId);
+  const reactionMessage = reactionTarget ? messages.find(m=>m.message_id===reactionTarget &&
+    m.channel_id===activeChannelId && !m.deleted && !isMessageExpired(m)) : undefined;
+  useLayoutEffect(()=>{
+    // No picker from a previous channel/session can act on its successor.
+    emojiRangeRef.current=null;
+    emojiInsertedRef.current=null;
+    reactionTriggerRef.current=null;
+    setEmojiPopupOpen(false);
+    setReactionTarget(null);
+    setGifOpen(false);
+  },[activeChannelId,session.userId,session.deviceId,session.token]);
+  useEffect(()=>{
+    if(!reactionTarget)return;
+    if(!reactionMessage){setReactionTarget(null);return;}
+    const delay=nextMessageExpiryDelay([reactionMessage]);
+    if(delay===undefined)return;
+    const timer=setTimeout(()=>{if(isMessageExpired(reactionMessage))setReactionTarget(null);},delay);
+    return ()=>clearTimeout(timer);
+  },[reactionTarget,reactionMessage]);
+
   // Older WebViews lack CSS field-sizing. Measure on committed draft changes
   // (including programmatic restore/edit), not only keyboard input.
   useLayoutEffect(() => {
@@ -1077,6 +1101,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       );
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || (e.target instanceof Element && e.target.closest("dialog.hc-picker"))) return;
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.repeat && (e.code === "KeyK" || e.key.toLowerCase() === "k")) {
         e.preventDefault();
         if (moreToolsRef.current?.open) closeMoreTools(true);
@@ -1100,7 +1125,6 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       const target = e.target as HTMLElement | null;
       if (!target?.closest(".account-status")) setStatusPopupOpen(false);
       if (!target?.closest(".rail-functions")) setFunctionsPopupOpen(false);
-      if (!target?.closest(".emoji-anchor")) setEmojiPopupOpen(false);
       if (!target?.closest("#ctx-menu") && !target?.closest(".ctx-row-control")) closeCtxMenu(false);
     };
     const onResize = () => closeCtxMenu(false);
@@ -3520,52 +3544,29 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 type="button"
                 aria-label="GIF"
                 title="GIF"
+                aria-haspopup="dialog" aria-controls="gif-dialog" aria-expanded={gifOpen}
                 onClick={() => setGifOpen(true)}
               >
                 <span className="gif-mark" aria-hidden="true">GIF</span>
               </button>
 
-              <div className="emoji-anchor" style={{ position: "relative" }}>
+              <div className="emoji-anchor">
                 <button
+                  id="emoji-button"
                   className="icon"
                   type="button"
                   aria-label={t("workspace.composer.emoji")}
                   title={t("workspace.composer.emoji")}
-                  onClick={() => setEmojiPopupOpen((v) => !v)}
+                  aria-haspopup="dialog" aria-controls="emoji-dialog" aria-expanded={emojiPopupOpen}
+                  onClick={() => {
+                    const el=draftRef.current;
+                    emojiInsertedRef.current=null;
+                    emojiRangeRef.current={value:draft,start:el?.selectionStart??draft.length,end:el?.selectionEnd??draft.length};
+                    setEmojiPopupOpen(true);
+                  }}
                 >
                   <TIcon id="smile" />
                 </button>
-                {emojiPopupOpen && (
-                  <div
-                    className="mock-popup"
-                    style={{
-                      bottom: "46px",
-                      left: 0,
-                      top: "auto",
-                      display: "grid",
-                      gridTemplateColumns: "repeat(6, 1fr)",
-                      gap: "4px",
-                      padding: "8px",
-                      minWidth: "204px",
-                    }}
-                  >
-                    {QUICK_EMOJIS.map((em) => (
-                      <button
-                        key={em}
-                        type="button"
-                        className="icon"
-                        style={{ width: "28px", height: "28px", fontSize: "16px" }}
-                        onClick={() => {
-                          setDraft((d) => d + em);
-                          setEmojiPopupOpen(false);
-                          draftRef.current?.focus();
-                        }}
-                      >
-                        {em}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
 
               <textarea
@@ -3795,6 +3796,13 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     {em}
                   </button>
                 ))}
+                <button type="button" className="ctx-more-reactions" role="menuitem"
+                  aria-label={t("workspace.context.moreReactions")} title={t("workspace.context.moreReactions")}
+                  aria-haspopup="dialog" onClick={()=>{
+                    reactionTriggerRef.current=ctxMenuState.trigger??null;
+                    setReactionTarget(ctxMenuState.msg.message_id);
+                    closeCtxMenu(false);
+                  }}>+</button>
               </div>
               <button
                 type="button"
@@ -4260,7 +4268,37 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         commands={paletteCommands}
       />
 
+      <TemplateEmojiDialog open={emojiPopupOpen} onClose={()=>setEmojiPopupOpen(false)}
+        onSelect={emoji=>{
+          const range=emojiRangeRef.current;
+          if(range&&range.value===draft){
+            const value=draft.slice(0,range.start)+emoji+draft.slice(range.end);
+            emojiInsertedRef.current={value,caret:range.start+emoji.length};
+            setDraft(value);
+          }
+          emojiRangeRef.current=null;setEmojiPopupOpen(false);
+        }}
+        restoreFocus={()=>{
+          const inserted=emojiInsertedRef.current;emojiInsertedRef.current=null;emojiRangeRef.current=null;
+          const el=draftRef.current;
+          if(inserted&&el?.value===inserted.value){
+            el.focus({preventScroll:true});el.setSelectionRange(inserted.caret,inserted.caret);
+          }else document.getElementById("emoji-button")?.focus({preventScroll:true});
+        }}/>
+      <TemplateEmojiDialog open={Boolean(reactionMessage)} reaction
+        selected={new Set(reactionMessage?.reactions?.filter(r=>r.user_id===session.userId).map(r=>r.emoji)??[])}
+        onClose={()=>setReactionTarget(null)}
+        onSelect={emoji=>{
+          if(reactionMessage&&!reactionMessage.deleted&&!isMessageExpired(reactionMessage)&&new TextEncoder().encode(emoji).byteLength<=32)
+            onToggleReaction(reactionMessage.message_id,emoji);
+          setReactionTarget(null);
+        }}
+        restoreFocus={()=>{
+          const trigger=reactionTriggerRef.current;reactionTriggerRef.current=null;
+          if(trigger?.isConnected)trigger.focus({preventScroll:true});
+        }}/>
       <GifDialog
+        anchorId="gif-button"
         open={gifOpen}
         onClose={() => setGifOpen(false)}
         apiFetch={apiFetch}

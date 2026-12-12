@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 emoji, reaction and GIF pickers](changelogs/2026-12-13-design-system-rc9-pickers.md).
+
 UI: [RC9 compact people dialogs](changelogs/2026-12-13-design-system-rc9-people-dialogs.md).
 
 UI: [RC9 grouped attachment gallery with bounded thumbnails](changelogs/2026-12-13-design-system-rc9-attachment-gallery.md).

@@ -135,7 +135,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       presentation: document.querySelector<HTMLElement>("#call-media"),
     });
 
-    const getDialogs = () => Array.from(document.querySelectorAll<HTMLDialogElement>("dialog.studio-window"));
+    const getDialogs = () => Array.from(document.querySelectorAll<HTMLDialogElement>("dialog.studio-window:not(.hc-picker)"));
 
     const round1 = (v: number) => Math.round(v * 10) / 10;
 

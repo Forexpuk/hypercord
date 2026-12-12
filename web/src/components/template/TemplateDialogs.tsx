@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
 import { formatCoreMessage } from "@/lib/localization/core-messages";
@@ -61,6 +61,9 @@ export function StudioDialog({
   compact = false,
   labelledBy,
   initialFocus,
+  picker = false,
+  anchorId,
+  restoreFocus,
   children,
 }: {
   id: string;
@@ -69,10 +72,16 @@ export function StudioDialog({
   compact?: boolean;
   labelledBy: string;
   initialFocus?: string;
+  picker?: boolean;
+  anchorId?: string;
+  restoreFocus?: () => void;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const restoreFocusRef = useRef(restoreFocus);
+  useEffect(() => { restoreFocusRef.current = restoreFocus; }, [restoreFocus]);
+  const openedRef = useRef(false);
   const backdropDownRef = useRef(false);
   const outsideDialog = (e: React.MouseEvent<HTMLDialogElement> | React.PointerEvent<HTMLDialogElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -90,31 +99,83 @@ export function StudioDialog({
       if (!dlg.open) {
         try {
           dlg.showModal();
+          openedRef.current = true;
           if (initialFocus) dlg.querySelector<HTMLElement>(initialFocus)?.focus({preventScroll:true});
         } catch {}
+      }
+      if (picker && anchorId && dlg.open) {
+        const anchor = document.getElementById(anchorId);
+        const place = () => {
+          if (!dlg.open || !anchor?.isConnected) return;
+          const viewport = window.visualViewport;
+          const vx = viewport?.offsetLeft ?? 0, vy = viewport?.offsetTop ?? 0;
+          const vw = viewport?.width ?? window.innerWidth, vh = viewport?.height ?? window.innerHeight;
+          if (window.matchMedia("(max-width:600px)").matches) {
+            dlg.style.removeProperty("--picker-x");
+            dlg.style.removeProperty("--picker-y");
+            dlg.style.removeProperty("--picker-max");
+            return;
+          }
+          const a = anchor.getBoundingClientRect();
+          const composer = anchor.closest(".composer")?.getBoundingClientRect() ?? a;
+          const above = Math.max(0, composer.top - vy - 19);
+          const below = Math.max(0, vy + vh - a.bottom - 19);
+          const useBelow = above < 240 && below > above;
+          dlg.style.setProperty("--picker-max", Math.max(0, useBelow ? below : above) + "px");
+          const r = dlg.getBoundingClientRect();
+          const x = Math.max(vx + 12, Math.min(vx + vw - r.width - 12, (a.left+a.right-r.width)/2));
+          const y = Math.max(vy + 12, Math.min(vy + vh - r.height - 12, useBelow ? a.bottom + 7 : composer.top - r.height - 7));
+          dlg.style.setProperty("--picker-x", x + "px");
+          dlg.style.setProperty("--picker-y", y + "px");
+        };
+        place();
+        const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+        observer?.observe(dlg);
+        if (anchor) observer?.observe(anchor);
+        window.addEventListener("resize", place);
+        window.visualViewport?.addEventListener("resize", place);
+        window.visualViewport?.addEventListener("scroll", place);
+        return () => {
+          observer?.disconnect();
+          window.removeEventListener("resize", place);
+          window.visualViewport?.removeEventListener("resize", place);
+          window.visualViewport?.removeEventListener("scroll", place);
+        };
       }
     } else {
       backdropDownRef.current = false;
       if (dlg.open) dlg.close();
       const prev = triggerRef.current;
       triggerRef.current = null;
-      if (prev && prev.isConnected && typeof prev.focus === "function") {
-        requestAnimationFrame(() => prev.focus({ preventScroll: true }));
+      const wasOpened = openedRef.current;
+      openedRef.current = false;
+      if (wasOpened && restoreFocusRef.current) {
+        requestAnimationFrame(() => { if (!dlg.open) restoreFocusRef.current?.(); });
+      } else if (prev && prev.isConnected && typeof prev.focus === "function") {
+        requestAnimationFrame(() => { if (!dlg.open && prev.isConnected) prev.focus({ preventScroll: true }); });
       }
     }
-  }, [open, initialFocus]);
+  }, [open, initialFocus, picker, anchorId]);
 
   return (
     <dialog
       ref={ref}
       id={id}
-      className={`studio-window example-dialog${compact ? " studio-compact" : ""}`}
+      className={`studio-window example-dialog${compact ? " studio-compact" : ""}${picker ? " hc-picker" : ""}`}
       data-theme="graphite"
+      data-picker-anchor={anchorId ? "" : undefined}
       aria-labelledby={labelledBy}
       onClose={(e) => {
         // Prop-driven close has already been acknowledged by the parent.
         // Ignore its native event, including one queued before a reopen.
         if (open && !e.currentTarget.open) onClose();
+      }}
+      onKeyDown={e => {
+        if (picker && e.key === "Escape" && !e.nativeEvent.isComposing && !e.defaultPrevented) {
+          e.preventDefault();
+          e.stopPropagation();
+          onClose();
+        }
       }}
       onPointerDownCapture={e => {
         if (e.isPrimary) backdropDownRef.current = e.button === 0 && outsideDialog(e);
@@ -2003,12 +2064,14 @@ export function GifDialog({
   apiFetch,
   onSelectGifUrl,
   onUploadLocalGif,
+  anchorId,
 }: {
   open: boolean;
   onClose: () => void;
   apiFetch: (path: string, opts?: RequestInit, tok?: string) => Promise<Record<string, unknown>>;
   onSelectGifUrl: (url: string) => void;
   onUploadLocalGif: (file: File) => void;
+  anchorId?: string;
 }) {
   const t = useCoreMessages();
   const [q, setQ] = useState("");
@@ -2017,17 +2080,18 @@ export function GifDialog({
   const [error, setError] = useState<{kind: "external"; message: string} | {kind: "fallback"} | null>(null);
   const errMsg = error?.kind === "external" ? error.message : error ? t("dialogs.gif.error") : null;
   const localRef = useRef<HTMLInputElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
+  useLayoutEffect(() => {
+    setItems([]);
+    setError(null);
+    setLoading(open);
     if (!open) return;
-    setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 25);
+    const controller = new AbortController();
     let alive = true;
     const timer = setTimeout(async () => {
       setLoading(true);
       setError(null);
       try {
-        const res = await apiFetch(`/api/giphy?q=${encodeURIComponent(q.trim())}`);
+        const res = await apiFetch(`/api/giphy?q=${encodeURIComponent(q.trim())}`, {signal: controller.signal});
         if (!alive) return;
         const arr = Array.isArray(res.items) ? (res.items as Array<{ id: string; title: string; url: string; preview?: string }>) : [];
         setItems(arr);
@@ -2042,37 +2106,34 @@ export function GifDialog({
     }, 180);
     return () => {
       alive = false;
+      controller.abort();
       clearTimeout(timer);
     };
   }, [open, q, apiFetch]);
 
   return (
-    <StudioDialog id="gif-dialog" open={open} onClose={onClose} compact labelledBy="gif-dialog-heading">
+    <StudioDialog id="gif-dialog" open={open} onClose={onClose} compact picker anchorId={anchorId} initialFocus="#gif-query" labelledBy="gif-dialog-heading">
       <section className="modal">
         <header className="modal-head">
-          <div className="modal-heading">
-            <span className="item-icon"><TIcon id="studio-photo" /></span>
-            <div>
-              <h3 id="gif-dialog-heading">GIF</h3>
-              <p>{t("dialogs.gif.description")}</p>
-            </div>
-          </div>
+          <h3 id="gif-dialog-heading">GIF</h3>
           <button type="button" className="x" aria-label={t("dialogs.gif.close")} onClick={onClose}>
             <TIcon id="studio-x" />
           </button>
         </header>
-        <div className="modal-body">
-          <label className="pattern">
+          <label className="pattern picker-search">
             <TIcon id="search" />
             <input
-              ref={inputRef}
+              id="gif-query"
               type="search"
               aria-label={t("dialogs.gif.search")}
               placeholder={t("dialogs.gif.placeholder")}
               value={q}
-              onChange={(e) => setQ(e.target.value)}
+              onChange={(e) => {
+                setItems([]);setError(null);setLoading(true);setQ(e.target.value);
+              }}
             />
           </label>
+        <div className="modal-body" aria-busy={loading}>
           <div id="gif-grid" role="list" aria-label={t("dialogs.gif.list")}>
             {items.map((g, idx) => {
               const title = (g.title || "").trim() || formatCoreMessage(t, "dialogs.gif.fallbackTitle", {number: idx + 1});
@@ -2121,10 +2182,10 @@ export function GifDialog({
         <footer className="modal-foot">
           <p>{t(loading ? "dialogs.gif.loading" : "dialogs.gif.footer")}</p>
           <div className="actions">
-            <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
+            <button type="button" className="secondary" onClick={onClose}>
               {t("dialogs.gif.dismiss")}
             </button>
-            <button type="button" className="primary" id="gif-local-button" onClick={() => localRef.current?.click()}>
+            <button type="button" className="secondary" id="gif-local-button" onClick={() => localRef.current?.click()}>
               {t("dialogs.gif.local")}
             </button>
           </div>

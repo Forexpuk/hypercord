@@ -11,7 +11,7 @@ describe("Embedded Core settings catalog", () => {
   });
 
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(699);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(706);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
       "call.common.decline",
       "call.common.hide",
@@ -234,6 +234,7 @@ describe("Embedded Core settings catalog", () => {
       "workspace.context.joinVoice",
       "workspace.context.leaveVoice",
       "workspace.context.localOnly",
+      "workspace.context.moreReactions",
       "workspace.context.mute",
       "workspace.context.open",
       "workspace.context.participants",

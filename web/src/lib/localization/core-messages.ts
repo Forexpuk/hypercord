@@ -218,6 +218,7 @@ export const CORE_ENGLISH = Object.freeze({
   "workspace.context.peerVolume": "Volume",
   "workspace.context.peerAudio": "Peer audio",
   "workspace.context.reactions": "Reactions",
+  "workspace.context.moreReactions": "More reactions",
   "workspace.context.reaction": "Reaction {emoji}",
   "workspace.context.reply": "Reply",
   "workspace.context.replyThread": "Reply in thread",
@@ -390,6 +391,12 @@ export const CORE_ENGLISH = Object.freeze({
   "dialogs.files.add": "Add file",
   "dialogs.files.dismiss": "Close",
   "dialogs.files.download": "Download file",
+  "dialogs.emoji.reactionDescription": "Choose an emoji for this message.",
+  "dialogs.emoji.search": "Search emoji…",
+  "dialogs.emoji.error": "Could not load emoji.",
+  "dialogs.emoji.retry": "Retry",
+  "dialogs.emoji.empty": "No emoji found.",
+  "dialogs.emoji.count": "{count} emoji",
   "dialogs.gif.description": "Choose a GIF for the open conversation.",
   "dialogs.gif.close": "Close window",
   "dialogs.gif.search": "Search GIFs",
@@ -926,6 +933,7 @@ export const LEGACY_RUSSIAN = Object.freeze({
   "workspace.context.peerVolume": "Громкость",
   "workspace.context.peerAudio": "Звук собеседника",
   "workspace.context.reactions": "Реакции",
+  "workspace.context.moreReactions": "Все реакции",
   "workspace.context.reaction": "Реакция {emoji}",
   "workspace.context.reply": "Ответить",
   "workspace.context.replyThread": "Ответить в тред",
@@ -1098,6 +1106,12 @@ export const LEGACY_RUSSIAN = Object.freeze({
   "dialogs.files.add": "Добавить файл",
   "dialogs.files.dismiss": "Закрыть",
   "dialogs.files.download": "Скачать файл",
+  "dialogs.emoji.reactionDescription": "Выберите эмодзи для сообщения.",
+  "dialogs.emoji.search": "Поиск эмодзи…",
+  "dialogs.emoji.error": "Не удалось загрузить эмодзи.",
+  "dialogs.emoji.retry": "Повторить",
+  "dialogs.emoji.empty": "Ничего не найдено",
+  "dialogs.emoji.count": "{count} эмодзи",
   "dialogs.gif.description": "Выберите GIF для открытой переписки.",
   "dialogs.gif.close": "Закрыть окно",
   "dialogs.gif.search": "Поиск GIF",
@@ -1474,6 +1488,7 @@ type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
   "dialogs.files.downloading": {percent: number};
   "dialogs.files.description.filtered": {channel: string};
   "dialogs.files.count": {count: number};
+  "dialogs.emoji.count": {count: number};
   "dialogs.gif.fallbackTitle": {number: number};
   "dialogs.gif.send": {title: string};
   "dialogs.createChannel.capacity": {min: number; max: number};
