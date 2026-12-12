@@ -107,4 +107,16 @@ describe("explicit newest history window", () => {
     expect(result.messages.map(m => m.seq)).toEqual([50, 52]);
     expect(replaceLatestChatHistoryWindow(current, [], "general").messages).toEqual([]);
   });
+  it("leaves a pending-only bounded window unchanged when no slot remains for confirmed history", () => {
+    const current = Array.from({ length: 500 }, (_, i) => ({
+      ...message("general", 0),
+      message_id: "pending-" + i,
+    }));
+    const newest = message("general", 501);
+    const result = replaceLatestChatHistoryWindow(current, [newest], "general");
+
+    expect(result.messages).toEqual(current);
+    expect(result.messages.some(item => item.message_id === newest.message_id)).toBe(false);
+    expect(result.messages.every(item => item.seq <= 0)).toBe(true);
+  });
 });

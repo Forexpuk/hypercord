@@ -36,7 +36,7 @@ try:
             assert not page.evaluate("window.__clientFlowsErrors"), page.evaluate("window.__clientFlowsErrors")
             print(f"Chromium motion={motion}: {checks}", flush=True)
             latest_checks = page.evaluate("window.runRC9LatestHistoryE2E()")
-            assert len(latest_checks) == 5 and "rc9-reconnect-restores-after-history-commit" in latest_checks, latest_checks
+            assert len(latest_checks) == 6 and "rc9-reconnect-restores-after-history-commit" in latest_checks and "rc9-pending-only-window-preserves-pending-ids" in latest_checks, latest_checks
             print(f"Chromium latest history motion={motion}: {latest_checks}", flush=True)
             page.close()
         page = browser.new_page(viewport={"width": 1366, "height": 900}, reduced_motion="no-preference")

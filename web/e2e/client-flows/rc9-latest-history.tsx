@@ -141,14 +141,18 @@ export async function runRC9LatestHistoryFlow(): Promise<string[]> {
         !chat.hasMoreByChannel["dm-bob"]) throw new Error("Newest window/decryption or pending preservation incorrect");
     if (!chat.messages.some(m => m.message_id === "other-arrival")) throw new Error("Other channel arrival lost");
     const savedWindow = chat.messages;
-    const pendingOnly = Array.from({length:500},(_,i) => ({...pending,message_id:"pending-capacity-"+i,created_at:pending.created_at+i}));
-    chat.setMessages([...general,...pendingOnly]);
+    const fullPendingWindow = Array.from({length:500},(_,i) => ({...pending,message_id:"pending-capacity-"+i,created_at:pending.created_at+i}));
+    chat.setMessages([...general,...fullPendingWindow]);
     chat.setHasNewerByChannel({"dm-bob":true});
     await wait(() => chat.channelMsgs.length===500 && !!button(), "pending-only cache full");
+    const pendingOnlyIds = chat.channelMsgs.map(message => message.message_id);
     await load(5);
     respond!({messages:latest,has_more:true});
     await wait(() => button()?.textContent?.includes("Retry loading latest messages")===true,"newest page does not fit");
-    if (!chat.hasNewerByChannel["dm-bob"] || chat.channelMsgs.length!==500 || chat.channelMsgs.some(m=>m.seq>0)) throw new Error("Uninstallable newest page discarded pending or cleared newer marker");
+    if (!chat.hasNewerByChannel["dm-bob"] || chat.channelMsgs.length!==500 || chat.channelMsgs.some(m=>m.seq>0) ||
+        chat.channelMsgs.map(message => message.message_id).join("|") !== pendingOnlyIds.join("|")) {
+      throw new Error("Uninstallable newest page changed pending rows or cleared newer marker");
+    }
     chat.setMessages(savedWindow);
     // Switching channels while a request is pending must not navigate the destination
     // or carry a previous channel's unread-below label.
@@ -350,7 +354,7 @@ export async function runRC9LatestHistoryFlow(): Promise<string[]> {
     if(!await last)throw Error("Last forward page failed");
     await wait(()=>!!query('[data-message-id="forward-552"]')&&bottom()&&chat.isAtBottomRef.current&&!button(),"final forward page resumes follow after commit");
     return ["rc9-latest-replaces-window-and-preserves-pending", "rc9-latest-retries-and-rejects-stale-snapshot", "rc9-latest-channel-switch-and-follow-state",
-      "rc9-latest-supersedes-pending-cached-and-network-pagination","rc9-reconnect-restores-after-history-commit"];
+      "rc9-latest-supersedes-pending-cached-and-network-pagination","rc9-reconnect-restores-after-history-commit","rc9-pending-only-window-preserves-pending-ids"];
   } finally {
     root.unmount(); host.remove(); style.remove();
     keys.forEach((key, i) => saved[i] === null ? localStorage.removeItem(key) : localStorage.setItem(key, saved[i]!));
