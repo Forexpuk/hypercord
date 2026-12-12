@@ -701,6 +701,26 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   }, [ctxMenuState]);
 
   const draft = getChannelDraft(composerState, activeChannelId);
+  // Older WebViews lack CSS field-sizing. Measure on committed draft changes
+  // (including programmatic restore/edit), not only keyboard input.
+  useLayoutEffect(() => {
+    const el = draftRef.current;
+    if (!el || CSS.supports("field-sizing", "content")) return;
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = Math.max(36, el.scrollHeight) + "px";
+    };
+    fit();
+    let lastWidth = el.offsetWidth;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      const width = el.offsetWidth;
+      if (width !== lastWidth) { lastWidth = width; fit(); }
+    });
+    observer?.observe(el);
+    window.addEventListener("resize", fit);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", fit); };
+  }, [draft, activeChannelId]);
+
   const resolvedQuiet = resolveChannelQuiet(composerState, activeChannelId, uiPrefs.quietByDefault);
 
   // Staged file attachments (Kanban 519bb8a8: send attachment + caption in a single E2EE message)
@@ -947,7 +967,6 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       }
       setReplyingTo(null);
       setEditingMsg(null);
-      if (draftRef.current) draftRef.current.style.height = "auto";
     }
   }, [activeChannelId, setEditingMsg, setReplyingTo]);
 
@@ -1517,7 +1536,6 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     const queued = pendingFilesRef.current;
     if (!text && queued.length === 0) return;
     setSlashDismissed(false);
-    if (draftRef.current) draftRef.current.style.height = "auto";
     if (editingMsg) {
       if (!text) return;
       const target = editingMsg;
@@ -3498,9 +3516,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                   setSlashDismissed(false);
                   setDraft(e.target.value);
                   onComposerTyping();
-                  const el = e.currentTarget;
-                  el.style.height = "auto";
-                  el.style.height = `${Math.min(140, el.scrollHeight)}px`;
+
                 }}
                 onKeyDown={(e) => {
                   if (slashMenuOpen) {

@@ -1587,10 +1587,15 @@ html:root #call-mute .call-key>svg{position:relative;z-index:1}
 .layout-grip[data-axis=x]{width:12px;cursor:col-resize}
 .layout-grip[data-axis=y]{height:12px;cursor:row-resize}
 .layout-grip::after{content:"";position:absolute;inset:0;margin:auto;border-radius:20px;
- background:currentColor;opacity:0;pointer-events:none;transition:opacity 140ms ease}
+ background:currentColor;opacity:0;pointer-events:none}
 .layout-grip[data-axis=x]::after{width:2px;height:min(46px,65%)}
-.layout-grip[data-axis=y]::after{width:min(37px,70%);height:2px;opacity:.34}
-.layout-grip:is(:hover,:focus-visible,[data-grabbing])::after{opacity:.94}
+.layout-grip[data-axis=y]::after{width:min(37px,70%);height:2px}
+@keyframes hc-layout-grip-reveal{from{opacity:0}to{opacity:.94}}
+@media(any-hover:hover) and (any-pointer:fine){
+ .layout-grip:hover::after{animation:hc-layout-grip-reveal 0s 1s both}
+}
+.layout-grip:is(:focus-visible,[data-grabbing])::after{animation:none;opacity:.94}
+.layout-grip:focus-visible{outline:2px solid currentColor}
 html[data-resizing]{user-select:none;cursor:var(--drag-cursor)}
 html[data-resizing] .shell,html[data-resizing] .shell .stage,html[data-resizing] .shell .stage .peer{transition:none!important}
 @media(prefers-reduced-motion:reduce){.layout-grip::after{transition:none}}
@@ -1622,13 +1627,20 @@ html[data-resizing] .shell,html[data-resizing] .shell .stage,html[data-resizing]
 @media(max-width:760px){
  .shell .sidebar{width:clamp(min(222px,calc(100% - 42px)),var(--size-nav-mobile,290px),calc(100% - 42px))!important}
 }
-.grip-draft{top:-7px;left:calc(50% - 33px);width:66px}
-#draft{max-height:var(--draft-limit,none)}
-.shell[data-sized-draft] #draft{height:clamp(36px,var(--size-draft),var(--draft-limit))!important}
-.shell{--draft-limit:clamp(45px,36dvh,310px)}
-.shell[data-call-inline=true]{--draft-limit:clamp(45px,calc(100dvh - var(--call-row-effective,250px) - 176px),220px)}
+.shell{--draft-limit:clamp(36px,26dvh,168px)}
+.shell[data-call-inline=true]{--draft-limit:max(36px,min(168px,26dvh,calc(100dvh - var(--call-row-effective,250px) - 154px)))}
+#composer{align-items:flex-end}
+#draft{field-sizing:content;min-height:36px;max-height:var(--draft-limit);resize:none;overflow-x:hidden;overflow-y:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
+#draft:placeholder-shown{height:36px;overflow-y:hidden}
+@media(max-width:460px){
+ #composer:has(#draft:not(:placeholder-shown),#ctx-reply-banner:not([hidden])){display:grid;grid-template-columns:repeat(3,max-content) minmax(0,1fr) repeat(2,max-content);row-gap:2px}
+ #composer:has(#draft:not(:placeholder-shown),#ctx-reply-banner:not([hidden]))>#draft{grid-column:1/-1;order:-1;width:100%;padding-inline:7px}
+ #composer:has(#draft:not(:placeholder-shown),#ctx-reply-banner:not([hidden]))>#silent-send{grid-column:5}
+ #composer:has(#draft:not(:placeholder-shown),#ctx-reply-banner:not([hidden]))>.send{grid-column:6}
+ #composer #ctx-reply-banner:not([hidden]){grid-column:1/-1;order:-2}
+}
 html[data-layout=team] .shell[data-call-inline=true] .stage{
- --call-row:clamp(min(205px,53dvh),var(--size-call,var(--default-call-size)),max(min(205px,53dvh),min(65dvh,calc(100dvh - 166px - var(--draft-budget,0px)))));
+ --call-row:clamp(min(205px,53dvh),var(--size-call,var(--default-call-size)),max(min(205px,53dvh),min(65dvh,calc(100dvh - 166px))));
  --default-call-size:clamp(250px,40dvh,379px)
 }
 @media(max-width:760px){html[data-layout=team] .shell[data-call-inline=true] .stage{--default-call-size:clamp(245px,36dvh,280px)}}
@@ -1944,11 +1956,4 @@ html:root .sidebar .voice-context-avatar + :is(.voice-context-avatar,.voice-more
 html:root :is(.voice-context-avatar,.voice-detail-item,.call-group-member,.call-tile,#voice-dialog-list li)[aria-haspopup=dialog]:focus-visible{outline:2px solid #9dbbe1;outline-offset:-2px}
 @media(forced-colors:active){html:root .ctx-volume-label input[type=range]{appearance:auto;-webkit-appearance:auto;accent-color:auto}html:root .ctx-user-audio .ctx-peer-mute[aria-pressed=true]{color:Highlight}}
 
-/* RC9 PiP resizing: invisible hit targets, delayed fine-pointer cue. */
-#demo-call-dialog > .layout-grip::after{opacity:0;transition:none}
-@keyframes hc-pip-grip-reveal{from{opacity:0}to{opacity:.94}}
-@media(any-hover:hover) and (any-pointer:fine){
- #demo-call-dialog > .layout-grip:hover::after{animation:hc-pip-grip-reveal 0s 1s both}
-}
-#demo-call-dialog > .layout-grip:is(:focus-visible,[data-grabbing])::after{animation:none;opacity:.94}
 dialog.studio-window#demo-call-dialog[open]{max-width:calc(var(--pip-viewport-width,100vw) - 24px);max-height:calc(var(--pip-viewport-height,100dvh) - 24px)}

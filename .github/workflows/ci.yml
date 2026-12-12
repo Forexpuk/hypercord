@@ -210,6 +210,28 @@ jobs:
           firefox --version
           geckodriver --version
 
+      - name: Prepare headless audio output for Firefox WebAudio
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The hosted VM may have no physical sound device. Give the real
+          # Firefox audio graph a clocked output without mocking its samples.
+          if ! command -v pactl >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends pulseaudio-utils
+          fi
+          if ! pactl info >/dev/null 2>&1; then
+            if ! command -v pulseaudio >/dev/null; then
+              sudo apt-get install -y --no-install-recommends pulseaudio
+            fi
+            pulseaudio --start --exit-idle-time=-1
+          fi
+          pactl info
+          pactl load-module module-null-sink sink_name=hc_ci_audio sink_properties=device.description=HyperCord-CI
+          pactl set-default-sink hc_ci_audio
+          pactl list short sinks | grep -F hc_ci_audio
+          echo "PULSE_SINK=hc_ci_audio" >> "$GITHUB_ENV"
+
       - name: Run Firefox client-flow regression tests
         working-directory: web
         timeout-minutes: 10

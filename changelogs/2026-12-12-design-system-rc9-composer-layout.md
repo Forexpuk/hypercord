@@ -1,0 +1,6 @@
+# RC9 automatic composer sizing and global resize cues
+
+- Retire manual composer resizing and ignore legacy draft-height preference without affecting other dimensions. Content-driven height, bounded scroll, mobile draft row and inline-call budget now follow RC9. Programmatic draft restore/edit works in CSS field-sizing and measured fallback modes.
+- Generic resize markers are hidden at rest, reveal after one-second hover, and remain immediately available on keyboard focus/drag. Existing resize functions retained.
+- Reproduced the previous hosted Firefox suspended generator by forcing an unavailable Cubeb context in an isolated test profile. Added a real virtual sound-output prerequisite to the hosted Web CI job; waveform assertions and autoplay protections unchanged. New hosted result pending.
+- Verification: TypeScript, 644 Vitest tests, 57 Node security tests, production build, npm audit (0 findings), actionlint, Firefox 208 client-flow checks with real Go/browser exchange. Chromium composer at three viewport sizes with native CSS and forced fallback; actual delayed grip reveal, call/PiP, scroll/history, peer/DM/RTC regressions pass. Native clients and exact specialized call resize hit areas remain open. See [integration ledger](../docs/PLAN-DESIGN-SYSTEM-RC9.md).

@@ -20,7 +20,7 @@ export function sanitizeLayoutSizes(raw: unknown): LayoutSizesMap {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const out: LayoutSizesMap = {};
   for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 2500) {
+    if (k !== "draft" && typeof v === "number" && Number.isFinite(v) && v > 0 && v <= 2500) {
       out[k] = v;
     }
   }
@@ -91,7 +91,7 @@ interface ActiveDrag {
 
 /**
  * Exact v14 resizable layout controller (`HC-08`).
- * Attaches accessible `role="separator"` grips to shell panes, composer draft,
+ * Attaches accessible `role="separator"` grips to shell panes,
  * inline call surface, Files & Settings splitters, and Studio dialogs / PiP window.
  * Preserves desktop vs mobile drawer widths independently and clamps central chat floor.
  */
@@ -132,7 +132,6 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       roster: shell.querySelector<HTMLElement>("#team-pane"),
       stage: shell.querySelector<HTMLElement>(".stage"),
       scroller: shell.querySelector<HTMLElement>(".scroll"),
-      composer: shell.querySelector<HTMLElement>("#composer"),
       draft: shell.querySelector<HTMLTextAreaElement>("#draft"),
       call: shell.querySelector<HTMLElement>("#call-inline"),
       files: document.querySelector<HTMLElement>("#files-dialog .files-split"),
@@ -145,7 +144,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
 
     const apply = () => {
       const panes = getPanes();
-      for (const name of ["rail", "nav", "nav-mobile", "roster", "dm", "draft", "call", "files", "settings"]) {
+      for (const name of ["rail", "nav", "nav-mobile", "roster", "dm", "call", "files", "settings"]) {
         const host =
           name === "files"
             ? panes.files
@@ -159,9 +158,6 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
           host.style.removeProperty(`--size-${name}`);
         }
       }
-      shell.toggleAttribute("data-sized-draft", sizes.draft != null);
-      const draftBudget = Math.max(0, Math.min(window.innerHeight * 0.28, sizes.draft || 0) - 40);
-      shell.style.setProperty("--draft-budget", `${draftBudget}px`);
 
       for (const d of getDialogs()) {
         for (const axis of ["width", "height"] as const) {
@@ -440,26 +436,13 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       bounds: () => sideBounds(true),
     }));
 
-    const draftMax = () =>
-      shell.dataset.callInline === "true"
-        ? Math.max(45, Math.min(220, window.innerHeight - (panes.call?.offsetHeight || 250) - 176))
-        : Math.max(45, Math.min(310, window.innerHeight * 0.36));
-
-    addGrip(panes.composer, "draft", "y", "layout.grip.draft", "draft", () => ({
-      id: "draft",
-      read: () => panes.draft?.offsetHeight || 36,
-      factor: -1,
-      bounds: () => [36, draftMax()],
-    }));
-
     addGrip(panes.stage, "call", "y", "layout.grip.call", "call-inline", () => ({
       id: "call",
       read: () => panes.call?.offsetHeight || 250,
       factor: 1,
       bounds: () => {
         const minH = Math.min(205, window.innerHeight * 0.53);
-        const draftBudget = parseFloat(shell.style.getPropertyValue("--draft-budget")) || 0;
-        return [minH, Math.max(minH, Math.min(window.innerHeight * 0.65, window.innerHeight - 166 - draftBudget))];
+        return [minH, Math.max(minH, Math.min(window.innerHeight * 0.65, window.innerHeight - 166))];
       },
     }));
 

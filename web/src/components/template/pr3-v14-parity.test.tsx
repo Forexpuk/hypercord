@@ -279,7 +279,7 @@ describe("PR 3 v14 Resizable UI, Unified Graphite Dialogs & Parity Regressions",
   it("HC-08: layout size sanitization and side-panel central chat floor clamping", () => {
     expect(clampLayoutSize(900, 181, 390)).toBe(390);
     expect(clampLayoutSize(100, 181, 390)).toBe(181);
-    expect(sanitizeLayoutSizes({ nav: 260, "nav-mobile": 300, bad: -5, huge: 9999, str: "x" })).toEqual({
+    expect(sanitizeLayoutSizes({ nav: 260, "nav-mobile": 300, draft: 300, bad: -5, huge: 9999, str: "x" })).toEqual({
       nav: 260,
       "nav-mobile": 300,
     });
