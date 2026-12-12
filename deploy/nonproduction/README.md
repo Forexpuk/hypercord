@@ -560,8 +560,11 @@ Before applying anything on the VPS:
    with its existing `gazenwagen.nexxrt.com` and `orch.nexxrt.com` site blocks
    is now supported by a dedicated fail-closed adapter; the renderer extracts
    and preserves those two non-HyperCord site blocks, injects the header
-   stripping import into each, and appends them to the generated configuration
-   alongside the hardened production, DEV, and STAGE routes. Any change to
+   stripping import into each, applies the same direct-peer edge-network
+   denial before their original handlers, and appends them to the generated
+   configuration alongside the hardened production, DEV, and STAGE routes.
+   Configured contour hostnames must not collide with preserved sites.
+   The original static/SPA and upstream routing is retained for other peers. Any change to
    that live baseline causes fail-closed refusal and requires a new review.
    The renderer hashes the exact input bytes before normalizing CRLF to LF for
    block extraction. Both enumerated byte identities are supported; mixed

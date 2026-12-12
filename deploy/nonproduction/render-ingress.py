@@ -76,6 +76,8 @@ def render(template, production, production_host, dev_host, stage_host,
     hosts = [hostname(value) for value in (production_host, dev_host, stage_host)]
     if len(set(hosts)) != 3:
         raise ValueError("Production, development and staging hostnames must differ")
+    if is_live_vps and set(hosts) & {GAZENWAGEN_MARKER.split()[0], ORCH_MARKER.split()[0]}:
+        raise ValueError("Configured hostname collides with a preserved site")
     dev_nets, stage_nets = networks(dev_edge), networks(stage_edge)
     if overlaps(dev_nets, stage_nets):
         raise ValueError("Development and staging edge networks overlap")
@@ -84,14 +86,17 @@ def render(template, production, production_host, dev_host, stage_host,
     if any(overlaps(allowed, edges) for allowed in allows):
         raise ValueError("A team allowlist overlaps an application edge network")
 
-    def route(upstream, allowed=None):
-        lines = [
+    def edge_guard():
+        return [
             "    route {",
             f"        @nonprod_edge remote_ip {ip_match(edges)}",
             "        handle @nonprod_edge {",
             "            respond 403",
             "        }",
         ]
+
+    def route(upstream, allowed=None):
+        lines = edge_guard()
         if allowed is not None:
             lines.append(f"        @team remote_ip {ip_match(allowed)}")
         selector = " @team" if allowed is not None else ""
@@ -132,11 +137,17 @@ def render(template, production, production_host, dev_host, stage_host,
         orch_pos = preserved_source.index(ORCH_MARKER)
         if not (gazenwagen_pos < orch_pos):
             raise ValueError("Live VPS baseline: site block order mismatch")
-        # Insert import strip_server_fingerprint immediately inside each preserved site's opening block.
-        gazenwagen_block = _inject_header_import(gazenwagen_block)
-        orch_block = _inject_header_import(orch_block)
-        result.append(gazenwagen_block)
-        result.append(orch_block)
+        # Keep the original header policy, then enforce the same edge guard
+        # before either original handler. The route preserves handler order.
+        for block in (gazenwagen_block, orch_block):
+            block = _inject_header_import(block)
+            marker = "\n    @backend {"
+            if block.count(marker) != 1 or not block.endswith("\n}"):
+                raise ValueError("Preserved site handler structure changed")
+            preamble, handlers = block.split(marker, 1)
+            original_handlers = (marker + handlers).removesuffix("\n}")
+            nested = ["    " + line if line else "" for line in original_handlers.splitlines()]
+            result.append("\n".join([preamble.rstrip(), *edge_guard(), *nested, "    }", "}"]))
 
     return "\n".join(part.rstrip() for part in result) + "\n"
 

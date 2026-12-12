@@ -616,6 +616,7 @@ jobs:
         run: |
           image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"
           bash deploy/nonproduction/ingress-smoke.sh "$image_id"
+          bash deploy/nonproduction/tests/preserved-ingress-smoke.sh
 
       - name: Test private DEV and STAGE media services
         run: |

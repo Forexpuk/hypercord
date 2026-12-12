@@ -120,13 +120,29 @@ class IngressTests(unittest.TestCase):
         self.assertIn("flush_interval -1", orch_section)
         self.assertIn("reverse_proxy hyper-orch-web:80", orch_section)
 
-        # Verify DEV/STAGE routes still added (nonprod edge blocking, team allow).
-        self.assertEqual(config.count("handle @nonprod_edge"), 3)
+        # Every HTTPS site must deny both application edges before its handlers.
+        self.assertEqual(config.count("handle @nonprod_edge"), 5)
+        for section in (gazenwagen_section, orch_section):
+            self.assertIn("@nonprod_edge remote_ip 192.0.2.0/25 192.0.2.128/25", section)
+            self.assertLess(section.index("route {"), section.index("handle @nonprod_edge"))
+            self.assertLess(section.index("handle @nonprod_edge"), section.index("handle @backend"))
+            self.assertLess(section.index("respond 403"), section.index("handle @backend"))
         self.assertEqual(config.count("handle @team"), 2)
 
         # Verify production site has header hardening.
         self.assertEqual(config.count("Strict-Transport-Security"), 5)
         self.assertEqual(config.count("Content-Security-Policy"), 3)
+
+    def test_preserved_sites_use_ipv6_edges_and_reject_hostname_collisions(self):
+        production = ingress.read_production_config(LIVE_VPS_FIXTURE)
+        config = self.render(production=production, dev_edge=["fd00:1::/64"], stage_edge=["fd00:2::/64"])
+        for marker in (ingress.GAZENWAGEN_MARKER, ingress.ORCH_MARKER):
+            section = ingress._extract_site_block(config, marker)
+            self.assertIn("@nonprod_edge remote_ip fd00:1::/64 fd00:2::/64", section)
+            host = marker.split()[0]
+            for field in ("production_host", "dev_host", "stage_host"):
+                with self.subTest(field=field, host=host), self.assertRaises(ValueError):
+                    self.render(production=production, **{field: host})
 
     def test_live_vps_adapter_accepts_crlf_baseline_without_normalizing_hash(self):
         crlf_bytes = LIVE_VPS_FIXTURE.read_bytes().replace(b"\n", b"\r\n")

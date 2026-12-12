@@ -83,3 +83,9 @@
 
 - Bind the production signature and digest to the same parsed bytes; recheck current approval identity and validity after signature verification and immediately before submitting candidate startup. Preserve existing pre-start recovery if authorization expires or changes.
 - Three timing/identity tests passed locally and in a root fixture, including genuine OpenSSH signature verification; all 130 infrastructure and 22 release automation tests passed. Controlled-clock orchestration uses synthetic Docker dependencies; full exact-head production E2E remains pending.
+
+
+## Preserved ingress isolation
+
+- Apply the same edge-network denial to the two preserved HTTPS sites before their existing handlers and reject site-name collisions. Retain original permitted-peer routing and exact baseline validation.
+- All 131 infrastructure tests, real isolated preserved-site Caddy regression and existing three-contour ingress smoke passed. Added the preserved-site test to CI. Synthetic upstreams and an earlier cached application image were used; no live ingress change or acceptance is claimed.
