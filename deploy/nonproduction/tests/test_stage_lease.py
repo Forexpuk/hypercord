@@ -131,6 +131,71 @@ class StageLeaseHistoryTests(unittest.TestCase):
         if lease_record:
             save(target_dir / "acceptance-lease.json", lease_record)
 
+    def test_refused_replacement_does_not_archive_current_lease(self):
+        expired = dict(self.base_record,
+                       issued_at=(self.now - timedelta(hours=2)).isoformat(),
+                       expires_at=(self.now - timedelta(hours=1)).isoformat())
+        self._setup_minimal_stage(expired)
+        path = self.directory / "acceptance-lease.json"
+        original = path.read_bytes()
+        with self.assertRaisesRegex(Refusal, "STAGE deployment changed"):
+            stage_acceptance.acquire(self.target("stage"), "0" * 32,
+                                     "sha256:" + "e" * 64, 1, now=self.now)
+        self.assertFalse((self.directory / "acceptance-lease-history").exists())
+        self.assertEqual(path.read_bytes(), original)
+        stage_acceptance.revoke(self.target("stage"), expired["lease_id"])
+        self.assertEqual(private_record(path)["phase"], "revoked")
+        stage_acceptance.acquire(self.target("stage"), "d" * 32,
+                                 "sha256:" + "e" * 64, 1, now=self.now)
+
+    def test_failed_replacement_preserves_archived_expired_lease(self):
+        expired = dict(self.base_record,
+                       issued_at=(self.now - timedelta(hours=2)).isoformat(),
+                       expires_at=(self.now - timedelta(hours=1)).isoformat())
+        self._setup_minimal_stage(expired)
+        target = self.target("stage")
+        path = self.directory / "acceptance-lease.json"
+        original = path.read_bytes()
+        archive = self.directory / "acceptance-lease-history" / (expired["lease_id"] + ".json")
+        with unittest.mock.patch.object(stage_acceptance, "save", side_effect=OSError("save failed")):
+            with self.assertRaisesRegex(OSError, "save failed"):
+                stage_acceptance.acquire(target, "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+        self.assertEqual(archive.read_bytes(), original)
+        inode = archive.stat().st_ino
+        self.assertIs(stage_acceptance.revoke(target, expired["lease_id"]), False)
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(archive.read_bytes(), original)
+        replacement = stage_acceptance.acquire(target, "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+        self.assertNotEqual(replacement["lease_id"], expired["lease_id"])
+        self.assertEqual(archive.stat().st_ino, inode)
+        self.assertEqual(archive.read_bytes(), original)
+        stage_acceptance.revoke(target, replacement["lease_id"])
+        self.assertEqual(private_record(path)["phase"], "revoked")
+
+    def test_acquisition_receipt_digest_computed_under_target_lock(self):
+        self._setup_minimal_stage()
+        target = self.target("stage")
+        path = self.directory / "acceptance-lease.json"
+        original_hash = stage_acceptance.sha256_file
+        checks = []
+
+        def hash_while_locked(file, maximum=stage_acceptance.MAX_EVIDENCE_BYTES):
+            if file == path:
+                with self.assertRaisesRegex(Refusal, "holds the target lock"):
+                    with rollout.target_lock(target):
+                        self.fail("receipt hash is outside the lock")
+                checks.append(file)
+            return original_hash(file, maximum)
+
+        with unittest.mock.patch.object(stage_acceptance, "sha256_file", side_effect=hash_while_locked):
+            receipt = stage_acceptance.acquire(target, "d" * 32, "sha256:" + "e" * 64,
+                                               1, now=self.now, return_receipt=True)
+        self.assertEqual(checks, [path])
+        self.assertEqual(receipt["lease_sha256"], original_hash(path, 65536))
+        self.assertEqual(receipt["lease_id"], private_record(path)["lease_id"])
+        stage_acceptance.revoke(target, receipt["lease_id"])
+        self.assertNotEqual(receipt["lease_sha256"], original_hash(path, 65536))
+
     def test_expired_lease_archival_exact_bytes_and_id_addressed(self):
         """Expired lease is archived with exact bytes to ID-addressed path."""
         expired_record = dict(self.base_record,
@@ -245,7 +310,14 @@ class StageLeaseHistoryTests(unittest.TestCase):
 
         original_lease_bytes = (self.directory / "acceptance-lease.json").read_bytes()
 
-        # Acquisition should fail
+        # Malformed history must fail before attempting to archive.
+        with self.assertRaisesRegex(Refusal, "History record lease_id mismatch"):
+            stage_acceptance.acquire(
+                self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+        self.assertEqual((self.directory / "acceptance-lease.json").read_bytes(), original_lease_bytes)
+
+        # A structurally valid but different record with the same ID is also refused.
+        save(history_path, dict(expired_record, expected_prod_predecessor="sha256:" + "9" * 64))
         with self.assertRaisesRegex(Refusal, "Pre-existing history record content mismatch"):
             stage_acceptance.acquire(
                 self.target("stage"), "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)

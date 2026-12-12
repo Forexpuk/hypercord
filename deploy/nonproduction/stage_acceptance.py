@@ -285,7 +285,7 @@ def candidate_from_custody(target):
                            candidate["source_sha"])
 
 
-def acquire(target, expected_deployment, predecessor, hours, *, now=None):
+def acquire(target, expected_deployment, predecessor, hours, *, now=None, return_receipt=False):
     require(target.environment == "stage", "STAGE target required")
     require(re.fullmatch(r"[0-9a-f]{32}", expected_deployment), "Invalid deployment ID")
     # Production bootstrap is a separate operator process, not an accepted upgrade.
@@ -297,13 +297,7 @@ def acquire(target, expected_deployment, predecessor, hours, *, now=None):
         prior = stage_lease(target)
         require(prior is None or not lease_active(prior, now), "STAGE acceptance lease is active")
 
-        # Archive prior lease if it exists (expired or revoked)
         prior_lease_id = prior["lease_id"] if prior else None
-        if prior is not None:
-            raw_bytes = _read_raw_lease_bytes(target)
-            require(raw_bytes is not None, "Prior lease disappeared during acquisition")
-            history_dir = _ensure_history_directory(target)
-            _atomic_write_history(history_dir, prior_lease_id, raw_bytes)
 
         # Collect valid lease IDs (current + validated history) for evidence validation
         valid_lease_ids = _collect_valid_lease_ids(target, prior_lease_id)
@@ -330,7 +324,17 @@ def acquire(target, expected_deployment, predecessor, hours, *, now=None):
                  "expected_prod_predecessor": predecessor, "policy": policy,
                  "policy_digest": policy_digest, "reviewer_signers_digest": signers_digest,
                  "custody_generation": generation}
-        save(target.directory / "acceptance-lease.json", lease)
+        # Archive only after validating the replacement, under the same lock.
+        if prior is not None:
+            raw_bytes = _read_raw_lease_bytes(target)
+            require(raw_bytes is not None, "Prior lease disappeared during acquisition")
+            history_dir = _ensure_history_directory(target)
+            _atomic_write_history(history_dir, prior_lease_id, raw_bytes)
+        lease_path = target.directory / "acceptance-lease.json"
+        save(lease_path, lease)
+        if return_receipt:
+            return {"lease_id": lease["lease_id"], "expires_at": lease["expires_at"],
+                    "lease_sha256": sha256_file(lease_path, 65536)}
         return lease
 
 
@@ -443,11 +447,22 @@ def revoke(target, lease_id):
     with target_lock(target):
         lease = stage_lease(target)
         require(lease is not None and lease["lease_id"] == lease_id, "STAGE lease superseded or missing")
-        lease_active(lease)
+        active = lease_active(lease)
         if lease["phase"] != "revoked":
+            history_dir = target.directory / "acceptance-lease-history"
+            if not active and (history_dir.exists() or history_dir.is_symlink()):
+                history_dir = _ensure_history_directory(target)
+                if _validate_history_record(history_dir, lease_id):
+                    # A failed replacement can leave the expired current lease
+                    # durably archived. Do not rewrite that immutable subject.
+                    raw_bytes = _read_raw_lease_bytes(target)
+                    require(raw_bytes is not None, "Current lease disappeared during revocation")
+                    _atomic_write_history(history_dir, lease_id, raw_bytes)
+                    return False
             lease["phase"] = "revoked"
             lease["revoked_at"] = datetime.now(timezone.utc).isoformat()
             save(target.directory / "acceptance-lease.json", lease)
+        return True
 
 
 def main():
@@ -466,14 +481,13 @@ def main():
     require(os.geteuid() == 0, "Root operator required")
     target = load_target("stage")
     if args.action == "acquire":
-        lease = acquire(target, args.deployment_id, args.expected_prod_predecessor, args.hours)
-        print(json.dumps({"lease_id": lease["lease_id"], "expires_at": lease["expires_at"],
-                          "lease_sha256": sha256_file(target.directory / "acceptance-lease.json", 65536)}))
+        print(json.dumps(acquire(target, args.deployment_id, args.expected_prod_predecessor,
+                                 args.hours, return_receipt=True)))
     elif args.action == "verify":
         print(json.dumps(verify_review(target, args.lease_id, args.expected_prod_predecessor)))
     else:
-        revoke(target, args.lease_id)
-        print("STAGE lease revoked")
+        revoked = revoke(target, args.lease_id)
+        print("STAGE lease revoked" if revoked else "STAGE lease already inactive (archived)")
 
 
 if __name__ == "__main__":

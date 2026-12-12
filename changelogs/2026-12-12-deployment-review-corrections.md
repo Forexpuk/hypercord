@@ -23,3 +23,9 @@
 
 - Preserve the original E2E failure and independently attempt all existing fixture cleanup actions; fail successful tests if cleanup fails.
 - Three isolated helper unit tests passed. Full Docker E2E and repository suite remain pending because the Linux tunnel became unavailable.
+
+
+## Lease replacement consistency
+
+- Defer archival until replacement validation succeeds, preserve archived expired records across a failed replacement save and revocation, and compute acquisition receipt digests under the target lock.
+- Four isolated contract tests passed with exact source extracts and real temporary files/flock; full repository integration and Docker E2E remain pending on hosted CI.

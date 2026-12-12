@@ -117,3 +117,10 @@ See [DEPLOYMENT-READINESS-2026-12-12.md](DEPLOYMENT-READINESS-2026-12-12.md) for
 - Continue each fixture-specific cleanup action independently after a Docker error, report every failed action and preserve the original E2E exception. If the test itself succeeded, a cleanup failure still fails the run.
 - Three isolated helper unit tests passed in a disposable local Python environment (all actions succeed, multiple cleanup failures do not skip later actions, original test exception preserved). The real Docker lab and full repository suite were unavailable after the Remote (Lin) tunnel disconnected. No exact-head CI result is claimed for this change.
 - PR #161 remains the integration target. Continue remaining review findings, verify exact-head CI/Security and independent review, then reconcile the exact-main Environment policies and VPS readiness. No live settings or deployment changed.
+
+
+## CodeRabbit follow-up — lease replacement and receipt consistency
+
+- Validate the replacement before creating the old lease archive. A failed replacement save can leave the expired lease in both current and history locations; revocation now preserves the exact archived bytes in that case, while ordinary active revocation remains available. The CLI receipt hashes the acquired lease while the target lock is held.
+- Four isolated lifecycle contract tests passed using the exact acquire/revoke function extracts, real temporary files and flock, and synthetic application dependencies. Before the correction, the premature archival and failed-save/revocation tests failed; the new receipt interface was absent. Extract blob identities were checked against GitHub source before and after the edit. Full repository integration tests and Docker E2E are not claimed: the Remote (Lin) tunnel remains unavailable. Added repository regressions await hosted CI.
+- PR #161 remains open; no activation, live VPS or Environment policy changes. Continue remaining review findings and require exact-head CI/Security and independent review.
