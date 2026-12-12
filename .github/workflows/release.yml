@@ -1583,6 +1583,14 @@ jobs:
           checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
           [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
 
+      - name: Prepare disposable classic Docker image store
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo -n env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            RUNNER_OS="$RUNNER_OS" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            /usr/bin/python3 -B scripts/prepare-ci-classic-docker.py
+
       - name: Verify trusted provenance and pull exact candidate without build or tag resolution
         id: candidate
         env:

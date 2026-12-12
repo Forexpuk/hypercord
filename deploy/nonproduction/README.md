@@ -93,6 +93,14 @@ store. Native containerd-backed deployment requires a separate identity
 protocol migration and runtime acceptance; do not substitute a manifest
 digest for a signed config digest.
 
+The ordinary CI container job and release candidate-runtime job prepare the
+same supported store before any Docker workload or registry credentials.
+`scripts/prepare-ci-classic-docker.py` is exclusively for disposable
+GitHub-hosted Linux jobs; it refuses unknown stores or existing containers
+and volumes before any switch, preserves unrelated daemon settings, validates
+the replacement and restores the original configuration on restart/admission
+failure. Do not execute it on a VPS, developer machine or self-hosted runner.
+
 For each contour, prepare the independent root-owned, mode-0700 directory
 `/etc/hypercord/nonproduction/dev` or `/etc/hypercord/nonproduction/stage`
 under a root-owned mode-0700 parent. Create these mode-0600 files:

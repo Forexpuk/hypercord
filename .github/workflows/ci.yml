@@ -75,6 +75,9 @@ jobs:
       - name: Test release automation configuration
         run: python3 -m unittest discover -s scripts/tests -p 'test_release_automation.py' -v
 
+      - name: Test disposable CI Docker image store preparation
+        run: python3 -m unittest discover -s scripts/tests -p 'test_ci_classic_docker.py' -v
+
       - name: Test unsigned release artifact custody
         run: python3 -m unittest discover -s scripts/tests -p 'test_release_signing_input.py' -v
 
@@ -663,6 +666,14 @@ jobs:
           [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
           checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
           [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
+      - name: Prepare disposable classic Docker image store
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo -n env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            RUNNER_OS="$RUNNER_OS" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            /usr/bin/python3 -B scripts/prepare-ci-classic-docker.py
 
       - name: Validate Compose configuration
         shell: bash

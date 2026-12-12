@@ -247,3 +247,7 @@
 - Refuse unsupported Docker image stores before DEV/STAGE/PROD target access instead of conflating OCI manifest and config digests. Preserve existing signed evidence and identity checks; no automatic daemon changes.
 - 188 infrastructure and 49 release tests and actual full three-contour Docker E2E passed. Actual fresh Ubuntu guest classic Docker install preserved packages, exact config digest and application HTTP/DB health. Positive full publication gateway acceptance remains outstanding.
 - Exact host guard tested against actual fresh classic and default containerd-backed Docker 29 guests: supported store accepted, unsupported store refused.
+
+## Configured publication gateway and CI runtime store preparation
+- Build actual current 2.3.0 app and verify configured isolated VM gateway with actual immutable pull, TLS health, OpenSSH signatures, both restricted runner purposes and negative invocation/approval/hold cases. Synthetic release metadata; no live or external publication.
+- Prepare classic Docker store only on empty disposable GitHub-hosted CI/candidate-runtime runners before workload or credentials; preserve unrelated configuration and rollback on failure. Actual isolated containerd-to-classic switch and idempotence passed; six additional tests, 188 infrastructure and 49 release tests passed. New hosted CI acceptance pending.
