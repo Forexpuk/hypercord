@@ -6,14 +6,16 @@ The original Passkey flow needed stricter server-side ceremony validation, a rea
 
 ## Changes
 
-- Require an Ed25519 account-key step-up for passkey registration, bound to the exact user, device session, one-time challenge, credential ID, client data and registration payload. A stolen bearer token alone cannot add a persistent authenticator; changing the credential or attestation payload after signing invalidates the proof.
+- Require an Ed25519 account-key step-up for passkey registration, bound to the exact user, device and bearer session hash, one-time challenge, credential ID, client data and registration payload. A stolen bearer token alone cannot add a persistent authenticator; changing the credential, session or attestation payload after signing invalidates the proof.
+- Isolate registration challenge rate limits from login challenge budgets, so enrollment traffic cannot lock out users sharing an IP/NAT with the registration client.
 - Validate `fmt=none` with a non-nil empty CBOR map; reject CBOR `null` and `undefined`. Support `packed` self-attestation only when the ES256/Ed25519 signature verifies with the credential COSE key; reject `x5c` device certificate chains and unsupported formats.
 - Preserve login compatibility across rolling deploys by accepting legacy snake_case option fields and returning both old and current option fields. New clients refuse registration against an old server without the account-key proof requirement; old clients cannot bypass the new server-side requirement.
 - Remove the arbitrary 128-credential client cap and cover accounts with 129 descriptors.
-- Preserve valid passkeys created by older servers when credential IDs use non-canonical base64url trailing bits or padded standard base64. Resolve login and duplicate checks by decoded bytes; reject ambiguous aliases rather than selecting one record.
-- Fix the production web-license inventory plugin to traverse webpack multi-compiler child stats, preventing Next.js 16 builds from emitting an empty browser-module inventory.
-- Enable Android app-scoped WebAuthn through AndroidX WebKit and Credential Manager only after a live Digital Asset Links preflight. The preflight disables HTTP caching, refuses redirects, validates JSON and requires all current installed signing certificates to be associated.
-- Refresh Android dependency locks, Gradle verification metadata, runtime notice supplements, platform documentation and the authentication specification.
+- Preserve valid passkeys created by older servers when credential IDs use non-canonical base64url trailing bits or padded standard base64. Resolve login and duplicate checks by decoded bytes; reject ambiguous aliases rather than selecting one record. The web client deduplicates aliases and skips unusable legacy ID rows while retaining other valid descriptors; it refuses login when no usable allow-list entry remains.
+- Keep `residentKey=discouraged` to preserve the existing non-discoverable flow and avoid authenticators replacing an existing discoverable credential before the server commits a new registration.
+- Fix the production web-license inventory plugin to collect the full Webpack client `compilation.modules` set instead of the display-limited `stats.toJson()` module list. The previous collector saw only two of 574 identifiers and failed closed; the corrected Next.js 16 build inventories all 574 identifiers and resolves 13 browser packages.
+- Enable Android app-scoped WebAuthn through AndroidX WebKit and Credential Manager only after a live Digital Asset Links preflight. The preflight disables HTTP caching, refuses redirects, validates JSON and requires all current installed signing certificates to be associated across all matching DAL statements. Async preflight results are bound to the exact page-load generation so stale reload completions cannot disable a newer successful result.
+- Refresh Android dependency locks, Gradle verification metadata, runtime notice supplements, platform documentation and the authentication specification. Upgrade the JVM-test-only `org.json:json` dependency to fixed version `20260719` for GHSA-ghc9-756g-vrcv / CVE-2026-59171; it is not included in the APK runtime classpath.
 
 ## Security impact
 
@@ -23,8 +25,8 @@ The original Passkey flow needed stricter server-side ceremony validation, a rea
 
 ## Verification
 
-- Go: `go test -count=1 ./...` passed in 20/21 packages; the sole failure is the unchanged baseline `server/tools/collect-notices` integration test's read-only nested fixture cleanup (`unlinkat .../nested/NOTICE: permission denied`). All packages in CI's `./cmd/... ./internal/... ./pkg/...` race gate were `ok`; focused race-enabled WebAuthn auth/API tests, 15-second attestation fuzzing (2,951,756 executions), `go vet ./...` and server build passed.
-- Web: typecheck; 83 Vitest files / 611 tests; 57 Node security tests; production build; `npm audit --audit-level=high` (0 vulnerabilities); license tests (8) and collection (1 browser package, 0 missing metadata/notices). Firefox client-flow E2E passed with a synthetic authenticator, validating exact proof inputs and fail-closed behavior against an old server (not a physical authenticator test).
+- Go: full `./internal/auth` and `./internal/api` package tests passed; focused race-enabled WebAuthn auth/API tests passed; 15-second attestation fuzzing completed 4,550,850 executions with no failures. `go vet ./...` and server build passed. The complete CI race gate is being rerun against the final PR head.
+- Web: typecheck; 83 Vitest files / 611 tests; 57 Node security tests; production build; `npm audit --audit-level=high` (0 vulnerabilities); license tests (8) and collection (13 browser packages, 0 missing metadata/notices). Firefox client-flow E2E passed with a synthetic authenticator, validating exact proof inputs and fail-closed behavior against an old server (not a physical authenticator test).
 - Android: dependency-verification-strict debug lint, JVM tests and build; release lint/build; debug/release license notice collection and APK verification. The local release APK is unsigned because no release signing credentials are present.
 - Repository: 162 Python tests passed, including Android dependency/notice verification and release policy checks.
 
