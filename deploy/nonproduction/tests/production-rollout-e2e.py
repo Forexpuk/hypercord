@@ -26,6 +26,7 @@ from production_rollout import CUTOVER, NAMESPACE, Production, prepare, promote,
 from promote_candidate import make_request
 from operations_readiness import contour_sample, snapshot
 import periodic_backup as maintenance
+import publication_authorization as publication_auth
 from lab_cleanup import cleanup_lab
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,6 +48,20 @@ def sign_approval(prod, subject, key, *, reviewer="production-reviewer", expires
     subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(key), "-n", NAMESPACE, str(path)],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     signature.chmod(0o600)
+
+
+def sign_publication(prod, subject, key):
+    now = datetime.now(timezone.utc)
+    path = prod.control / "publication-image-aliases-approval.json"
+    save(path, {"schema": 1, "subject": subject, "reviewer": "publication-reviewer",
+                "issued_at": (now - timedelta(seconds=1)).isoformat(),
+                "expires_at": (now + timedelta(minutes=5)).isoformat()})
+    signature = path.with_suffix(".json.sig")
+    signature.unlink(missing_ok=True)
+    subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(key), "-n", publication_auth.NAMESPACE, str(path)],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    signature.chmod(0o600)
+    return sha256_file(path)
 
 
 def stage_accept(stage, image, source, predecessor, signer):
@@ -459,6 +474,18 @@ def main():
             assert docker("exec", stage_id, "cat", "/data/promotion-marker") == "stage"
             print("PASS: retained manifest must match signed production subject before promotion and receipt retry")
 
+            publication_key = root / "synthetic-publication-reviewer"
+            create_key(publication_key)
+            private_text(control / "publication-allowed-signers", "publication-reviewer " + publication_key.with_suffix(".pub").read_text())
+            publication = {"schema": 1, "repository": "Forexpuk/hypercord", "candidate": request["candidate"],
+                           "promotion_run_id": 123, "promotion_run_attempt": 1, "promotion_source_sha": "d"*40,
+                           "client_artifacts_digest": subject["client_artifacts_digest"]}
+            publication_request = publication_auth.request_for(publication, 456, 1, "e"*40, "image-aliases")
+            initial_authorization = sign_publication(prod, publication_auth.prepare(stage, prod, publication_request), publication_key)
+            before_publication = prod.state_path.read_bytes()
+            publication_auth.verify(stage, prod, publication_request, initial_authorization)
+            assert prod.state_path.read_bytes() == before_publication
+
             # The observer reads the actual deployment and backup, not a
             # synthetic Docker response. The lab has no external acceptance.
             policy = {"schema": 1, "min_memory_available_mib": 1, "min_disk_free_mib": 1,
@@ -585,6 +612,20 @@ def main():
             assert prod_snapshot["backup"]["file"] != before_prod["backup"]["file"]
             assert archive.exists()
             rejected(lambda: promote(stage, prod, lease_id, image, expected_request=request), "predecessor")
+            rejected(lambda: publication_auth.verify(stage, prod, publication_request, initial_authorization),
+                     "authorization subject")
+            fresh = publication_auth.prepare(stage, prod, publication_request)
+            assert fresh["maintenance"] is not None
+            current_authorization = sign_publication(prod, fresh, publication_key)
+            before_reconciliation = prod.state_path.read_bytes()
+            authorized = publication_auth.verify(stage, prod, publication_request, current_authorization)
+            assert authorized["publication"] == publication and authorized["purpose"] == "image-aliases"
+            assert prod.state_path.read_bytes() == before_reconciliation
+            assert prod.observe(good, healthy=True) == prod_state["observed"]
+            assert private_record(stage.directory / "deployment.json") == before_stage
+            rejected(lambda: publication_auth.verify(stage, prod, dict(publication_request, publication_run_attempt=2), current_authorization),
+                     "authorization subject")
+            print("PASS: actual PROD restart invalidates old publication authorization; independent fresh signature verifies exact new observation without redeployment")
             assert contour_sample("production", prod, policy, verify_hash=True)["backup"]["integrity"] == "verified"
 
             for target, evidence, marker in ((dev, dev_snapshot, "dev"), (prod, prod_snapshot, "prod")):

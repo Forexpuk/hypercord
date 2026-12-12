@@ -230,3 +230,7 @@
 ## Selected Git version metadata validation
 - Trusted release admission checker validates exact selected commit/tree/tag using bounded regular Git metadata blobs, without executing selected source code or changing the trusted checkout. Existing version policy and historical admission refusal retained.
 - 15 version, 49 release, 176 infrastructure, 14 SARIF, 35 licensing and seven Gitleaks tests passed. Actual earlier compatible Git tree accepted; incompatible old metadata, incorrect tag and incorrect tree refused. No real release dispatched.
+
+## Current-instance publication authorization primitive
+- Add separately signed private current-production observation bound to exact public promotion evidence, workflow run/attempt/purpose, and successful maintenance history. Refuse stale approval after restart; verify fresh independent review without redeployment. No workflow integration or live authority changes yet.
+- 180 infrastructure and 49 release tests passed. Full actual isolated three-contour Docker E2E passed, including denial of pre-maintenance authorization and acceptance of a freshly signed observation. No real release publication.

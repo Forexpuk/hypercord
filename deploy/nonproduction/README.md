@@ -1007,7 +1007,45 @@ It shares the production workflow concurrency group and refuses historical
 evidence when a newer main promotion run exists, even if it failed.
 This is evidence of a completed promotion, not continuous live monitoring
 of out-of-band root actions. It rechecks after protected approval; no
-deployment secrets or server SSH operations are involved.
+deployment secrets or server SSH operations are involved in the current workflow.
+
+**Current-instance publication authorization (local operator primitive, not
+wired into the workflow yet).** The new `publication_authorization.py`
+checks the authenticated public promotion record against the current private
+production state and actual healthy immutable image. For `maintenance-ready`,
+it requires the successful latest snapshot, retained prior observation and
+same-container restart linkage. It never accepts a historical receipt as a
+fresh observation. An interrupted or failed maintenance record requires
+operator reconciliation. Under the existing STAGE-then-PROD lock order it
+checks the local instance and public HTTPS health, then rechecks the exact
+private state and custody. A separate publication reviewer signs the exact
+current subject using a dedicated private `publication-allowed-signers`
+policy and the `hypercord-release-publication` SSH signature namespace.
+The signing key must not overlap either STAGE or PROD promotion reviewer
+policy. Authorizations are scoped to one publication workflow SHA, run,
+attempt and purpose (`image-aliases` or `clients`), and expire within 30
+minutes of issuance. Verification checks the expected approval SHA-256,
+signature, current observation and expiry again; it does not deploy, restart,
+restore or change promotion state. Prior STAGE acceptance need not remain
+active for this separate review of an already completed deployment.
+
+For authorized root-operator testing, install the new module and its
+`publication_evidence.py` dependency alongside the existing trusted local
+modules, and provision a distinct publication signer policy. Use a private
+copy (0600) of the independently authenticated schema-1 publication record,
+not unverified caller-provided GitHub metadata. Prepare the subject with
+`python3 publication_authorization.py prepare <record> <run-id> <attempt>
+<workflow-sha> <purpose>`. The reviewer signs a separate private
+`publication-<purpose>-approval.json` containing schema 1, the exact `subject`
+from `publication-<purpose>-subject.json`, `reviewer`, `issued_at` and
+`expires_at`, with its detached `.json.sig`. Verify using the same arguments,
+action `verify`, and the final exact approval SHA-256 argument. This is a
+point-in-time observation, not an atomic lock spanning remote GitHub/GHCR
+writes. The local lab uses synthetic publication metadata and separate
+reviewer keys. Do not activate final publication until the authenticated
+runner-to-host verification boundary and its pre-write workflow checks are
+implemented, reviewed and installed. No new SSH authority or secrets have
+been provisioned by this change.
 
 Server aliases and client publication are independently gated jobs. The
 server job reverifies the signed OCI provenance and reserved Git tag, then
