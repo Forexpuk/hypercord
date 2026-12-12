@@ -1,0 +1,45 @@
+name: Nonrelease original attestation attempt custody
+
+on:
+  push:
+    branches: [test/provenance-fixture-20261212]
+    paths: [.github/workflows/original-oci-custody-fixture.yml]
+
+permissions:
+  contents: read
+  actions: read
+  attestations: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Discover original workflow and verify both actual online predicates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          old=bff18a8ee3cb0097fa3b05662261e4b32293eabc
+          run=49012123186
+          attempt=1
+          [[ "$GITHUB_SHA" != "$old" && "$GITHUB_RUN_ID" != "$run" ]]
+          for kind in good missing wrong; do
+            printf 'NONRELEASE SOURCE BINDING FIXTURE ONLY\nworkflow=%s\nrun=%s\nattempt=%s\ncase=%s\n' "$old" "$run" "$attempt" "$kind" > "$RUNNER_TEMP/$kind.txt"
+          done
+          helper=scripts/tests/nonrelease-original-oci-custody-fixture/resolve-original-oci-build.sh
+          expected="https://github.com/Forexpuk/hypercord/actions/runs/$run/attempts/$attempt $old"
+          gh --version | head -1
+          actual="$(bash "$helper" "$RUNNER_TEMP/good.txt" "$old")"
+          [[ "$actual" == "$expected" ]]
+          for kind in missing wrong; do
+            if bash "$helper" "$RUNNER_TEMP/$kind.txt" "$old"; then exit 1; fi
+          done
+          if bash "$helper" "$RUNNER_TEMP/good.txt" "$GITHUB_SHA"; then exit 1; fi
+          printf 'changed\n' >> "$RUNNER_TEMP/good.txt"
+          if bash "$helper" "$RUNNER_TEMP/good.txt" "$old"; then exit 1; fi
+          echo 'PASS: actual earlier completed attempt discovery, authenticated run/jobs metadata, pinned dual predicates, missing/wrong binding, current SHA and changed subject refused'
