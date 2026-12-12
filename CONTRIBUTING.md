@@ -38,6 +38,10 @@ Do not submit code copied from a source with incompatible terms. Include notices
 
 Independent plugins may use their own licences and may be commercial or closed-source, provided they are independent works and do not include or adapt HCL-covered HyperCord code in a way that would require compliance with HCL. Copying or adapting the SDK, developer guide, fixtures, or starter templates under plugins/LICENSE is proposed to be permitted under MIT once the draft becomes effective, subject to retaining the MIT notice. Compatibility with documented APIs alone does not require a plugin to be licensed under HCL.
 
+## Initial common material and independent work
+
+The initial Schedule A may expressly admit cleared material from either existing repository without upstream integration, with the consent of both Founders and each affected rights holder. No repository snapshot or publication automatically admits independent work. Subsequent ordinary admissions remain subject to the upstream integration procedure above. Independent development and contributions to the common pool are voluntary; a public HCL grant alone does not confer separate founder permissions.
+
 ## Project-wide licensing decisions
 
 nexxrt and Forexpuk are equal project co-authors. A project-wide commercial licence, a replacement or amendment of the project-wide licence, or a transfer or exclusive licensing of project-wide intellectual property requires written approval from both co-authors and any additional rights holders whose rights are affected. Neither co-author may grant rights in another person's material. Exercise of already authorised separate founder rights does not require further approval. See GOVERNANCE.md for routine decisions and reserved matters.

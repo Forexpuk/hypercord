@@ -318,13 +318,29 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("partial integration does not admit unintegrated changes", founder)
         self.assertIn("Public licence rights and previously vested grants remain unaffected", founder)
 
-    def test_initial_and_post_separation_admission_cannot_bypass_upstream_scope(self) -> None:
+    def test_joint_and_independent_commercialization_are_parallel(self) -> None:
+        hcl = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        for document in (hcl, agreement, governance, readme):
+            self.assertIn("50% to Forexpuk and 50% to nexxrt", document)
+        finance = agreement.split("## 6. Financial and organisational independence", 1)[1].split("## 7.", 1)[0]
+        for phrase in ("all commercial activity of the Joint Project", "documented, mutually approved", "related-party", "at least quarterly", "equal access", "does not by itself make an activity joint", "Neither withdrawal nor an unresolved financial dispute may suspend or revoke vested independent grants", "after withdrawal"):
+            self.assertIn(phrase, finance)
+        self.assertIn("Neither adoption of Governance nor public HCL/MIT approval is a condition", agreement)
+        self.assertIn("initial Schedule A may include material from either repository", agreement)
+        self.assertIn("No public grant or financial obligation is created by this preamble", hcl)
+
+    def test_initial_opt_in_and_post_separation_upstream_scope(self) -> None:
         agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
         initial = agreement.split("## Schedule A", 1)[1]
         separation = agreement.split("## 9. Unilateral withdrawal and separation", 1)[1].split("## Schedule A", 1)[0]
-        self.assertIn("it does not admit fork-only work", initial)
-        self.assertIn("only expressly cleared material already integrated by agreement", initial)
-        self.assertIn("Fork-only additions or modifications are excluded until agreed upstream integration and express admission", initial)
+        self.assertIn("neither admits fork-only work automatically", initial)
+        self.assertIn("expressly cleared material from either repository without agreed upstream integration", initial)
+        self.assertIn("both Founders and every affected rights holder expressly approve its exact scope", initial)
+        self.assertIn("Fork-only additions or modifications not expressly admitted in Schedule A remain excluded", initial)
+        self.assertIn("Public licensing permission is recorded separately", initial)
         self.assertIn("previously admitted underlying material is not removed", initial)
         self.assertIn("Additional material may enter the pool only upon agreed integration into the designated official upstream", separation)
         self.assertIn("accepted into the pool by both Founders", separation)
@@ -469,7 +485,10 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("with the entire draft-status line removed", status)
         self.assertIn("requires renewed written approval from both Project Authors", status)
         self.assertIn("both Founders have signed the exact agreement and completed Schedule A", agreement)
-        self.assertIn("approved GOVERNANCE.md and the substantive HCL/MIT texts", agreement)
+        self.assertNotIn("approved GOVERNANCE.md and the substantive HCL/MIT texts", agreement)
+        self.assertIn("with all necessary rights-holder permissions", agreement)
+        self.assertIn("Neither adoption of Governance nor public HCL/MIT approval is a condition", agreement)
+        self.assertIn("contractual notice text hash", agreement)
         self.assertIn("Public HCL adoption does not execute this agreement", agreement)
         self.assertIn("without publishing private identity details", status)
         self.assertIn("Effectiveness is independent of subsequent public HCL/MIT publication", agreement)

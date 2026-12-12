@@ -1,6 +1,6 @@
 # Founder independence — implementation ledger
 
-Status: draft for PR #157. No founder agreement has been signed and no public licence has been adopted by this change.
+Status: unsigned draft; initial implementation PR #157 and subsequent revisions. No founder agreement has been signed and no public licence has been adopted by this change.
 
 Goal: give nexxrt and Forexpuk symmetric, independent, royalty-free commercial rights to an expressly agreed common codebase, without future permission or work obligations, while retaining public HCL restrictions for third parties.
 
@@ -8,7 +8,7 @@ Acceptance criteria:
 - [x] Separate reciprocal copyright and limited patent permissions, independent products and finances, survival of grants, scope-limited product sublicensing.
 - [x] Distinguish the existing production upstream administered by nexxrt from Forexpuk's feature-development fork; preserve the current deployment and repository ownership.
 - [x] Record that domain and VPS administration stays with the respective owners, with actual oral permission for Forexpuk; no guaranteed access or infrastructure obligations. Independent hosting does not require the other Founder's consent.
-- [x] Record Forexpuk's selected option B in the unsigned draft: development-fork changes remain with their respective rights holders; only agreed official upstream integration and recorded scoped consent admit them to the reciprocal pool. Initial fork-only changes are excluded. Both Founders must approve the exact final text before execution.
+- [x] Record Forexpuk's selected option B in the unsigned draft: development-fork changes remain with their respective rights holders; only agreed official upstream integration and recorded scoped consent admit them to the reciprocal pool. Initial fork-only changes were excluded under that earlier decision, superseded for the initial schedule by the commercial model below. Both Founders must approve the exact final text before execution.
 - [x] Explicit initial rights inventory and future admissions; separate consent from third-party contributors; no automatic transfer of private developments.
 - [x] Reconcile HCL Sections 2–5, 6, 8, 10, 12–14 and new Section 16, retain all existing public restrictions and MIT plugin scope.
 - [x] Separate founder grant effectiveness from public HCL publication. The earlier execution prerequisite for public adoption is superseded by the owner-approved independent-adoption decision below.
@@ -26,7 +26,7 @@ Acceptance criteria:
 - [x] Follow-up cross-document check: allow prospective written resumption and repeat withdrawal without retroactive pool expansion; freeze the notice conditions of vested grants to the approved licence revision; clarify the distinct Section 9 admission of already-integrated material. Combined local verification: 99 targeted tests passed (32 licensing, 10 real-Git admission CLI, 15 release automation, 6 Alpine, 9 Cargo, 11 Android, 8 Windows, 8 web notice tests).
 - [ ] Verify CI and Security at the final follow-up revision.
 - [ ] Public adoption: obtain fresh written approval of the exact revised public HCL text from both Project Authors, applicable additional rights-holder permissions, an immutable cleared public scope record, applicable third-party compliance and coordinated publication under Section 14.
-- [ ] Separate founder execution: complete the rights schedule, identify legal parties, choose law/forum, obtain both signatures, affected rights-holder consent and written governance approval, and review enforceability before the separate reciprocal grants become effective.
+- [ ] Separate founder execution: complete the rights schedule, identify legal parties, choose law/forum, obtain both signatures, affected rights-holder consent and agreement on fixed contractual notices, and review enforceability before the separate reciprocal grants become effective.
 - [ ] Resolve existing third-party licence audit release blockers independently.
 
 Out of scope: signing for either Founder, changing repository ownership/branch protections, releasing software, altering runtime code, changing pre-existing contracts or user-data rights.
@@ -54,7 +54,7 @@ The intended result is a stable draft pending current-revision CI/Security, not 
 
 ## Independent public licence adoption (2026-12-12)
 
-Owner approved separating public HCL adoption from execution of the Founders Agreement and adoption of Governance. The public licence must still have fresh express approvals of the exact revised terms from both founders, additional rights-holder permissions, an immutable cleared public scope record, applicable third-party compliance and coordinated publication. Schedule A, legal identities, governing law, signatures and governance approval remain mandatory for the separate reciprocal grants, not for ordinary HCL adoption. No grant is activated by this edit. Existing rights, commercial restrictions, attribution, MIT scope and Section 16 remain unchanged. The prior review of PR #157 is not renewed approval of these amendments. Next: review the changed terms with both authors, confirm public rights and exclusions, and publish the cleared scope under Section 14; separate founder execution may proceed independently.
+Owner approved separating public HCL adoption from execution of the Founders Agreement and adoption of Governance. The public licence must still have fresh express approvals of the exact revised terms from both founders, additional rights-holder permissions, an immutable cleared public scope record, applicable third-party compliance and coordinated publication. At that revision Schedule A, legal identities, governing law, signatures and governance approval remained mandatory for the separate reciprocal grants, not for ordinary HCL adoption; the governance prerequisite is superseded below. No grant is activated by this edit. Existing rights, commercial restrictions, attribution, MIT scope and Section 16 remain unchanged. The prior review of PR #157 is not renewed approval of these amendments. Next: review the changed terms with both authors, confirm public rights and exclusions, and publish the cleared scope under Section 14; separate founder execution may proceed independently.
 
 Review follow-up: the old combined adoption checklist is now split into two independent outstanding paths; Governance matches CONTRIBUTING.md. The new consistency regression failed before correction, and a temporary contradictory Section 14 prerequisite failed the complete-section guard. 33 licensing tests and 163 repository script tests passed on integration head `dec098e3a35309fa1019d7f2da1538a206bfd803`. No new substantive licence terms, approval, signatures, clearance or deployment are asserted by this follow-up. Next technical step: fresh hosted CI/Security and remaining review. Actual public adoption and separate execution remain out of scope until their respective documented conditions are met.
 
@@ -66,3 +66,10 @@ Review follow-up on PR #187: the interim reservation is now contained within the
 
 
 Combined review note: the interim reservation entry above is historical. Its reference to agreement execution before public adoption is superseded by the independent public adoption decision; separate founder execution remains required for reciprocal founder grants. No licence adoption, signature, rights clearance or author approval is established by this reconciliation.
+
+
+## Joint and independent commercialization (2026-12-12)
+
+Owner specified equal independent commercialization rights for both Founders, with 50/50 distributable profit from all official joint commercial activity and each Founder retaining their own independent business proceeds. This supersedes the earlier restriction on initial admission of fork-only material: the initial Schedule A can expressly admit exact cleared material from either repository, but only with both Founders' and affected rights holders' consent. The ordinary subsequent upstream admission and post-separation rules are unchanged. Reciprocal grant execution is independent of public HCL/MIT approval and Governance adoption; fixed contractual notice terms are identified at signing. The public HCL restrictions and MIT scope remain unchanged. Official commercial terms, operator and budget require joint authorization; routine transactions within that authority do not. Joint records, accounting, distributions and related-party expense controls are specified; withdrawal alone does not change the joint profit allocation or terminate vested independent rights.
+
+Acceptance: matching HCL copies, preserved Section 14 and public restrictions, symmetric financial provisions and explicit scope/consent boundaries, regression tests and review. Execution, governing law/forum, verified Schedule A, third-party clearance, actual commercial operator and terms, and public licence adoption remain outstanding. No signature, consent by nexxrt or operative grant is inferred from this PR. Next: review the exact revised terms, independently verify rights and exclusions, and obtain actual approvals and signatures before relying on them.

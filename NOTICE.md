@@ -10,7 +10,7 @@ Development fork: https://github.com/Forexpuk/hypercord
 
 ## Project authors
 
-nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant rights in the other's material or authorise project-wide commercial resale or commercial hosted services. See AUTHORS.md and Section 13 of LICENSE. The proposed separate founder permissions under Section 16 and FOUNDERS_AGREEMENT.md are not yet effective; they would permit each Founder to independently commercialise expressly admitted common material without further approval.
+nexxrt and Forexpuk are equal project co-authors. Neither may unilaterally grant rights in the other's material or authorise project-wide commercial resale or commercial hosted services. See AUTHORS.md and Section 13 of LICENSE. The proposed separate founder permissions under Section 16 and FOUNDERS_AGREEMENT.md are not yet effective; they would permit each Founder to independently commercialise expressly admitted common material without further approval. The proposed commercial model also allocates distributable profits of the official joint project 50% to Forexpuk and 50% to nexxrt, while independent business proceeds remain with the respective Founder. These financial terms arise only under the executed agreement.
 
 ## Licence boundaries
 
