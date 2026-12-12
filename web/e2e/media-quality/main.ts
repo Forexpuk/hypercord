@@ -1,3 +1,4 @@
+import { verifyVoiceKeyHandler } from "./voice-key-handler";
 import {
   buildVideoCaptureConstraints,
   getCameraMaxBitrate,
@@ -411,6 +412,7 @@ async function runMediaQualityE2E() {
         wrongKeyFramesDecoded: wrongKeyDecodedFrames,
         wrongKeyFatal: true,
       },
+      voiceKeyHandler: await verifyVoiceKeyHandler(),
       result: "passed",
     };
   } finally {
