@@ -685,14 +685,17 @@ fresh builds. Both fresh and reused digests must verify against the canonical
 repository, exact release source SHA, main ref, exact signer workflow and
 signer SHA, SLSA provenance predicate, and GitHub-hosted runner policy using
 `gh attestation verify`. Fresh builds are pushed only under a distinct
-`candidate-<source-sha>-<run-id>-<attempt>` tag. The reusable `candidate-<source-sha>`
-tag is created only after successful provenance verification and permanent-alias
-conflict checks. If attestation fails, a new attempt builds under a new tag;
-it never adopts or re-attests the unverified attempt. Keep the failed attempt
-for diagnosis under the registry retention policy. An older unverified reusable
-tag created before this change still requires authorized reconciliation; it
-is never overwritten. Later scan failures can be retried using the same
-already attested digest. Do not edit registry aliases concurrently with the
+`candidate-<source-sha>-<run-id>-<attempt>` tag. The reusable
+`candidate-verified-<source-sha>` tag is created only after provenance
+verification, both amd64/arm64 vulnerability scans and permanent-alias
+conflict checks. If attestation or either scan fails, no reusable tag is
+created and a new attempt builds under a new tag; it never adopts or re-attests
+the failed attempt. The legacy `candidate-<source-sha>` namespace from older
+workflow versions is ignored and never consumed or overwritten. Keep failed
+attempt tags for diagnosis under the registry retention policy. Once a verified
+candidate tag exists, reruns reverify provenance and rescan its exact digest.
+Do not edit registry aliases concurrently with the serialized release/promotion
+workflows. Do not edit registry aliases concurrently with the
 serialized release/promotion workflows. The runtime lab and protected
 DEV/STAGE/PROD jobs reverify provenance before consuming the digest. The host
 operator path still relies on authenticated import of the candidate record

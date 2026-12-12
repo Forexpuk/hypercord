@@ -34,6 +34,17 @@ jobs:
           ref: main
           persist-credentials: false
 
+      - name: Require exact lowercase release opt-in
+        env:
+          RELEASE_MANAGEMENT_ENABLED: ${{ vars.RELEASE_MANAGEMENT_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_MANAGEMENT_ENABLED" == "true" ]] || {
+            echo '::error::RELEASE_MANAGEMENT_ENABLED must be the exact lowercase string true.'
+            exit 1
+          }
+
       - name: Require the canonical main branch
         shell: bash
         run: |

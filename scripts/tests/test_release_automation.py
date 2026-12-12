@@ -115,6 +115,17 @@ else:
                     calls = [json.loads(line) for line in trace.read_text().splitlines()]
                     self.assertTrue(any(c[:3] == ['run', 'watch', '42'] for c in calls))
 
+    def test_release_manager_opt_in_requires_exact_lowercase_true(self):
+        workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
+        step = workflow.split('      - name: Require exact lowercase release opt-in\n', 1)[1]
+        body = step.split('        run: |\n', 1)[1].split('\n\n      - name:', 1)[0]
+        script = '\n'.join(line[10:] for line in body.splitlines())
+        for value, expected in (('true', 0), ('TRUE', 1), ('True', 1), (' true', 1), ('false', 1), ('', 1)):
+            with self.subTest(value=value):
+                result = subprocess.run(['bash', '-c', script],
+                    env=dict(os.environ, RELEASE_MANAGEMENT_ENABLED=value), capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
     def test_release_please_manifest_tracks_the_canonical_product_version(self):
         self.assertEqual(self.manifest, {'.': read_version(ROOT)})
 
@@ -324,17 +335,22 @@ else:
         self.assertLess(runtime.index('Record verified candidate evidence'), runtime.index('Upload immutable candidate evidence'))
         self.assertIn('release-candidate-${{ github.run_id }}-${{ github.run_attempt }}', runtime)
 
-    def test_reusable_candidate_tag_is_created_after_provenance(self):
+    def test_reusable_candidate_tag_is_created_only_after_both_security_scans(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         build = workflow.split('      - name: Build and publish immutable release image\n', 1)[1].split('      - name: Verify candidate index', 1)[0]
         self.assertIn('attempt_tag="candidate-$release_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"', build)
+        self.assertIn('candidate_tag="candidate-verified-$release_sha"', build)
         self.assertIn('--tag "$IMAGE:$attempt_tag"', build)
         self.assertNotIn('--tag "$IMAGE:$candidate_tag"', build)
         verified = workflow.index('      - name: Verify trusted OCI build provenance including reuse')
-        reusable = workflow.index('      - name: Publish verified reusable candidate tag')
         scan = workflow.index('      - name: Scan both published image platforms by immutable digest')
-        self.assertLess(verified, reusable)
-        self.assertLess(reusable, scan)
+        reusable = workflow.index('      - name: Publish verified reusable candidate tag after security scans')
+        alpine = workflow.index('      - name: Record Alpine source provenance for both candidate platforms')
+        self.assertLess(verified, scan)
+        self.assertLess(scan, reusable)
+        self.assertLess(reusable, alpine)
+        self.assertIn('candidate-verified-$RELEASE_SHA', workflow[reusable:alpine])
+        self.assertNotIn('candidate-$RELEASE_SHA', workflow[reusable:alpine])
 
     def test_release_workflow_builds_only_candidates_and_requires_provenance(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
@@ -473,7 +489,7 @@ else:
         for required in (
             'Build and publish immutable release image',
             'Promote scanned digest to version and commit tags',
-            'candidate-$GITHUB_SHA',
+            'candidate-verified-$GITHUB_SHA',
             'Verify retry before promotion reuses the candidate without rebuilding',
             'Conflicting existing release aliases',
             'Refusing to overwrite immutable tag',
