@@ -1,34 +1,153 @@
-name: Nonrelease reusable checkout fixture
-
+name: Nonrelease signing custody fixture
 on:
   push:
     branches: [test/provenance-fixture-20261212]
     paths: [.github/workflows/provenance-fixture.yml]
-
 permissions:
   contents: read
-
 jobs:
-  admit:
+  android-build:
     runs-on: ubuntu-latest
     outputs:
-      sha: ${{ steps.identity.outputs.sha }}
-      tree: ${{ steps.identity.outputs.tree }}
+      artifact_id: ${{ steps.unsigned.outputs.artifact-id }}
+      artifact_digest: ${{ steps.unsigned.outputs.artifact-digest }}
+    steps:
+      - name: Create nonrelease APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/aapt2" ]]; then sdkmanager 'build-tools;36.0.0' 'platforms;android-35'; fi
+          mkdir -p "$RUNNER_TEMP/unsigned"
+          cat > "$RUNNER_TEMP/AndroidManifest.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="invalid.hypercord.signingfixture" android:versionCode="1" android:versionName="1.0"><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/><application android:label="Nonrelease fixture" android:hasCode="false"/></manifest>
+          XML
+          "$tools/aapt2" link -I "$ANDROID_HOME/platforms/android-35/android.jar" --manifest "$RUNNER_TEMP/AndroidManifest.xml" -o "$RUNNER_TEMP/raw.apk"
+          "$tools/zipalign" -f 4 "$RUNNER_TEMP/raw.apk" "$RUNNER_TEMP/unsigned/HyperCord-android-unsigned.apk"
+      - id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nonrelease-android-unsigned-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned/HyperCord-android-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+  windows-build:
+    runs-on: windows-latest
+    outputs:
+      artifact_id: ${{ steps.unsigned.outputs.artifact-id }}
+      artifact_digest: ${{ steps.unsigned.outputs.artifact-digest }}
+    steps:
+      - name: Create nonrelease Windows PE and notice fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = Join-Path $env:RUNNER_TEMP 'unsigned'
+          New-Item -ItemType Directory -Path $output | Out-Null
+          # Compile a synthetic PE without executing it or importing it on the signing runner.
+          Add-Type -TypeDefinition 'public class NonreleaseFixture { public static int Value() { return 1; } }' -OutputAssembly (Join-Path $output 'HyperCord-win-x64.exe')
+          Set-Content (Join-Path $env:RUNNER_TEMP 'NOTICE.txt') 'NONRELEASE FIXTURE ONLY'
+          Compress-Archive -Path (Join-Path $env:RUNNER_TEMP 'NOTICE.txt') -DestinationPath (Join-Path $output 'HyperCord-windows-notices.zip')
+      - id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nonrelease-windows-unsigned-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/unsigned/HyperCord-win-x64.exe
+            ${{ runner.temp }}/unsigned/HyperCord-windows-notices.zip
+          if-no-files-found: error
+          retention-days: 1
+  android-sign-fixture:
+    runs-on: ubuntu-latest
+    needs: [android-build]
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - id: identity
+      - name: Validate unsigned artifact identity
+        shell: bash
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.android-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.android-build.outputs.artifact_digest }}
+        run: python scripts/tests/nonrelease-source-binding-fixture/release_signing_input.py identity android
+
+      - name: Download exact raw unsigned artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.android-build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/unsigned-archive
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Extract only verified unsigned release files
+        shell: bash
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.android-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.android-build.outputs.artifact_digest }}
+        run: python scripts/tests/nonrelease-source-binding-fixture/release_signing_input.py extract android "$RUNNER_TEMP/unsigned-archive" "$RUNNER_TEMP/signing-input"
+
+      - name: Sign synthetic APK with ephemeral key only
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_SHA" == "$GITHUB_WORKFLOW_SHA" && "$GITHUB_SHA" == "$(git rev-parse HEAD)" ]]
-          printf 'sha=%s\ntree=%s\n' "$GITHUB_SHA" "$(git rev-parse HEAD^{tree})" >> "$GITHUB_OUTPUT"
-  checks:
-    needs: [admit]
-    uses: ./.github/workflows/checkout-roles-fixture.yml
-    with:
-      release_sha: ${{ needs.admit.outputs.sha }}
-      release_tree: ${{ needs.admit.outputs.tree }}
-      workflow_sha: ${{ needs.admit.outputs.sha }}
-      workflow_tree: ${{ needs.admit.outputs.tree }}
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then sdkmanager 'build-tools;36.0.0'; fi
+          export ANDROID_KEYSTORE_PASSWORD=nonrelease-fixture-only ANDROID_KEY_PASSWORD=nonrelease-fixture-only ANDROID_KEY_ALIAS=fixture
+          keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storetype JKS -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD -alias fixture -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=NONRELEASE TEST ONLY' >/dev/null 2>&1
+          export ANDROID_KEYSTORE_BASE64=$(base64 -w0 "$RUNNER_TEMP/test.jks")
+          expected=$(keytool -exportcert -alias fixture -keystore "$RUNNER_TEMP/test.jks" -storepass:env ANDROID_KEYSTORE_PASSWORD 2>/dev/null | sha256sum | cut -d' ' -f1)
+          bash scripts/tests/nonrelease-source-binding-fixture/sign-release-android.sh "$RUNNER_TEMP/signing-input/HyperCord-android-unsigned.apk" "$RUNNER_TEMP/signed.apk"
+          actual=$("$tools/apksigner" verify --print-certs "$RUNNER_TEMP/signed.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          [[ "$actual" == "$expected" ]]
+          test -z "$(find "$RUNNER_TEMP" -maxdepth 1 -name 'hc-android-sign.*' -print)"
+          rm -f "$RUNNER_TEMP/test.jks"
+          echo 'PASS: actual raw artifact custody and isolated synthetic APK signing'
+  windows-sign-fixture:
+    runs-on: windows-latest
+    needs: [windows-build]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate unsigned artifact identity
+        shell: bash
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.windows-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.windows-build.outputs.artifact_digest }}
+        run: python scripts/tests/nonrelease-source-binding-fixture/release_signing_input.py identity windows
+
+      - name: Download exact raw unsigned artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.windows-build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/unsigned-archive
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Extract only verified unsigned release files
+        shell: bash
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.windows-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.windows-build.outputs.artifact_digest }}
+        run: python scripts/tests/nonrelease-source-binding-fixture/release_signing_input.py extract windows "$RUNNER_TEMP/unsigned-archive" "$RUNNER_TEMP/signing-input"
+
+      - name: Verify optional unsigned Windows path and exact notice preservation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:WINDOWS_CERT_PFX_BASE64 = ''
+          $env:WINDOWS_CERT_PASSWORD = ''
+          $inputDir = Join-Path $env:RUNNER_TEMP 'signing-input'
+          & ./scripts/tests/nonrelease-source-binding-fixture/sign-windows-fixture.ps1
+          foreach ($name in @('HyperCord-win-x64.exe','HyperCord-windows-notices.zip')) {
+            if ((Get-FileHash (Join-Path $inputDir $name)).Hash -ne (Get-FileHash (Join-Path 'release' $name)).Hash) { throw 'Unsigned payload changed' }
+          }
+          Write-Host 'PASS: actual raw artifact custody and optional unsigned Windows path'
+          # Partial synthetic configuration must fail, not silently publish unsigned bytes.
+          Remove-Item -Recurse -Force release
+          $env:WINDOWS_CERT_PFX_BASE64 = 'nonrelease-fixture-only'
+          $rejected = $false
+          try { & ./scripts/tests/nonrelease-source-binding-fixture/sign-windows-fixture.ps1 } catch { $rejected = $_.Exception.Message -like '*Incomplete Windows signing configuration*' }
+          if (-not $rejected) { throw 'Partial signing configuration was not refused' }
+          Write-Host 'PASS: partial signing configuration refused'
