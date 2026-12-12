@@ -13,13 +13,13 @@ import { createDirectPreviewLoader, DIRECT_PREVIEW_REQUEST_TIMEOUT_MS, type Dire
 
 const noop = () => {};
 const sessionA: SessionData = { ...ADMIN_SESSION, token: "fixture-preview-session-a", kekB64: "" };
-const sessionB: SessionData = { ...sessionA, token: "fixture-preview-session-b", userId: "new-owner", deviceId: "new-device" };
+const sessionB: SessionData = { ...sessionA, token: "fixture-preview-session-b", userId: "u-bob", username: "bob", role: "member", deviceId: "new-device" };
 const peer = (id: string) => ({ ...BASE_MEMBERS[1], user_id: id, username: id, display_name: id });
 const dm = (id: string, owner: string, other: string): Channel => ({ channel_id: id, kind: "dm", name: id, allowed_users: [owner, other] });
 const publicRoom: Channel = { channel_id: "general", name: "General", kind: "text" };
 const channelsA = [publicRoom, dm("cold-bob", sessionA.userId, "u-bob"), dm("cold-empty", sessionA.userId, "empty-peer"),
   dm("cold-denied", sessionA.userId, "denied-peer"), dm("not-ours", "someone-else", "u-bob")];
-const channelsB = [publicRoom, dm("new-bob", sessionB.userId, "u-bob")];
+const channelsB = [publicRoom, dm("cold-bob", sessionA.userId, sessionB.userId)];
 const roomKey = b64uDecode(sessionA.bundle.room_keys["1"]);
 function wire(channel: string, seq: number, sender: string, text: string) {
   const message_id = channel + "-" + seq;
@@ -138,6 +138,12 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     if (requests.length !== beforeLive || subtitle("u-bob")?.textContent !== "LIVE_PREVIEW_WITHOUT_HTTP") {
       throw new Error("Live preview issued redundant history read or regressed");
     }
+    const beforeOldMutation = requests.length;
+    chat.invalidateDirectPreview({channelId:"cold-bob", messageId:"cold-bob-9"});
+    await nextFrame();
+    if (subtitle("u-bob")?.textContent !== "LIVE_PREVIEW_WITHOUT_HTTP" || requests.length !== beforeOldMutation) {
+      throw new Error("Old message mutation displaced newer DM preview");
+    }
     const beforeHistory = requests.length;
     const historyLoad = chat.loadChannelMessages("cold-bob");
     await wait(() => !!pending("cold-bob") && pending("cold-bob")!.path.endsWith("limit=50"), "full HTTP history read");
@@ -146,7 +152,7 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     await wait(() => subtitle("u-bob")?.textContent === "HTTP_NEWEST_PREVIEW", "HTTP newest page advances preview");
     if(requests.length!==beforeHistory+1) throw Error("HTTP page generated redundant preview request");
     chat.setMessages(prev => prev.filter(m => m.message_id !== "cold-bob-13"));
-    chat.invalidateDirectPreview({ messageId: "cold-bob-13" });
+    chat.invalidateDirectPreview({channelId:"cold-bob", messageId:"cold-bob-13"});
     await wait(() => !!pending("cold-bob"), "deleted preview reloaded");
     if (subtitle("u-bob")?.textContent === "HTTP_NEWEST_PREVIEW") throw new Error("Deleted snapshot remained visible");
     answer(pending("cold-bob")!, { messages: [] });
@@ -167,7 +173,9 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     await wait(() => requests.some(r => r.path === "/api/rc9-fixture-401" && !r.done), "old token request");
     auth.persistSession(sessionB);
     chat.setMessages([]); chat.setChannels(channelsB);
-    await wait(() => !!pending("new-bob", sessionB.token) && auth.session?.token === sessionB.token, "new account request");
+    await wait(() => !!pending("cold-bob", sessionB.token) && auth.session?.token === sessionB.token, "new account request");
+    if (!subtitle("u-admin") || subtitle("u-admin").textContent?.includes("RETAIN_DURING_REFRESH") ||
+        chat.directMessagePreviews.has("cold-bob")) throw new Error("Shared DM leaked previous account preview before its authorized response");
     if (previous.some(r => !r.signal?.aborted)) throw new Error("Previous session requests not aborted");
     for (const r of previous) {
       const id = new URL(r.path, location.href).searchParams.get("channel_id")!;
@@ -176,8 +184,10 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     const old401 = requests.find(r => r.path === "/api/rc9-fixture-401" && !r.done)!;
     answer(old401, { error: "expired" }, 401);
     await stale401;
-    answer(pending("new-bob", sessionB.token)!, { messages: [wire("new-bob", 1, "u-bob", "NEW_ACCOUNT_PREVIEW")] });
-    await wait(() => subtitle("u-bob")?.textContent === "NEW_ACCOUNT_PREVIEW", "new account isolated preview");
+    if (chat.directMessagePreviews.has("cold-bob") || host.textContent?.includes("OLD_ACCOUNT_MUST_NOT_RENDER") ||
+        subtitle("u-admin")?.textContent?.includes("RETAIN_DURING_REFRESH")) throw new Error("Shared DM leaked stale account response");
+    answer(pending("cold-bob", sessionB.token)!, { messages: [wire("cold-bob", 14, sessionA.userId, "NEW_ACCOUNT_PREVIEW")] });
+    await wait(() => subtitle("u-admin")?.textContent === "NEW_ACCOUNT_PREVIEW", "new account isolated shared DM preview");
     if (auth.session?.token !== sessionB.token || cleanupCalls !== 0 || host.textContent?.includes("OLD_ACCOUNT_MUST_NOT_RENDER") ||
         [...storageSnapshot(localStorage), ...storageSnapshot(sessionStorage)].some(([, value]) => /COLD_AUTHENTICATED_TEXT|NEW_ACCOUNT_PREVIEW|OLD_ACCOUNT_MUST_NOT_RENDER|LIVE_PREVIEW_WITHOUT_HTTP|RETAIN_DURING_REFRESH/.test(value))) {
       throw new Error("Stale session response or plaintext storage regression");

@@ -9,7 +9,7 @@ export type DirectPreviewMessage = Pick<ChatMessage,
 export type DirectPreview =
   | { status: "ready"; message: DirectPreviewMessage }
   | { status: "empty" | "unavailable" | "denied" };
-export type PreviewInvalidation = { channelId: string } | { messageId: string } | { message: ChatMessage } | { revalidateChannelId: string };
+export type PreviewInvalidation = { channelId: string; messageId?: never } | { messageId: string; channelId?: string } | { message: ChatMessage } | { revalidateChannelId: string };
 
 export function directPreviewChannelIds(channels: readonly Channel[], self: string): string[] {
   return [...new Set(channels.filter(c => {
@@ -120,7 +120,29 @@ export function createDirectPreviewLoader({
   };
   const invalidate = (event: PreviewInvalidation) => {
     if (closed) return;
-    if ("messageId" in event) unknownMutationRevision++;
+    if ("messageId" in event && event.messageId) {
+      const knownChannel = event.channelId;
+      if (knownChannel) {
+        if (!authorized.has(knownChannel)) return;
+        // A mutation can race a full-history projection even when there is
+        // no queued preview read. Advance its channel revision regardless.
+        revisions.set(knownChannel, (revisions.get(knownChannel) ?? 0) + 1);
+        const previous = snapshots.get(knownChannel);
+        const matches = previous?.status === "ready" && previous.message.message_id === event.messageId;
+        if (matches) snapshots.delete(knownChannel);
+        // Keep a different settled latest message (and any denial). An
+        // outstanding read could have selected the changed message, so
+        // supersede that read without discarding unrelated settled data.
+        if (matches || inFlight.has(knownChannel) || queued.has(knownChannel) ||
+            !previous || previous.status === "unavailable") {
+          queued.add(knownChannel);
+          if (matches) publish();
+          drain();
+        }
+        return;
+      }
+      unknownMutationRevision++;
+    }
     if ("message" in event) {
       const m = event.message;
       if (!authorized.has(m.channel_id)) return;
@@ -138,9 +160,9 @@ export function createDirectPreviewLoader({
       }
     }
     const revalidation = "revalidateChannelId" in event;
-    const ids = revalidation ? [event.revalidateChannelId] : "message" in event ? [event.message.channel_id] : "channelId" in event ? [event.channelId] : [
+    const ids = revalidation ? [event.revalidateChannelId] : "message" in event ? [event.message.channel_id] : "channelId" in event && event.channelId ? [event.channelId] : [
       ...inFlight.keys(),
-      ...[...snapshots].filter(([, value]) => value.status === "ready" && value.message.message_id === event.messageId).map(([id]) => id),
+      ...[...snapshots].filter(([, value]) => value.status === "ready" && "messageId" in event && value.message.message_id === event.messageId).map(([id]) => id),
     ];
     let changed = false;
     for (const id of new Set(ids)) {

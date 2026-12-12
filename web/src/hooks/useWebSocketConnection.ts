@@ -748,7 +748,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
               const id = String(p.message_id || "");
               if (id) {
                 const channelId = messagesRef.current.find(message => message.message_id === id)?.channel_id;
-                wsHandlersRef.current.invalidateDirectPreview?.(channelId ? { channelId } : { messageId: id });
+                wsHandlersRef.current.invalidateDirectPreview?.({ messageId: id, channelId });
               }
               setMessages((prev) =>
                 prev.map((m) => {
@@ -789,7 +789,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
               if (p.message_id) {
                 const messageId = String(p.message_id);
                 const channelId = messagesRef.current.find(message => message.message_id === messageId)?.channel_id;
-                wsHandlersRef.current.invalidateDirectPreview?.(channelId ? { channelId } : { messageId });
+                wsHandlersRef.current.invalidateDirectPreview?.({ messageId, channelId });
                 void deleteEncryptedSearchEntry(String(p.message_id)).catch(() => {});
               }
               setMessages((prev) => prev.filter((m) => m.message_id !== p.message_id));
@@ -818,7 +818,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
               const mid = String(p.message_id || "");
               if (mid) {
                 const channelId = messagesRef.current.find(message => message.message_id === mid)?.channel_id;
-                wsHandlersRef.current.invalidateDirectPreview?.(channelId ? { channelId } : { messageId: mid });
+                wsHandlersRef.current.invalidateDirectPreview?.({ messageId: mid, channelId });
               }
               const itemIdx = Number(p.item_idx ?? -1);
               const done = Boolean(p.done);

@@ -255,3 +255,66 @@ describe("preview request deadline and pending history authority", () => {
     } finally { loader.close(); }
   });
 });
+
+describe("message-specific preview invalidation", () => {
+  it("keeps the settled newest preview when an older known message changes", async () => {
+    let visible: ReadonlyMap<string,DirectPreview> = new Map();
+    const load = vi.fn(async (id:string):Promise<DirectPreview> => ready(id,10));
+    const loader=createDirectPreviewLoader({channelIds:["a","b"],load,onChange:v=>{visible=v;}});
+    try {
+      loader.start(); await flush();
+      loader.invalidate({channelId:"a",messageId:"m-a-5"});
+      expect(visible.get("a")).toEqual(ready("a",10));
+      await flush();
+      expect(load).toHaveBeenCalledTimes(2);
+      loader.invalidate({channelId:"outside",messageId:"m-a-10"});
+      expect(visible.get("a")).toEqual(ready("a",10));
+      load.mockResolvedValueOnce({status:"empty"});
+      loader.invalidate({channelId:"a",messageId:"m-a-10"});
+      expect(visible.get("a")).toBeUndefined();
+      await vi.waitFor(()=>expect(visible.get("a")).toEqual({status:"empty"}));
+      expect(visible.get("b")).toEqual(ready("b",10));
+    } finally {loader.close();}
+  });
+
+  it("supersedes conflicting reads without dropping a different settled snapshot",async()=>{
+    const retained = new Map<string, DirectPreview>([["a",ready("a",10)],["b",ready("b",20)]]);
+    // The production hook publishes retained snapshots before starting reads.
+    let visible: ReadonlyMap<string,DirectPreview> = retained;
+    const requests: {id:string;resolve:(p:DirectPreview)=>void}[]=[];
+    const loader=createDirectPreviewLoader({channelIds:["a","b"],initialSnapshots:retained,
+      load:id=>new Promise(resolve=>requests.push({id,resolve})),onChange:v=>{visible=v;}});
+    try {
+      loader.start();await flush();
+      const pendingHistory=loader.beginHistory("a");
+      loader.invalidate({channelId:"a",messageId:"m-a-5"});
+      expect(visible.get("a")).toEqual(ready("a",10));
+      pendingHistory(ready("a",5));
+      expect(visible.get("a")).toEqual(ready("a",10));
+      requests[0].resolve(ready("a",5));requests[1].resolve(ready("b",21));
+      await vi.waitFor(()=>expect(requests).toHaveLength(3));
+      expect(requests[2].id).toBe("a");
+      requests[2].resolve({status:"unavailable"});
+      await flush();
+      expect(visible.get("a")).toEqual(ready("a",10));
+      expect(visible.get("b")).toEqual(ready("b",21));
+    } finally {loader.close();}
+  });
+
+  it("invalidates a pending full-history projection without a queued preview read",async()=>{
+    let visible: ReadonlyMap<string,DirectPreview> = new Map();
+    const load=vi.fn(async ():Promise<DirectPreview>=>({status:"empty"}));
+    const loader=createDirectPreviewLoader({channelIds:["a"],load,onChange:v=>{visible=v;}});
+    try {
+      loader.start();await flush();
+      const pendingHistory=loader.beginHistory("a");
+      loader.invalidate({channelId:"a",messageId:"m-a-8"});
+      expect(load).toHaveBeenCalledTimes(1);
+      pendingHistory(ready("a",8));
+      expect(visible.get("a")).toEqual({status:"empty"});
+      await vi.waitFor(()=>expect(load).toHaveBeenCalledTimes(2));
+      await flush();
+      expect(visible.get("a")).toEqual({status:"empty"});
+    } finally {loader.close();}
+  });
+});
