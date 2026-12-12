@@ -1,5 +1,8 @@
 using System;
+using System.ComponentModel;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 using HyperCord;
 using Xunit;
 
@@ -118,6 +121,63 @@ public sealed class DesktopConfigAndVaultTests
         }
     }
 
+
+    [Fact]
+    public void DpapiVaultClearReportsFailureWhenVaultPathIsDirectory()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "hc-win-vault-clear-dir-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            const string origin = "https://clear-directory.example";
+            var path = DpapiVault.VaultFilePath(origin, dir);
+            Directory.CreateDirectory(path);
+
+            // File.Exists returns false for a directory; ClearSecret must not mistake that for successful deletion.
+            Assert.False(File.Exists(path));
+            Assert.False(DpapiVault.ClearSecret(origin, dir));
+            Assert.True(Directory.Exists(path));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void DpapiVaultReadsLegacyV1WithoutSilentRewriteAndWritesV2OnExplicitSave()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var dir = Path.Combine(Path.GetTempPath(), "hc-win-vault-legacy-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            const string origin = "https://legacy-v1.example";
+            const string legacyKek = "synthetic-legacy-kek-0123456789";
+            const string replacementKek = "synthetic-v2-kek-9876543210";
+            var path = DpapiVault.VaultFilePath(origin, dir);
+            var legacyBlob = CreateLegacyDpapiBlob(legacyKek);
+            File.WriteAllBytes(path, legacyBlob);
+
+            Assert.Equal(legacyKek, DpapiVault.LoadSecret(origin, dir));
+            Assert.Equal(legacyBlob, File.ReadAllBytes(path));
+
+            Assert.True(DpapiVault.SaveSecret(origin, replacementKek, dir));
+            var stored = File.ReadAllBytes(path);
+            Assert.True(stored.Length > 8);
+            Assert.Equal("HCDPAPI2", Encoding.ASCII.GetString(stored, 0, 8));
+            Assert.Equal(replacementKek, DpapiVault.LoadSecret(origin, dir));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
     [Fact]
     public void DpapiVaultRejectsCrossOriginBlobSubstitutionAndReportsClearFailureOnWindows()
     {
@@ -162,4 +222,95 @@ public sealed class DesktopConfigAndVaultTests
             Directory.Delete(dir, true);
         }
     }
+
+
+    private const uint TestCryptProtectUiForbidden = 0x1;
+    private const string LegacyDpapiEntropy = "HyperCord-Windows-DPAPI-KEK-v1";
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TestDataBlob
+    {
+        public int cbData;
+        public IntPtr pbData;
+    }
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptProtectData(
+        ref TestDataBlob pDataIn,
+        string? szDataDescr,
+        ref TestDataBlob pOptionalEntropy,
+        IntPtr pvReserved,
+        IntPtr pPromptStruct,
+        uint dwFlags,
+        out TestDataBlob pDataOut);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr LocalFree(IntPtr hMem);
+
+    private static byte[] CreateLegacyDpapiBlob(string plainText)
+    {
+        var plainBytes = Encoding.UTF8.GetBytes(plainText);
+        var entropyBytes = Encoding.UTF8.GetBytes(LegacyDpapiEntropy);
+        var input = new TestDataBlob();
+        var entropy = new TestDataBlob();
+        var output = new TestDataBlob();
+        try
+        {
+            input = AllocateTestBlob(plainBytes);
+            entropy = AllocateTestBlob(entropyBytes);
+            if (!CryptProtectData(
+                    ref input,
+                    "HyperCord KEK",
+                    ref entropy,
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    TestCryptProtectUiForbidden,
+                    out output))
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            }
+
+            var result = new byte[output.cbData];
+            Marshal.Copy(output.pbData, result, 0, output.cbData);
+            return result;
+        }
+        finally
+        {
+            FreeTestBlob(input);
+            FreeTestBlob(entropy);
+            if (output.pbData != IntPtr.Zero)
+            {
+                LocalFree(output.pbData);
+            }
+            Array.Clear(plainBytes);
+            Array.Clear(entropyBytes);
+        }
+    }
+
+    private static TestDataBlob AllocateTestBlob(byte[] bytes)
+    {
+        var pointer = Marshal.AllocHGlobal(bytes.Length);
+        try
+        {
+            Marshal.Copy(bytes, 0, pointer, bytes.Length);
+            return new TestDataBlob { cbData = bytes.Length, pbData = pointer };
+        }
+        catch
+        {
+            Marshal.FreeHGlobal(pointer);
+            throw;
+        }
+    }
+
+    private static void FreeTestBlob(TestDataBlob blob)
+    {
+        if (blob.pbData == IntPtr.Zero) return;
+        if (blob.cbData > 0)
+        {
+            Marshal.Copy(new byte[blob.cbData], 0, blob.pbData, blob.cbData);
+        }
+        Marshal.FreeHGlobal(blob.pbData);
+    }
+
 }

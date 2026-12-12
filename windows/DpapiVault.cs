@@ -159,7 +159,7 @@ internal static class DpapiVault
         try
         {
             var path = VaultFilePath(originKey, vaultDirOverride);
-            if (File.Exists(path)) File.Delete(path);
+            File.Delete(path);
             return true;
         }
         catch
