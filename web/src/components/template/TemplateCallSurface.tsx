@@ -17,10 +17,11 @@ import type { IncomingFileP2PConsent } from "@/lib/p2p-signal-guard";
 import { soundManager } from "@/lib/sound";
 import type { ModuleCallActionContribution } from "@/modules/contracts";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
-import { formatCoreMessage, formatNumberedDeviceLabel } from "@/lib/localization/core-messages";
+import { formatCoreBytes, formatCoreMessage, formatNumberedDeviceLabel } from "@/lib/localization/core-messages";
 import { TemplateAvatar, memberDisplayName } from "./TemplateAvatar";
 import { TIcon } from "./TemplateIcons";
 import { TemplateCallIsland } from "./TemplateCallIsland";
+import { StudioDialog } from "./TemplateDialogs";
 import { TemplateIncomingCall } from "./TemplateIncomingCall";
 import { CallActivityMeter } from "./CallActivityMeter";
 import { loadFloatingPlacement, saveFloatingPlacement, type IslandPosition } from "@/lib/call-island-placement";
@@ -372,7 +373,6 @@ export function TemplateCallSurface({
     });
   };
   const pipDialogRef = useRef<HTMLDialogElement | null>(null);
-  const transferDialogRef = useRef<HTMLDialogElement | null>(null);
   const transferInputRef = useRef<HTMLInputElement | null>(null);
   const [placements] = useState(() => ({
     pip: {current: loadFloatingPlacement(placementAccountId, "pip")},
@@ -430,15 +430,6 @@ export function TemplateCallSurface({
     if (p2pPendingOffer) setTransferOpen(true);
   }, [p2pPendingOffer]);
 
-  useEffect(() => {
-    const dlg = transferDialogRef.current;
-    if (!dlg) return;
-    if (transferOpen) {
-      if (!dlg.open) dlg.showModal();
-    } else if (dlg.open) {
-      dlg.close();
-    }
-  }, [transferOpen]);
 
   const pipBounds = React.useCallback(() => {
     const dlg = pipDialogRef.current;
@@ -1361,6 +1352,7 @@ export function TemplateCallSurface({
             id="call-transfer"
             aria-label={t("call.controls.p2pFiles")}
             title={t("call.controls.p2pFiles")}
+            aria-haspopup="dialog" aria-controls="transfer-dialog" aria-expanded={transferOpen}
             onClick={() => setTransferOpen(true)}
           >
             <span className="call-key">
@@ -1545,14 +1537,8 @@ export function TemplateCallSurface({
       )}
 
       {/* Real P2P File Transfer Dialog */}
-      <dialog
-        ref={transferDialogRef}
-        id="transfer-dialog"
-        className="studio-window example-dialog"
-        data-theme="graphite"
-        aria-labelledby="transfer-dialog-heading"
-        onClose={() => setTransferOpen(false)}
-      >
+      <StudioDialog id="transfer-dialog" open={transferOpen} onClose={() => setTransferOpen(false)}
+        labelledBy="transfer-dialog-heading" initialFocus=".modal-head .x" keepMounted>
         <section className="modal">
           <header className="modal-head">
             <div className="modal-heading">
@@ -1570,8 +1556,8 @@ export function TemplateCallSurface({
           </header>
           <div className="modal-body transfer-body">
             {isVoiceRoom ? (
-              <div style={{ marginBottom: "8px" }}>
-                <label className="field" style={{ gap: "4px" }}>
+              <div className="transfer-recipient-field">
+                <label className="field">
                   <span>{t("call.transfer.recipientGroup")}</span>
                   {otherVoiceParticipants.length === 0 ? (
                     <p className="empty" style={{ margin: "2px 0 0" }}>
@@ -1598,7 +1584,7 @@ export function TemplateCallSurface({
                 </label>
               </div>
             ) : (
-              <p style={{ margin: "0 0 8px", fontSize: "12px", color: "var(--sub)" }}>
+              <p className="transfer-recipient-name">
                 {t("call.transfer.recipient")} <strong>{memberDisplayName(peerMember, t("call.peer.fallback"))}</strong>
               </p>
             )}
@@ -1616,11 +1602,11 @@ export function TemplateCallSurface({
             />
             <div id="transfer-list" aria-label={t("call.transfer.selectedFiles")}>
               {p2pPendingOffer && (
-                <div className="transfer-row" style={{ flexWrap: "wrap", gap: "8px", borderColor: "rgba(126,184,231,.4)" }}>
+                <div className="transfer-row transfer-offer">
                   <span>
-                    {t("call.transfer.incomingFile")} <strong>{p2pPendingOffer.name}</strong> ({formatCoreMessage(t, "units.bytes.kib", { value: (p2pPendingOffer.size / 1024).toFixed(1) })})
+                    {t("call.transfer.incomingFile")} <strong>{p2pPendingOffer.name}</strong> ({formatCoreBytes(t, p2pPendingOffer.size)})
                   </span>
-                  <div style={{ display: "flex", gap: "6px" }}>
+                  <div className="transfer-row-actions">
                     <button type="button" className="primary" onClick={() => onP2PDecision?.(true)}>
                       {t("call.transfer.accept")}
                     </button>
@@ -1631,9 +1617,9 @@ export function TemplateCallSurface({
                 </div>
               )}
               {p2pReceivedFiles.map((rf) => (
-                <div key={rf.id} className="transfer-row">
-                  <a href={rf.url} download={rf.name} style={{ color: "#9dc4ef", textDecoration: "underline" }}>
-                    {rf.name} ({formatCoreMessage(t, "units.bytes.kib", { value: (rf.size / 1024).toFixed(1) })})
+                <div key={rf.id} className="transfer-row transfer-received">
+                  <a href={rf.url} download={rf.name}>
+                    {rf.name} ({formatCoreBytes(t, rf.size)})
                   </a>
                   <button type="button" className="secondary" onClick={() => onRemoveP2PFile?.(rf.id)}>
                     {t("call.common.hide")}
@@ -1641,31 +1627,25 @@ export function TemplateCallSurface({
                 </div>
               ))}
               {selectedFiles.map((f, idx) => (
-                <div key={`${f.name}-${idx}`} className="transfer-row">
+                <div key={`${f.name}-${idx}`} className="transfer-row transfer-selected">
                   <span>{f.name}</span>
-                  <small>{formatCoreMessage(t, "units.bytes.kib", { value: (f.size / 1024).toFixed(1) })}</small>
+                  <small>{formatCoreBytes(t, f.size)}</small>
                 </div>
               ))}
               {selectedFiles.length === 0 && !p2pSendProgress && !p2pRecvProgress && !p2pPendingOffer && p2pReceivedFiles.length === 0 && (
                 <p className="empty">{t("call.transfer.empty")}</p>
               )}
             </div>
-            {(p2pSendProgress || p2pRecvProgress) && (
-              <>
-                <progress
-                  id="transfer-progress"
-                  max={100}
-                  value={p2pSendProgress?.pct ?? p2pRecvProgress?.pct ?? 0}
-                />
-                <p id="transfer-status" role="status">
-                  {p2pSendProgress
-                    ? formatCoreMessage(t, "call.transfer.sending", { name: p2pSendProgress.name, percent: p2pSendProgress.pct })
-                    : formatCoreMessage(t, "call.transfer.receiving", { name: p2pRecvProgress?.name ?? "", percent: p2pRecvProgress?.pct ?? 0 })}
-                </p>
-              </>
-            )}
+            {(p2pSendProgress || p2pRecvProgress) && (() => {
+              const progress = (p2pSendProgress ?? p2pRecvProgress)!;
+              const percent = Number.isFinite(progress.pct) ? Math.min(100, Math.max(0, progress.pct)) : 0;
+              return <div className="transfer-progress-row" data-direction={p2pSendProgress ? "send" : "receive"}>
+                <p id="transfer-status" role="status">{formatCoreMessage(t, p2pSendProgress ? "call.transfer.sending" : "call.transfer.receiving", {name: progress.name, percent})}</p>
+                <progress id="transfer-progress" max={100} value={percent} aria-labelledby="transfer-status"/>
+              </div>;
+            })()}
             {p2pStatus && !p2pSendProgress && !p2pRecvProgress && (
-              <p id="transfer-status" role="status" style={{ fontSize: "12px", color: "var(--sub)", margin: "6px 0 0" }}>
+              <p id="transfer-status" role="status" className="transfer-idle-status">
                 {p2pStatus}
               </p>
             )}
@@ -1719,7 +1699,7 @@ export function TemplateCallSurface({
             </div>
           </footer>
         </section>
-      </dialog>
+      </StudioDialog>
     </>
   );
 

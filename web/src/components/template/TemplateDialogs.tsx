@@ -64,6 +64,7 @@ export function StudioDialog({
   picker = false,
   anchorId,
   restoreFocus,
+  keepMounted = false,
   children,
 }: {
   id: string;
@@ -75,6 +76,7 @@ export function StudioDialog({
   picker?: boolean;
   anchorId?: string;
   restoreFocus?: () => void;
+  keepMounted?: boolean;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
@@ -190,7 +192,7 @@ export function StudioDialog({
         if (dismiss) onClose();
       }}
     >
-      {open ? children : null}
+      {open || keepMounted ? children : null}
     </dialog>
   );
 }

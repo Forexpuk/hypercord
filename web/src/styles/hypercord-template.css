@@ -2655,3 +2655,55 @@ html .ctx-emoji-row .ctx-more-reactions{font-size:20px}
  html dialog.studio-window.example-dialog.hc-picker .picker-grid button[aria-pressed=true]{background:Highlight;color:HighlightText}
  html dialog.studio-window.example-dialog.hc-picker :is(button,a):focus-visible,html dialog.studio-window.example-dialog.hc-picker .picker-search:focus-within{outline-color:Highlight}
 }
+
+/* RC9 file transfer uses the live P2P state, not the reference demo. */
+html dialog#transfer-dialog.studio-window.example-dialog{
+ color:#f4f4f4;background:rgb(31 31 31/.92);border-radius:23px;
+ backdrop-filter:blur(32px) saturate(25%);-webkit-backdrop-filter:blur(32px) saturate(25%);
+}
+html dialog#transfer-dialog.studio-window.example-dialog:not([data-layout-width]){width:min(485px,calc(100% - 24px))}
+html dialog#transfer-dialog.studio-window.example-dialog:modal::backdrop{background:rgb(0 0 0/.26);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+html dialog#transfer-dialog.studio-window.example-dialog>.modal{
+ display:flex;flex-direction:column;min-height:0;overflow:hidden;border:1px solid #ffffff19;
+ border-top-color:#ffffff30;border-radius:inherit;background:transparent;backdrop-filter:none;box-shadow:none
+}
+html #transfer-dialog .modal-head{align-items:center}
+html #transfer-dialog .modal-head h3{font-size:17px;font-weight:600;letter-spacing:-.4px}
+html #transfer-dialog .modal-head .x{width:30px;height:30px;flex:none;border-radius:50%;background:#ffffff0a;color:#c9c9c9}
+html #transfer-dialog .modal-head .x svg{width:14px;height:14px;stroke-width:1.7}
+html #transfer-dialog .transfer-body{display:flex;flex-direction:column;gap:8px;min-height:0;overflow:auto;overscroll-behavior:contain}
+html #transfer-dialog .transfer-recipient-field .field{gap:4px;min-width:0}
+html #transfer-dialog .transfer-recipient-field select{width:100%;min-width:0;background:#292929;border:1px solid #ffffff1b;border-radius:8px;color:inherit;padding:7px;font-size:12px}
+html #transfer-dialog .transfer-recipient-name{margin:0;font-size:12px;color:#c4c4ca;overflow-wrap:anywhere}
+html #transfer-dialog #transfer-list{display:grid;gap:4px;min-height:0;max-height:none;overflow:visible;flex:none}
+html #transfer-dialog .transfer-row{padding:8px;border-radius:7px;background:#303030;color:#f4f4f4;font-size:12px;min-width:0;overflow-wrap:anywhere}
+html #transfer-dialog .transfer-selected{display:grid;gap:2px}
+html #transfer-dialog .transfer-row small{color:#c4c4ca}
+html #transfer-dialog .transfer-offer{display:flex;flex-wrap:wrap;gap:8px;border:1px solid #9dbbe155;align-items:center}
+html #transfer-dialog .transfer-row-actions{display:flex;gap:6px;flex-wrap:wrap}
+html #transfer-dialog .transfer-received{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+html #transfer-dialog .transfer-received a{min-width:0;color:#9dc4ef;text-decoration:underline;overflow-wrap:anywhere}
+html #transfer-dialog .transfer-progress-row{display:grid;gap:4px;min-width:0}
+html #transfer-dialog .transfer-progress-row p,html #transfer-dialog .transfer-idle-status{margin:0;font-size:12px;color:#c4c4ca;overflow-wrap:anywhere}
+html #transfer-dialog .transfer-progress-row progress{display:block;width:100%;height:7px;accent-color:#cdd4ce}
+html #transfer-dialog .modal-foot{flex:none;background:transparent;border:0}
+html #transfer-dialog :is(.modal-foot,.transfer-row) .secondary{background:transparent;color:#c5c6cb;border:0;border-radius:9px}
+html #transfer-dialog :is(.modal-foot,.transfer-row) .secondary:hover{background:#ffffff13;color:#f4f4f4}
+html #transfer-dialog :is(.modal-foot,.transfer-row) .primary{background:#d5d5d5;color:#202020;border:0;border-radius:9px}
+html #transfer-dialog :is(.modal-foot,.transfer-row) .primary:disabled{background:#303030;color:#a0a0a0;opacity:1}
+html #transfer-dialog :is(.modal-foot,.transfer-row) .primary:not(:disabled):hover{background:#ebebeb}
+html #transfer-dialog :is(button,select,a):focus-visible{outline:2px solid #9dbbe1;outline-offset:-2px}
+@media(max-width:520px){
+ html #transfer-dialog .modal-foot{align-items:flex-start;flex-direction:column;gap:6px}
+ html #transfer-dialog .modal-foot .actions{width:100%;flex-wrap:wrap;justify-content:flex-end}
+}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active){
+ html dialog#transfer-dialog.studio-window.example-dialog{background:#202020;backdrop-filter:none;-webkit-backdrop-filter:none}
+ html dialog#transfer-dialog.studio-window.example-dialog:modal::backdrop{background:#0009;backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+@media(forced-colors:active){
+ html dialog#transfer-dialog.studio-window.example-dialog{background:Canvas;color:CanvasText;border:1px solid CanvasText}
+ html #transfer-dialog :is(.modal-foot,.transfer-row) button,html #transfer-dialog .transfer-recipient-field select{background:ButtonFace;color:ButtonText;border:1px solid ButtonText}
+ html #transfer-dialog .transfer-received a{color:LinkText}
+ html #transfer-dialog :is(button,select,a):focus-visible{outline-color:Highlight}
+}

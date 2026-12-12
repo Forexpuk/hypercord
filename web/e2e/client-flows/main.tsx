@@ -55,6 +55,7 @@ import { runHeaderLocalizationFlow } from "./header-localization";
 import { runRailLocalizationFlow } from "./rail-localization";
 import { runTransientLocalizationFlow } from "./transient-localization";
 import { runRC9PresentationFlow } from "./rc9-presentation";
+import { mountRC9Transfer } from "./rc9-transfer";
 import { mountRC9VisualPickers, runRC9PickerFlow } from "./rc9-pickers";
 import { mountRC9VisualWorkspace } from "./rc9-visual-workspace";
 import { runRC9StudioLayoutFlow, mountRC9StudioResizeFixture, mountRC9VisualDialogs, mountRC9VisualPlugins } from "./rc9-studio-layout";
@@ -92,6 +93,7 @@ declare global {
     runRC9ComposerLayoutE2E?: (fallback?: boolean, noDynamicViewport?: boolean, constrainedCall?: boolean) => Promise<string[]>;
     runRC9PresentationE2E?: (pointerFixture?: boolean, restoreSaved?: boolean) => Promise<string[]>;
     runRC9StudioLayoutE2E?: (savedHeight?: boolean) => Promise<string[]>;
+    mountRC9Transfer?: typeof mountRC9Transfer;
     mountRC9VisualPickers?: typeof mountRC9VisualPickers;
     runRC9PickerE2E?: typeof runRC9PickerFlow;
     mountRC9VisualWorkspace?: typeof mountRC9VisualWorkspace;
@@ -166,6 +168,7 @@ function App() {
     window.runRC9ComposerLayoutE2E = runRC9ComposerLayoutFlow;
     window.runRC9PresentationE2E = runRC9PresentationFlow;
     window.runRC9StudioLayoutE2E = runRC9StudioLayoutFlow;
+    window.mountRC9Transfer = mountRC9Transfer;
     window.mountRC9VisualPickers = mountRC9VisualPickers;
     window.runRC9PickerE2E = runRC9PickerFlow;
     window.mountRC9VisualWorkspace = mountRC9VisualWorkspace;
