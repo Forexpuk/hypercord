@@ -239,7 +239,9 @@ func TestManagerDirectMuxConnectsAndReportsTelemetry(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	mu.Lock()
 	t.Logf("sfu candidates sent: %v", cands)
+	mu.Unlock()
 	t.Logf("selected_pair reported: %q", gotPair)
 	if gotPair == "" {
 		t.Fatalf("expected non-empty selected_pair in sfu.telemetry for audio-only PeerConnection")
