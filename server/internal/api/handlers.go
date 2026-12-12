@@ -352,11 +352,15 @@ func (s *Server) originAllowed(r *http.Request, origin string) bool {
 	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https") {
 		scheme = "https"
 	}
-	if strings.EqualFold(u.Scheme, scheme) && strings.EqualFold(u.Host, r.Host) {
+	canonicalOrigin, _, ok := parseCanonicalOrigin(origin)
+	if !ok {
+		return false
+	}
+	if sameOrigin, _, valid := parseCanonicalOrigin(scheme + "://" + r.Host); valid && sameOrigin == canonicalOrigin {
 		return true
 	}
 	for _, allowed := range s.cfg.AllowedOrigins {
-		if strings.EqualFold(strings.TrimRight(allowed, "/"), origin) {
+		if allowedOrigin, _, valid := parseCanonicalOrigin(allowed); valid && allowedOrigin == canonicalOrigin {
 			return true
 		}
 	}
