@@ -185,6 +185,18 @@ def take_snapshot(name, target, policy, *, wait=90):
 
         try:
             docker("stop", before_id, timeout=60)
+        except BaseException:
+            # A failed or timed-out client call does not establish whether the
+            # daemon has completed the stop. Even a current observation cannot
+            # exclude an outstanding stop. Never restart or capture in this state.
+            reason = "maintenance-stop-unconfirmed"
+            save(path, dict(pending, phase="recovery-required", recovery_reason=reason))
+            evidence.update(phase="recovery-required", recovery_reason=reason,
+                            finished_at=utcnow().isoformat(),
+                            maintenance_duration_ms=int((time.monotonic() - maintenance_started) * 1000))
+            save(history_path, evidence)
+            raise
+        try:
             stopped, _ = observe(target, previous, production, healthy=False, allow_restart=True)
             require(stopped["Id"] == before_id and stopped["State"]["ExitCode"] == 0
                     and stopped["State"]["StartedAt"] == before_start,

@@ -133,6 +133,60 @@ class PeriodicPolicyTests(unittest.TestCase):
                     archive = root / "deployment-history" / (evidence["prior_maintenance_record_id"] + ".json")
                     self.assertEqual(private_record(archive)["record"], previous)
 
+    def test_unconfirmed_stop_fences_every_contour_without_restart_or_backup(self):
+        import periodic_backup as maintenance
+        import subprocess
+        from rollout import save
+        from unittest.mock import Mock, patch, call
+        from types import SimpleNamespace
+        for contour in ENVIRONMENTS:
+            for running in (True, False):
+                for error in (subprocess.TimeoutExpired(['docker', 'stop'], 60), Refusal('stop failed')):
+                    with self.subTest(contour=contour, running=running, error=type(error).__name__), tempfile.TemporaryDirectory() as temp:
+                        root = Path(temp)
+                        target = Mock()
+                        target.directory = target.control = target.deploy_dir = root
+                        target.state_path = root / 'promotion.json'
+                        target.project = 'fixture'
+                        target.volume = 'fixture-volume'
+                        target.environment = {'development': 'dev', 'staging': 'stage', 'production': 'prod'}[contour]
+                        digest = 'sha256:' + 'a' * 64
+                        observed = {'digest': digest, 'started_at': 'old'}
+                        previous = {'phase': 'ready', 'observed': observed, 'subject': {'source_sha': 'b' * 40},
+                                    'digest': digest, 'source_sha': 'b' * 40}
+                        path = target.state_path if contour == 'production' else root / 'deployment.json'
+                        save(path, previous)
+                        before = {'Id': 'fixture', 'Image': digest, 'State': {'Running': True, 'StartedAt': 'old'}}
+                        current = dict(before, State={'Running': running, 'StartedAt': 'old'})
+                        resumed = dict(before, State={'Running': True, 'StartedAt': 'old'})
+                        def operation(*args, **kwargs):
+                            if args[0] == 'stop':
+                                raise error
+                        with patch.object(maintenance, 'utcnow', return_value=utc(0, 0)), \
+                                patch.object(maintenance, 'inspect', return_value=current), \
+                                patch.object(maintenance, 'observe', side_effect=[(before, observed), (current, observed), (resumed, observed)]) as observe, \
+                                patch.object(maintenance, 'require_stage_unleased'), \
+                                patch.object(maintenance, 'backup') as backup, \
+                                patch.object(maintenance, 'docker', side_effect=operation) as docker, \
+                                patch.object(maintenance.os, 'statvfs', return_value=SimpleNamespace(f_bavail=10**9, f_frsize=4096)):
+                            with self.assertRaises(type(error)):
+                                maintenance.take_snapshot(contour, target, policy())
+                            state = private_record(path)
+                            self.assertEqual(state['phase'], 'recovery-required')
+                            self.assertEqual(state['recovery_reason'], 'maintenance-stop-unconfirmed')
+                            evidence = private_record(root / 'snapshots' / (state['maintenance_id'] + '.json'))
+                            self.assertEqual(evidence['phase'], 'recovery-required')
+                            self.assertEqual(evidence['recovery_reason'], state['recovery_reason'])
+                            self.assertIsNone(evidence['backup'])
+                            archived = root / 'deployment-history' / (state['prior_maintenance_record_id'] + '.json')
+                            self.assertEqual(private_record(archived)['record'], previous)
+                            self.assertEqual(docker.call_args_list, [call('stop', 'fixture', timeout=60)])
+                            backup.assert_not_called()
+                            self.assertEqual(observe.call_count, 1)
+                            with self.assertRaisesRegex(Refusal, 'Unresolved deployment'):
+                                maintenance.take_snapshot(contour, target, policy())
+                            self.assertEqual(docker.call_count, 1)
+
     def test_requires_explicit_complete_policy(self):
         config = {"schema": 1, "contours": {name: policy() for name in ENVIRONMENTS}}
         self.assertEqual(validate_policy(config), config)

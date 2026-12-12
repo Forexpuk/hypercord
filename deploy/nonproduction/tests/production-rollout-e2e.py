@@ -324,6 +324,44 @@ def main():
                 rejected(lambda: prod.ensure_available(original), "Unresolved production promotion")
                 assert dev.container(image)["Id"] == dev_id and stage.container(good)["Id"] == stage_id
                 print("PASS: real isolated predecessor stop with injected lost acknowledgement; recovery fence retained, no automatic restart or candidate, DEV/STAGE unchanged")
+                # Separately verify periodic maintenance on the disposable DEV
+                # fixture; the existing fenced PROD and healthy STAGE must remain unchanged.
+                dev_before = private_record(dev.directory / "deployment.json")
+                maintenance_policy = {"enabled": True, "start_utc": "08:00", "end_utc": "09:00",
+                                      "min_remaining_seconds": 60, "min_interval_seconds": 1,
+                                      "min_free_mib": 1}
+                actual_docker = maintenance.docker
+                maintenance_mutations = []
+                def lose_maintenance_stop_ack(*args, **kwargs):
+                    maintenance_mutations.append(args)
+                    result = actual_docker(*args, **kwargs)
+                    if args == ("stop", dev_id):
+                        assert not inspect("container", dev_id)["State"]["Running"]
+                        raise subprocess.TimeoutExpired(["fixture", "stop"], 1)
+                    return result
+                with patch.object(maintenance, "docker", side_effect=lose_maintenance_stop_ack), \
+                        patch.object(maintenance, "utcnow", return_value=datetime(2026, 12, 12, 8, 15, tzinfo=timezone.utc)), \
+                        patch.object(maintenance, "backup") as capture:
+                    try:
+                        maintenance.take_snapshot("development", dev, maintenance_policy)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    else:
+                        raise AssertionError("Unconfirmed maintenance stop accepted")
+                    capture.assert_not_called()
+                    rejected(lambda: maintenance.take_snapshot("development", dev, maintenance_policy), "Unresolved deployment")
+                fenced = private_record(dev.directory / "deployment.json")
+                assert fenced["phase"] == "recovery-required" and fenced["recovery_reason"] == "maintenance-stop-unconfirmed"
+                snapshot = private_record(dev.directory / "snapshots" / (fenced["maintenance_id"] + ".json"))
+                assert snapshot["phase"] == "recovery-required" and snapshot["backup"] is None
+                assert snapshot["recovery_reason"] == fenced["recovery_reason"]
+                retained = private_record(dev.directory / "deployment-history" / (fenced["prior_maintenance_record_id"] + ".json"))
+                assert retained["record"] == dev_before
+                assert maintenance_mutations == [("stop", dev_id)]
+                assert not inspect("container", dev_id)["State"]["Running"]
+                assert private_record(prod.state_path) == state
+                assert stage.container(good)["Id"] == stage_id and stage.container(good)["State"]["Health"]["Status"] == "healthy"
+                print("PASS: real isolated periodic stop with lost acknowledgement; no backup or restart, previous record retained and repeat fenced")
                 return
 
             # A backup execution failure after the writer is stopped restores

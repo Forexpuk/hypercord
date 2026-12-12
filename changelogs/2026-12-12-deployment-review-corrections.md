@@ -146,3 +146,7 @@
 ## Release source checkout continuity
 - Export the admitted Git tree identity and check the exact clean commit/tree in seven direct release jobs and all sixteen source-consuming reusable CI/Security job definitions. Preserve the existing same-dispatch-SHA policy, ordinary CI behavior and fail-closed aggregate gates.
 - 27 release automation, 153 infrastructure, 32 licensing, 14 version metadata and one file-mode test passed. Both new coverage regressions failed on their respective previous implementations. Actionlint, offline pinned zizmor at the configured threshold, parsed workflow preservation and diff check passed. Hosted reusable workflow execution and historical-source attestation migration remain pending.
+
+## Periodic maintenance stop acknowledgement
+- A failed or unconfirmed Docker stop now persists a recovery fence instead of entering automatic same-container restart; the previous record remains archived. A subsequent maintenance attempt refuses until operator reconciliation. Applies to all three contours; acknowledged-stop backup recovery unchanged.
+- 154 infrastructure and 25 release automation tests passed; all 12 new negative cases failed before correction. Actual disposable Docker lost-acknowledgement E2E passed on cached application image 1.1.0. No live VPS test or mutation.
