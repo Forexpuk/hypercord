@@ -42,7 +42,7 @@ def validate_publication(record, run_id, attempt, source):
     require(isinstance(candidate, dict) and type(candidate.get("run_id")) is int and candidate["run_id"] > 0
             and type(candidate.get("run_attempt")) is int and candidate["run_attempt"] > 0,
             "Invalid publication candidate identity")
-    validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate["source_sha"])
+    validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate.get("workflow_sha"))
     return record
 
 
@@ -91,7 +91,7 @@ def validate_original_candidate(candidate, *, api=gh_json):
     path = f"actions/runs/{run_id}"
     run = api(path)
     source = validate_run(run, run_id, attempt)
-    require(source == candidate["source_sha"], "Original release source changed")
+    require(source == candidate["workflow_sha"], "Original release workflow changed")
     validate_jobs(api(f"{path}/attempts/{attempt}/jobs?per_page=100"), run_id, attempt, source)
     return run, source
 
@@ -114,7 +114,10 @@ def original_bundle(candidate, *, api=gh_json, optional=False, select=True):
                       "Generate artifact checksums",
                       "Scan release binaries and packaged files with YARA-X",
                       "Record exact release bundle manifest",
+                      "Record source binding for client manifest",
                       "Attest release artifacts",
+                      "Attest source binding for client manifest",
+                      "Verify client manifest provenance and source binding before custody",
                       "Upload immutable candidate publication bundle"))
     if not select:
         return None

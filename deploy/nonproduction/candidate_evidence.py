@@ -55,16 +55,27 @@ def validate_build_invocation(value):
     return value
 
 
-def validate_record(record, run_id, attempt, source):
+def validate_workflow_identity(source, workflow_sha, build_workflow_sha):
+    require(all(isinstance(value, str) and SHA.fullmatch(value)
+                for value in (source, workflow_sha, build_workflow_sha)),
+            "Invalid source or workflow SHA")
+    # Deliberately keep historical-source admission closed until trusted
+    # historical checkout and all required CI/security checks are migrated.
+    require(source == workflow_sha == build_workflow_sha,
+            "Historical source/workflow identity is not yet admitted")
+
+
+def validate_record(record, run_id, attempt, workflow_sha):
     require(set(record) == {"schema", "repository", "run_id", "run_attempt", "source_sha",
                            "release_tag", "index_digest", "platforms", "runtime_tested_platform",
-                           "oci_build_invocation"},
+                           "oci_build_invocation", "workflow_sha", "oci_build_workflow_sha"},
             "Unexpected candidate fields")
-    require(type(record["schema"]) is int and record["schema"] == 2
+    require(type(record["schema"]) is int and record["schema"] == 3
             and record["repository"] == REPO and type(record["run_id"]) is int
             and record["run_id"] == run_id and type(record["run_attempt"]) is int
-            and record["run_attempt"] == attempt and record["source_sha"] == source
-            and SHA.fullmatch(record["source_sha"]), "Candidate source or run mismatch")
+            and record["run_attempt"] == attempt and record["workflow_sha"] == workflow_sha,
+            "Candidate workflow or run mismatch")
+    validate_workflow_identity(record["source_sha"], record["workflow_sha"], record["oci_build_workflow_sha"])
     require(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", record["release_tag"]),
             "Invalid release version")
     validate_build_invocation(record["oci_build_invocation"])
@@ -152,20 +163,20 @@ def decode_json_archive(archive, item, filename):
         return object_json(zipped.read(entries[0]))
 
 
-def decode_artifact(archive, item, run_id, attempt, source):
-    return validate_record(decode_json_archive(archive, item, "candidate.json"), run_id, attempt, source)
+def decode_artifact(archive, item, run_id, attempt, workflow_sha):
+    return validate_record(decode_json_archive(archive, item, "candidate.json"), run_id, attempt, workflow_sha)
 
 
 def resolve(run_id, attempt, api=gh_json, download=gh_bytes):
     path = f"actions/runs/{run_id}"
     run = api(path)
-    source = validate_run(run, run_id, attempt)
-    validate_jobs(api(f"{path}/attempts/{attempt}/jobs?per_page=100"), run_id, attempt, source)
+    workflow_sha = validate_run(run, run_id, attempt)
+    validate_jobs(api(f"{path}/attempts/{attempt}/jobs?per_page=100"), run_id, attempt, workflow_sha)
     item = select_artifact(api(f"{path}/artifacts?per_page=100"), run, attempt)
     record = decode_artifact(download(f"actions/artifacts/{item['id']}/zip"),
-                             item, run_id, attempt, source)
+                             item, run_id, attempt, workflow_sha)
     # Reject an attempt superseded during evidence retrieval.
-    require(validate_run(api(path), run_id, attempt) == source, "Release attempt changed")
+    require(validate_run(api(path), run_id, attempt) == workflow_sha, "Release attempt changed")
     return record
 
 
@@ -194,11 +205,13 @@ def check_environment(environment, api=gh_json):
 def record_from_env():
     env = os.environ
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_REF"] == "refs/heads/main"
-            and env["GITHUB_SHA"] == env["RELEASE_SHA"], "Untrusted record context")
+            and env["GITHUB_SHA"] == env["GITHUB_WORKFLOW_SHA"] == env["RELEASE_SHA"], "Untrusted record context")
     run_id, attempt = number(env["GITHUB_RUN_ID"]), number(env["GITHUB_RUN_ATTEMPT"])
     record = {
-        "schema": 2, "repository": REPO, "run_id": run_id, "run_attempt": attempt,
+        "schema": 3, "repository": REPO, "run_id": run_id, "run_attempt": attempt,
         "oci_build_invocation": env["OCI_BUILD_INVOCATION"],
+        "workflow_sha": env["GITHUB_WORKFLOW_SHA"],
+        "oci_build_workflow_sha": env["OCI_BUILD_WORKFLOW_SHA"],
         "source_sha": env["RELEASE_SHA"], "release_tag": env["RELEASE_TAG"],
         "index_digest": env["INDEX_DIGEST"], "runtime_tested_platform": "amd64",
         "platforms": {arch: {"manifest": env[arch.upper() + "_MANIFEST"],
@@ -206,7 +219,7 @@ def record_from_env():
     }
     require(env["TESTED_IMAGE"] == record["platforms"]["amd64"]["image"],
             "Runtime-tested image does not match candidate platform")
-    return validate_record(record, run_id, attempt, env["RELEASE_SHA"])
+    return validate_record(record, run_id, attempt, env["GITHUB_WORKFLOW_SHA"])
 
 
 def main():

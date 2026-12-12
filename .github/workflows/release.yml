@@ -606,6 +606,7 @@ jobs:
           RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
           INDEX_DIGEST: ${{ needs.container-publish.outputs.digest }}
           OCI_BUILD_INVOCATION: ${{ needs.container-publish.outputs.build_invocation }}
+          OCI_BUILD_WORKFLOW_SHA: ${{ needs.container-publish.outputs.build_workflow_sha }}
         run: python3 deploy/nonproduction/release_bundle.py record release
 
       - name: Record source binding for client manifest
@@ -657,7 +658,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
         shell: bash
-        run: bash deploy/nonproduction/verify-release-provenance.sh release/release-manifest.json "$RELEASE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+        run: bash deploy/nonproduction/verify-release-provenance.sh release/release-manifest.json "$RELEASE_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
 
       - name: Upload immutable candidate publication bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -684,6 +685,7 @@ jobs:
     outputs:
       digest: ${{ steps.build.outputs.digest }}
       build_invocation: ${{ steps.provenance.outputs.build_invocation }}
+      build_workflow_sha: ${{ steps.provenance.outputs.build_workflow_sha }}
       amd64_manifest: ${{ steps.platforms.outputs.amd64_manifest }}
       amd64_image: ${{ steps.platforms.outputs.amd64_image }}
       arm64_manifest: ${{ steps.platforms.outputs.arm64_manifest }}
@@ -858,16 +860,20 @@ jobs:
         run: |
           set -euo pipefail
           subject="oci://ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST"
+          # Historical source is still not admitted. For reuse, the only
+          # authorized original build workflow SHA is the selected source SHA.
+          [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" && "$RELEASE_SHA" == "$GITHUB_SHA" && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          build_workflow_sha="$RELEASE_SHA"
           case "$FRESH" in
             true)
-              bash deploy/nonproduction/verify-release-provenance.sh "$subject" "$RELEASE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+              bash deploy/nonproduction/verify-release-provenance.sh "$subject" "$RELEASE_SHA" "$build_workflow_sha" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
               invocation="https://github.com/Forexpuk/hypercord/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
               ;;
-            false) invocation="$(bash deploy/nonproduction/verify-release-provenance.sh "$subject" "$RELEASE_SHA" --resolve-invocation)" ;;
+            false) invocation="$(bash deploy/nonproduction/verify-release-provenance.sh "$subject" "$RELEASE_SHA" "$build_workflow_sha" --resolve-invocation)" ;;
             *) echo '::error::Invalid candidate build disposition.'; exit 1 ;;
           esac
           [[ "$invocation" =~ ^https://github\.com/Forexpuk/hypercord/actions/runs/[1-9][0-9]{0,18}/attempts/[1-9][0-9]{0,18}$ ]]
-          printf 'build_invocation=%s\n' "$invocation" >> "$GITHUB_OUTPUT"
+          printf 'build_invocation=%s\nbuild_workflow_sha=%s\n' "$invocation" "$build_workflow_sha" >> "$GITHUB_OUTPUT"
 
       - name: Scan both published image platforms by immutable digest
         env:
@@ -993,6 +999,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IMAGE_DIGEST: ${{ needs.container-publish.outputs.digest }}
           OCI_BUILD_INVOCATION: ${{ needs.container-publish.outputs.build_invocation }}
+          OCI_BUILD_WORKFLOW_SHA: ${{ needs.container-publish.outputs.build_workflow_sha }}
           RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
           RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
           AMD64_IMAGE: ${{ needs.container-publish.outputs.amd64_image }}
@@ -1005,7 +1012,7 @@ jobs:
           DOCKER_CONFIG="$(mktemp -d)"
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          bash deploy/nonproduction/verify-release-provenance.sh "oci://$image" "$RELEASE_SHA" --invocation "$OCI_BUILD_INVOCATION"
+          bash deploy/nonproduction/verify-release-provenance.sh "oci://$image" "$RELEASE_SHA" "$OCI_BUILD_WORKFLOW_SHA" --invocation "$OCI_BUILD_INVOCATION"
           docker pull --platform linux/amd64 "$image"
           [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" == "$RELEASE_SHA" ]]
           [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")" == "${RELEASE_TAG#v}" ]]
@@ -1042,6 +1049,7 @@ jobs:
           RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
           INDEX_DIGEST: ${{ needs.container-publish.outputs.digest }}
           OCI_BUILD_INVOCATION: ${{ needs.container-publish.outputs.build_invocation }}
+          OCI_BUILD_WORKFLOW_SHA: ${{ needs.container-publish.outputs.build_workflow_sha }}
           AMD64_MANIFEST: ${{ needs.container-publish.outputs.amd64_manifest }}
           AMD64_IMAGE: ${{ needs.container-publish.outputs.amd64_image }}
           ARM64_MANIFEST: ${{ needs.container-publish.outputs.arm64_manifest }}

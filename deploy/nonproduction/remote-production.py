@@ -62,7 +62,7 @@ def read_request(stream):
             and type(candidate.get("run_attempt")) is int
             and candidate["run_id"] > 0 and candidate["run_attempt"] > 0,
             "Invalid candidate run identity")
-    validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate["source_sha"])
+    validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate.get("workflow_sha"))
     return request
 
 

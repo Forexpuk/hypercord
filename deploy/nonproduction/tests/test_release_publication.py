@@ -100,6 +100,11 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(self.verify()["oci_build_invocation"], self.subject["oci_build_invocation"])
         with self.assertRaises(ce.Invalid):
             self.verify(subject=dict(self.subject, schema=1))
+        self.assertEqual(self.verify()["workflow_sha"], self.subject["workflow_sha"])
+        self.assertEqual(self.verify()["oci_build_workflow_sha"], self.subject["oci_build_workflow_sha"])
+        for field in ("workflow_sha", "oci_build_workflow_sha"):
+            with self.subTest(field=field), self.assertRaises(ce.Invalid):
+                self.verify(subject=dict(self.subject, **{field: "c"*40}))
         other = dict(self.subject, oci_build_invocation="https://github.com/Forexpuk/hypercord/actions/runs/99/attempts/1")
         with self.assertRaises(ce.Invalid):
             self.verify(subject=other)
@@ -181,7 +186,9 @@ class PublicationEvidenceTests(unittest.TestCase):
                 "Record verified candidate evidence", "Upload immutable candidate evidence")),
             self.job(self.release, pe.BUNDLE_JOB, (
                 "Generate artifact checksums", "Scan release binaries and packaged files with YARA-X",
-                "Record exact release bundle manifest", "Attest release artifacts",
+                "Record exact release bundle manifest", "Record source binding for client manifest",
+                "Attest release artifacts", "Attest source binding for client manifest",
+                "Verify client manifest provenance and source binding before custody",
                 "Upload immutable candidate publication bundle")),
         ]
         self.promotion_jobs = [self.job(self.promotion, pe.PROMOTION_JOB, (
@@ -249,6 +256,16 @@ class PublicationEvidenceTests(unittest.TestCase):
 
     def test_exact_promotion_and_bundle(self):
         self.assertEqual(self.resolve(), self.record)
+        self.assertEqual(pe.resolve_bundle(self.record, api=self.api)["id"], 105)
+        for step in self.release_jobs[1]["steps"]:
+            if step["name"] in ("Record source binding for client manifest",
+                                "Attest source binding for client manifest",
+                                "Verify client manifest provenance and source binding before custody"):
+                with self.subTest(step=step["name"]):
+                    step["conclusion"] = "skipped"
+                    with self.assertRaises(ce.Invalid):
+                        pe.resolve_bundle(self.record, api=self.api)
+                    step["conclusion"] = "success"
         self.assertEqual(pe.resolve_bundle(self.record, api=self.api)["id"], 105)
 
     def test_publication_requires_external_https_probe(self):

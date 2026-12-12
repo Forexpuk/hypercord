@@ -134,6 +134,7 @@ jobs:
           python3 deploy/nonproduction/release_bundle.py verify "$RUNNER_TEMP/retained-bundle" "$RUNNER_TEMP/candidate.json" "$digest"
           bash deploy/nonproduction/verify-release-provenance.sh "$manifest" \
             "$(jq -er '.source_sha' "$RUNNER_TEMP/candidate.json")" \
+            "$(jq -er '.workflow_sha' "$RUNNER_TEMP/candidate.json")" \
             "$(jq -er '.run_id' "$RUNNER_TEMP/candidate.json")" \
             "$(jq -er '.run_attempt' "$RUNNER_TEMP/candidate.json")"
           printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"

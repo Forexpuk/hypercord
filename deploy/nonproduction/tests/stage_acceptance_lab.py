@@ -60,9 +60,9 @@ def exercise(target, original, updated, updated_source):
     # Lab-only local image IDs stand in for the registry index/config identities.
     # Registry evidence itself is independently exercised in release-image-promotion.
     def candidate(image, sha):
-        return {"schema": 2, "repository": "Forexpuk/hypercord", "run_id": 1,
+        return {"schema": 3, "repository": "Forexpuk/hypercord", "run_id": 1,
                 "oci_build_invocation": "https://github.com/Forexpuk/hypercord/actions/runs/1/attempts/1",
-                "run_attempt": 1, "source_sha": sha, "release_tag": "v1.0.0",
+                "run_attempt": 1, "source_sha": sha, "workflow_sha": sha, "oci_build_workflow_sha": sha, "release_tag": "v1.0.0",
                 "index_digest": image, "runtime_tested_platform": "amd64",
                 "platforms": {"amd64": {"manifest": digest("a"), "image": image},
                               "arm64": {"manifest": digest("b"), "image": digest("c")}}}

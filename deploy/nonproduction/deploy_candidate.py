@@ -87,7 +87,7 @@ def main():
     args = parser.parse_args()
     env = os.environ
     candidate = object_json(env["CANDIDATE_RECORD"])
-    validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate["source_sha"])
+    validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate.get("workflow_sha"))
     request = make_request(args.contour, candidate, env["APPROVAL_ID"], env["EXPECTED_PREVIOUS"])
     deploy(args.contour, candidate, request, env["NONPROD_SSH_HOST"],
            env["NONPROD_SSH_PRIVATE_KEY"], env["NONPROD_SSH_KNOWN_HOSTS"])

@@ -166,3 +166,7 @@
 ## Mandatory signed release source binding
 - Require GitHub SLSA and an exact custom source-binding predicate for each fresh/reused OCI subject and client manifest, with the original certificate invocation and trusted current-source workflow identity. Refuse missing/conflicting binding; no re-attestation of reuse or historical-source admission yet.
 - Fix schema-2 identity propagation in the real local registry E2E, including original build identity across acceptance attempts. 166 infrastructure, 27 release automation tests, actual local multiarch registry E2E and real hosted nonrelease online dual-predicate fixture passed. Real release OCI/client issuance and exact-head hosted gates remain pending.
+
+## Explicit source/workflow identity custody
+- Schema 3 carries the selected source SHA, acceptance workflow SHA and original OCI build workflow SHA separately. Require explicit identities at provenance verification and preserve them through signed acceptance and publication. Historical admission remains closed; legacy schema records are historical evidence only.
+- 168 infrastructure and 27 release automation tests passed; actual DEV/STAGE/PROD, stop-uncertainty, SSH/sudo and registry E2E passed. Real hosted split-SHA online verification passed for a synthetic nonrelease file. Real release and live VPS acceptance remain pending.

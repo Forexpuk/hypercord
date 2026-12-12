@@ -59,6 +59,8 @@ sys.exit(int(os.environ.get('BINDING_STATUS', '0')))
 
     def check(self, *args, fixture=None, raw=None, status=0, accepted=False, called=True):
         self.trace.unlink(missing_ok=True)
+        # Current-source tests supply the explicit workflow SHA as well.
+        args = (*args[:2], SOURCE, *args[2:])
         result = subprocess.run(['bash', str(SCRIPT), *map(str, args)],
                                 env=dict(self.env, FIXTURE=raw if raw is not None else json.dumps(fixture),
                                          FIXTURE_STATUS=str(status)), capture_output=True, timeout=5)
@@ -116,7 +118,7 @@ sys.exit(int(os.environ.get('BINDING_STATUS', '0')))
             for fixture, status, accepted in cases:
                 with self.subTest(subject=subject, args=args, fixture=fixture, status=status):
                     self.trace.unlink(missing_ok=True)
-                    result = subprocess.run(['bash', str(SCRIPT), str(subject), SOURCE, *args],
+                    result = subprocess.run(['bash', str(SCRIPT), str(subject), SOURCE, SOURCE, *args],
                         env=dict(self.env, FIXTURE=json.dumps([verified(INVOCATION)]), FIXTURE_STATUS='0',
                                  BINDING_FIXTURE=json.dumps(fixture), BINDING_STATUS=str(status)),
                         capture_output=True, timeout=5)
@@ -128,6 +130,32 @@ sys.exit(int(os.environ.get('BINDING_STATUS', '0')))
                     self.assertEqual(calls[0][:calls[0].index('--predicate-type')], calls[1][:calls[1].index('--predicate-type')])
                     if '--resolve-invocation' in args:
                         self.assertEqual(result.stdout.decode(), INVOCATION + '\n' if accepted else '')
+
+    def test_distinct_workflow_sha_is_pinned_independently_of_signed_source(self):
+        workflow = 'c' * 40
+        predicate = {'schema': 1, 'source_sha': SOURCE, 'workflow_sha': workflow,
+                     'run_invocation': INVOCATION, 'artifact_kind': 'client-manifest'}
+        for candidate, accepted in ((predicate, True), (dict(predicate, source_sha=workflow), False),
+                                    (dict(predicate, workflow_sha=SOURCE), False)):
+            with self.subTest(candidate=candidate):
+                self.trace.unlink(missing_ok=True)
+                binding = verified(INVOCATION)
+                binding['verificationResult']['statement'] = {'predicate': candidate}
+                result = subprocess.run(['bash', str(SCRIPT), str(self.subject), SOURCE, workflow, '123', '2'],
+                    env=dict(self.env, FIXTURE=json.dumps([verified(INVOCATION)]), FIXTURE_STATUS='0',
+                             BINDING_FIXTURE=json.dumps([binding])), capture_output=True, timeout=5)
+                self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+                calls = [json.loads(line) for line in self.trace.read_text().splitlines()]
+                self.assertEqual(len(calls), 2)
+                for flags in calls:
+                    self.assertEqual(flags[flags.index('--source-digest')+1], workflow)
+                    self.assertEqual(flags[flags.index('--signer-digest')+1], workflow)
+        self.trace.unlink(missing_ok=True)
+        result = subprocess.run(['bash', str(SCRIPT), str(self.subject), SOURCE, '123', '2'],
+            env=dict(self.env, FIXTURE=json.dumps([verified(INVOCATION)]), FIXTURE_STATUS='0'),
+            capture_output=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(self.trace.exists())
 
     def test_source_binding_record_requires_actual_admitted_checkout(self):
         repo = self.root / 'checkout'
@@ -270,14 +298,14 @@ sys.exit(int(os.environ.get('BINDING_STATUS', '0')))
                 output.unlink(missing_ok=True)
                 result = subprocess.run(['bash', '-c', script], cwd=root,
                     env=dict(self.env, GITHUB_OUTPUT=str(self.root / 'outputs'), IMAGE_DIGEST=OCI.split('@')[1], RELEASE_SHA=SOURCE,
-                             FRESH=fresh, GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='2',
+                             FRESH=fresh, GITHUB_SHA=SOURCE, GITHUB_WORKFLOW_SHA=SOURCE, GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='2',
                              FIXTURE=json.dumps([verified(uri)]), FIXTURE_STATUS='0'),
                     capture_output=True, timeout=10)
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
                 self.assertEqual(self.trace.exists(), called)
                 self.assertEqual(output.exists(), accepted)
                 if accepted:
-                    self.assertEqual(output.read_text(), 'build_invocation=' + uri + '\n')
+                    self.assertEqual(output.read_text(), 'build_invocation=' + uri + '\nbuild_workflow_sha=' + SOURCE + '\n')
                 if called:
                     flags = json.loads(self.trace.read_text().splitlines()[0])
                     self.assertEqual(flags[2], OCI)
@@ -298,7 +326,12 @@ sys.exit(int(os.environ.get('BINDING_STATUS', '0')))
                 ({'oci_build_invocation': None}, correct, False, False),
                 ({'oci_build_invocation': correct + '\n'}, correct, False, False),
                 ({'oci_build_invocation': correct + '\x00'}, correct, False, False),
-                ({'schema': 1}, correct, False, False)):
+                ({'schema': 1}, correct, False, False),
+                ({'schema': 2}, correct, False, False),
+                ({'workflow_sha': SOURCE+'\n'}, correct, False, False),
+                ({'oci_build_workflow_sha': SOURCE+'\x00'}, correct, False, False),
+                ({'workflow_sha': 'c'*40}, correct, False, False),
+                ({'oci_build_workflow_sha': 'c'*40}, correct, False, False)):
             with self.subTest(fields=fields, uri=uri):
                 path.write_text(json.dumps(dict(record, **fields)))
                 self.trace.unlink(missing_ok=True)

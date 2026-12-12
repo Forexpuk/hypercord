@@ -783,19 +783,28 @@ VirusTotal hash checks prepare an exact bundle. Every component artifact is
 named by the release attempt. `release-manifest.json` binds source, version,
 run/attempt, OCI index digest, verified `oci_build_invocation` and every
 expected asset's SHA-256 and size, including notes and checksums.
-Candidate and client-manifest records now use schema 2. The runtime record
-carries the build invocation separately from the acceptance run/attempt;
-the signed STAGE lease covers the complete candidate record, and promotion
-and retained publication evidence carry that record unchanged. All runner
-OCI consumers verify the exact recorded invocation. The host still relies
-on the authenticated operator custody and signed approval, not a local
-GitHub query. The outer lease, promotion and receipt schemas are unchanged.
-Schema 1 candidate/bundle records are historical evidence only, not current
-promotion authorization. Before installing this coordinated contract,
+Candidate and client-manifest records now use schema 3. They explicitly
+carry `source_sha` (selected source), `workflow_sha` (acceptance and client
+manifest workflow), and `oci_build_workflow_sha` (original OCI build
+workflow), separately from the original build invocation and acceptance
+run/attempt. Authenticated Actions run/job metadata binds `workflow_sha`;
+OCI verification pins the original build workflow SHA and invocation,
+while client verification pins the acceptance workflow SHA and invocation.
+The verifier requires both explicit source and workflow SHA arguments. Its
+certificate checks pin the workflow SHA, and its custom predicate binds
+both identities. No implicit workflow SHA fallback is accepted. Current
+admission and host validation still require all three SHAs equal; the
+verifier's ability to validate distinct signed SHAs does not authorize a
+historical checkout. The signed STAGE lease covers the complete candidate
+record, and promotion and retained publication evidence preserve that
+record. The host relies on authenticated operator custody and signed
+approval, not a local GitHub query. The outer lease, promotion and receipt
+schemas are unchanged. Schema 1 and 2 candidate/bundle records are
+historical evidence only, not current promotion authorization. Before installing this coordinated contract,
 reconcile any in-flight acceptance, promotion or publication under the old
 contract; preserve all old records and archives. Upgrade the runner and
 root-owned host validator together before enabling deployment; obtain a new
-verified schema 2 candidate, client manifest where applicable, and new
+verified schema 3 candidate, client manifest where applicable, and new
 independent acceptance/approval rather than editing legacy records. Do not
 activate until real hosted provenance compatibility is verified. The manifest and files are attested and
 uploaded as `release-bundle-<run-id>-<attempt>`, retained for 30 days.
@@ -912,8 +921,10 @@ The current local gh CLI lacks attestation support. Real GitHub-hosted
 nonrelease fixtures verified distinct checkout/workflow identities and signed
 custom predicates (run 49011412969), then verified the dual-predicate script
 through ordinary online lookup with isolated test signer/ref/predicate
-identities (run 49012123186, gh 2.106.0). Both used synthetic file subjects,
-not real OCI or client release artifacts. Actual release issuance and
+identities (run 49012123186, gh 2.106.0). The explicit split-SHA verifier
+also passed real online verification with historical source and distinct
+workflow SHA on run 49013195490. All three fixtures used synthetic file
+subjects, not real OCI or client release artifacts. Actual release issuance and
 cryptographic verification still require a trusted main candidate run after
 cutover; no live final publication is claimed. Disposable runner acceptance is not deployed
 STAGE or real VPS/media/browser acceptance. Do not activate the draft as a

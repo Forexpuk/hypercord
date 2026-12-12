@@ -284,7 +284,7 @@ def candidate_from_custody(target):
             and type(candidate.get("run_attempt")) is int and candidate["run_attempt"] > 0,
             "Invalid candidate run identity")
     return validate_record(candidate, candidate["run_id"], candidate["run_attempt"],
-                           candidate["source_sha"])
+                           candidate.get("workflow_sha"))
 
 
 def acquire(target, expected_deployment, predecessor, hours, *, now=None, return_receipt=False):

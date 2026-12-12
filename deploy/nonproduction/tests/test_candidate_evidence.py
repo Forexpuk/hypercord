@@ -24,8 +24,8 @@ def digest(char):
 
 def candidate():
     return {
-        "schema": 2, "repository": evidence.REPO, "run_id": RUN, "run_attempt": ATTEMPT,
-        "oci_build_invocation": BUILD,
+        "schema": 3, "repository": evidence.REPO, "run_id": RUN, "run_attempt": ATTEMPT,
+        "oci_build_invocation": BUILD, "workflow_sha": SOURCE, "oci_build_workflow_sha": SOURCE,
         "source_sha": SOURCE, "release_tag": "v1.2.3", "index_digest": digest("b"),
         "runtime_tested_platform": "amd64",
         "platforms": {"amd64": {"manifest": digest("c"), "image": digest("d")},
@@ -158,9 +158,35 @@ class CandidateEvidenceTests(unittest.TestCase):
         self.update_archive()
         with self.assertRaises(evidence.Invalid):
             self.verify()
-        self.record["schema"] = 2
+        self.record["schema"] = 3
         self.update_archive()
         self.assertEqual(self.verify()["oci_build_invocation"], BUILD)
+
+    def test_explicit_workflow_identities_are_mandatory_and_historical_admission_remains_closed(self):
+        expected = dict(self.record, schema=3, workflow_sha=SOURCE, oci_build_workflow_sha=SOURCE)
+        self.record = expected.copy()
+        self.update_archive()
+        self.assertEqual(self.verify(), expected)
+        for field in ('workflow_sha', 'oci_build_workflow_sha'):
+            for value in (None, '', 'b'*40, SOURCE+'\n', 1):
+                with self.subTest(field=field, value=value):
+                    self.record = dict(expected, **{field:value})
+                    self.update_archive()
+                    with self.assertRaises(evidence.Invalid):
+                        self.verify()
+            self.record = expected.copy()
+            self.record.pop(field)
+            self.update_archive()
+            with self.assertRaises(evidence.Invalid):
+                self.verify()
+        self.record = dict(expected, source_sha='b'*40)
+        self.update_archive()
+        with self.assertRaises(evidence.Invalid):
+            self.verify()
+        self.record = dict(expected, schema=2)
+        self.update_archive()
+        with self.assertRaises(evidence.Invalid):
+            self.verify()
 
     def test_replaced_attempt_during_verification(self):
         reads = 0
@@ -224,9 +250,9 @@ class CandidateEvidenceTests(unittest.TestCase):
     def test_manifest_emitter_checks_tested_image(self):
         env = {
             "GITHUB_REPOSITORY": evidence.REPO, "GITHUB_REF": "refs/heads/main",
-            "GITHUB_SHA": SOURCE, "RELEASE_SHA": SOURCE, "GITHUB_RUN_ID": str(RUN),
+            "GITHUB_SHA": SOURCE, "GITHUB_WORKFLOW_SHA": SOURCE, "RELEASE_SHA": SOURCE, "GITHUB_RUN_ID": str(RUN),
             "GITHUB_RUN_ATTEMPT": str(ATTEMPT), "RELEASE_TAG": "v1.2.3",
-            "INDEX_DIGEST": digest("b"), "OCI_BUILD_INVOCATION": BUILD, "AMD64_MANIFEST": digest("c"),
+            "INDEX_DIGEST": digest("b"), "OCI_BUILD_INVOCATION": BUILD, "OCI_BUILD_WORKFLOW_SHA": SOURCE, "AMD64_MANIFEST": digest("c"),
             "AMD64_IMAGE": digest("d"), "ARM64_MANIFEST": digest("e"),
             "ARM64_IMAGE": digest("f"), "TESTED_IMAGE": digest("d"),
         }
@@ -235,6 +261,15 @@ class CandidateEvidenceTests(unittest.TestCase):
         with patch.dict("os.environ", dict(env, TESTED_IMAGE=digest("f")), clear=True):
             with self.assertRaises(evidence.Invalid):
                 evidence.record_from_env()
+        for field in ("GITHUB_WORKFLOW_SHA", "OCI_BUILD_WORKFLOW_SHA"):
+            with self.subTest(field=field), patch.dict("os.environ", dict(env, **{field: "b"*40}), clear=True):
+                with self.assertRaises(evidence.Invalid):
+                    evidence.record_from_env()
+            missing = dict(env)
+            missing.pop(field)
+            with self.subTest(missing=field), patch.dict("os.environ", missing, clear=True):
+                with self.assertRaises(KeyError):
+                    evidence.record_from_env()
 
 
 class DeploymentReceiptTests(unittest.TestCase):

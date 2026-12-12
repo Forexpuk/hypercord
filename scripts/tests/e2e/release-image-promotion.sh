@@ -103,6 +103,7 @@ docker buildx inspect "$BUILDER" --bootstrap >/dev/null
 export IMAGE
 export GITHUB_REF_NAME=v1.1.1
 export GITHUB_SHA=abcdef0123456789abcdef0123456789abcdef01
+export GITHUB_WORKFLOW_SHA="$GITHUB_SHA"
 export GITHUB_RUN_ID="${GITHUB_RUN_ID:-1}"
 export GITHUB_RUN_ATTEMPT=1
 export RUNNER_TEMP="$WORK/runner"
@@ -183,10 +184,11 @@ export AMD64_MANIFEST AMD64_IMAGE ARM64_MANIFEST ARM64_IMAGE
 # Synthetic build identity, not a verified GitHub certificate. The hosted
 # provenance fixture separately tests actual signed attestations.
 export OCI_BUILD_INVOCATION="https://github.com/Forexpuk/hypercord/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+export OCI_BUILD_WORKFLOW_SHA="$GITHUB_WORKFLOW_SHA"
 GITHUB_REPOSITORY=Forexpuk/hypercord GITHUB_REF=refs/heads/main INDEX_DIGEST="$DIGEST" TESTED_IMAGE="$AMD64_IMAGE" \
   python3 "$ROOT/deploy/nonproduction/candidate_evidence.py" record "$WORK/candidate.json"
 jq -e --arg digest "$DIGEST" --arg sha "$RELEASE_SHA" --arg image "$AMD64_IMAGE" --arg invocation "$OCI_BUILD_INVOCATION" \
-  '.schema == 2 and .index_digest == $digest and .source_sha == $sha and .platforms.amd64.image == $image and .run_attempt == 2 and .oci_build_invocation == $invocation' "$WORK/candidate.json" > /dev/null
+  '.schema == 3 and .workflow_sha == .source_sha and .oci_build_workflow_sha == .source_sha and .index_digest == $digest and .source_sha == $sha and .platforms.amd64.image == $image and .run_attempt == 2 and .oci_build_invocation == $invocation' "$WORK/candidate.json" > /dev/null
 if OCI_BUILD_INVOCATION='' GITHUB_REPOSITORY=Forexpuk/hypercord GITHUB_REF=refs/heads/main INDEX_DIGEST="$DIGEST" TESTED_IMAGE="$AMD64_IMAGE" \
   python3 "$ROOT/deploy/nonproduction/candidate_evidence.py" record "$WORK/missing-build-candidate.json"; then
   echo 'Candidate evidence accepted a missing OCI build identity.' >&2; exit 1
@@ -221,7 +223,7 @@ grep -qx 'fresh=false' "$GITHUB_OUTPUT"
 GITHUB_REPOSITORY=Forexpuk/hypercord GITHUB_REF=refs/heads/main RELEASE_SHA="$GITHUB_SHA" RELEASE_TAG="$GITHUB_REF_NAME" INDEX_DIGEST="$REUSED" TESTED_IMAGE="$AMD64_IMAGE" \
   python3 "$ROOT/deploy/nonproduction/candidate_evidence.py" record "$WORK/reused-candidate.json"
 jq -e --arg digest "$DIGEST" --arg invocation "$OCI_BUILD_INVOCATION" \
-  '.schema == 2 and .index_digest == $digest and .run_attempt == 3 and .oci_build_invocation == $invocation' "$WORK/reused-candidate.json" > /dev/null
+  '.schema == 3 and .workflow_sha == .source_sha and .oci_build_workflow_sha == .source_sha and .index_digest == $digest and .run_attempt == 3 and .oci_build_invocation == $invocation' "$WORK/reused-candidate.json" > /dev/null
 for tag in "$GITHUB_REF_NAME" "sha-$GITHUB_SHA"; do
   if docker buildx imagetools inspect --raw "$IMAGE:$tag" >/dev/null 2>&1; then
     echo "Candidate retry prematurely published stable alias $tag." >&2; exit 1

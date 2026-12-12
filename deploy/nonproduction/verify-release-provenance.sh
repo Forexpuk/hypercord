@@ -2,15 +2,17 @@
 # Verify provenance using the canonical trusted workflow identity. Client
 # manifests and fresh OCI builds require an exact original release invocation.
 set -euo pipefail
-[[ $# -ge 2 && "$2" =~ ^[0-9a-f]{40}$ && "$1" != -* && -n "$1" ]]
+[[ $# -ge 3 && "$2" =~ ^[0-9a-f]{40}$ && "$3" =~ ^[0-9a-f]{40}$ && "$1" != -* && -n "$1" ]]
 subject="$1"
 source_sha="$2"
+workflow_sha="$3"
+shift 3
 verify=(gh attestation verify "$subject"
   --repo Forexpuk/hypercord
   --signer-workflow Forexpuk/hypercord/.github/workflows/release.yml
   --source-ref refs/heads/main
-  --source-digest "$source_sha"
-  --signer-digest "$source_sha"
+  --source-digest "$workflow_sha"
+  --signer-digest "$workflow_sha"
   --deny-self-hosted-runners)
 # URI grammar is shared with the versioned candidate record. Resolve only
 # from successful cryptographic verification, never from a predicate claim.
@@ -20,7 +22,7 @@ resolve=false
 if [[ "$subject" == oci://* ]]; then
   artifact_kind=oci
   [[ "$subject" =~ ^oci://ghcr\.io/nexxrt/hypercord@sha256:[0-9a-f]{64}$ ]]
-  if [[ $# == 3 && "$3" == --resolve-invocation ]]; then
+  if [[ $# == 1 && "$1" == --resolve-invocation ]]; then
     # Multiple certificates for one invocation are fine. Distinct or missing
     # identities do not establish an unambiguous original build invocation.
     invocation="$("${verify[@]}" --predicate-type https://slsa.dev/provenance/v1 --format json | jq -ers --arg pattern "\\A${uri_pattern}\\z" '
@@ -32,16 +34,16 @@ if [[ "$subject" == oci://* ]]; then
       end
     ')"
     resolve=true
-  elif [[ $# == 4 && "$3" == --invocation ]]; then
-    invocation="$4"
+  elif [[ $# == 2 && "$1" == --invocation ]]; then
+    invocation="$2"
     [[ "$invocation" =~ ^${uri_pattern}$ ]]
   else
-    [[ $# == 4 && "$3" =~ ^[1-9][0-9]{0,18}$ && "$4" =~ ^[1-9][0-9]{0,18}$ ]]
-    invocation="https://github.com/Forexpuk/hypercord/actions/runs/$3/attempts/$4"
+    [[ $# == 2 && "$1" =~ ^[1-9][0-9]{0,18}$ && "$2" =~ ^[1-9][0-9]{0,18}$ ]]
+    invocation="https://github.com/Forexpuk/hypercord/actions/runs/$1/attempts/$2"
   fi
 else
-  [[ $# == 4 && "$3" =~ ^[1-9][0-9]{0,18}$ && "$4" =~ ^[1-9][0-9]{0,18}$ ]]
-  invocation="https://github.com/Forexpuk/hypercord/actions/runs/$3/attempts/$4"
+  [[ $# == 2 && "$1" =~ ^[1-9][0-9]{0,18}$ && "$2" =~ ^[1-9][0-9]{0,18}$ ]]
+  invocation="https://github.com/Forexpuk/hypercord/actions/runs/$1/attempts/$2"
 fi
 if [[ "$resolve" == false ]] && ! "${verify[@]}" --predicate-type https://slsa.dev/provenance/v1 --format json | jq -es --arg invocation "$invocation" '
   length == 1 and (.[0] | type == "array" and
@@ -50,15 +52,15 @@ if [[ "$resolve" == false ]] && ! "${verify[@]}" --predicate-type https://slsa.d
   echo '::error::Subject lacks verified provenance for the exact release run and attempt.' >&2
   exit 1
 fi
-# The current admission contract deliberately keeps workflow SHA equal to
-# selected source SHA. The custom predicate states the selected checkout
-# explicitly; require the same subject and certificate invocation as SLSA.
+# The independently authenticated workflow identity pins the certificates.
+# The signed custom predicate also binds the selected source. Admission
+# policy is separate: this verifier does not authorize historical releases.
 if ! "${verify[@]}" --predicate-type https://github.com/Forexpuk/hypercord/attestations/release-source/v1 --format json |
-  jq -es --arg source "$source_sha" --arg invocation "$invocation" --arg kind "$artifact_kind" '
+  jq -es --arg source "$source_sha" --arg workflow "$workflow_sha" --arg invocation "$invocation" --arg kind "$artifact_kind" '
     length == 1 and (.[0] | type == "array" and
       (map(select(.verificationResult.signature.certificate.runInvocationURI == $invocation)) |
        length > 0 and all(.[]; .verificationResult.statement.predicate ==
-         {schema:1,source_sha:$source,workflow_sha:$source,run_invocation:$invocation,artifact_kind:$kind})))
+         {schema:1,source_sha:$source,workflow_sha:$workflow,run_invocation:$invocation,artifact_kind:$kind})))
   ' >/dev/null; then
   echo '::error::Subject lacks verified source binding for the original release invocation.' >&2
   exit 1

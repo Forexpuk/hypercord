@@ -19,7 +19,7 @@ FIELDS = {"phase", "promotion_id", "digest", "image_id", "source_sha",
 
 
 def make_request(candidate, lease_id, predecessor, approval_sha256, *, retained_manifest=None):
-    validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate["source_sha"])
+    validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate.get("workflow_sha"))
     require(re.fullmatch(r"[0-9a-f]{32}", lease_id)
             and DIGEST.fullmatch(predecessor) and DIGEST.fullmatch(approval_sha256)
             and predecessor != candidate["index_digest"], "Invalid production approval subject")
@@ -81,7 +81,7 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) == 3 and sys.argv[1] == "--verify-public-health":
             candidate = object_json(Path(sys.argv[2]).read_bytes())
-            validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate["source_sha"])
+            validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate.get("workflow_sha"))
             verify_public_health(candidate["release_tag"][1:])
             print("Verified public production HTTPS health and expected version")
         elif len(sys.argv) == 1:

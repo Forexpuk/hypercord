@@ -52,9 +52,9 @@ def sign_approval(prod, subject, key, *, reviewer="production-reviewer", expires
 def stage_accept(stage, image, source, predecessor, signer):
     state = private_record(stage.directory / "deployment.json")
     save(stage.directory / "candidate.json", {
-        "schema": 2, "repository": "Forexpuk/hypercord", "run_id": 1, "run_attempt": 1,
+        "schema": 3, "repository": "Forexpuk/hypercord", "run_id": 1, "run_attempt": 1,
         "oci_build_invocation": "https://github.com/Forexpuk/hypercord/actions/runs/1/attempts/1",
-        "source_sha": source, "release_tag": "v" + transaction.image_version(inspect("image", image))[0],
+        "source_sha": source, "workflow_sha": source, "oci_build_workflow_sha": source, "release_tag": "v" + transaction.image_version(inspect("image", image))[0],
         "index_digest": image,
         "runtime_tested_platform": "amd64",
         "platforms": {"amd64": {"manifest": digest("a"), "image": image},

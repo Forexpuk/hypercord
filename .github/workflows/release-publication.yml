@@ -106,7 +106,8 @@ jobs:
           IMAGE_DIGEST="$(jq -er '.publication.candidate.index_digest' "$RUNNER_TEMP/publication.json")"
           RELEASE_TAG="$(jq -er '.publication.candidate.release_tag' "$RUNNER_TEMP/publication.json")"
           RELEASE_SHA="$(jq -er '.publication.candidate.source_sha' "$RUNNER_TEMP/publication.json")"
-          bash deploy/nonproduction/verify-release-provenance.sh "oci://$IMAGE@$IMAGE_DIGEST" "$RELEASE_SHA" --invocation \
+          bash deploy/nonproduction/verify-release-provenance.sh "oci://$IMAGE@$IMAGE_DIGEST" "$RELEASE_SHA" \
+            "$(jq -er '.publication.candidate.oci_build_workflow_sha' "$RUNNER_TEMP/publication.json")" --invocation \
             "$(jq -er '.publication.candidate.oci_build_invocation' "$RUNNER_TEMP/publication.json")"
           bash deploy/nonproduction/publish-image-aliases.sh
 
@@ -166,6 +167,7 @@ jobs:
           release_sha="$(jq -er '.publication.candidate.source_sha' "$RUNNER_TEMP/bundle.json")"
           python3 deploy/nonproduction/release_bundle.py verify "$RUNNER_TEMP/release-bundle" "$RUNNER_TEMP/candidate.json" "$manifest_digest"
           bash deploy/nonproduction/verify-release-provenance.sh "$RUNNER_TEMP/release-bundle/release-manifest.json" "$release_sha" \
+            "$(jq -er '.workflow_sha' "$RUNNER_TEMP/candidate.json")" \
             "$(jq -er '.run_id' "$RUNNER_TEMP/candidate.json")" \
             "$(jq -er '.run_attempt' "$RUNNER_TEMP/candidate.json")"
 

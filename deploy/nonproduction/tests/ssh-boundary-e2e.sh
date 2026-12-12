@@ -69,9 +69,9 @@ import json
 import sys
 def digest(c):
     return "sha256:" + c * 64
-candidate = dict(schema=2, repository="Forexpuk/hypercord", run_id=1, run_attempt=1,
+candidate = dict(schema=3, repository="Forexpuk/hypercord", run_id=1, run_attempt=1,
                  oci_build_invocation="https://github.com/Forexpuk/hypercord/actions/runs/1/attempts/1",
-                 source_sha="a"*40, release_tag="v1.0.0", index_digest=digest("b"),
+                 source_sha="a"*40, workflow_sha="a"*40, oci_build_workflow_sha="a"*40, release_tag="v1.0.0", index_digest=digest("b"),
                  runtime_tested_platform="amd64",
                  platforms={"amd64": {"manifest": digest("c"), "image": digest("d")},
                             "arm64": {"manifest": digest("e"), "image": digest("f")}})
