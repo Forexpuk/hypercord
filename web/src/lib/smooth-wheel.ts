@@ -85,7 +85,8 @@ export function attachSmoothWheelScroll(doc: Document, level: ScrollLevel): () =
       const viewport = horizontal ? el.clientWidth : el.clientHeight;
       const limit = (horizontal ? el.scrollWidth : el.scrollHeight) - viewport;
       const overflow = horizontal ? css.overflowX : css.overflowY;
-      if (limit > 1 && /^(auto|scroll|overlay)$/.test(overflow)) {
+      const scrollable = /^(auto|scroll|overlay)$/.test(overflow);
+      if (limit > 1 && scrollable) {
         const glide = glides.get(el);
         const axis = horizontal ? "x" : "y";
         const position = horizontal ? el.scrollLeft : el.scrollTop;
@@ -103,7 +104,11 @@ export function attachSmoothWheelScroll(doc: Document, level: ScrollLevel): () =
         }
         // An already queued boundary must not let native scroll race its pending interpolation.
         if (glide?.[axis]) { event.preventDefault(); return; }
-        if ((horizontal ? css.overscrollBehaviorX : css.overscrollBehaviorY) !== "auto") { stop(); return; }
+      }
+      // A one-pixel (or currently empty) scroll container still establishes
+      // native containment. Do not manually route that gesture to an ancestor.
+      if (scrollable && /^(contain|none)$/.test(horizontal ? css.overscrollBehaviorX : css.overscrollBehaviorY)) {
+        stop(); return;
       }
       if (el.matches(SURFACES)) { stop(); return; }
     }

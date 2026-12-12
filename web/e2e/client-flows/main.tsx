@@ -84,7 +84,7 @@ declare global {
     runRC9CallIslandE2E?: () => Promise<string[]>;
     runRC9IncomingCallE2E?: () => Promise<string[]>;
     mountRC9IncomingDragFixture?: (accountId?: string) => Promise<void>;
-    runRC9ComposerLayoutE2E?: (fallback?: boolean) => Promise<string[]>;
+    runRC9ComposerLayoutE2E?: (fallback?: boolean, noDynamicViewport?: boolean) => Promise<string[]>;
     runRC9PresentationE2E?: (pointerFixture?: boolean) => Promise<string[]>;
     runRC9StudioLayoutE2E?: (savedHeight?: boolean) => Promise<string[]>;
     mountRC9StudioResizeFixture?: () => Promise<void>;

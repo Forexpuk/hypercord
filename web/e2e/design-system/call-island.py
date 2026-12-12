@@ -185,6 +185,8 @@ try:
         head.evaluate("el=>el.addEventListener('pointerdown',e=>el.dataset.testPointer=String(e.pointerId))")
         old=pip.bounding_box();g=pg.bounding_box();x=g["x"]+g["width"]/2;y=g["y"]+g["height"]/2
         page.mouse.move(x,y);page.mouse.down();page.mouse.move(x-45,y-45,steps=5)
+        page.wait_for_function("(old)=>{const r=document.querySelector('#demo-call-dialog').getBoundingClientRect();return Math.abs(r.x-old.x)>20&&Math.abs(r.y-old.y)>20}",arg=old)
+        assert head.evaluate("el=>el.hasPointerCapture(Number(el.dataset.testPointer))")
         head.evaluate("el=>el.releasePointerCapture(Number(el.dataset.testPointer))")
         page.mouse.move(x-46,y-46);page.mouse.up()
         page.wait_for_function("(old)=>{const r=document.querySelector('#demo-call-dialog').getBoundingClientRect();return Math.abs(r.x-old.x)<2&&Math.abs(r.y-old.y)<2}",arg=old)
@@ -261,6 +263,23 @@ try:
         page.wait_for_function("()=>{const i=document.querySelector('#call-hidden-bar')?.getBoundingClientRect(),f=document.querySelector('.stage .foot')?.getBoundingClientRect();return i&&f&&Math.abs(i.left-f.right-8)<2}")
         assert no_collision()
         print("Real wide DM layout: soft panel magnet, composer-side snap, safe resize and reload: PASS",flush=True)
+        page.close()
+        # A vertical keyboard move in a narrow viewport must not commit
+        # the transiently clamped horizontal coordinate.
+        page=browser.new_page(viewport={"width":1800,"height":1000})
+        page.goto(url);page.wait_for_function("typeof window.mountRC9IslandDragFixture==='function'")
+        page.evaluate("(key)=>localStorage.setItem(key,JSON.stringify({x:650,y:240,edgeX:null,edgeY:null}))",island_key)
+        page.evaluate("window.mountRC9IslandDragFixture()")
+        local_x="()=>{const r=document.querySelector('#call-hidden-bar')?.getBoundingClientRect(),s=document.querySelector('.stage')?.getBoundingClientRect();return r&&s?r.left-s.left:-1}"
+        page.wait_for_function("Math.abs(("+local_x+")()-650)<2")
+        page.set_viewport_size({"width":390,"height":844})
+        page.wait_for_function("("+local_x+")()<350")
+        page.locator("#call-hidden-bar-jump").press("ArrowDown")
+        saved=page.evaluate("(key)=>JSON.parse(localStorage.getItem(key))",island_key)
+        assert saved["x"]==650 and saved["y"]!=240,saved
+        page.set_viewport_size({"width":1800,"height":1000})
+        page.wait_for_function("Math.abs(("+local_x+")()-650)<2")
+        print("Keyboard vertical move preserves constrained horizontal placement: PASS",flush=True)
         page.close();browser.close()
 finally:
     server.shutdown();server.server_close();thread.join()

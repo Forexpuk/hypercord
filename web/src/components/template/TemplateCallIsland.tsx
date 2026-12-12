@@ -1,6 +1,6 @@
 "use client";
 import React, { useLayoutEffect, useRef, type MutableRefObject } from "react";
-import { defaultIslandPosition, islandBounds, createIslandGeometry, previewIslandPosition, restoreIslandPosition, type IslandPosition } from "@/lib/call-island-placement";
+import { defaultIslandPosition, islandBounds, createIslandGeometry, previewIslandPosition, restoreIslandPosition, moveIslandAxis, type IslandPosition } from "@/lib/call-island-placement";
 import { CallActivityMeter, type MeterInput } from "./CallActivityMeter";
 import { TIcon } from "./TemplateIcons";
 
@@ -137,15 +137,9 @@ export function TemplateCallIsland({
     const p = rendered.current ?? defaultIslandPosition(b.primary);
     const horizontal = e.key === "ArrowLeft" || e.key === "ArrowRight";
     const sign = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1;
-    const next = restoreIslandPosition(b, {
-      x: p.x + (horizontal ? sign * 16 : 0), y: p.y + (horizontal ? 0 : sign * 16),
-      edgeX: horizontal ? e.shiftKey ? sign < 0 ? "left" : "right" : null : p.edgeX,
-      edgeY: !horizontal ? e.shiftKey ? sign < 0 ? "top" : "bottom" : null : p.edgeY,
-      ...(!horizontal&&p.snapX?{snapX:p.snapX}:{}),
-      ...(horizontal&&p.snapY?{snapY:p.snapY}:{}),
-    });
-    placement.current=next;
-    place(next);
+    const next = moveIslandAxis(b, placement.current, p, horizontal ? "x" : "y", sign, e.shiftKey);
+    placement.current = next;
+    place(restoreIslandPosition(b, next));
     onPlacementCommit(next);
   };
   return <div ref={ref} className="call-hidden-bar call-island" id="call-hidden-bar" data-testid="call-hidden-bar" role="region" aria-label={label} data-connected={String(connected)}>

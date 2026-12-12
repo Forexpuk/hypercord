@@ -16,14 +16,14 @@ try:
     with sync_playwright() as p:
         browser=p.chromium.launch()
         for w,h in ((1366,900),(1024,768),(390,844)):
-            for fallback in (False,True):
+            for fallback,no_dvh in ((False,False),(True,False),(True,True)):
                 page=browser.new_page(viewport={"width":w,"height":h})
                 page.goto(url)
                 page.wait_for_function("typeof window.runRC9ComposerLayoutE2E==='function'")
-                result=page.evaluate("(fallback)=>window.runRC9ComposerLayoutE2E(fallback)",fallback)
+                result=page.evaluate("([fallback,noDvh])=>window.runRC9ComposerLayoutE2E(fallback,noDvh)",[fallback,no_dvh])
                 assert len(result)==3,result
                 assert not page.evaluate("window.__clientFlowsErrors"),page.evaluate("window.__clientFlowsErrors")
-                print(f"Chromium {w}x{h} fallback={fallback}: {result}",flush=True)
+                print(f"Chromium {w}x{h} fallback={fallback} no_dvh={no_dvh}: {result}",flush=True)
                 page.close()
         page=browser.new_page(viewport={"width":1366,"height":900})
         page.goto(url);page.wait_for_function("typeof window.mountRC9IslandDragFixture==='function'")

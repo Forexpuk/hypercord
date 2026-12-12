@@ -1,18 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { defaultIslandPosition, islandBounds, settleIslandPosition, parseFloatingPlacement, floatingPlacementKey, createIslandGeometry, islandMagnet, previewIslandPosition, restoreIslandPosition, defaultIncomingPosition } from "./call-island-placement";
+import { defaultIslandPosition, islandBounds, moveIslandAxis, parseFloatingPlacement, floatingPlacementKey, createIslandGeometry, islandMagnet, previewIslandPosition, restoreIslandPosition, defaultIncomingPosition } from "./call-island-placement";
 const rect = (left: number, top: number, width: number, height: number) => ({left, top, width, height, right: left + width, bottom: top + height}) as DOMRect;
 describe("RC9 active call island placement", () => {
   const b = islandBounds(rect(300, 10, 800, 700), rect(300, 10, 550, 630), 58, 640, 308, 42);
   it("uses the conversation column and excludes header, side panel and composer", () => {
     expect(b).toEqual({left:8,right:234,top:53,bottom:580});
     expect(defaultIslandPosition(b)).toEqual({x:121,y:53,edgeX:null,edgeY:"top"});
-    expect(settleIslandPosition(b,{x:999,y:999,edgeX:null,edgeY:null})).toEqual({x:234,y:580,edgeX:null,edgeY:null});
+    expect(restoreIslandPosition(createIslandGeometry(b,b,308,42),{x:999,y:999,edgeX:null,edgeY:null})).toEqual({x:234,y:580,edgeX:null,edgeY:null});
   });
   it("snaps only within the reference 24px magnet and follows resized edges", () => {
-    const p = settleIslandPosition(b,{x:214,y:558,edgeX:null,edgeY:null},true);
-    expect(p).toEqual({x:234,y:580,edgeX:"right",edgeY:"bottom"});
-    expect(settleIslandPosition({...b,right:100,bottom:300},p)).toEqual({x:100,y:300,edgeX:"right",edgeY:"bottom"});
-    expect(settleIslandPosition(b,{x:100,y:200,edgeX:null,edgeY:null},true)).toEqual({x:100,y:200,edgeX:null,edgeY:null});
+    const g = createIslandGeometry(b,b,308,42);
+    const p = previewIslandPosition(g,214,558,true);
+    expect(p).toEqual({x:234,y:580,edgeX:"right",edgeY:"bottom",snapX:"right",snapY:"bottom"});
+    const narrow = {...b,right:100,bottom:300};
+    expect(restoreIslandPosition(createIslandGeometry(narrow,narrow,308,42),p)).toEqual({...p,x:100,y:300});
+    expect(previewIslandPosition(g,100,200,true)).toEqual({x:100,y:200,edgeX:null,edgeY:null});
+    expect(previewIslandPosition(g,210,556,true)).toEqual({x:210,y:556,edgeX:null,edgeY:null});
   });
   it("keeps bounds ordered when space is constrained", () => {
     expect(islandBounds(rect(0,0,180,90),rect(0,0,180,90),52,65,308,42)).toEqual({left:8,right:8,top:57,bottom:57});
@@ -97,5 +100,27 @@ describe("independent incoming placement",()=>{
       const p=previewIslandPosition(g,x,y,release);
       for(const o of obstacles) expect(p.x+208<=o.left+.01||p.x>=o.right+8-.01||p.y+108<=o.top+.01||p.y>=o.bottom+8-.01).toBe(true);
     }
+  });
+});
+
+describe("keyboard placement intent",()=>{
+  const wide={left:8,right:800,top:58,bottom:600};
+  const small={left:8,right:180,top:58,bottom:250};
+  const g=createIslandGeometry(small,small,100,50);
+  const original={x:650,y:420,edgeX:null,edgeY:null} as const;
+  it("preserves an unsnapped untouched axis while the viewport is constrained",()=>{
+    const painted=restoreIslandPosition(g,original);
+    const vertical=moveIslandAxis(g,original,painted,"y",-1,false);
+    expect(vertical).toEqual({...original,y:234});
+    expect(restoreIslandPosition(createIslandGeometry(wide,wide,100,50),vertical).x).toBe(650);
+    const horizontal=moveIslandAxis(g,original,painted,"x",-1,false);
+    expect(horizontal).toEqual({...original,x:164});
+  });
+  it("retains semantic and legacy affinities on the untouched axis only",()=>{
+    const saved={...original,edgeX:"right" as const,snapX:"right" as const,snapY:"composer" as const};
+    const painted=restoreIslandPosition(g,saved);
+    const next=moveIslandAxis(g,saved,painted,"y",-1,true);
+    expect(next).toMatchObject({x:650,edgeX:"right",snapX:"right",edgeY:"top",y:58});
+    expect(next).not.toHaveProperty("snapY");
   });
 });

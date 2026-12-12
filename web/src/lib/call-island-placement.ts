@@ -14,19 +14,6 @@ export function defaultIslandPosition(b: IslandBounds): IslandPosition {
   return { x: (b.left + b.right) / 2, y: b.top, edgeX: null, edgeY: "top" };
 }
 
-export function settleIslandPosition(b: IslandBounds, p: IslandPosition, magnet = false): IslandPosition {
-  const x = clamp(p.x, b.left, b.right);
-  const y = clamp(p.y, b.top, b.bottom);
-  let edgeX = p.edgeX, edgeY = p.edgeY;
-  if (magnet) {
-    const horizontal = x - b.left <= b.right - x ? "left" : "right";
-    const vertical = y - b.top <= b.bottom - y ? "top" : "bottom";
-    edgeX = Math.abs(x - b[horizontal]) <= 24 ? horizontal : null;
-    edgeY = Math.abs(y - b[vertical]) <= 24 ? vertical : null;
-  }
-  return { x: edgeX ? b[edgeX] : x, y: edgeY ? b[edgeY] : y, edgeX, edgeY };
-}
-
 /** Primary conversation bounds, not the entire application viewport. */
 export function islandBounds(stage: DOMRect, panel: DOMRect, headerBottom: number, composerTop: number, width: number, height: number): IslandBounds {
   const margin = 8;
@@ -181,6 +168,27 @@ export function restoreIslandPosition(g:IslandGeometry,p:IslandPosition):IslandP
     sx==="composer-right"&&c?c.right+8:sx==="panel-left"&&g.panel?g.panel.left-g.width-8:baseX;
   const projected=project(g,x,y);
   return {...p,...projected};
+}
+
+/** Keyboard changes only the requested axis. Keep the unmodified axis's
+ * durable intent even if the currently painted position is constrained. */
+export function moveIslandAxis(
+  geometry: IslandGeometry,
+  committed: IslandPosition | null,
+  painted: IslandPosition,
+  axis: "x" | "y",
+  direction: -1 | 1,
+  snap: boolean,
+): IslandPosition {
+  const prior = committed ?? painted;
+  const next: IslandPosition = axis === "x"
+    ? { ...prior, x: painted.x + direction * 16, edgeX: snap ? (direction < 0 ? "left" : "right") : null }
+    : { ...prior, y: painted.y + direction * 16, edgeY: snap ? (direction < 0 ? "top" : "bottom") : null };
+  if (axis === "x") delete next.snapX;
+  else delete next.snapY;
+  const visible = restoreIslandPosition(geometry, next);
+  // Only constrain the axis the user explicitly moved, never the other.
+  return axis === "x" ? { ...next, x: visible.x } : { ...next, y: visible.y };
 }
 
 /** Prefer the opposite edge for an unsolicited offer. Retain the exact

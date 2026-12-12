@@ -1629,8 +1629,15 @@ html[data-resizing] .shell,html[data-resizing] .shell .stage,html[data-resizing]
 @media(max-width:760px){
  .shell .sidebar{width:clamp(min(222px,calc(100% - 42px)),var(--size-nav-mobile,290px),calc(100% - 42px))!important}
 }
-.shell{--draft-limit:clamp(36px,26dvh,168px)}
-.shell[data-call-inline=true]{--draft-limit:max(36px,min(168px,26dvh,calc(100dvh - var(--call-row-effective,250px) - 154px)))}
+.shell{--draft-limit:140px}
+@supports (height: clamp(36px, 26vh, 140px)){
+ .shell{--draft-limit:clamp(36px,26vh,140px)}
+ .shell[data-call-inline=true]{--draft-limit:max(36px,min(140px,26vh,calc(100vh - var(--call-row-effective,250px) - 154px)))}
+}
+@supports (height: 1dvh){
+ .shell{--draft-limit:clamp(36px,26dvh,168px)}
+ .shell[data-call-inline=true]{--draft-limit:max(36px,min(168px,26dvh,calc(100dvh - var(--call-row-effective,250px) - 154px)))}
+}
 #composer{align-items:flex-end}
 #draft{field-sizing:content;min-height:36px;max-height:var(--draft-limit);resize:none;overflow-x:hidden;overflow-y:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
 #draft:placeholder-shown{height:36px;overflow-y:hidden}

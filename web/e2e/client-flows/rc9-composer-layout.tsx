@@ -7,7 +7,7 @@ import { createCoreMessageLookup } from "../../src/lib/localization/core-message
 import { LAYOUT_SIZES_STORAGE_KEY } from "../../src/hooks/useResizableLayout";
 import type { ChatMessage } from "../../src/lib/chat-types";
 
-export async function runRC9ComposerLayoutFlow(forceFallback = false): Promise<string[]> {
+export async function runRC9ComposerLayoutFlow(forceFallback = false, noDynamicViewport = false): Promise<string[]> {
   const host=document.createElement("section"), style=document.createElement("style");
   host.style.cssText="position:fixed;inset:0;overflow:hidden";
   const root=createRoot(host);
@@ -53,6 +53,11 @@ export async function runRC9ComposerLayoutFlow(forceFallback = false): Promise<s
     localStorage.setItem(keys[1],JSON.stringify({draft:300,nav:260}));
     const css=await fetch("/signed-widget-test-theme.css");if(!css.ok)throw Error("Missing actual stylesheet");
     style.textContent=await css.text();
+    if(noDynamicViewport) {
+      // Model an engine rejecting the modern feature query. The original
+      // fallback declaration must survive the rejected conditional block.
+      style.textContent=style.textContent.replace("@supports (height: 1dvh)","@supports (height: 1unsupported-unit)");
+    }
     if(forceFallback){
       CSS.supports=((...args: [string,string?])=>args[0]==="field-sizing"?false:args[1]===undefined?supports(args[0]):supports(args[0],args[1])) as typeof CSS.supports;
       style.textContent+="\n#draft{field-sizing:fixed!important}";
@@ -73,11 +78,11 @@ export async function runRC9ComposerLayoutFlow(forceFallback = false): Promise<s
     q<HTMLButtonElement>("#ctx-reply-banner button").click();
     await wait(()=>draft().value===multiline&&Math.abs(height()-before)<2,"cancel restores original draft height");
     change(Array.from({length:40},(_,i)=>"Line "+i).join("\n"));
-    await wait(()=>Math.abs(height()-Math.max(36,Math.min(innerHeight*.26,168)))<2 && draft().scrollHeight>draft().clientHeight,"bounded long text");
+    await wait(()=>Math.abs(height()-Math.max(36,Math.min(innerHeight*.26,noDynamicViewport?140:168)))<2 && draft().scrollHeight>draft().clientHeight,"bounded long text");
     checkGeometry();
     call(true);await wait(()=>q(".shell")?.dataset.callInline==="true","inline call");
     const inline=q("#call-inline").getBoundingClientRect();
-    const max=Math.max(36,Math.min(168,innerHeight*.26,innerHeight-inline.height-154));
+    const max=Math.max(36,Math.min(noDynamicViewport?140:168,innerHeight*.26,innerHeight-inline.height-154));
     await wait(()=>height()<=max+2&&draft().scrollHeight>draft().clientHeight,"call budget");
     checkGeometry();
     change("");await wait(()=>height()<38&&draft().value==="","clear shrinks");

@@ -5,7 +5,7 @@ import type { Member } from "@/lib/chat-types";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
 import { TemplateAvatar, memberDisplayName } from "./TemplateAvatar";
 import { TIcon } from "./TemplateIcons";
-import { createIslandGeometry, defaultIncomingPosition, loadFloatingPlacement, previewIslandPosition, restoreIslandPosition, saveFloatingPlacement, type IslandPosition } from "@/lib/call-island-placement";
+import { createIslandGeometry, defaultIncomingPosition, loadFloatingPlacement, moveIslandAxis, previewIslandPosition, restoreIslandPosition, saveFloatingPlacement, type IslandPosition } from "@/lib/call-island-placement";
 
 export function TemplateIncomingCall({call, member, inVoiceRoom, active, placementAccountId, onAccept, onDecline}: {
   call: IncomingCallState;
@@ -188,11 +188,7 @@ export function TemplateIncomingCall({call, member, inVoiceRoom, active, placeme
     if(e.key==="Home"){commit(null);return;}
     const horizontal=e.key==="ArrowLeft"||e.key==="ArrowRight";
     const sign=e.key==="ArrowLeft"||e.key==="ArrowUp"?-1:1;
-    commit({
-      x:p.x+(horizontal?sign*16:0),y:p.y+(horizontal?0:sign*16),
-      edgeX:horizontal?(e.shiftKey?(sign<0?"left":"right"):null):p.edgeX,
-      edgeY:!horizontal?(e.shiftKey?(sign<0?"top":"bottom"):null):p.edgeY,
-    });
+    commit(moveIslandAxis(g, placement.current, p, horizontal ? "x" : "y", sign, e.shiftKey));
   };
 
   const buttons = <>

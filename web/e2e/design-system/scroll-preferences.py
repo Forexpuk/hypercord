@@ -60,6 +60,18 @@ try:
         assert all(a <= b for a, b in zip(samples, samples[1:])), samples
         assert inner.evaluate("el => el.parentElement.scrollTop") == 0
         print(f"Trusted Chromium boundary input: {events}; monotonic samples={len(samples)}", flush=True)
+        # Short scroll containers must honor containment too. Replace the
+        # existing fixture content rather than mounting a second handler.
+        inner.evaluate("el=>{el.firstElementChild.style.height='201px';el.scrollTop=1;el.dataset.wheelEvents='[]'}")
+        page.wait_for_function("document.querySelector('#rc9-wheel-boundary').scrollHeight-document.querySelector('#rc9-wheel-boundary').clientHeight===1")
+        inner.hover();page.mouse.wheel(0,240)
+        page.wait_for_function("JSON.parse(document.querySelector('#rc9-wheel-boundary').dataset.wheelEvents).length>=1")
+        # A rendering-frame boundary ensures a queued smooth parent move
+        # would have started, without arbitrary timing sleeps.
+        page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))")
+        assert inner.evaluate("el=>el.parentElement.scrollTop")==0
+        assert json.loads(inner.get_attribute("data-wheel-events"))[-1]["prevented"] is False
+        print("Trusted one-pixel overscroll containment: PASS",flush=True)
         page.close()
         browser.close()
 finally:
