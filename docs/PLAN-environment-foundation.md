@@ -124,3 +124,11 @@ See [DEPLOYMENT-READINESS-2026-12-12.md](DEPLOYMENT-READINESS-2026-12-12.md) for
 - Validate the replacement before creating the old lease archive. A failed replacement save can leave the expired lease in both current and history locations; revocation now preserves the exact archived bytes in that case, while ordinary active revocation remains available. The CLI receipt hashes the acquired lease while the target lock is held.
 - Four isolated lifecycle contract tests passed using the exact acquire/revoke function extracts, real temporary files and flock, and synthetic application dependencies. Before the correction, the premature archival and failed-save/revocation tests failed; the new receipt interface was absent. Extract blob identities were checked against GitHub source before and after the edit. Full repository integration tests and Docker E2E are not claimed: the Remote (Lin) tunnel remains unavailable. Added repository regressions await hosted CI.
 - PR #161 remains open; no activation, live VPS or Environment policy changes. Continue remaining review findings and require exact-head CI/Security and independent review.
+
+
+## Follow-up — full infrastructure suite and periodic restore cleanup
+
+- Remote (Lin) reconnected. The clean isolated review checkout fast-forwarded to `c07fbc153f859e1d80f343abf92875d074bafd77`; all 115 infrastructure tests passed on that exact head.
+- CodeRabbit follow-up 4898893928 reproduced a missing cleanup guarantee inside the periodic restore fixture. Reuse the independent cleanup helper there, preserve the original failure, and explicitly close SQLite fixture connections. Regression failed before the fix with the cleanup exception replacing the original start failure. The new fixture uses a real SQLite database and tar archive with mocked Docker commands.
+- 116 infrastructure tests, 22 STAGE lease tests in a disposable root container, and all four cleanup tests with ResourceWarning promoted to error passed. Real full Docker E2E remains pending for the new head; no live data or service changed.
+- Upstream advanced to `6e1e2ac250d60ce15712ded643ea39c9c5c40bc5` (Android callback ownership). Merge without overwriting the original worktree; require new exact-head hosted CI/Security and independent review.

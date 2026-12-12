@@ -29,3 +29,9 @@
 
 - Defer archival until replacement validation succeeds, preserve archived expired records across a failed replacement save and revocation, and compute acquisition receipt digests under the target lock.
 - Four isolated contract tests passed with exact source extracts and real temporary files/flock; full repository integration and Docker E2E remain pending on hosted CI.
+
+
+## Periodic restore cleanup follow-up
+
+- Extend independent cleanup to periodic restore fixtures and explicitly close SQLite verification connections. The regression uses actual SQLite/archive bytes and synthetic Docker failures.
+- Full local infrastructure suite: 116 tests passed; root-container STAGE suite: 22 passed; four cleanup tests passed with ResourceWarning treated as an error. Real Docker E2E remains pending.

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Real isolated three-contour production transaction with synthetic signed evidence."""
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from functools import partial
 import hashlib
@@ -104,7 +105,7 @@ def restore_periodic(target, evidence, marker, root, suffix):
                            BACKUP_IMAGE, "cat", f"/data/{relative}", stdout=stream)
                 with zipped.extractfile(member) as original_db:
                     assert hashlib.sha256(original_db.read()).digest() == hashlib.sha256(path.read_bytes()).digest()
-                with sqlite3.connect(path) as db:
+                with closing(sqlite3.connect(path)) as db:
                     assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
                     assert db.execute("PRAGMA foreign_key_check").fetchall() == []
                 path.unlink()
@@ -131,9 +132,12 @@ def restore_periodic(target, evidence, marker, root, suffix):
         print(f"PASS: {marker} periodic archive restored, SQLite checked and exact image booted "
               f"on isolated volume ({time.monotonic() - started:.2f}s local lab only)")
     finally:
+        primary_error = sys.exc_info()[1]
+        actions = []
         if restored is not None:
-            docker("rm", "-fv", restored)
-        docker("volume", "rm", volume)
+            actions.append(("periodic restore container", partial(docker, "rm", "-fv", restored)))
+        actions.append(("periodic restore volume", partial(docker, "volume", "rm", volume)))
+        cleanup_lab(actions, primary_error=primary_error)
 
 
 def main():
@@ -396,7 +400,7 @@ def main():
                                BACKUP_IMAGE, "cat", f"/data/{relative}", stdout=stream)
                     with zipped.extractfile(member) as original_db:
                         assert hashlib.sha256(original_db.read()).digest() == hashlib.sha256(path.read_bytes()).digest()
-                    with sqlite3.connect(path) as db:
+                    with closing(sqlite3.connect(path)) as db:
                         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
                         assert db.execute("PRAGMA foreign_key_check").fetchall() == []
                     path.unlink()
