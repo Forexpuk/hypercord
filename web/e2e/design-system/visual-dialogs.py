@@ -111,7 +111,9 @@ try:
                     rows=files.locator('[data-testid="files-list-item"]')
                     assert rows.count()==14
                     sort.select_option("size")
-                    assert rows.first.text_content().find("39.zip")>=0
+                    assert files.locator(".attachment-group").evaluate_all("els=>els.map(e=>e.dataset.type)")==["document","archive"]
+                    assert files.locator('.attachment-group[data-type="archive"] [data-testid="files-list-item"]').first.text_content().find("39.zip")>=0
+                    assert files.locator('.attachment-group[data-type="document"] [data-testid="files-list-item"]').first.text_content().find("36.txt")>=0
                     files.locator('[data-kind="document"]').click()
                     assert rows.count()==7
                     sort.select_option("name")

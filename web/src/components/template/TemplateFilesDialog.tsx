@@ -3,6 +3,8 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import type { Channel } from "@/lib/app-types";
+import { ATTACHMENT_THUMBNAIL_MAX_BYTES, useVisibleAttachmentThumbnails } from "@/hooks/useVisibleAttachmentThumbnails";
+import { isMessageExpired, nextMessageExpiryDelay } from "@/lib/message-expiry";
 import { isImageName } from "@/lib/app-types";
 import type { FileTransferProgress } from "@/lib/file-transfer-v3";
 import { FileTransferBar } from "@/components/chat/MediaAttachments";
@@ -41,6 +43,9 @@ export interface TemplateFilesDialogProps {
   allFilesDeleted?: boolean;
   deletedBlobIds?: Set<string>;
   onFetchDecryptedFile?: (msg: ChatMessage, maxBytes?: number, trackProgress?: boolean, signal?: AbortSignal) => Promise<Uint8Array | null>;
+  onFetchThumbnail?: TemplateFilesDialogProps["onFetchDecryptedFile"];
+  suspendThumbnails?: boolean;
+  authorityScope?: string;
   onLoadAllFiles?: (channelFilter?: string | null) => Promise<ChatMessage[]>;
   onSaveFileAs: (msg: ChatMessage) => Promise<void> | void;
   onJumpToMessage: (msg: ChatMessage) => void;
@@ -63,6 +68,9 @@ export function TemplateFilesDialog({
   allFilesDeleted = false,
   deletedBlobIds,
   onFetchDecryptedFile,
+  onFetchThumbnail,
+  suspendThumbnails = false,
+  authorityScope,
   onLoadAllFiles,
   onSaveFileAs,
   onJumpToMessage,
@@ -80,6 +88,7 @@ export function TemplateFilesDialog({
   const [uploading, setUploading] = useState(false);
   const [crossChannelFiles, setCrossChannelFiles] = useState<ChatMessage[]>([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
+  const [expiryClock, setExpiryClock] = useState(Date.now);
 
   // Decrypted preview state for selected file
   const [previewState, setPreviewState] = useState<{
@@ -94,6 +103,7 @@ export function TemplateFilesDialog({
 
   const releaseMediaRef = useRef(onReleaseMediaViewer);
   useLayoutEffect(() => { releaseMediaRef.current = onReleaseMediaViewer; }, [onReleaseMediaViewer]);
+  const fileListRef = useRef<HTMLDivElement | null>(null);
   const filePickerRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -104,26 +114,31 @@ export function TemplateFilesDialog({
     channel: string | null;
     selected: string | null;
     loader: typeof onLoadAllFiles;
+    scope?: string;
   } | null>(null);
   const openingReady = open && initializedOpening !== null &&
     initializedOpening.channel === (initialChannelFilter ?? null) &&
     initializedOpening.selected === (initialSelectedMessageId ?? null) &&
-    initializedOpening.loader === onLoadAllFiles;
+    initializedOpening.loader === onLoadAllFiles &&
+    initializedOpening.scope === authorityScope;
 
   useLayoutEffect(() => {
     if (!open) {
       setInitializedOpening(null);
+      setCrossChannelFiles(old=>old.length?[]:old);
       return;
     }
+    setCrossChannelFiles(old=>old.length?[]:old);
+    setExpiryClock(Date.now());
     setSearch("");
     setCategory("all");
     setSortBy("recent");
     setChannelFilter(initialChannelFilter ?? null);
     setSelectedId(initialSelectedMessageId ?? null);
     setInitializedOpening({
-      channel: initialChannelFilter ?? null, selected: initialSelectedMessageId ?? null, loader: onLoadAllFiles,
+      channel: initialChannelFilter ?? null, selected: initialSelectedMessageId ?? null, loader: onLoadAllFiles, scope: authorityScope,
     });
-  }, [open, initialChannelFilter, initialSelectedMessageId, onLoadAllFiles]);
+  }, [open, initialChannelFilter, initialSelectedMessageId, onLoadAllFiles, authorityScope]);
 
   useEffect(() => {
     if (!open) return;
@@ -140,7 +155,7 @@ export function TemplateFilesDialog({
       alive = false;
       clearTimeout(timer);
     };
-  }, [open, initialChannelFilter, initialSelectedMessageId, onLoadAllFiles]);
+  }, [open, initialChannelFilter, initialSelectedMessageId, onLoadAllFiles, authorityScope]);
 
   const channelLabel = (channelId: string, lookup: CoreMessageLookup = legacyFileLabels): string => {
     const ch = channels.find((c) => c.channel_id === channelId);
@@ -180,10 +195,22 @@ export function TemplateFilesDialog({
     return Array.from(byId.values());
   }, [crossChannelFiles, messages]);
 
+  // Expiry removes the row and its preview ownership even when the
+  // manager remains open without new message updates.
+  useEffect(()=>{
+    if(!open)return;
+    const now=Date.now();
+    const delay=nextMessageExpiryDelay(allAvailableFileMessages.filter(m=>!isMessageExpired(m,now)),now);
+    if(delay===undefined)return;
+    const timer=setTimeout(()=>setExpiryClock(Date.now()),delay);
+    return ()=>clearTimeout(timer);
+  },[open,allAvailableFileMessages,expiryClock]);
+
   const fileMessages = useMemo(() => {
     const q = search.trim().toLocaleLowerCase("ru");
+    const now = Math.max(expiryClock,Date.now());
     const list = allAvailableFileMessages.filter((m) => {
-      if (!m.file_blob_id || !m.file_name) return false;
+      if (!m.file_blob_id || !m.file_name || m.deleted || isMessageExpired(m,now)) return false;
       if (channelFilter && m.channel_id !== channelFilter) return false;
       if (category !== "all" && classifyFileCategory(m.file_name) !== category) return false;
       if (q) {
@@ -203,8 +230,13 @@ export function TemplateFilesDialog({
       sorted.sort((a, b) => b.created_at - a.created_at);
     }
     return sorted;
-  }, [allAvailableFileMessages, channelFilter, category, search, sortBy, members, channels, activeChannelId]);
+  }, [allAvailableFileMessages, channelFilter, category, search, sortBy, members, channels, activeChannelId, expiryClock]);
 
+  const fileGroups = useMemo(() => {
+    const groups: Record<Exclude<FileCategoryFilter,"all">,ChatMessage[]> = {image:[],document:[],archive:[]};
+    for (const message of fileMessages) groups[classifyFileCategory(message.file_name)].push(message);
+    return groups;
+  }, [fileMessages]);
   const selectedFile = useMemo(() => {
     if (fileMessages.length === 0) return null;
     if (selectedId) {
@@ -213,6 +245,12 @@ export function TemplateFilesDialog({
     }
     return fileMessages[0];
   }, [fileMessages, selectedId]);
+
+  const thumbnailCandidates = useMemo(() => fileGroups.image.filter(m =>
+    m !== selectedFile && !allFilesDeleted && !!m.file_blob_id && !deletedBlobIds?.has(m.file_blob_id) &&
+    Number.isSafeInteger(m.file_size) && (m.file_size ?? 0)>0 && m.file_size!<=ATTACHMENT_THUMBNAIL_MAX_BYTES),
+    [fileGroups,selectedFile,allFilesDeleted,deletedBlobIds]);
+  const thumbnailUrls = useVisibleAttachmentThumbnails(fileListRef,openingReady&&!suspendThumbnails,thumbnailCandidates,onFetchThumbnail);
 
   // Every selected-file preview owns its request and object URL. Cleanup
   // runs before a changed selection can be painted; a late completion
@@ -393,46 +431,61 @@ export function TemplateFilesDialog({
 
           <div className="files-split">
             <section aria-label={t("dialogs.files.list")}>
-              <div className="items dense-rows" id="file-list">
+              <div ref={fileListRef} className="attachment-list" id="file-list"
+                onKeyDown={event=>{
+                  if(!["ArrowDown","ArrowUp","ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;
+                  const controls=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+                  const i=controls.indexOf(document.activeElement as HTMLButtonElement);
+                  if(i<0)return;
+                  event.preventDefault();
+                  const next=event.key==="Home"?0:event.key==="End"?controls.length-1:
+                    Math.max(0,Math.min(controls.length-1,i+(["ArrowDown","ArrowRight"].includes(event.key)?1:-1)));
+                  controls[next]?.focus();
+                }}>
                 {fileMessages.length === 0 ? (
                   <p className="empty">{t("dialogs.files.empty")}</p>
-                ) : (
-                  fileMessages.map((fm) => {
-                    const isSelected = selectedFile?.message_id === fm.message_id;
-                    const isDel = allFilesDeleted || Boolean(fm.file_blob_id && deletedBlobIds?.has(fm.file_blob_id));
-                    const author = memberDisplayName(
-                      members.find((u) => u.user_id === fm.sender_user_id),
-                      t("dialogs.search.member"),
-                    );
-                    const dateStr = new Date(fm.created_at * 1000).toLocaleDateString(dateLocale, {
-                      day: "2-digit",
-                      month: "short",
-                    });
-                    const kind = classifyFileCategory(fm.file_name);
-                    return (
-                      <button
-                        key={fm.message_id}
-                        type="button"
-                        data-testid="files-list-item"
-                        className="item file-row"
-                        aria-pressed={isSelected}
-                        onClick={() => setSelectedId(fm.message_id)}
-                      >
-                        <span className="item-icon">
-                          <TIcon id={kind === "image" ? "studio-photo" : kind === "archive" ? "folder" : "file"} />
+                ) : (["image","document","archive"] as const).map(kind=>{
+                  const group=fileGroups[kind];
+                  if(!group.length)return null;
+                  return <section key={kind} className="attachment-group" data-type={kind} aria-labelledby={`attachments-${kind}`}>
+                    <h4 id={`attachments-${kind}`}>{t(`dialogs.files.filter.${kind}`)}</h4>
+                    <div className="attachment-items">{group.map(fm=>{
+                      const isSelected=selectedFile?.message_id===fm.message_id;
+                      const isDel=allFilesDeleted||Boolean(fm.file_blob_id&&deletedBlobIds?.has(fm.file_blob_id));
+                      const author=memberDisplayName(members.find(u=>u.user_id===fm.sender_user_id),t("dialogs.search.member"));
+                      const dateStr=new Date(fm.created_at*1000).toLocaleDateString(dateLocale,{day:"2-digit",month:"short"});
+                      const source=`${channelFilter?"":channelLabel(fm.channel_id,t)+" · "}${author} · ${dateStr}${isDel?t("dialogs.files.deletedSuffix"):""}`;
+                      const image=kind==="image";
+                      const thumbnail=!isDel&&(isSelected?visiblePreview.imageUrl:thumbnailUrls.get(fm));
+                      return <div key={fm.message_id} className={`attachment-entry${image?" attachment-image":""}`} data-file-id={fm.message_id}>
+                        <button type="button" data-testid="files-list-item" className="attachment-open" aria-pressed={isSelected}
+                          title={fm.file_name} onClick={()=>setSelectedId(fm.message_id)}>
+                          <span className={image?"attachment-thumb":"attachment-glyph"} aria-hidden="true"
+                            data-attachment-thumbnail={image?fm.message_id:undefined}>
+                            {thumbnail?<img src={thumbnail} alt="" draggable={false}/>:
+                              <TIcon id={image?"studio-photo":kind==="archive"?"folder":"file"}/>}
+                          </span>
+                          <span className="attachment-copy">
+                            <strong className="attachment-name">{fm.file_name}</strong>
+                            <small className="attachment-source" title={source}>{source}</small>
+                          </span>
+                        </button>
+                        {!image&&<span className="attachment-size">{formatCoreBytes(t,fm.file_size)}</span>}
+                        <span className="attachment-row-actions">
+                          <button type="button" className="attachment-jump" aria-label={`${t("dialogs.files.jump")}: ${fm.file_name}`} title={t("dialogs.files.jump")}
+                            onClick={()=>{onClose();onJumpToMessage(fm);}}>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h2v3l4-3h2m2-3h6m-2.5-3 3 3-3 3"/></svg>
+                          </button>
+                          <button type="button" className="attachment-download" disabled={isDel}
+                            aria-label={`${t("dialogs.files.download")}: ${fm.file_name}`} title={t("dialogs.files.download")}
+                            onClick={()=>void onSaveFileAs(fm)}>
+                            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m-4-4 4 4 4-4M5 16v4h14v-4"/></svg>
+                          </button>
                         </span>
-                        <span className="item-text">
-                          <strong>{fm.file_name}</strong>
-                          <small>
-                            {author} · {dateStr}
-                            {isDel ? t("dialogs.files.deletedSuffix") : ""}
-                          </small>
-                        </span>
-                        <span className="metadata">{formatCoreBytes(t, fm.file_size)}</span>
-                      </button>
-                    );
-                  })
-                )}
+                      </div>;
+                    })}</div>
+                  </section>;
+                })}
               </div>
             </section>
 

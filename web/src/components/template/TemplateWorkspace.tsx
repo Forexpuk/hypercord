@@ -4158,6 +4158,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         allFilesDeleted={allFilesDeleted}
         deletedBlobIds={deletedBlobIds}
         onFetchDecryptedFile={onFetchDecryptedFile}
+        onFetchThumbnail={onFetchDecryptedFile}
+        suspendThumbnails={Boolean(mediaViewer)}
+        authorityScope={JSON.stringify([session.userId,session.deviceId,session.token])}
         onLoadAllFiles={onLoadAllFiles}
         onSaveFileAs={onDownloadFile}
         onJumpToMessage={jumpToMessage}
