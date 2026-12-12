@@ -95,7 +95,61 @@
       await wait(() => !q("#emoji-dialog").open && q("#draft").value === emoji,
         () => "native tap inserts emoji " + JSON.stringify({expected:emoji, actual:q("#draft").value,
           open:q("#emoji-dialog").open, scrollTop:body.scrollTop, events:events.slice(-3)}));
-      return ["rc9-native-touch-picker-open", "rc9-native-touch-picker-swipe", "rc9-native-touch-picker-select"];
+      // Tap the real composer to activate the system IME. The native host
+      // captures WebView's active InputConnection; JS never assigns the value.
+      const draft = q("#draft");
+      await gesture(() => center(draft));
+      await wait(() => document.activeElement === draft && window.__androidRC9ImeReady &&
+        viewportCommitted(), () => "system IME and composer ready " + JSON.stringify({
+          state:window.__androidRC9ImeState,active:document.activeElement?.id,viewport:[innerWidth,innerHeight],
+          native:window.__androidRC9NativeSize}));
+      const before = draft.value;
+      const start = draft.selectionStart, end = draft.selectionEnd;
+      const inputEvents = [];
+      const recordInput = event => inputEvents.push({type:event.type, trusted:event.isTrusted,
+        composing:event.isComposing, value:draft.value});
+      const types = ["compositionstart","compositionupdate","compositionend","input"];
+      for (const type of types) draft.addEventListener(type, recordInput);
+      const replace = text => before.slice(0,start) + text + before.slice(end);
+      async function ime(operation) {
+        const request = ++id;
+        window.__androidRC9ImeRequest = {id:request,operation};
+        await wait(() => window.__androidRC9ImeAck === request, "native IME " + operation + " acknowledgement");
+      }
+      try {
+        await ime("compose");
+        await wait(() => draft.value === replace("Провер") &&
+          inputEvents.some(e => e.trusted && e.type === "compositionstart") &&
+          inputEvents.some(e => e.trusted && e.type === "input" && e.composing),
+          () => "native composition reaches composer " + JSON.stringify(inputEvents));
+        if (fixture.sent.length) throw Error("IME composition unexpectedly sent a message");
+        await ime("commit");
+        const word = replace("Проверка");
+        await wait(() => draft.value === word &&
+          inputEvents.some(e => e.trusted && e.type === "input" && e.value === word),
+          () => "native committed composition " + JSON.stringify({value:draft.value,inputEvents}));
+        // Android Chromium can dispatch a non-trusted compositionend and
+        // immediately start a new composition as its IME state synchronizes.
+        // Confirm explicit native completion and the independent effect of
+        // the next insertion, rather than assuming a specific event sequence.
+        await ime("finish");
+        const committed = replace("Проверка\nввода");
+        const beforeAppend = inputEvents.length;
+        await ime("append");
+        await wait(() => draft.value === committed &&
+          inputEvents.slice(beforeAppend).some(e => e.trusted && e.type === "input"),
+          () => "native multiline input " + JSON.stringify({value:draft.value,inputEvents}));
+        if (fixture.sent.length) throw Error("IME commit unexpectedly sent a message");
+        // Verify the actual React draft state, not just the current DOM value.
+        fixture.select("dm-bob");
+        await wait(() => draft.value === "", "other channel has independent draft");
+        fixture.select("general");
+        await wait(() => draft.value === committed, "native text restores from React draft state");
+      } finally {
+        for (const type of types) draft.removeEventListener(type, recordInput);
+      }
+      return ["rc9-native-touch-picker-open", "rc9-native-touch-picker-swipe", "rc9-native-touch-picker-select",
+        "rc9-native-ime-composition", "rc9-native-ime-commit-and-draft-restore"];
     } finally {
       document.removeEventListener("pointerdown", record, true);
       document.removeEventListener("pointerup", record, true);

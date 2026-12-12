@@ -7,6 +7,9 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.WindowInsets;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.util.Log;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -25,7 +28,16 @@ public final class FixtureActivity extends Activity {
     private static final String ORIGIN = "https://rc9-fixture.invalid";
     private static final String TAG = "HCRC9Fixture";
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private WebView web;
+    private FixtureWebView web;
+    private static final class FixtureWebView extends WebView {
+        volatile InputConnection connection;
+        FixtureWebView(Activity activity) { super(activity); }
+        @Override public InputConnection onCreateInputConnection(EditorInfo attributes) {
+            InputConnection current = super.onCreateInputConnection(attributes);
+            connection = current;
+            return current;
+        }
+    }
     private String run;
     private boolean started;
     private boolean finished;
@@ -43,7 +55,7 @@ public final class FixtureActivity extends Activity {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
         }
-        web = new WebView(this);
+        web = new FixtureWebView(this);
         setContentView(web);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -106,8 +118,14 @@ public final class FixtureActivity extends Activity {
     private void poll() {
         if (finished || web == null) return;
         String dimensions = "[" + web.getWidth() + "," + web.getHeight() + "]";
+        WindowInsets insets = web.getRootWindowInsets();
+        boolean imeVisible = insets != null && insets.isVisible(WindowInsets.Type.ime());
         web.evaluateJavascript("window.__androidRC9NativeSize = " + dimensions +
-            "; ({result:window.__androidRC9Result || null,gesture:window.__androidRC9Gesture || null})", value -> {
+            "; window.__androidRC9ImeState = {visible:" + imeVisible + ",connection:" + (web.connection != null) +
+            ",focus:" + web.hasFocus() + ",windowFocus:" + web.hasWindowFocus() + "}" +
+            "; window.__androidRC9ImeReady = " + (imeVisible && web.connection != null && web.hasFocus()) +
+            "; ({result:window.__androidRC9Result || null,gesture:window.__androidRC9Gesture || null," +
+            "ime:window.__androidRC9ImeRequest || null})", value -> {
             if (finished) return;
             try {
                 JSONObject state = new JSONObject(value);
@@ -119,6 +137,11 @@ public final class FixtureActivity extends Activity {
                 JSONObject gesture = state.optJSONObject("gesture");
                 if (gesture != null) {
                     dispatchGesture(gesture);
+                    return;
+                }
+                JSONObject ime = state.optJSONObject("ime");
+                if (ime != null) {
+                    dispatchIme(ime);
                     return;
                 }
                 handler.postDelayed(this::poll, 100);
@@ -177,6 +200,53 @@ public final class FixtureActivity extends Activity {
                     }
                 }, (long)duration * step / steps);
             }
+        });
+    }
+
+    // Use the InputConnection actually created by WebView for its system IME.
+    // Only fixed synthetic operations are available; no arbitrary
+    // input text, external activity or system-wide input injection.
+    private void dispatchIme(JSONObject request) throws Exception {
+        int id = request.getInt("id");
+        String operation = request.getString("operation");
+        if (id <= 0 || !("compose".equals(operation) || "commit".equals(operation) ||
+            "append".equals(operation) || "finish".equals(operation))) {
+            throw new IllegalArgumentException("Invalid fixture IME operation");
+        }
+        web.evaluateJavascript("window.__androidRC9ImeRequest = null", ignored -> {
+            if (finished || web == null) return;
+            final InputConnection connection = web.connection;
+            WindowInsets insets = web.getRootWindowInsets();
+            if (connection == null || !web.hasFocus() || insets == null ||
+                !insets.isVisible(WindowInsets.Type.ime())) {
+                complete("ERROR fixture IME not ready");
+                return;
+            }
+            Handler inputHandler = connection.getHandler();
+            if (inputHandler == null) inputHandler = handler;
+            if (!inputHandler.post(() -> {
+                boolean accepted = false;
+                try {
+                    switch (operation) {
+                        case "compose": accepted = connection.setComposingText("Провер", 1); break;
+                        case "commit": accepted = connection.commitText("Проверка", 1); break;
+                        case "finish": accepted = connection.finishComposingText(); break;
+                        case "append": accepted = connection.commitText("\nввода", 1); break;
+                    }
+                } catch (RuntimeException error) {
+                    Log.i(TAG, "Fixture IME operation failed: " + error.getClass().getSimpleName());
+                }
+                final boolean ok = accepted;
+                handler.post(() -> {
+                    if (finished || web == null) return;
+                    if (!ok) {
+                        complete("ERROR fixture IME rejected " + operation);
+                        return;
+                    }
+                    web.evaluateJavascript("window.__androidRC9ImeAck = " + id,
+                        unused -> handler.postDelayed(this::poll, 100));
+                });
+            })) complete("ERROR fixture IME handler unavailable");
         });
     }
 

@@ -75,10 +75,10 @@ if " RESULT " not in line:
     raise SystemExit(line)
 data = json.loads(line.split(" RESULT ", 1)[1])
 print(json.dumps(data, ensure_ascii=False))
-if (data["errors"] or len(data["checks"]) != 17 or len(set(data["checks"])) != 17
+if (data["errors"] or len(data["checks"]) != 19 or len(set(data["checks"])) != 19
         or not data["secureContext"]):
     raise SystemExit("Android WebView RC9 regression")
-print("Android WebView RC9: 17/17 PASS")
+print("Android WebView RC9: 19/19 PASS")
 PY
         exit
     fi
