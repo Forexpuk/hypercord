@@ -214,3 +214,7 @@
 ## Explicit release dispatch reservations
 - Pin the release manager policy checkout to its workflow commit and independently reserve the selected source and observed release workflow SHA. Require an exact paired reservation when supplied; historical admission still refused. No change to release or activation permissions.
 - 176 infrastructure, 46 release, 35 licensing, 12 SARIF and seven Gitleaks tests passed. Actual hosted read-only checkout/admission fixture passed; no actual release dispatched.
+
+## CI OCI selected-source revision
+- Both CI container builds now use the selected source revision, check exact HEAD and tracked source integrity, and verify revision labels in both platform configs and the loaded image. Historical admission remains closed.
+- 176 infrastructure, 47 release, 18 OCI platform, 35 licensing, 12 SARIF and seven Gitleaks tests passed. Actual isolated dual-platform build/reload and rejection cases passed; final repeat exit 0 with verified cleanup. Full application and hosted release builds remain unverified.

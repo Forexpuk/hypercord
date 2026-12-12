@@ -721,7 +721,12 @@ and SARIF severity gate check out the workflow commit; the Gitleaks and
 YARA-X jobs check out trusted policy and verify a separate selected source
 checkout for releases; the other 13 jobs check out the source commit. The release runtime acceptance job checks out
 the workflow commit and verifies the actual image against the selected
-source. Android and Windows unsigned build jobs check out the source and
+source. Both CI OCI builds bind the revision label to the selected source
+(or the event SHA for ordinary CI), recheck HEAD and tracked file integrity
+before building, and require that revision in each required platform config
+and the loaded local image before further tests. This is a revision metadata
+check, not proof that generated or ignored build-context files are absent.
+Android and Windows unsigned build jobs check out the source and
 have no signing environment or signing secrets; fresh signing runners check
 out the trusted workflow identity. Publication preparation also checks out
 the workflow; the source SBOM and build jobs check out the source. OCI

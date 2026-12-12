@@ -195,8 +195,10 @@ def _elf_machine(header: bytes, *, binary: str, platform: str) -> int:
     return int.from_bytes(header[18:20], byte_order)
 
 
-def verify_oci_binaries(path: Path, required: set[str]) -> dict[str, dict[str, int]]:
-    """Verify each required Linux image contains all required Go binaries for its declared CPU arch."""
+def verify_oci_binaries(path: Path, required: set[str], *, expected_revision: str | None = None) -> dict[str, dict[str, int]]:
+    """Verify required Linux binaries, platform metadata and optional source revision."""
+    if expected_revision is not None and not re.fullmatch(r"[0-9a-f]{40}", expected_revision):
+        raise ValueError("Invalid expected OCI revision")
     if not required:
         raise ValueError("At least one required platform must be supplied")
     for platform in required:
@@ -240,6 +242,12 @@ def verify_oci_binaries(path: Path, required: set[str]) -> dict[str, dict[str, i
                     f"{config.get('os') if isinstance(config, dict) else None}/"
                     f"{config.get('architecture') if isinstance(config, dict) else None}"
                 )
+
+            if expected_revision is not None:
+                settings = config.get("config")
+                labels = settings.get("Labels") if isinstance(settings, dict) else None
+                if not isinstance(labels, dict) or labels.get("org.opencontainers.image.revision") != expected_revision:
+                    raise ValueError(f"OCI {platform} image revision does not match the selected source")
 
             layers = manifest.get("layers")
             if not isinstance(layers, list):
@@ -300,15 +308,18 @@ def main() -> int:
         metavar="OS/ARCH",
         help="required platform; may be repeated",
     )
+    parser.add_argument("--revision", help="Expected exact source commit SHA for every required image")
     args = parser.parse_args()
     required = set(args.required)
     try:
         found = verify_oci_archive(args.archive, required)
-        binaries = verify_oci_binaries(args.archive, required)
+        binaries = verify_oci_binaries(args.archive, required, expected_revision=args.revision)
     except (OSError, tarfile.TarError, json.JSONDecodeError, ValueError) as exc:
         parser.error(str(exc))
     print(f"Verified OCI platforms: {', '.join(sorted(required))}")
     print(f"Verified Go binary architectures: {', '.join(sorted(binaries))}")
+    if args.revision is not None:
+        print(f"Verified OCI source revision: {args.revision}")
     print(f"Additional OCI platforms: {', '.join(sorted(found - required)) or 'none'}")
     return 0
 

@@ -96,6 +96,20 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             self.assertNotEqual(noncanonical.returncode, 0)
             self.assertFalse(output.exists())
 
+    def test_ci_oci_builds_use_the_selected_checkout_revision(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        job = workflow.split('  container:\n', 1)[1]
+        steps = ('Build multi-platform OCI archive (amd64 + arm64) and populate local build cache',
+                 'Load amd64 image from local build cache for smoke test and Trivy scan')
+        for name in steps:
+            step = job.split('      - name: '+name+'\n', 1)[1].split('\n\n      - name:',1)[0]
+            self.assertIn('SOURCE_SHA: ${{ inputs.release_sha || github.sha }}',step)
+            self.assertIn('--build-arg HYPERCORD_REVISION="$SOURCE_SHA"',step)
+            self.assertIn('"$(git rev-parse --verify HEAD)" == "$SOURCE_SHA"',step)
+            self.assertNotIn('HYPERCORD_REVISION="$GITHUB_SHA"',step)
+        self.assertIn('--revision "$SOURCE_SHA"',job)
+        self.assertIn('org.opencontainers.image.revision',job)
+
     def test_release_jobs_verify_exact_source_tree_before_build(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         expected_jobs = {'android-build', 'android-release', 'windows-build', 'windows-release', 'linux-release', 'mcp-cli-release',

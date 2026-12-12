@@ -768,14 +768,19 @@ jobs:
 
       - name: Build multi-platform OCI archive (amd64 + arm64) and populate local build cache
         shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.release_sha || github.sha }}
         run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse --verify HEAD)" == "$SOURCE_SHA" ]] || { echo '::error::OCI build checkout differs from the selected source.'; exit 1; }
+          git diff --quiet HEAD -- || { echo '::error::OCI build source has tracked changes.'; exit 1; }
           image="$RUNNER_TEMP/hypercord-multiarch.oci.tar"
           cache_dir="$RUNNER_TEMP/buildx-cache"
           mkdir -p "$cache_dir"
           docker buildx build \
             --platform linux/amd64,linux/arm64 \
             --build-arg HYPERCORD_VERSION="$(cat VERSION)" \
-            --build-arg HYPERCORD_REVISION="$GITHUB_SHA" \
+            --build-arg HYPERCORD_REVISION="$SOURCE_SHA" \
             --provenance=true \
             --sbom=true \
             --cache-to "type=local,dest=$cache_dir,mode=max" \
@@ -784,19 +789,26 @@ jobs:
           test -s "$image"
           python3 scripts/verify_oci_platforms.py "$image" \
             --require linux/amd64 \
-            --require linux/arm64
+            --require linux/arm64 \
+            --revision "$SOURCE_SHA"
 
       - name: Load amd64 image from local build cache for smoke test and Trivy scan
         shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.release_sha || github.sha }}
         run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse --verify HEAD)" == "$SOURCE_SHA" ]] || { echo '::error::OCI build checkout differs from the selected source.'; exit 1; }
+          git diff --quiet HEAD -- || { echo '::error::OCI build source has tracked changes.'; exit 1; }
           docker buildx build \
             --platform linux/amd64 \
             --build-arg HYPERCORD_VERSION="$(cat VERSION)" \
-            --build-arg HYPERCORD_REVISION="$GITHUB_SHA" \
+            --build-arg HYPERCORD_REVISION="$SOURCE_SHA" \
             --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache" \
             --load \
             --tag hypercord:ci \
             .
+          [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' hypercord:ci)" == "$SOURCE_SHA" ]] || { echo '::error::Loaded OCI image revision differs from the selected source.'; exit 1; }
 
       - name: Verify packaged Go and Geist notices in the built container
         shell: bash

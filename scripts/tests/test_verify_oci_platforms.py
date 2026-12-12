@@ -80,6 +80,7 @@ def make_oci_binary_archive(
     include_monitor: bool = True,
     monitor_arm64_machine: int = 183,
     arm64_config_arch: str = "arm64",
+    revisions: dict | None = None,
 ) -> None:
     blobs = {}
     descriptors = []
@@ -91,7 +92,10 @@ def make_oci_binary_archive(
 
     for architecture, machine in (("amd64", 62), ("arm64", arm64_machine)):
         config_arch = arm64_config_arch if architecture == "arm64" else architecture
-        config_digest = add_blob(_json_bytes({"os": "linux", "architecture": config_arch}))
+        config = {"os": "linux", "architecture": config_arch}
+        if revisions is not None and architecture in revisions:
+            config["config"] = {"Labels": {"org.opencontainers.image.revision": revisions[architecture]}}
+        config_digest = add_blob(_json_bytes(config))
 
         layer_buffer = io.BytesIO()
         with tarfile.open(fileobj=layer_buffer, mode="w:gz") as layer:
@@ -243,6 +247,24 @@ class OciPlatformVerifierTests(unittest.TestCase):
             found["linux/arm64"],
             {"hypercord-server": 183, "hypercord-mcp": 183, "hypercord-kanban-bot": 183, "hypercord-monitor-migrate": 183},
         )
+
+    def test_checks_revision_of_every_required_platform(self):
+        expected = "a" * 40
+        required = {"linux/amd64", "linux/arm64"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "image.oci.tar"
+            make_oci_binary_archive(path, revisions={"amd64": expected, "arm64": expected})
+            self.assertEqual(set(verify_oci_binaries(path, required, expected_revision=expected)), required)
+            for arm64 in ("b" * 40, None, 123, ""):
+                with self.subTest(arm64=arm64):
+                    make_oci_binary_archive(path, revisions={"amd64": expected, "arm64": arm64})
+                    with self.assertRaisesRegex(ValueError, "linux/arm64.*revision"):
+                        verify_oci_binaries(path, required, expected_revision=expected)
+            make_oci_binary_archive(path, revisions={"amd64": expected})
+            with self.assertRaisesRegex(ValueError, "linux/arm64.*revision"):
+                verify_oci_binaries(path, required, expected_revision=expected)
+            with self.assertRaisesRegex(ValueError, "Invalid expected OCI revision"):
+                verify_oci_binaries(path, required, expected_revision="wrong")
 
     def test_rejects_go_binary_with_wrong_target_architecture(self):
         with tempfile.TemporaryDirectory() as tmp:
