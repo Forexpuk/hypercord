@@ -50,6 +50,24 @@ jobs:
       - name: Verify required executable file modes
         run: python3 -m unittest discover -s scripts/tests -p 'test_repository_file_modes.py' -v
 
+      - name: Test licensing scope and package metadata
+        run: python3 -m unittest discover -s scripts/tests -p 'test_licensing.py' -v
+
+      - name: Test upstream admission evidence tooling
+        run: python3 -m unittest discover -s scripts/tests -p 'test_upstream_admission.py' -v
+
+      - name: Test Alpine package source inventory
+        run: python3 -m unittest discover -s scripts/tests -p 'test_alpine_source_inventory.py' -v
+
+      - name: Test Cargo notice collector
+        run: python3 -m unittest discover -s scripts/tests -p 'test_collect_cargo_notices.py' -v
+
+      - name: Test Android notice collector
+        run: python3 -m unittest discover -s scripts/tests -p 'test_collect_android_notices.py' -v
+
+      - name: Test Windows notice collector
+        run: python3 -m unittest discover -s scripts/tests -p 'test_collect_windows_notices.py' -v
+
       - name: Test one-line client and server installers
         run: python3 -m unittest discover -s scripts/tests -p 'test_installers.py' -v
 
@@ -162,6 +180,10 @@ jobs:
         working-directory: web
         run: npm ci
 
+      - name: Test web client licence inventory tooling
+        working-directory: web
+        run: npm run test:license
+
       - name: Set up Go for architecture source scanner
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -199,6 +221,21 @@ jobs:
         working-directory: web
         run: npm run build
 
+      - name: Collect browser bundle third-party notices
+        working-directory: web
+        run: npm run license:collect
+
+      - name: Verify packaged web licence notices
+        run: |
+          test -s web/out/licenses/CLIENT_LICENSE_INVENTORY.json
+          test -s web/out/licenses/THIRD_PARTY_NOTICES.txt
+
+      - name: Verify packaged Geist font licence
+        run: |
+          cmp web/public/fonts/OFL.txt web/out/fonts/OFL.txt
+          cmp web/public/fonts/geist-local.woff2 web/out/fonts/geist-local.woff2
+          cmp web/public/fonts/geist-mono-local.woff2 web/out/fonts/geist-mono-local.woff2
+
       - name: Upload generated static site for server E2E
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -234,6 +271,11 @@ jobs:
         with:
           name: hypercord-web-static
           path: web/out
+
+      - name: Verify downloaded static site retains third-party notices
+        run: |
+          test -s web/out/licenses/CLIENT_LICENSE_INVENTORY.json
+          test -s web/out/licenses/THIRD_PARTY_NOTICES.txt
 
       - name: Set up Node.js for live browser E2E
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -276,9 +318,18 @@ jobs:
         with:
           dependency-graph: disabled
 
+      - name: Collect debug Android runtime licence candidates
+        shell: bash
+        run: |
+          (cd android && ./gradlew --dependency-verification=strict :app:exportDebugRuntimeNoticeInputs --no-configuration-cache --no-daemon --stacktrace)
+          python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/debug.json --lock android/app/gradle.lockfile --supplements android/third-party-notices --verification android/gradle/verification-metadata.xml --out android/app/build/generated/licenseAssets/debug/hypercord-licenses
+
       - name: Lint, test, and build Android debug APK
         working-directory: android
         run: ./gradlew --dependency-verification=strict :app:lintDebug :app:testDebugUnitTest :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Verify packaged debug Android licence notices
+        run: python3 scripts/collect_android_notices.py verify --apk android/app/build/outputs/apk/debug/app-debug.apk --out android/app/build/generated/licenseAssets/debug/hypercord-licenses
 
       - name: Upload Android debug build for testing
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -321,19 +372,27 @@ jobs:
           --no-restore
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:HyperCordExportLicenseInputs=true
           -o artifacts/windows
+
+      - name: Collect exact Windows publish package notice candidates
+        run: python scripts/collect_windows_notices.py --assets windows/obj/project.assets.json --lock windows/packages.lock.json --runtime-inputs windows/obj/hypercord-runtime-notice-inputs.txt --out artifacts/windows/HyperCord-windows-notices.zip
 
       - name: Upload Windows x64 build for testing
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hypercord-windows-x64
-          path: artifacts/windows/HyperCord.exe
+          path: |
+            artifacts/windows/HyperCord.exe
+            artifacts/windows/HyperCord-windows-notices.zip
           if-no-files-found: error
           retention-days: 7
 
   linux:
     name: Client / Linux Desktop (Rust)
-    runs-on: ubuntu-latest
+    # Keep the native WebKitGTK build on the validated 24.04 image; ubuntu-latest
+    # migrated to 26.04 and the current runner did not expose the Ubuntu apt indexes.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout
@@ -359,11 +418,22 @@ jobs:
         working-directory: linux
         run: cargo build --release --features tauri-gui --locked
 
+      - name: Collect Rust candidate notices and ELF dependency metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo metadata --manifest-path linux/Cargo.toml --locked --format-version 1 --features tauri-gui --filter-platform x86_64-unknown-linux-gnu > "$RUNNER_TEMP/cargo-license-metadata.json"
+          python3 scripts/collect_cargo_notices.py --metadata "$RUNNER_TEMP/cargo-license-metadata.json" --out linux/target/release/licenses --supplements linux/third-party-notices --lock linux/Cargo.lock
+          readelf -d linux/target/release/hypercord-linux > linux/target/release/licenses/ELF_DYNAMIC.txt
+          test -s linux/target/release/licenses/RUST_THIRD_PARTY_NOTICES.txt
+          test -s linux/target/release/licenses/CARGO_LICENSE_INVENTORY.json
+
       - name: Package Linux desktop artifact
         shell: bash
         run: |
           mkdir -p artifacts/linux
-          tar -C linux/target/release -czf artifacts/linux/HyperCord-linux-x86_64.tar.gz hypercord-linux
+          tar -C linux/target/release -czf artifacts/linux/HyperCord-linux-x86_64.tar.gz hypercord-linux licenses
+          tar -tzf artifacts/linux/HyperCord-linux-x86_64.tar.gz | grep -Fx licenses/RUST_THIRD_PARTY_NOTICES.txt
 
       - name: Upload Linux x86_64 build for testing
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -472,6 +542,16 @@ jobs:
             --tag hypercord:ci \
             .
 
+      - name: Verify packaged Go and Geist notices in the built container
+        shell: bash
+        run: |
+          docker run --rm --entrypoint /bin/sh hypercord:ci -ec '
+            cd /usr/share/licenses/hypercord/go
+            test -s LICENSE && test -s PATENTS && test -s THIRD_PARTY_NOTICES.txt
+            sha256sum -c SHA256SUMS
+            test -s /app/web/out/fonts/OFL.txt
+          '
+
       - name: Test TURN secret rotation with real Docker containers
         run: sudo bash deploy/tests/turn-secret-rotation.e2e.sh
 
@@ -573,6 +653,33 @@ jobs:
             aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
             image --scanners vuln --pkg-types os,library \
             --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 hypercord:ci
+
+      - name: Generate container image licence report
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy-license-cache"
+          docker run --rm \
+            -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -v "$RUNNER_TEMP/trivy-license-cache:/root/.cache" \
+            -w /work \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            image --scanners license --pkg-types os,library \
+            --format json --output /work/hypercord-container-license-report.json hypercord:ci
+
+      - name: Record Alpine source provenance from the scanned image
+        run: bash scripts/capture-alpine-source-inventory.sh hypercord:ci amd64 hypercord-container-license-report.json alpine-ci-inventory
+
+      - name: Upload container image licence report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-container-license-inventory
+          path: |
+            hypercord-container-license-report.json
+            alpine-ci-inventory/installed.txt
+            alpine-ci-inventory/source-map.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: End-to-end test release image promotion and immutability
         run: bash scripts/tests/e2e/release-image-promotion.sh

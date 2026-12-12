@@ -120,6 +120,9 @@ func (s *Server) registerWhiteboardTools(board whiteboardToolPort) {
 			if err != nil || len(dataBytes) > 128*1024 {
 				return nil, fmt.Errorf("%w: invalid or oversized data", errInvalidParams)
 			}
+			if err := s.requireActorPermission(actor, func(p store.UserPermissions) bool { return p.CanUseWhiteboard }, "use_whiteboard"); err != nil {
+				return nil, err
+			}
 			now := time.Now().Unix()
 			el := store.WhiteboardElement{
 				ID:        id,
@@ -163,6 +166,9 @@ func (s *Server) registerWhiteboardTools(board whiteboardToolPort) {
 			if boardID == "" {
 				boardID = "default"
 			}
+			if err := s.requireActorPermission(actor, func(p store.UserPermissions) bool { return p.CanUseWhiteboard }, "use_whiteboard"); err != nil {
+				return nil, err
+			}
 			event, err := board.Delete(id, boardID, actor.UserID)
 			if err != nil {
 				return nil, err
@@ -190,6 +196,9 @@ func (s *Server) registerWhiteboardTools(board whiteboardToolPort) {
 			}
 			if boardID == "" {
 				boardID = "default"
+			}
+			if err := s.requireActorPermission(actor, func(p store.UserPermissions) bool { return p.CanUseWhiteboard }, "use_whiteboard"); err != nil {
+				return nil, err
 			}
 			event, err := board.Clear(boardID, actor.UserID)
 			if err != nil {
