@@ -17,6 +17,33 @@ licence and provide their complete corresponding source code free of charge.
 Commercialisation is prohibited; see LICENSE for the permitted internal use,
 unconditional donations and independent plugin boundaries.
 
+## Proposed repository scope (Section 1)
+
+The following path list defines the proposed first-party scope for review, not a
+record of cleared rights or an effective grant. Only material owned or authorised
+by the relevant licensor and included in the exact rights record verified under
+Section 7 may be released under HNCL. A matching path is not evidence of ownership.
+
+Candidate first-party source, build, deployment, tests, configuration and documentation:
+
+- `android/`, `deploy/`, `linux/`, `scripts/`, `security/`, `server/`, `web/`, `windows/`.
+- `plugins/packages/`, `plugins/sdk/`, `plugins/templates/` and `plugins/README.md`.
+- `.githooks/`, `.github/actions/`, `.github/workflows/` and `.github/PULL_REQUEST_TEMPLATE.md`.
+- `docs/`, `changelogs/`, and root files `AGENTS.md`, `AI_CONTRIBUTORS.md`, `AUTHORS.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `NOTICE.md`, `README.md`, `SECURITY.md`, `SPEC.md`, `TRADEMARKS.md`.
+- Root build and configuration files `.dockerignore`, `.env.example`, `.gitattributes`, `.gitignore`, `.gitleaks-baseline.json`, `.gitleaks.toml`, `.release-please-manifest.json`, `Directory.Build.props`, `Dockerfile`, `VERSION`, `release-please-config.json`, and repository configuration `.github/dependabot.yml`, `.github/zizmor-1.33.1.txt`.
+
+Exclusions take precedence over those candidate paths:
+
+- All independently licensed and third-party material, including `android/gradlew`, `android/gradlew.bat`, `android/gradle/wrapper/gradle-wrapper.jar`, `android/third-party-notices/`, `linux/third-party-notices/` and `web/public/fonts/`. Preserve their original terms and notices; third-party evidence records are not newly licensed by their inclusion in this repository.
+- Branding, images, fonts, media, logos and trademarks, including `hypercord_banner.png`, `linux/icons/`, `web/public/favicon.svg`, and Android launcher artwork `android/app/src/main/res/drawable/ic_launcher_fg.xml` and `android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml`, unless expressly authorised by a separate applicable notice.
+- Generated metadata and build outputs, including `web/next-env.d.ts`, `web/.next/`, `web/out/`, dependency caches, generated notice inventories, APKs, archives, native executables and container images, are not blanket-licensed by their paths. A generated or bundled distribution can include both cleared first-party material under HNCL and independently licensed components under their own terms; review the actual inputs, output and accompanying notices before distribution. The tracked `linux/dist/index.html` is a source placeholder, not a blanket grant for generated Linux distribution contents.
+- Material outside the listed candidate paths, material of unconfirmed provenance anywhere in those paths, and independently licensed plugins or contributions are not included by default. Existing valid rights remain intact. The four HNCL licence files state proposed terms; they are not evidence of rights clearance.
+
+Before adoption, record the exact revision and authorised file or material scope,
+including any exclusions within the listed paths, the applicable rights holders
+and their necessary permissions. Keep unverified material outside the grant.
+Until then, the reservation and draft status above remain in force.
+
 ## Third-party components
 
 This notice is not a complete third-party licence inventory. Before publishing a release or redistributing a binary, maintainers must review all shipped dependencies and assets across Go, npm, Cargo, NuGet, Gradle, containers, and other packaging systems, and include every required licence text, copyright notice, attribution, and source offer. An SBOM or automated licence scan alone does not establish that all licence obligations have been satisfied. Machine-generated reports are triage inputs: reviewers must verify the actual licence texts, declared SPDX expressions, distribution terms, and bundled assets, including fonts and media that package scanners may not identify.

@@ -120,6 +120,19 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("Independent plugins may be commercial or proprietary", plugins)
         self.assertIn("do not contain or adapt protected HyperCord code", plugins)
 
+    def test_proposed_scope_has_explicit_boundaries(self) -> None:
+        notice = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
+        scope = notice.split("## Proposed repository scope (Section 1)\n", 1)[1].split("## Third-party components\n", 1)[0]
+        candidates, exclusions = scope.split("Exclusions take precedence over those candidate paths:", 1)
+        for path in ("android/", "deploy/", "linux/", "scripts/", "security/", "server/", "web/", "windows/", "plugins/packages/", "plugins/sdk/", "plugins/templates/", "plugins/README.md", "docs/", "changelogs/", ".github/workflows/"):
+            self.assertIn(f"`{path}`", candidates)
+        for path in ("android/gradlew", "android/gradlew.bat", "android/gradle/wrapper/gradle-wrapper.jar", "android/third-party-notices/", "linux/third-party-notices/", "web/public/fonts/", "hypercord_banner.png", "linux/icons/", "web/public/favicon.svg", "web/next-env.d.ts", "web/.next/", "web/out/"):
+            self.assertIn(f"`{path}`", exclusions)
+        self.assertIn("A matching path is not evidence of ownership.", " ".join(candidates.split()))
+        self.assertIn("Keep unverified material outside the grant.", " ".join(exclusions.split()))
+        self.assertIn("Existing valid rights remain intact.", " ".join(exclusions.split()))
+        self.assertIn("NOTICE.md#proposed-repository-scope-section-1", (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8"))
+
     def test_obsolete_founder_model_removed(self) -> None:
         for path in ("FOUNDERS_AGREEMENT.md", "GOVERNANCE.md", "docs/PLAN-founder-independence.md", "docs/UPSTREAM_ADMISSION.md", "scripts/upstream_admission.py", "scripts/tests/test_upstream_admission.py"):
             self.assertFalse((ROOT / path).exists(), path)

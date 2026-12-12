@@ -3,6 +3,7 @@
 HyperCord proposes the [HyperCord Non-Commercial License 1.0](LICENSE)
 (HNCL-1.0) for its first-party code and documentation, including the plugin
 SDK and templates. Third-party material retains its own licence and notices.
+See [the proposed repository scope and exclusions](NOTICE.md#proposed-repository-scope-section-1). A candidate path is not proof of rights clearance.
 
 The licence is a draft until adopted under its Section 7. Contributions do
 not activate it by themselves. Before acceptance, identify the exact
