@@ -210,3 +210,7 @@
 ## Original OCI attempt custody
 - Independently discover and authenticate the original OCI workflow via exact completed Actions attempt and publisher steps; pin both cryptographic predicates to the discovered workflow SHA before accepting reuse. Historical admission remains closed, no digest-only fallback.
 - 176 infrastructure, 45 release, 35 licensing, 12 SARIF and seven Gitleaks tests passed. Real hosted nonrelease cross-run attestation/metadata fixture passed; no actual release OCI verified. Prior exact-head CodeQL now reports one remaining contextual WebView JavaScript rule, no suppression.
+
+## Explicit release dispatch reservations
+- Pin the release manager policy checkout to its workflow commit and independently reserve the selected source and observed release workflow SHA. Require an exact paired reservation when supplied; historical admission still refused. No change to release or activation permissions.
+- 176 infrastructure, 46 release, 35 licensing, 12 SARIF and seven Gitleaks tests passed. Actual hosted read-only checkout/admission fixture passed; no actual release dispatched.

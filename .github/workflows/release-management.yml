@@ -28,10 +28,10 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - name: Checkout main
+      - name: Checkout trusted release management policy
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: main
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
 
       - name: Require exact lowercase release opt-in
@@ -48,10 +48,12 @@ jobs:
       - name: Require the canonical main branch
         shell: bash
         run: |
-          if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo '::error::Release management must run against main.'
-            exit 1
-          fi
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release-management.yml@refs/heads/main ]] || { echo '::error::Release management must run against canonical main.'; exit 1; }
+          [[ "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || { echo '::error::Unexpected release management event.'; exit 1; }
+          [[ "$GITHUB_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Release management checkout differs from its trusted workflow commit.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release management policy checkout is not clean.'; exit 1; }
 
       - name: Require the Release Please credential
         env:
@@ -115,15 +117,17 @@ jobs:
           # is only a preflight: main can advance between GET and POST, so
           # the exact returned run identity and release admission still bind it.
           main_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main")"
-          jq -e --arg sha "$tag_sha" '.ref == "refs/heads/main" and .object.type == "commit" and .object.sha == $sha' <<<"$main_ref" >/dev/null || {
+          jq -e '.ref == "refs/heads/main" and .object.type == "commit" and (.object.sha | type == "string")' <<<"$main_ref" >/dev/null
+          workflow_sha="$(jq -er '.object.sha' <<<"$main_ref")"
+          [[ "$workflow_sha" =~ ^[0-9a-f]{40}$ && "$workflow_sha" == "$tag_sha" ]] || {
             echo '::error::Reserved release commit no longer matches main. Preserve the draft/tag; historical-source admission is not supported by this workflow.'
             exit 1
           }
 
           # Ask the versioned dispatch API for the exact run identity rather
           # than discovering an unrelated concurrent run by time or main SHA.
-          response="$(jq -nc --arg tag "$RELEASE_TAG" --arg sha "$tag_sha" \
-            '{ref:"main",inputs:{release_tag:$tag,expected_source_sha:$sha}}' | \
+          response="$(jq -nc --arg tag "$RELEASE_TAG" --arg sha "$tag_sha" --arg workflow "$workflow_sha" \
+            '{ref:"main",inputs:{release_tag:$tag,expected_source_sha:$sha,expected_workflow_sha:$workflow}}' | \
             gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
               "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches" --input -)"
           run_id="$(jq -er '.workflow_run_id | select(type == "number" and . > 0 and floor == .)' <<<"$response")"
@@ -140,19 +144,19 @@ jobs:
             echo '::error::The exact returned release run could not be read.'
             exit 1
           fi
-          # Keep the existing source==workflow identity policy. A historical
-          # draft that differs from the dispatch SHA must still fail closed.
+          # The returned run identifies the workflow commit, not the selected
+          # source. The release admission independently validates both inputs.
           verify_run_identity() {
-            jq -e --argjson id "$run_id" --arg repo "$GITHUB_REPOSITORY" --arg sha "$tag_sha" \
+            jq -e --argjson id "$run_id" --arg repo "$GITHUB_REPOSITORY" --arg workflow "$workflow_sha" \
               '.id == $id and .repository.full_name == $repo and .head_repository.full_name == $repo
-               and .head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch"
+               and .head_sha == $workflow and .head_branch == "main" and .event == "workflow_dispatch"
                and .path == ".github/workflows/release.yml" and .run_attempt == 1' >/dev/null
           }
           verify_run_identity <<<"$run" || {
             echo '::error::The returned release run does not match the reserved commit and trusted main workflow.'
             exit 1
           }
-          echo "Waiting for exact release workflow run $run_id ($RELEASE_TAG, source $tag_sha)."
+          echo "Waiting for exact release workflow run $run_id ($RELEASE_TAG, source $tag_sha, workflow $workflow_sha)."
           gh run watch "$run_id" --exit-status --interval 10
           final_run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")"
           verify_run_identity <<<"$final_run"

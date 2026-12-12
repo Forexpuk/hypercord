@@ -699,17 +699,22 @@ STAGE production-like.
 ## Release candidate and accepted publication (prepared, disabled)
 
 Release Please reserves the immutable Git version tag and unpublished draft. The
-manager uses the versioned GitHub workflow dispatch API (`2026-03-10`) to
-obtain the exact returned run ID, passes the reserved source SHA and checks
-that run's repository, workflow, branch, source and initial attempt before
-and after waiting for success. It does not discover a release run by scanning
-recent runs. Before dispatch, the manager checks the authenticated current
-main ref against the reserved commit; a known mismatch stops without sending
-a candidate dispatch. The returned run ID is recorded for diagnosis even
-if subsequent admission fails. The preflight is not atomic with dispatch,
-so the exact run identity checks remain mandatory. The release validates
-its actual checkout, canonical tag and optional expected source before
-running reusable CI/Security jobs. Admission supplies the selected source
+manager pins its own policy checkout to the canonical workflow commit and
+verifies the clean checkout before invoking Release Please. It uses the
+versioned GitHub workflow dispatch API (`2026-03-10`) to obtain the exact
+returned run ID. It passes both the reserved source SHA and the observed
+main workflow SHA, and checks the returned run's repository, workflow path,
+branch, workflow SHA and initial attempt before and after waiting for success.
+It does not discover a release run by scanning recent runs. Before dispatch,
+the manager checks the authenticated current main ref against the reserved
+commit; a known mismatch stops without sending a candidate dispatch. The
+returned run ID is recorded for diagnosis even if subsequent admission fails.
+The preflight is not atomic with dispatch, so the exact run identity checks
+remain mandatory. The release validates its actual checkout, canonical tag
+and supplied reservations before running reusable CI/Security jobs. An
+explicit workflow reservation requires a source reservation. Manual dispatch
+without reservations, or with only the previous optional source reservation,
+retains the existing same-SHA policy. Admission supplies the selected source
 commit/tree and trusted workflow commit/tree separately. All 17 reusable
 jobs explicitly select their assigned identity: the static workflow audit
 and SARIF severity gate check out the workflow commit; the Gitleaks and

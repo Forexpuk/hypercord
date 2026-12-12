@@ -78,6 +78,18 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                 env=dict(env, GITHUB_SHA=release_sha, EXPECTED_SOURCE_SHA=release_sha), capture_output=True, text=True)
             self.assertEqual(exact.returncode, 0, exact.stderr + exact.stdout)
             output.unlink()
+            for expected, source in ((later_sha, release_sha), ('invalid', release_sha), (release_sha, '')):
+                with self.subTest(expected_workflow=expected, expected_source=source):
+                    refused = subprocess.run(['bash', '-c', script], cwd=repo,
+                        env=dict(env, GITHUB_SHA=release_sha, EXPECTED_SOURCE_SHA=source, EXPECTED_WORKFLOW_SHA=expected),
+                        capture_output=True, text=True)
+                    self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
+                    self.assertFalse(output.exists())
+            bound = subprocess.run(['bash', '-c', script], cwd=repo,
+                env=dict(env, GITHUB_SHA=release_sha, EXPECTED_SOURCE_SHA=release_sha, EXPECTED_WORKFLOW_SHA=release_sha),
+                capture_output=True, text=True)
+            self.assertEqual(bound.returncode, 0, bound.stdout + bound.stderr)
+            output.unlink()
             git('tag', 'v01.2.3', release_sha)
             noncanonical = subprocess.run(['bash', '-c', script], cwd=repo,
                 env=dict(env, GITHUB_SHA=release_sha, REQUESTED_TAG='v01.2.3'), capture_output=True, text=True)
@@ -363,7 +375,7 @@ elif any(arg.endswith('/git/ref/heads/main') for arg in args):
 elif any(arg.endswith('/dispatches') for arg in args):
     assert '-H' in args and 'X-GitHub-Api-Version: 2026-03-10' in args
     body = json.load(sys.stdin)
-    assert body == {'ref': 'main', 'inputs': {'release_tag': 'v1.2.3', 'expected_source_sha': sha}}
+    assert body == {'ref': 'main', 'inputs': {'release_tag': 'v1.2.3', 'expected_source_sha': sha, 'expected_workflow_sha': sha}}
     print(os.environ['DISPATCH_REPLY'])
 elif any(arg.endswith('/actions/runs/42') for arg in args):
     calls = [json.loads(line) for line in Path(os.environ['TRACE']).read_text().splitlines()]
@@ -419,6 +431,40 @@ else:
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     calls = [json.loads(line) for line in trace.read_text().splitlines()]
                     self.assertTrue(any(c[:3] == ['run', 'watch', '42'] for c in calls))
+
+    def test_release_manager_pins_its_own_policy_checkout(self):
+        workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
+        checkout = workflow.split('      - name: Checkout trusted release management policy\n', 1)[1].split('\n\n',1)[0]
+        self.assertIn('ref: ${{ github.workflow_sha }}', checkout)
+        self.assertIn('persist-credentials: false', checkout)
+        step = workflow.split('      - name: Require the canonical main branch\n',1)[1].split('\n\n      - name:',1)[0]
+        self.assertLess(workflow.index('      - name: Require the canonical main branch'), workflow.index('      - name: Require the Release Please credential'))
+        script = '\n'.join(line[10:] for line in step.split('        run: |\n',1)[1].splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=repo, text=True, stderr=subprocess.DEVNULL).strip()
+            git('init','-q')
+            git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','--allow-empty','-m','policy')
+            sha=git('rev-parse','HEAD')
+            base=dict(os.environ,GITHUB_REPOSITORY='Forexpuk/hypercord',GITHUB_REF='refs/heads/main',
+                      GITHUB_WORKFLOW_REF='Forexpuk/hypercord/.github/workflows/release-management.yml@refs/heads/main',
+                      GITHUB_EVENT_NAME='push',GITHUB_SHA=sha,GITHUB_WORKFLOW_SHA=sha)
+            def check(accepted=False, **changes):
+                result=subprocess.run(['bash','-c',script],cwd=repo,env=dict(base,**changes),capture_output=True,text=True)
+                self.assertEqual(result.returncode==0,accepted,result.stdout+result.stderr)
+            check(accepted=True)
+            check(accepted=True,GITHUB_EVENT_NAME='workflow_dispatch')
+            for field,value in (('GITHUB_SHA','a'*40),('GITHUB_WORKFLOW_SHA','a'*40),('GITHUB_REPOSITORY','Other/hypercord'),
+                                ('GITHUB_REF','refs/heads/feature'),('GITHUB_EVENT_NAME','pull_request'),('GITHUB_WORKFLOW_REF','other')):
+                with self.subTest(field=field): check(**{field:value})
+            (repo/'unexpected').write_text('untracked input')
+            check()
+            (repo/'unexpected').unlink()
+            git('-c','user.name=Test','-c','user.email=test@example.invalid','commit','--allow-empty','-m','new main')
+            check()
+            git('checkout','--detach',sha)
+            check(accepted=True)
 
     def test_release_manager_opt_in_requires_exact_lowercase_true(self):
         workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')

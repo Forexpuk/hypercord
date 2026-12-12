@@ -11,6 +11,10 @@ on:
         description: Optional full commit SHA reserved by release management
         required: false
         type: string
+      expected_workflow_sha:
+        description: Optional exact trusted main workflow SHA observed by release management
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -55,11 +59,17 @@ jobs:
         env:
           REQUESTED_TAG: ${{ inputs.release_tag }}
           EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          EXPECTED_WORKFLOW_SHA: ${{ inputs.expected_workflow_sha }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Release workflows must be dispatched from canonical main.'; exit 1; }
           workflow_sha="$GITHUB_WORKFLOW_SHA"
           [[ "$workflow_sha" =~ ^[0-9a-f]{40}$ && "$workflow_sha" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$workflow_sha" ]] || { echo '::error::Release checkout differs from the trusted workflow commit.'; exit 1; }
+          if [[ -n "${EXPECTED_WORKFLOW_SHA:-}" ]]; then
+            [[ "$EXPECTED_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$workflow_sha" == "$EXPECTED_WORKFLOW_SHA" && -n "${EXPECTED_SOURCE_SHA:-}" ]] || {
+              echo '::error::Release workflow differs from the reserved workflow commit, or its source reservation is missing.'; exit 1;
+            }
+          fi
           workflow_tree="$(git rev-parse --verify 'HEAD^{tree}')"
           [[ "$workflow_tree" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid workflow tree identity.'; exit 1; }
           release_tag="${REQUESTED_TAG:-}"
