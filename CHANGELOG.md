@@ -1,5 +1,7 @@
 # Changelog
 
+Legal maintenance: [Independent public licence adoption](changelogs/2026-12-12-independent-public-licence-adoption.md) (no product release or licence adoption).
+
 Security maintenance: [Dynamic voice media-key acceptance and installation fencing](changelogs/2026-12-12-voice-key-acceptance-guard.md) (no product release).
 
 Security: [Configured WebAuthn origins and default-port normalization](changelogs/2026-12-12-webauthn-origin-policy.md).
@@ -27,6 +29,8 @@ Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-1
 - **Web reliability:** Pending encrypted outbox entries are retained when their room-key epoch has not yet been loaded. The ciphertext remains queued, and the existing encrypted-pending placeholder is shown when the historical epoch is not yet available at restore time.
 - **Web session isolation:** Outbox restoration requires an exact active user/device match; pending entries from another user or device are not restored. The existing send-time ownership check remains in place.
 - No product version bump or release is included.
+
+Storage maintenance: [Durable blob deletion queue, atomic ID reuse and bounded retry behavior](changelogs/2026-12-12-durable-blob-deletion-retries.md) (no product release).
 
 ## Unreleased
 
