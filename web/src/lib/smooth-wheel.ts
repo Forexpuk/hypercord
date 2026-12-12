@@ -3,7 +3,14 @@ import { wheelDecay, latestDuration, type ScrollLevel } from "./scroll-preferenc
 const MOTION = "(prefers-reduced-motion: reduce)";
 const SURFACES = ".shell, .ctx-menu, dialog.studio-window";
 const NATIVE_CONTROLS = "select, input[type=range], input[type=number]";
-const CANCEL_EVENTS = ["pointerdown", "touchstart", "keydown", "close"] as const;
+const CANCEL_EVENTS = ["pointerdown", "touchstart", "keydown"] as const;
+
+// A dialog's close event can be queued until after a new gesture begins in
+// another surface (or even after the same dialog reopens).
+function closedDialog(event: Event): HTMLDialogElement | null {
+  const target = event.target;
+  return target instanceof HTMLDialogElement && !target.open ? target : null;
+}
 
 function instantScroll(el: HTMLElement, left: number, top: number) {
   if (typeof el.scrollTo === "function") {
@@ -93,12 +100,22 @@ export function attachSmoothWheelScroll(doc: Document, level: ScrollLevel): () =
       if (el.matches(SURFACES)) { stop(); return; }
     }
   };
+  const stopClosed = (event: Event) => {
+    const dialog = closedDialog(event);
+    if (!dialog) return;
+    for (const el of glides.keys()) {
+      if (dialog.contains(el)) glides.delete(el);
+    }
+    if (!glides.size) stop();
+  };
   doc.addEventListener("wheel", wheel, { passive: false });
+  doc.addEventListener("close", stopClosed, true);
   for (const event of CANCEL_EVENTS) doc.addEventListener(event, stop, { capture: true, passive: true });
   reduced.addEventListener("change", stop);
   return () => {
     stop();
     doc.removeEventListener("wheel", wheel);
+    doc.removeEventListener("close", stopClosed, true);
     for (const event of CANCEL_EVENTS) doc.removeEventListener(event, stop, true);
     reduced.removeEventListener("change", stop);
   };
@@ -119,7 +136,11 @@ export function glideToLatest(el: HTMLElement, level: ScrollLevel, onReached?: (
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     for (const event of [...CANCEL_EVENTS, "wheel"]) doc.removeEventListener(event, stop, true);
+    doc.removeEventListener("close", stopClosed, true);
     reduced?.removeEventListener("change", stop);
+  };
+  const stopClosed = (event: Event) => {
+    if (closedDialog(event)?.contains(el)) stop();
   };
   const step = (now: number) => {
     frame = 0;
@@ -132,6 +153,7 @@ export function glideToLatest(el: HTMLElement, level: ScrollLevel, onReached?: (
     frame = requestAnimationFrame(step);
   };
   for (const event of [...CANCEL_EVENTS, "wheel"]) doc.addEventListener(event, stop, { capture: true, passive: true });
+  doc.addEventListener("close", stopClosed, true);
   reduced?.addEventListener("change", stop);
   frame = requestAnimationFrame(step);
   return stop;
