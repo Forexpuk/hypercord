@@ -3288,32 +3288,46 @@ export function useCallManager({
     if (!mediaE2EEForCallRef.current || rawKey.byteLength !== VOICE_MEDIA_KEY_BYTES) {
       return false;
     }
-    // HC-01 fix: always persist a copy in activeVoiceMediaKeyRef so late worker init
-    // uses the active dynamic key and never reverts to static room key.
-    if (activeVoiceMediaKeyRef.current) {
-      activeVoiceMediaKeyRef.current.key.fill(0);
-    }
-    activeVoiceMediaKeyRef.current = {
-      epoch: epoch || voiceKeyEpochRef.current || 1,
-      key: new Uint8Array(rawKey),
-    };
+
     const worker = e2eeWorkerRef.current;
-    if (!worker) return true;
-    const requestId = safeUUID();
-    mediaE2eeKeyRequestIdRef.current = requestId;
-    const mediaKey = deriveSubkey(rawKey, "hc_voice_media_e2ee", MEDIA_E2EE_PROTOCOL_VERSION);
-    const keyBytes = Array.from(mediaKey);
-    mediaKey.fill(0);
-    worker.postMessage({
-      kind: "setKey",
-      keyBytes,
-      requestId,
-      graceMs: revokeOldKeys ? 0 : 10000,
-      revokeOldKeys,
-    });
-    keyBytes.fill(0);
-    workerKeyInitializedRef.current = true;
-    return true;
+    let mediaKey: Uint8Array | null = null;
+    let keyBytes: number[] | null = null;
+    try {
+      // Prepare and dispatch the worker key before replacing the active key. A
+      // derivation/dispatch failure must not leave the local epoch pointing at a
+      // key the media worker never installed.
+      if (worker) {
+        const requestId = safeUUID();
+        mediaKey = deriveSubkey(rawKey, "hc_voice_media_e2ee", MEDIA_E2EE_PROTOCOL_VERSION);
+        keyBytes = Array.from(mediaKey);
+        worker.postMessage({
+          kind: "setKey",
+          keyBytes,
+          requestId,
+          graceMs: revokeOldKeys ? 0 : 10000,
+          revokeOldKeys,
+        });
+        mediaE2eeKeyRequestIdRef.current = requestId;
+        workerKeyInitializedRef.current = true;
+      }
+
+      // HC-01 fix: retain a private copy for late worker initialization so it
+      // never reverts to the static room key.
+      if (activeVoiceMediaKeyRef.current) {
+        activeVoiceMediaKeyRef.current.key.fill(0);
+      }
+      activeVoiceMediaKeyRef.current = {
+        epoch: epoch || voiceKeyEpochRef.current || 1,
+        key: new Uint8Array(rawKey),
+      };
+      return true;
+    } catch (error) {
+      logger.warn("RTC", "Failed to install dynamic voice media key", String(error));
+      return false;
+    } finally {
+      mediaKey?.fill(0);
+      keyBytes?.fill(0);
+    }
   }, []);
 
   const distributeVoiceKeyToPeers = useCallback(
