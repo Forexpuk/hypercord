@@ -277,6 +277,7 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
 // No fake clock or aborted-fetch mock: the first three bodies really stall.
 export async function runRC9PreviewDeadlineFlow() {
   const calls: {id:string;signal:AbortSignal}[] = [];
+  const rejectedBodies = new Set<string>();
   let values: ReadonlyMap<string,DirectPreview> = new Map();
   const retained:DirectPreview={status:"ready",message:{
     message_id:"retained",channel_id:"a",sender_user_id:"fixture",seq:1,created_at:1700000000,text:"settled preview",
@@ -287,8 +288,12 @@ export async function runRC9PreviewDeadlineFlow() {
     async load(id,signal) {
       calls.push({id,signal});
       const res=await fetch("/rc9-preview-deadline/"+id,{signal});
-      const body=await res.json();
-      return body as DirectPreview;
+      try {
+        return await res.json() as DirectPreview;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError" && signal.aborted) rejectedBodies.add(id);
+        throw error;
+      }
     },
     onChange:next=>{values=next;},
   });
@@ -296,14 +301,14 @@ export async function runRC9PreviewDeadlineFlow() {
   try{
     loader.start();
     while(performance.now()-began<DIRECT_PREVIEW_REQUEST_TIMEOUT_MS+5000){
-      if(values.get("d")?.status==="empty")break;
+      if(values.get("d")?.status==="empty" && rejectedBodies.size===3)break;
       await new Promise<void>(r=>requestAnimationFrame(()=>r()));
     }
     if(calls.map(c=>c.id).join(",")!=="a,b,c,d"||
-        !calls.slice(0,3).every(c=>c.signal.aborted)||
+        !calls.slice(0,3).every(c=>c.signal.aborted && rejectedBodies.has(c.id))||
         calls[3].signal.aborted||values.get("a")!==retained||
         values.get("b")?.status!=="denied"||values.get("c")?.status!=="unavailable"||
         values.get("d")?.status!=="empty")throw Error("Real stalled body did not release preview queue with retained authority");
-    return {elapsedMs:Math.round(performance.now()-began),checks:["rc9-preview-deadline-real-stalled-http-bodies"]};
+    return {elapsedMs:Math.round(performance.now()-began),abortedBodies:[...rejectedBodies].sort(),checks:["rc9-preview-deadline-real-stalled-http-bodies"]};
   }finally{loader.close();}
 }

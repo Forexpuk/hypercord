@@ -1,5 +1,8 @@
 """Compare the approved RC9 settings surface against the actual settings UI."""
 import argparse
+
+if not __debug__:
+    raise SystemExit("Parity verification requires Python assertions; disable optimization.")
 import hashlib
 import json
 from functools import partial

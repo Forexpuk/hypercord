@@ -1,4 +1,5 @@
 """Actual browser video/geometry and presentation width gestures."""
+import json
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -37,6 +38,7 @@ try:
         assert grip.get_attribute("data-trusted")=="true"
         committed=rail.bounding_box()["width"]
         stored=page.evaluate("localStorage.getItem('hypercord.layout-sizes.v1')")
+        assert abs(json.loads(stored)["presentation"]-committed)<2,(stored,committed)
         begin(-30)
         page.keyboard.press("Escape");page.mouse.up()
         page.wait_for_function("old=>Math.abs(document.querySelector('#call-presentation-participants').getBoundingClientRect().width-old)<2",arg=committed)
@@ -61,6 +63,12 @@ try:
         assert page.evaluate("localStorage.getItem('hypercord.layout-sizes.v1')")==stored
         page.set_viewport_size({"width":1366,"height":900})
         page.wait_for_function("old=>Math.abs(document.querySelector('#call-presentation-participants').getBoundingClientRect().width-old)<2",arg=committed)
+        page.reload()
+        page.wait_for_function("typeof window.runRC9PresentationE2E==='function'")
+        assert page.evaluate("localStorage.getItem('hypercord.layout-sizes.v1')")==stored
+        page.evaluate("window.runRC9PresentationE2E(true,true)")
+        page.wait_for_function("old=>Math.abs(document.querySelector('#call-presentation-participants').getBoundingClientRect().width-old)<2",arg=committed)
+        assert page.evaluate("localStorage.getItem('hypercord.layout-sizes.v1')")==stored
         # Grip must span the available call region instead of the prior short center handle.
         call_grip=page.locator(".grip-call")
         cg=call_grip.bounding_box()

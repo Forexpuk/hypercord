@@ -66,6 +66,8 @@ try:
         # Losing native pointer capture cancels the gesture and restores origin.
         orig=island.bounding_box();h=handle.bounding_box();x=h["x"]+h["width"]/2;y=h["y"]+h["height"]/2
         page.mouse.move(x,y);page.mouse.down();page.mouse.move(x-35,y-65,steps=5)
+        page.wait_for_function("(old)=>{const r=document.querySelector('#call-hidden-bar').getBoundingClientRect();return Math.abs(r.x-old.x)>15&&Math.abs(r.y-old.y)>20}",arg=orig)
+        assert handle.evaluate("el=>el.hasPointerCapture(Number(el.dataset.testPointer))")
         handle.evaluate("el=>el.releasePointerCapture(Number(el.dataset.testPointer))")
         page.mouse.move(x-36,y-66);page.mouse.up()
         page.wait_for_function(snap)

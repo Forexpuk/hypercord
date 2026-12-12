@@ -6,7 +6,7 @@ import { CoreMessageProvider } from "../../src/lib/localization/core-message-con
 import { createCoreMessageLookup } from "../../src/lib/localization/core-messages";
 import { LAYOUT_SIZES_STORAGE_KEY } from "../../src/hooks/useResizableLayout";
 
-export async function runRC9PresentationFlow(pointerFixture = false): Promise<string[]> {
+export async function runRC9PresentationFlow(pointerFixture = false, restoreSaved = false): Promise<string[]> {
   const host=document.createElement("section"),style=document.createElement("style");
   host.style.cssText="position:fixed;inset:0;overflow:hidden";
   const root=createRoot(host);
@@ -61,7 +61,7 @@ export async function runRC9PresentationFlow(pointerFixture = false): Promise<st
   };
   try{
     localStorage.setItem(keys[0],JSON.stringify({layout:"team"}));
-    localStorage.setItem(keys[1],JSON.stringify({call:390}));
+    if(!restoreSaved) localStorage.setItem(keys[1],JSON.stringify({call:390}));
     const css=await fetch("/signed-widget-test-theme.css");if(!css.ok)throw Error("Missing actual stylesheet");
     style.textContent=await css.text();document.head.appendChild(style);document.body.appendChild(host);
     root.render(<Fixture/>);
@@ -78,7 +78,7 @@ export async function runRC9PresentationFlow(pointerFixture = false): Promise<st
     grip().dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",shiftKey:true,bubbles:true,cancelable:true}));
     await wait(()=>rail().getBoundingClientRect().width>width+5,"presentation width keyboard resize");
     const savedWidth=JSON.parse(localStorage.getItem(LAYOUT_SIZES_STORAGE_KEY)??"{}").presentation;
-    if(typeof savedWidth!=="number")throw Error("Width not persisted");
+    if(typeof savedWidth!=="number" || Math.abs(savedWidth-rail().getBoundingClientRect().width)>2)throw Error("Committed presentation width not persisted");
     grip().dispatchEvent(new KeyboardEvent("keydown",{key:"Home",bubbles:true,cancelable:true}));
     await wait(()=>Math.abs(rail().getBoundingClientRect().width-width)<2,"presentation reset");
     const share=q<HTMLButtonElement>("#call-share");

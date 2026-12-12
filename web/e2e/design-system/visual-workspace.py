@@ -4,6 +4,9 @@ Build client flows first. Saves screenshots and measured geometry, not a
 pixel-diff assertion: the prototype and application have different data.
 """
 import argparse
+
+if not __debug__:
+    raise SystemExit("Parity verification requires Python assertions; disable optimization.")
 import hashlib
 import json
 from functools import partial

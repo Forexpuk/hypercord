@@ -7,7 +7,7 @@ import { createCoreMessageLookup } from "../../src/lib/localization/core-message
 import { LAYOUT_SIZES_STORAGE_KEY } from "../../src/hooks/useResizableLayout";
 import type { ChatMessage } from "../../src/lib/chat-types";
 
-export async function runRC9ComposerLayoutFlow(forceFallback = false, noDynamicViewport = false): Promise<string[]> {
+export async function runRC9ComposerLayoutFlow(forceFallback = false, noDynamicViewport = false, constrainedCall = false): Promise<string[]> {
   const host=document.createElement("section"), style=document.createElement("style");
   host.style.cssText="position:fixed;inset:0;overflow:hidden";
   const root=createRoot(host);
@@ -50,7 +50,7 @@ export async function runRC9ComposerLayoutFlow(forceFallback = false, noDynamicV
   };
   try{
     localStorage.setItem(keys[0],JSON.stringify({layout:"team"}));
-    localStorage.setItem(keys[1],JSON.stringify({draft:300,nav:260}));
+    localStorage.setItem(keys[1],JSON.stringify({draft:300,nav:260,...(constrainedCall?{call:600}:{})}));
     const css=await fetch("/signed-widget-test-theme.css");if(!css.ok)throw Error("Missing actual stylesheet");
     style.textContent=await css.text();
     if(noDynamicViewport) {
@@ -80,10 +80,18 @@ export async function runRC9ComposerLayoutFlow(forceFallback = false, noDynamicV
     change(Array.from({length:40},(_,i)=>"Line "+i).join("\n"));
     await wait(()=>Math.abs(height()-Math.max(36,Math.min(innerHeight*.26,noDynamicViewport?140:168)))<2 && draft().scrollHeight>draft().clientHeight,"bounded long text");
     checkGeometry();
+    const standaloneHeight=height();
     call(true);await wait(()=>q(".shell")?.dataset.callInline==="true","inline call");
-    const inline=q("#call-inline").getBoundingClientRect();
-    const max=Math.max(36,Math.min(noDynamicViewport?140:168,innerHeight*.26,innerHeight-inline.height-154));
-    await wait(()=>height()<=max+2&&draft().scrollHeight>draft().clientHeight,"call budget");
+    const budget=()=>Math.max(36,Math.min(noDynamicViewport?140:168,innerHeight*.26,innerHeight-q("#call-inline").offsetHeight-154));
+    // Wait for the actual expanded call row, not the initial transition
+    // frame where the header alone may be 54px tall.
+    await wait(()=>{
+      const inline=q("#call-inline").offsetHeight;
+      return inline>200 && Math.abs(parseFloat(q(".shell").style.getPropertyValue("--call-row-effective"))-inline)<1 &&
+        (!constrainedCall || budget()<standaloneHeight-10) &&
+        Math.abs(height()-budget())<2 && draft().scrollHeight>draft().clientHeight;
+    },"committed call-specific budget");
+    if(constrainedCall && height()>=standaloneHeight-10)throw Error("Inline call did not shrink populated draft");
     checkGeometry();
     change("");await wait(()=>height()<38&&draft().value==="","clear shrinks");
     return ["rc9-composer-auto-size-and-legacy-size-retirement","rc9-composer-programmatic-draft-restore","rc9-composer-viewport-and-inline-call-budget"];

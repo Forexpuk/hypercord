@@ -15,12 +15,12 @@ url=f"http://127.0.0.1:{server.server_port}/"
 try:
     with sync_playwright() as p:
         browser=p.chromium.launch()
-        for w,h in ((1366,900),(1024,768),(390,844)):
+        for w,h in ((1366,900),(1024,768),(390,844),(1024,520)):
             for fallback,no_dvh in ((False,False),(True,False),(True,True)):
                 page=browser.new_page(viewport={"width":w,"height":h})
                 page.goto(url)
                 page.wait_for_function("typeof window.runRC9ComposerLayoutE2E==='function'")
-                result=page.evaluate("([fallback,noDvh])=>window.runRC9ComposerLayoutE2E(fallback,noDvh)",[fallback,no_dvh])
+                result=page.evaluate("([fallback,noDvh,constrained])=>window.runRC9ComposerLayoutE2E(fallback,noDvh,constrained)",[fallback,no_dvh,h==520])
                 assert len(result)==3,result
                 assert not page.evaluate("window.__clientFlowsErrors"),page.evaluate("window.__clientFlowsErrors")
                 print(f"Chromium {w}x{h} fallback={fallback} no_dvh={no_dvh}: {result}",flush=True)

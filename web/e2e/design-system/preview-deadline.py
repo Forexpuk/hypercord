@@ -49,6 +49,8 @@ try:
         result = page.evaluate("window.runRC9PreviewDeadlineE2E()")
         assert result["checks"] == ["rc9-preview-deadline-real-stalled-http-bodies"], result
         assert 14900 <= result["elapsedMs"] < 20000, result
+        assert result["abortedBodies"] == ["a","b","c"], result
+        assert not release.is_set()
         with lock:
             assert len(requests) == 4 and {c for c,_ in requests[:3]} == {"a","b","c"}, requests
             assert requests[3][0] == "d" and requests[3][1]-requests[0][1] >= 14.8, requests

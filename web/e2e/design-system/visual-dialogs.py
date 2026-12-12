@@ -1,5 +1,8 @@
 """Render approved RC9 and product search/files; verify shared chrome and real actions."""
 import argparse
+
+if not __debug__:
+    raise SystemExit("Parity verification requires Python assertions; disable optimization.")
 import hashlib
 import json
 from functools import partial

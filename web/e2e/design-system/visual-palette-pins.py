@@ -1,5 +1,8 @@
 """Approved RC9 palette and pinned-message window comparison with browser actions."""
 import argparse
+
+if not __debug__:
+    raise SystemExit("Parity verification requires Python assertions; disable optimization.")
 import hashlib
 import json
 from functools import partial
