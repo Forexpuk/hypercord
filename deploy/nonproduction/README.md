@@ -807,9 +807,16 @@ and workflow identities, including trees, to be equal. Remaining mixed
 source/security policy, historical source admission and original OCI signer
 custody for historical reuse still require coordinated migration; do not
 remove that refusal.
-If main advances beyond the reserved tag, the release fails closed. Historical
-source support remains a separate protocol migration; never move the immutable
-version tag or weaken the source/signer identity checks to retry it.
+Release admission validates version metadata using the trusted workflow's
+version checker and exact selected commit/tree Git blobs. It materializes
+only the required metadata and supported optional mirrors in a disposable
+directory, without executing the selected source's checker or switching the
+trusted checkout. Missing required metadata, non-regular blobs and mismatched
+commit/tree/tag identities are refused. Historical trees predating the current
+required version metadata are not compatible with this checker.
+If main advances beyond the reserved tag, the release still fails closed.
+Historical source support remains a separate protocol migration; never move
+the immutable version tag or weaken the source/signer identity checks to retry it.
 Source SBOM generation uses a separate read-only source checkout, a pinned
 non-root Trivy container and no release Environment or signing/attestation
 privileges. Publication preparation uses the trusted workflow checkout and

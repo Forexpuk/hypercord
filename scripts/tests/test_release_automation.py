@@ -16,6 +16,15 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.config = json.loads((ROOT / 'release-please-config.json').read_text(encoding='utf-8'))
         self.manifest = json.loads((ROOT / '.release-please-manifest.json').read_text(encoding='utf-8'))
 
+    def test_release_admission_checks_selected_version_metadata_with_trusted_checker(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        step = workflow.split('      - name: Validate canonical version and release tag\n', 1)[1].split('\n\n      - name:', 1)[0]
+        for name, output in (('RELEASE_SHA', 'release_sha'), ('RELEASE_TREE', 'release_tree'), ('RELEASE_TAG', 'release_tag')):
+            self.assertIn(f'{name}: ${{{{ steps.resolve.outputs.{output} }}}}', step)
+        self.assertIn('run: python3 -I scripts/version.py check-commit-tag "$RELEASE_SHA" "$RELEASE_TREE" "$RELEASE_TAG"', step)
+        self.assertNotIn('git checkout', step)
+        self.assertNotIn('git archive', step)
+
     def test_release_dispatch_rejects_tag_at_a_different_commit(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         step = workflow.split('      - name: Resolve and validate selected release tag\n', 1)[1]

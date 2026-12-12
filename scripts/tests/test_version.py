@@ -1,4 +1,5 @@
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -142,6 +143,37 @@ class VersionMetadataTests(unittest.TestCase):
             self.assertEqual(check_tag(root, "v1.1.0")[0], "1.1.0")
             with self.assertRaisesRegex(ValueError, "expected v1.1.0"):
                 check_tag(root, "v1.2.0")
+
+    def test_commit_tag_uses_selected_git_objects_not_current_checkout(self):
+        from scripts.version import check_commit_tag
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=repo, text=True, stderr=subprocess.DEVNULL).strip()
+            git('init', '-q')
+            make_project(repo, '1.1.0', include_legacy_flutter=True)
+            git('add', '.'); git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'source')
+            source, tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
+            set_version(repo, '1.2.0')
+            git('add', '.'); git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'later')
+            later = git('rev-parse', 'HEAD')
+            self.assertEqual(check_commit_tag(repo, source, tree, 'v1.1.0')[0], '1.1.0')
+            self.assertEqual(git('rev-parse', 'HEAD'), later)
+            self.assertEqual((repo / "VERSION").read_text().strip(), '1.2.0')
+            with self.assertRaises(ValueError):
+                check_commit_tag(repo, source, tree, 'v1.2.0')
+            with self.assertRaises(ValueError):
+                check_commit_tag(repo, source, git('rev-parse', 'HEAD^{tree}'), 'v1.1.0')
+            with self.assertRaises(ValueError):
+                check_commit_tag(repo, 'HEAD', tree, 'v1.1.0')
+            (repo / 'VERSION').unlink()
+            (repo / 'VERSION').symlink_to('web/package.json')
+            git('add', 'VERSION'); git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'symlink')
+            with self.assertRaisesRegex(ValueError, 'regular blob'):
+                check_commit_tag(repo, git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}'), 'v1.2.0')
+            git('rm', 'VERSION'); git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'missing')
+            with self.assertRaisesRegex(ValueError, 'Missing.*VERSION'):
+                check_commit_tag(repo, git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}'), 'v1.2.0')
 
     def test_set_advances_all_mirrored_versions(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -226,3 +226,7 @@
 ## Security dependency inventory lifecycle boundary
 - Disable npm lifecycle execution only in dependency and licence inventory jobs, explicitly retain development dependencies, and recheck selected HEAD and tracked source integrity before Trivy scans. Application build/test unchanged.
 - 176 infrastructure, 48 release, 14 SARIF, 35 licensing and seven Gitleaks tests passed. Actual isolated npm lifecycle regression, identical package graph and 123 manifest digests, identical 180 Web licence records and npm audit exit 0 confirmed. Remaining source-tool execution isolation and historical admission are not complete.
+
+## Selected Git version metadata validation
+- Trusted release admission checker validates exact selected commit/tree/tag using bounded regular Git metadata blobs, without executing selected source code or changing the trusted checkout. Existing version policy and historical admission refusal retained.
+- 15 version, 49 release, 176 infrastructure, 14 SARIF, 35 licensing and seven Gitleaks tests passed. Actual earlier compatible Git tree accepted; incompatible old metadata, incorrect tag and incorrect tree refused. No real release dispatched.

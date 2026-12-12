@@ -90,9 +90,12 @@ jobs:
           printf 'release_tag=%s\nrelease_sha=%s\nrelease_tree=%s\nworkflow_sha=%s\nworkflow_tree=%s\n' "$release_tag" "$release_sha" "$release_tree" "$workflow_sha" "$workflow_tree" >> "$GITHUB_OUTPUT"
 
       - name: Validate canonical version and release tag
-        run: |
-          python3 scripts/version.py check
-          python3 scripts/version.py check-tag "${{ steps.resolve.outputs.release_tag }}"
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ steps.resolve.outputs.release_sha }}
+          RELEASE_TREE: ${{ steps.resolve.outputs.release_tree }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
+        run: python3 -I scripts/version.py check-commit-tag "$RELEASE_SHA" "$RELEASE_TREE" "$RELEASE_TAG"
 
       - name: Require the Release Please draft release
         env:
