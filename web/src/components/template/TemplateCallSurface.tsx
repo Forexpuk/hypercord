@@ -175,6 +175,7 @@ export interface TemplateCallSurfaceProps {
   screenStream: MediaStream | null;
   remoteStreams: { id: string; stream: MediaStream }[];
   remoteStreamMeta: Record<string, { userId: string; deviceId: string; kind?: string }>;
+  participantContextProps?: (userId: string) => React.HTMLAttributes<HTMLElement>;
   streamAudioPrefs: Record<string, { volume: number; muted: boolean }>;
   setStreamAudioPrefs?: React.Dispatch<React.SetStateAction<Record<string, { volume: number; muted: boolean }>>>;
   streamStats: StreamStatsState;
@@ -250,6 +251,7 @@ export function TemplateCallSurface({
   screenStream,
   remoteStreams,
   remoteStreamMeta,
+  participantContextProps,
   streamAudioPrefs,
   setStreamAudioPrefs,
   streamStats,
@@ -801,6 +803,7 @@ export function TemplateCallSurface({
                 key={`p2p-vid-${rs.id}`}
                 className={`call-tile${idx === 0 ? " call-screen-tile" : ""}${remoteSpeaking ? " is-speaking" : ""}`}
                 id={idx === 0 ? "call-person-tile" : undefined}
+                {...(peerMember && participantContextProps?.(peerMember.user_id))}
               >
                 <div className="call-video-frame">
                   <StreamVideo stream={rs.stream} onClick={() => onFullscreenStream(rs.stream)} />
@@ -813,7 +816,7 @@ export function TemplateCallSurface({
               </div>
             ))}
           {!isVoiceRoom && remoteVideoStreams.length === 0 && (
-            <div className={`call-tile${remoteSpeaking ? " is-speaking" : ""}`} id="call-person-tile">
+            <div className={`call-tile${remoteSpeaking ? " is-speaking" : ""}`} id="call-person-tile" {...(peerMember && participantContextProps?.(peerMember.user_id))}>
               <div className="call-portrait" id="demo-call-avatar">
                 <TemplateAvatar member={peerMember} className="dm-avatar" speaking={remoteSpeaking} />
               </div>
@@ -857,6 +860,7 @@ export function TemplateCallSurface({
                 return (
                   <div
                     key={p.device_id}
+                    {...participantContextProps?.(p.user_id)}
                     className={`call-group-member${matchingVideo ? " has-video" : ""}`}
                     style={
                       participantSpeaking

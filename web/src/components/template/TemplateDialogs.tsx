@@ -2093,6 +2093,7 @@ export function VoiceRoomDialog({
   participants,
   members,
   selfUserId,
+  participantContextProps,
   onJoin,
   onClose,
 }: {
@@ -2100,6 +2101,7 @@ export function VoiceRoomDialog({
   participants: VoiceParticipant[];
   members: Member[];
   selfUserId: string;
+  participantContextProps?: (userId: string) => React.HTMLAttributes<HTMLElement>;
   onJoin: (channelId: string) => void;
   onClose: () => void;
 }) {
@@ -2131,7 +2133,7 @@ export function VoiceRoomDialog({
                 const mem = members.find((m) => m.user_id === p.user_id);
                 const name = memberDisplayName(mem, p.user_id.slice(0, 8));
                 return (
-                  <li key={p.device_id}>
+                  <li key={p.device_id} {...participantContextProps?.(p.user_id)}>
                     <TemplateAvatar member={mem} className="voice-avatar" speaking={p.speaking} />
                     <span>
                       {p.user_id === selfUserId ? formatCoreMessage(t, "dialogs.voiceRoom.self", {name}) : name}

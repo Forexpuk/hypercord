@@ -4,7 +4,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(679);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(688);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
       "call.common.decline",
       "call.common.hide",
@@ -218,12 +218,18 @@ describe("Embedded Core settings catalog", () => {
       "workspace.context.copyName",
       "workspace.context.copyText",
       "workspace.context.delete",
+      "workspace.context.directMessage",
       "workspace.context.edit",
       "workspace.context.joinVoice",
       "workspace.context.leaveVoice",
+      "workspace.context.localOnly",
       "workspace.context.mute",
       "workspace.context.open",
       "workspace.context.participants",
+      "workspace.context.peerAudio",
+      "workspace.context.peerMute",
+      "workspace.context.peerUnmute",
+      "workspace.context.peerVolume",
       "workspace.context.pin",
       "workspace.context.pins",
       "workspace.context.reaction",
@@ -312,6 +318,9 @@ describe("Embedded Core settings catalog", () => {
       "workspace.dm.noticeDisabled",
       "workspace.dm.noticeEnabled",
       "workspace.dm.pinned",
+      "workspace.dm.previewEmpty",
+      "workspace.dm.previewOwn",
+      "workspace.dm.previewUnavailable",
       "workspace.dm.show",
       "workspace.dm.title",
       "workspace.dm.unmute",

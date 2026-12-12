@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 participant context and cached DM previews](changelogs/2026-12-12-design-system-rc9-peer-context.md).
+
 UI: [RC9 scrollbar geometry and scroll preferences](changelogs/2026-12-12-design-system-rc9-scrollbars.md).
 
 Security: [Authenticate incoming call signals before committing replay state](changelogs/2026-12-12-call-signal-replay-state.md).

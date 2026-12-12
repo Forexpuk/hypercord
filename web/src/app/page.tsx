@@ -610,6 +610,8 @@ export default function HyperCordPage() {
         members={chat.members}
         unreadByChannel={chat.unreadByChannel}
         messages={chat.channelMsgs}
+        cachedMessages={chat.messages}
+        hasNewerByChannel={chat.hasNewerByChannel}
         feedRef={chat.feedRef}
         feedContentRef={chat.feedContentRef}
         msgRefs={chat.msgRefs}
