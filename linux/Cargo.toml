@@ -4,7 +4,7 @@ name = "hypercord-linux"
 version = "0.1.0"
 edition = "2021"
 description = "HyperCord Linux Desktop Client (Rust / Tauri v2 / WebKitGTK)"
-license = "MIT"
+license-file = "LICENSE"
 build = "build.rs"
 
 [lib]
