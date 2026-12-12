@@ -244,6 +244,21 @@ export function TemplateSettingsDialog({
   const [logEntries, setLogEntries] = useState(() => logger.getEntries());
   const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
+  // Opening directly into a role-gated category must also reveal its
+  // selected tab when the compact navigation strip scrolls horizontally.
+  useEffect(() => {
+    if (!open) return;
+    const selected = tabBtnRefs.current[tab];
+    const nav = selected?.closest<HTMLElement>(".settings-nav");
+    if (!selected || !nav) return;
+    const bounds = nav.getBoundingClientRect();
+    const item = selected.getBoundingClientRect();
+    if (item.left < bounds.left || item.right > bounds.right ||
+        item.top < bounds.top || item.bottom > bounds.bottom) {
+      selected.scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant" as ScrollBehavior});
+    }
+  }, [open, tab]);
+
   useEffect(() => {
     if (!open) return;
     const allowedIds = new Set<UnifiedSettingsTab>(visibleTabs.map((t) => t.id));
@@ -331,7 +346,7 @@ export function TemplateSettingsDialog({
   }, [capturingPtt, commitClient]);
 
   const handleTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    if (!["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
     e.preventDefault();
     const len = visibleTabs.length;
     const nextIdx =
@@ -339,7 +354,7 @@ export function TemplateSettingsDialog({
         ? 0
         : e.key === "End"
           ? len - 1
-          : e.key === "ArrowDown"
+          : e.key === "ArrowDown" || e.key === "ArrowRight"
             ? (idx + 1) % len
             : (idx - 1 + len) % len;
     const nextTab = visibleTabs[nextIdx].id;
