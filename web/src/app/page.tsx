@@ -22,6 +22,7 @@ import { getAndroidBridge } from "@/lib/sound";
 import { stripProfileSettings } from "@/lib/profile-settings";
 import type { SharedMediaState } from "@/lib/shared-media-types";
 import { sendWsEvent } from "@/lib/ws-send";
+import { commitInlineImageUrl, isInlineImageResultAuthorized } from "@/lib/inline-image-barrier";
 import {
   DEFAULT_CLIENT_SETTINGS,
   formatDuration,
@@ -99,6 +100,7 @@ export default function HyperCordPage() {
   const inlineImageUrlsRef = useRef<Record<string, string>>(inlineImageUrls);
   inlineImageUrlsRef.current = inlineImageUrls;
   const inlineImageLoadingRef = useRef<Set<string>>(new Set());
+  const inlineImageGenerationRef = useRef<number>(0);
 
   // Fullscreen stream gesture state
   const [fsZoom, setFsZoom] = useState(1);
@@ -219,11 +221,13 @@ export default function HyperCordPage() {
   });
 
   const revokeInlineImages = useCallback(() => {
+    inlineImageGenerationRef.current += 1;
     for (const url of Object.values(inlineImageUrlsRef.current)) {
       try {
         URL.revokeObjectURL(url);
       } catch {}
     }
+    inlineImageUrlsRef.current = {};
     inlineImageLoadingRef.current.clear();
     setInlineImageUrls({});
   }, []);
@@ -352,17 +356,44 @@ export default function HyperCordPage() {
     return () => clearInterval(timer);
   }, [sessionUserId]);
 
+  const inlineImageAllFilesDeletedRef = useRef(chat.allFilesDeleted);
+  inlineImageAllFilesDeletedRef.current = chat.allFilesDeleted;
+  const inlineImageDeletedBlobIdsRef = useRef(chat.deletedBlobIds);
+  inlineImageDeletedBlobIdsRef.current = chat.deletedBlobIds;
+
   const handleEnsureInlineImage = useCallback(
     (msg: ChatMessage) => {
       const blobId = msg.file_blob_id;
       if (!blobId || !isImageName(msg.file_name)) return;
       if (inlineImageUrlsRef.current[blobId] || inlineImageLoadingRef.current.has(blobId)) return;
-      if (chat.allFilesDeleted || chat.deletedBlobIds.has(blobId)) return;
+      if (inlineImageAllFilesDeletedRef.current || inlineImageDeletedBlobIdsRef.current.has(blobId)) return;
+      const sess = auth.sessionRef.current;
+      if (!sess) return;
+      const captured = {
+        userId: sess.userId,
+        deviceId: sess.deviceId,
+        generation: inlineImageGenerationRef.current,
+      };
+      const isCurrentAuthorized = () => {
+        const currentSess = auth.sessionRef.current;
+        return isInlineImageResultAuthorized(captured, {
+          userId: currentSess?.userId ?? null,
+          deviceId: currentSess?.deviceId ?? null,
+          generation: inlineImageGenerationRef.current,
+          blobId,
+          allFilesDeleted: inlineImageAllFilesDeletedRef.current,
+          deletedBlobIds: inlineImageDeletedBlobIdsRef.current,
+        });
+      };
       inlineImageLoadingRef.current.add(blobId);
       void chat
         .fetchDecryptedFile(msg, 24 * 1024 * 1024, false)
         .then((bytes) => {
           if (!bytes) return;
+          if (!isCurrentAuthorized()) {
+            bytes.fill(0);
+            return;
+          }
           const lower = (msg.file_name || "").toLowerCase();
           const mime = lower.endsWith(".png")
             ? "image/png"
@@ -373,14 +404,24 @@ export default function HyperCordPage() {
             : "image/jpeg";
           const url = URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type: mime }));
           bytes.fill(0);
-          setInlineImageUrls((prev) => (prev[blobId] ? prev : { ...prev, [blobId]: url }));
+          setInlineImageUrls((prev) => {
+            if (!isCurrentAuthorized()) {
+              try {
+                URL.revokeObjectURL(url);
+              } catch {}
+              return prev;
+            }
+            return commitInlineImageUrl(prev, blobId, url, (u) => URL.revokeObjectURL(u));
+          });
         })
         .catch(() => {})
         .finally(() => {
-          inlineImageLoadingRef.current.delete(blobId);
+          if (inlineImageGenerationRef.current === captured.generation) {
+            inlineImageLoadingRef.current.delete(blobId);
+          }
         });
     },
-    [chat],
+    [auth.sessionRef, chat],
   );
 
   const handleSelectChannel = useCallback(
