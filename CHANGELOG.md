@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — Web outbox session restoration
+
+- **Web reliability:** Pending encrypted outbox entries are retained when their room-key epoch has not yet been loaded. The ciphertext remains queued, and the existing encrypted-pending placeholder is shown when the historical epoch is not yet available at restore time.
+- **Web session isolation:** Outbox restoration requires an exact active user/device match; pending entries from another user or device are not restored. The existing send-time ownership check remains in place.
+- No product version bump or release is included.
+
 Architecture maintenance: [Stage 0 boundary specification and import guard](changelogs/2026-12-07-architecture-boundaries-stage0.md) (no product release).
 
 ## [2.3.0](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/compare/v2.2.1...v2.3.0) (2026-12-07)

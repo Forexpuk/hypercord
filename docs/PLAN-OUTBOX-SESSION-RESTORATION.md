@@ -32,7 +32,7 @@ The WebSocket effect restores the persisted outbox synchronously before starting
 - [x] Confirmed the destructive filter can discard ciphertext before reconciliation.
 - [x] Remove key-availability filtering and require an exact active user/device match before reading or mutating persisted outbox state.
 - [x] Add helper-level and hook-level regression coverage for unavailable epochs, stale session requests, and cross-device sends.
-- [x] Run `npm run typecheck`, `npm test` (82 Vitest files / 601 tests and 57 Node security tests), and `npm run build`.
+- [x] Run `npm run typecheck`, `npm test` (83 Vitest files / 606 tests and 57 Node security tests), and `npm run build`.
 - [x] Open follow-up PR #184 against protected `main`.
 - [ ] Confirm required remote CI and Security gates pass on the final PR head.
 - [ ] Merge with the repository's required squash method; verify the merged commit and close the task ledger.
