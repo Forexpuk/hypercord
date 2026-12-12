@@ -461,7 +461,8 @@ public sealed class MainForm : Form
                     }
                     if (msgType == "dpapi.clear")
                     {
-                        DpapiVault.ClearSecret(_config.ServerUrl);
+                        var ok = DpapiVault.ClearSecret(_config.ServerUrl);
+                        core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "dpapi.cleared", ok }));
                         return;
                     }
                     if (msgType == "notify")

@@ -16,6 +16,14 @@ Security: [Module webhook fail-closed dispatch and response validation](changelo
 
 Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-12-12-webauthn-passkeys-hardening.md) (exact-session enrollment proof and stale-client version negotiation, isolated challenge budgets and single-use ceremony lifecycle, strict attestation validation, resilient legacy credential descriptors, complete Webpack client-license inventory, race-safe Android Digital Asset Links gating and patched Android test dependency).
 
+## Unreleased — Windows DPAPI vault hardening
+
+- **Windows:** new DPAPI vault writes use a versioned v2 record with SHA-256 entropy derived from the normalized server origin; writes use a flushed sibling temporary file and atomic replacement. Legacy v1 records remain readable and are not rewritten during load.
+- **Windows:** dpapi.clear now reports deletion status and removes abandoned temporary files belonging to the selected origin. A locked temporary file makes clear fail rather than report success.
+- **Compatibility / rollback:** older Windows desktop builds cannot read v2 vault records. Before rolling back, ensure the account encryption password is available; after rollback, complete normal sign-in and unlock with that password rather than relying on the DPAPI cache. The Web KEK remains client-derived and memory-only; no tracked Web caller of the DPAPI bridge was found in the inspected source. Accounts without the encryption password have no server-side recovery path.
+- **Legacy limitation:** v1 blobs still use fixed application entropy and are not origin-bound. The v2 origin-substitution protection applies only to v2 records; legacy files are upgraded only after a successful explicit save.
+- No product version bump or release is included.
+
 Architecture maintenance: [Stage 0 boundary specification and import guard](changelogs/2026-12-07-architecture-boundaries-stage0.md) (no product release).
 
 ## [2.3.0](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/compare/v2.2.1...v2.3.0) (2026-12-07)
