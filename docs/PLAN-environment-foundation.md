@@ -101,3 +101,12 @@ See [DEPLOYMENT-READINESS-2026-12-12.md](DEPLOYMENT-READINESS-2026-12-12.md) for
 - Production offline backup uses only the pinned cached utility after preflight. The real promotion E2E fixture checks the no-pull policy; the production free-space threshold test now checks below and at the configured floor independently of the lab floor.
 - 106 nonproduction tests, legacy shell regressions, ShellCheck and diff checks passed. The local Docker promotion/recovery test using an older cached product image passed the main promotion and three snapshot-restore sections before the remote command timed out; its final sections are unverified. Only the interrupted run's named containers, volumes and networks were removed and verified absent. Exact-head hosted CI and renewed review are required.
 - Other CodeRabbit findings remain to be individually assessed; do not mark the PR accepted or deploy to the live VPS on the basis of these partial review corrections.
+
+
+## CodeRabbit follow-up — durable history and publication refs
+
+- Exact-match history archival retries now sync the directory even if the existing bytes match. The regression injects a directory-sync failure after the first link and again on retry, preserving the original inode and bytes.
+- Publication preflight fetches the remote main branch before verifying ancestry of the exact observed commit. The real disposable Git regression advances main from a second checkout; the accepted historical release and rolling-ref leases remain unchanged.
+- Add positive coverage for a successful runtime candidate despite a client-build failure, assert that the legacy diagnostic never calls Docker, and run the mocked stale-history ownership test as root as well as non-root.
+- Metadata-only environment readback confirms development, staging, production-promotion and release-publication currently use protected-branches-only mode, not the exact selected-main rule required by the verifier. Documented correction is pending actual environment-policy reconciliation; no live settings or activation variables changed.
+- 109 infrastructure tests, 19 STAGE lease tests in a disposable root container, release automation and licensing tests passed. Exact-head hosted gates and remaining independent review are pending. No live VPS deployment.

@@ -78,16 +78,30 @@ class PromotionRequestTests(unittest.TestCase):
 
     def test_legacy_probe_is_nonmutating(self):
         import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / "docker-called"
+            executable = root / "docker"
+            executable.write_text('#!/bin/sh\ntouch "$PROBE_DOCKER_MARKER"\nexit 1\n')
+            executable.chmod(0o700)
+            self.check_probe(root, marker)
+
+    def check_probe(self, root, marker):
+        import os
         for request, data, message in (
             ("deploy test-actor " + digest("a"), b"", "Missing ephemeral GHCR read token"),
             ("deploy test-actor " + digest("a"), b"synthetic-token\n", "Legacy production deployment disabled"),
             ("id", b"", "Only the legacy no-token diagnostic"),
         ):
             result = subprocess.run(["bash", str(ROOT / "legacy-probe-only.sh")],
-                                    env=dict(os.environ, SSH_ORIGINAL_COMMAND=request),
+                                    env=dict(os.environ, SSH_ORIGINAL_COMMAND=request,
+                                             PATH=str(root) + os.pathsep + os.environ["PATH"],
+                                             PROBE_DOCKER_MARKER=str(marker)),
                                     input=data, capture_output=True, timeout=5)
             self.assertEqual(result.returncode, 1)
             self.assertIn(message.encode(), result.stderr)
+            self.assertFalse(marker.exists(), "Legacy probe invoked Docker")
 
 
 if __name__ == "__main__":

@@ -10,3 +10,10 @@
 - Keep successful candidate execution distinct from pre-start recovery even on SIGTERM during completion bookkeeping.
 - Refuse a missing cached backup utility during production downtime instead of attempting a registry pull. Strengthen production free-space policy coverage.
 - Local shell and Python suites passed. The disposable Docker promotion and restore sections passed before the command timeout; complete exact-head CI remains required.
+
+## Durable history and publication refs
+
+- Sync exact-match history retries and fetch the observed main history before release ancestry verification; preserve immutable history and rolling-ref checks.
+- Extend runtime-candidate, legacy probe and root/non-root ownership regression coverage.
+- Document the exact selected-main Environment policy and the observed provisioning mismatch; live policy reconciliation remains pending.
+- 109 nonproduction tests and 19 root-container STAGE history tests passed; the two new functional regressions failed before correction.

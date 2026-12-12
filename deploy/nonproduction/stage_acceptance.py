@@ -129,12 +129,13 @@ def _atomic_write_history(history_dir, lease_id, raw_bytes):
             require(len(existing_bytes) <= 65536, "Pre-existing history record too large")
             require(existing_bytes == raw_bytes,
                     "Pre-existing history record content mismatch")
-        else:
-            fd = os.open(history_dir, os.O_DIRECTORY)
-            try:
-                os.fsync(fd)
-            finally:
-                os.close(fd)
+        # An exact-match retry can follow a failed directory sync. Make the
+        # existing link durable before the current lease may be replaced.
+        fd = os.open(history_dir, os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     finally:
         try:
             temp_path.unlink()

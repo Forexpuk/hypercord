@@ -72,6 +72,10 @@ class GitRefs:
         refs = self.refs(names)
         require(stable in refs and "refs/heads/main" in refs
                 and self.commit(refs[stable]) == target, "Stable Git tag changed")
+        # ls-remote identifies a snapshot but does not transfer its objects.
+        # Fetch main before checking that exact observed commit; if the ref
+        # was replaced and the observed object is unavailable, fail closed.
+        self.git("fetch", "--no-tags", "--no-recurse-submodules", "origin", "refs/heads/main")
         self.git("merge-base", "--is-ancestor", target, refs["refs/heads/main"])
         require("v" + self.git("show", target + ":VERSION") == tag,
                 "Version at candidate commit differs")

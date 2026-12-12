@@ -231,16 +231,23 @@ deployment and approval IDs; conflicting receipt content is refused. The amd64 r
 
 The GitHub Environments `development` and `staging` are provisioned.
 Both require approval from the independent author set (`Forexpuk` or
-`nexxrt`), prevent self-review and administrator bypass, and accept only
-protected branches (currently `main`, not tags). The same controls are
-provisioned for `production-promotion`, `release-publication`,
-`android-signing`, `windows-signing`, and the tag-only `production`
-smoke environment (`v*`). `release-management` and `release-candidate`
+`nexxrt`), prevent self-review and administrator bypass, and must use
+**Selected branches and tags**, with exactly one branch rule named `main`
+and no tag rules. The same exact policy is required for
+`production-promotion` and `release-publication`. The validator deliberately
+rejects **Protected branches only**, even when `main` is currently the only
+protected branch. Readback on 2026-12-12 found the four deployment/publication
+Environments still in that rejected mode; narrow them to the exact `main`
+rule before activation and verify the resulting policy via the API. Preserve
+independent approval and disabled administrator bypass. `android-signing`,
+`windows-signing`, and the tag-only `production` smoke environment (`v*`)
+have separate release-specific policies. `release-management` and `release-candidate`
 are restricted to protected branches without a manual approval gate.
 The settings were read back from the GitHub API on 2026-12-12.
 
-No deployment or release secrets, repository variables, or environment
-secrets have been provisioned. Each of `development` and `staging` still
+Deployment credentials and activation variables remain unprovisioned. The
+separate release-management and draft-read secret names have been confirmed
+by metadata readback; their functionality has not been verified. Each of `development` and `staging` still
 needs its own distinct `NONPROD_SSH_HOST`, `NONPROD_SSH_PRIVATE_KEY`,
 and `NONPROD_SSH_KNOWN_HOSTS` secrets plus `NONPROD_APPROVAL_ID` and
 `NONPROD_EXPECTED_PREVIOUS` variables matching that contour's root-owned
@@ -446,7 +453,9 @@ Environment policies, repeats verification after protected approval, and
 sends the exact candidate through the dedicated pinned-key SSH command.
 The `production-promotion` Environment is provisioned with the two
 independent authors as eligible reviewers, self-review and administrator
-bypass disabled, and protected-branch-only deployment policy. Store the
+bypass disabled. Before activation, replace its observed protected-branch-only
+policy with **Selected branches and tags** and exactly one `main` branch rule
+(no tags), as required by the candidate verifier. Store the
 dedicated `PROD_PROMOTION_HOST`, `PROD_PROMOTION_SSH_KEY`,
 `PROD_PROMOTION_KNOWN_HOSTS`, `PROD_LEASE_ID`,
 `PROD_EXPECTED_PREVIOUS`, and `PROD_APPROVAL_SHA256` only there. The latter

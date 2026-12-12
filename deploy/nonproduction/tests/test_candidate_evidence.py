@@ -80,6 +80,10 @@ class CandidateEvidenceTests(unittest.TestCase):
     def test_exact_record(self):
         self.assertEqual(self.verify(), self.record)
 
+    def test_client_failure_does_not_invalidate_successful_runtime_candidate(self):
+        self.run["conclusion"] = "failure"
+        self.assertEqual(self.verify(), self.record)
+
     def test_release_identity_changes_denied(self):
         for key, value in {
             "id": 1, "run_attempt": 3, "head_branch": "feature/test",

@@ -181,6 +181,30 @@ class StageLeaseHistoryTests(unittest.TestCase):
         self.assertTrue(history_path.exists())
         self.assertEqual(history_path.read_bytes(), original_bytes)
 
+    def test_exact_history_retry_syncs_directory(self):
+        history = self.directory / "history"
+        history.mkdir(mode=0o700)
+        lease_id = "a" * 32
+        raw = b'{"test":true}'
+        real_fsync = os.fsync
+        def fail_directory(fd):
+            import stat
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("injected directory sync failure")
+            real_fsync(fd)
+        with unittest.mock.patch.object(os, "fsync", side_effect=fail_directory):
+            with self.assertRaisesRegex(OSError, "injected directory sync failure"):
+                stage_acceptance._atomic_write_history(history, lease_id, raw)
+        path = history / (lease_id + ".json")
+        self.assertEqual(path.read_bytes(), raw)
+        inode = path.stat().st_ino
+        with unittest.mock.patch.object(os, "fsync", side_effect=fail_directory):
+            with self.assertRaisesRegex(OSError, "injected directory sync failure"):
+                stage_acceptance._atomic_write_history(history, lease_id, raw)
+        stage_acceptance._atomic_write_history(history, lease_id, raw)
+        self.assertEqual(path.stat().st_ino, inode)
+        self.assertEqual(path.read_bytes(), raw)
+
     def test_preexisting_exact_history_record_idempotent_not_overwritten(self):
         """Pre-existing exact history record is idempotent and not replaced."""
         expired_record = dict(self.base_record,
@@ -443,10 +467,7 @@ class StageLeaseHistoryTests(unittest.TestCase):
         self.assertFalse(lease_path.exists())
 
     def test_stale_history_temp_not_owned_fails_closed(self):
-        """Stale .history-*.tmp not owned by effective user fails closed (if test can create it)."""
-        # This test is skipped if running as root (cannot create file owned by different user)
-        if os.geteuid() == 0:
-            self.skipTest("Cannot test ownership mismatch as root")
+        """Mocked ownership mismatch is rejected for root and non-root runners."""
         # No current lease
         self._setup_minimal_stage()
 
@@ -454,12 +475,10 @@ class StageLeaseHistoryTests(unittest.TestCase):
         history_dir = self.directory / "acceptance-lease-history"
         history_dir.mkdir(mode=0o700)
 
-        # Create stale temp file with different owner (requires root to set up, so skip in non-root)
-        # This is a placeholder for the concept; actual test would need root setup
         stale_temp = history_dir / ".history-notowned.tmp"
         stale_temp.write_bytes(b"not owned")
         stale_temp.chmod(0o600)
-        # Cannot change owner without root. Exercise the helper directly so
+        # Exercise the helper directly so
         # mocking the shared os module does not alter rollout.Target validation.
         effective_uid = os.geteuid()
         with unittest.mock.patch.object(stage_acceptance.os, "geteuid", return_value=effective_uid + 1):

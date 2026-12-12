@@ -296,6 +296,26 @@ class RealGitTests(unittest.TestCase):
         self.git("commit", "-m", version)
         return self.git("rev-parse", "HEAD")
 
+    def test_main_advances_in_another_checkout(self):
+        snapshot = self.refs.preflight(self.subject)
+        other = self.repo.parent / "other"
+        subprocess.run(["git", "clone", "-q", "-b", "main", str(self.remote), str(other)], check=True)
+        def git_other(*args):
+            return subprocess.check_output(["git", *args], cwd=other, stderr=subprocess.DEVNULL, text=True).strip()
+        git_other("config", "user.name", "Fixture")
+        git_other("config", "user.email", "fixture@example.invalid")
+        (other / "README").write_text("unrelated change\n")
+        git_other("add", "README")
+        git_other("commit", "-m", "advance main")
+        newest = git_other("rev-parse", "HEAD")
+        git_other("push", "origin", "main")
+        self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", newest], cwd=self.repo,
+                                          capture_output=True).returncode, 0)
+        self.assertEqual(self.refs.preflight(self.subject)["refs/heads/main"], newest)
+        self.refs.move_channels(self.subject, snapshot)
+        self.assertEqual(self.refs.preflight(self.subject)["refs/tags/android-latest"], self.target)
+        self.assertEqual(self.git("rev-parse", "HEAD"), self.target)
+
     def test_actual_atomic_rolling_move_and_retry(self):
         old = self.refs.preflight(self.subject)
         self.refs.move_channels(self.subject, old)
