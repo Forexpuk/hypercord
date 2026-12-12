@@ -1,6 +1,8 @@
 package modules
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"strings"
@@ -102,7 +104,16 @@ func (b *EventBus) Publish(ev Event) int {
 	if ev.Timestamp == 0 {
 		ev.Timestamp = time.Now().Unix()
 	}
-	stored := cloneEvent(ev)
+	stored, err := snapshotEvent(ev)
+	if err != nil {
+		b.log.Warn("module event rejected", "err", err)
+		return 0
+	}
+	return b.publishSnapshot(stored)
+}
+
+// publishSnapshot takes ownership of a validated, independent event snapshot.
+func (b *EventBus) publishSnapshot(stored Event) int {
 	b.mu.Lock()
 	b.history = append(b.history, stored)
 	if len(b.history) > b.maxHist {
@@ -121,7 +132,12 @@ func (b *EventBus) Publish(ev Event) int {
 		if !b.isSubscribed(s.id) {
 			continue
 		}
-		b.invokeSafe(s, cloneEvent(stored))
+		snapshot, err := snapshotEvent(stored)
+		if err != nil {
+			b.log.Error("stored module event could not be copied", "err", err)
+			continue
+		}
+		b.invokeSafe(s, snapshot)
 		delivered++
 	}
 	return delivered
@@ -149,102 +165,116 @@ func (b *EventBus) Recent(limit int) []Event {
 		out[i] = src[i]
 	}
 	b.mu.RUnlock()
-	for i := range out {
-		out[i] = cloneEvent(out[i])
+	copied := out[:0]
+	for _, ev := range out {
+		snapshot, err := snapshotEvent(ev)
+		if err != nil {
+			b.log.Error("stored module event could not be copied", "err", err)
+			continue
+		}
+		copied = append(copied, snapshot)
 	}
-	return out
+	return copied
 }
 
 const maxEventCloneDepth = 32
 
-func cloneEvent(ev Event) Event {
-	ev.Payload = clonePayload(ev.Payload, 0)
-	return ev
+// ErrInvalidEventPayload indicates data outside the supported event value contract.
+var ErrInvalidEventPayload = errors.New("invalid module event payload")
+
+func snapshotEvent(ev Event) (Event, error) {
+	value, err := copyEventValue(reflect.ValueOf(ev.Payload), 0)
+	if err != nil {
+		return Event{}, err
+	}
+	ev.Payload = value.Interface().(map[string]any)
+	return ev, nil
 }
 
-func clonePayload(src map[string]any, depth int) map[string]any {
-	if src == nil {
-		return nil
-	}
-	out := make(map[string]any, len(src))
-	if depth >= maxEventCloneDepth {
-		for k, v := range src {
-			out[k] = v
-		}
-		return out
-	}
-	for k, v := range src {
-		out[k] = cloneValue(v, depth+1)
-	}
-	return out
-}
-
-func cloneValue(v any, depth int) any {
-	if v == nil || depth >= maxEventCloneDepth {
-		return v
-	}
-	switch x := v.(type) {
-	case map[string]any:
-		return clonePayload(x, depth)
-	case []any:
-		if x == nil {
-			return x
-		}
-		out := make([]any, len(x))
-		for i := range x {
-			out[i] = cloneValue(x[i], depth+1)
-		}
-		return out
-	case []string:
-		if x == nil {
-			return x
-		}
-		out := make([]string, len(x))
-		copy(out, x)
-		return out
-	case []byte:
-		if x == nil {
-			return x
-		}
-		out := make([]byte, len(x))
-		copy(out, x)
-		return out
-	}
-
-	rv := reflect.ValueOf(v)
-	switch rv.Kind() {
-	case reflect.Map:
-		if rv.IsNil() {
-			return v
-		}
-		out := reflect.MakeMapWithSize(rv.Type(), rv.Len())
-		iter := rv.MapRange()
-		for iter.Next() {
-			clonedVal := cloneValue(iter.Value().Interface(), depth+1)
-			if clonedVal == nil {
-				out.SetMapIndex(iter.Key(), reflect.Zero(rv.Type().Elem()))
-			} else {
-				out.SetMapIndex(iter.Key(), reflect.ValueOf(clonedVal))
-			}
-		}
-		return out.Interface()
-	case reflect.Slice:
-		if rv.IsNil() {
-			return v
-		}
-		out := reflect.MakeSlice(rv.Type(), rv.Len(), rv.Len())
-		for i := 0; i < rv.Len(); i++ {
-			clonedElem := cloneValue(rv.Index(i).Interface(), depth+1)
-			if clonedElem == nil {
-				out.Index(i).Set(reflect.Zero(rv.Type().Elem()))
-			} else {
-				out.Index(i).Set(reflect.ValueOf(clonedElem))
-			}
-		}
-		return out.Interface()
+func isEventScalar(kind reflect.Kind) bool {
+	switch kind {
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64:
+		return true
 	default:
-		return v
+		return false
 	}
+}
+
+// copyEventValue preserves ordinary data types, including named scalars and
+// typed nil containers. Containers are copied recursively; other object types
+// are outside the event data contract. No partial copy is returned on failure.
+func copyEventValue(v reflect.Value, depth int) (reflect.Value, error) {
+	if isEventScalar(v.Kind()) {
+		return v, nil
+	}
+	switch v.Kind() {
+	case reflect.Interface:
+		if v.IsNil() {
+			return v, nil
+		}
+		inner, err := copyEventValue(v.Elem(), depth)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		out := reflect.New(v.Type()).Elem()
+		out.Set(inner)
+		return out, nil
+	case reflect.Map, reflect.Slice, reflect.Array:
+		if v.Kind() != reflect.Array && v.IsNil() {
+			return v, nil
+		}
+		if depth >= maxEventCloneDepth {
+			return reflect.Value{}, fmt.Errorf("%w: nesting depth exceeds supported limit", ErrInvalidEventPayload)
+		}
+	default:
+		return reflect.Value{}, fmt.Errorf("%w: unsupported value type", ErrInvalidEventPayload)
+	}
+
+	if v.Kind() == reflect.Map {
+		switch v.Type().Key().Kind() {
+		case reflect.String,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		default:
+			return reflect.Value{}, fmt.Errorf("%w: unsupported map key type", ErrInvalidEventPayload)
+		}
+		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		iter := v.MapRange()
+		for iter.Next() {
+			entry, err := copyEventValue(iter.Value(), depth+1)
+			if err != nil {
+				return reflect.Value{}, err
+			}
+			out.SetMapIndex(iter.Key(), entry)
+		}
+		return out, nil
+	}
+
+	var out reflect.Value
+	if v.Kind() == reflect.Array {
+		out = reflect.New(v.Type()).Elem()
+	} else {
+		out = reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+	}
+	if isEventScalar(v.Type().Elem().Kind()) {
+		if v.Kind() == reflect.Array {
+			out.Set(v)
+		} else {
+			reflect.Copy(out, v)
+		}
+		return out, nil
+	}
+	for i := 0; i < v.Len(); i++ {
+		entry, err := copyEventValue(v.Index(i), depth+1)
+		if err != nil {
+			return reflect.Value{}, err
+		}
+		out.Index(i).Set(entry)
+	}
+	return out, nil
 }
 
 func (b *EventBus) invokeSafe(s subscription, ev Event) {
