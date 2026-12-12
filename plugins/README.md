@@ -1,4 +1,7 @@
-All rights reserved in first-party HyperCord material by the respective copyright holders, except to the extent rights are available under applicable law, existing valid licences or other authorisations from the relevant rights holders, or the GitHub Terms of Service. While the proposed public licences remain ineffective, public access does not itself grant permission to copy, modify, redistribute, relicense, or commercially exploit protected first-party material outside those permissions. Third-party material remains governed by its own terms. This notice does not claim ownership of material belonging to others, revoke existing rights, or alter the proposed HCL or MIT terms.
+**Draft status:** All rights reserved in first-party HyperCord material,
+except for existing valid licences, other permissions, applicable law and
+the GitHub Terms of Service. Third-party material remains governed by its own
+terms. The proposed HNCL-1.0 grants no new rights until adopted.
 
 # HyperCord Plugins SDK & Developer Guide (API v2.0)
 
@@ -135,16 +138,15 @@ node plugins/sdk/validate-manifest.mjs plugins/templates
 
 ## Plugin licensing and commercial distribution
 
-The plugin developer guide (this file), SDK, fixtures, and starter templates in plugins/sdk/ and plugins/templates/ are proposed to be licensed under the MIT License in [LICENSE](LICENSE). Other paths under plugins/ are not covered by this MIT grant. If adopted, you may copy and adapt these materials in paid or closed-source plugins, provided you retain the MIT copyright and permission notice.
+First-party plugin code, SDK, guide and templates are proposed to use
+[HNCL-1.0](LICENSE), including its attribution and same-licence requirements.
+There is no new MIT grant for HyperCord code.
 
-Code under packages/ is first-party HyperCord software and is proposed to be covered by the HyperCord Community License (HCL). It is not included in the proposed MIT grant. Any future plugin package under another path must have an explicit licence notice.
+Independent plugins may be commercial or proprietary if they are genuinely
+independent works and do not contain or adapt protected HyperCord code or
+monetise access to HyperCord itself. Merely implementing documented APIs or
+extension points does not make a plugin derivative. Copies or derivatives
+of protected HyperCord code remain subject to HNCL-1.0 when relying on it;
+independently licensed third-party components retain their own terms.
 
-Independent plugins are not automatically subject to HCL merely because they use the documented HyperCord SDK, APIs, events, or extension points.
-
-- Independent plugins may be commercial, closed-source, or open-source under their own licence.
-- No royalty, revenue share, or prior approval from the HyperCord project is required for an independent plugin.
-- Plugin authors must choose and communicate their own licence and comply with licences for all included third-party materials.
-- A plugin that copies, adapts, or redistributes HCL-covered HyperCord code must comply with HCL for that code.
-- Copying or adapting the proposed MIT-licensed SDK and starter templates does not, by itself, make a plugin subject to HCL.
-
-Both licence notices in this pull request are drafts. They are not effective until both equal project co-authors and all additional relevant rights holders have approved them. See the repository-root LICENSE, AUTHORS.md, NOTICE.md, and TRADEMARKS.md.
+See the root [LICENSE](../LICENSE) for adoption conditions and full terms.

@@ -1,0 +1,9 @@
+# Non-commercial licensing model
+
+Before: the HCL and separate MIT draft, proposed founder commercial grants and admission procedure maintained a complex commercial model. After: a single proposed HNCL-1.0 for first-party code and documentation, including the SDK and templates. Commercialisation is prohibited, attribution is mandatory, and distributed derivative works must use the same licence and provide complete corresponding source code publicly for free. Internal use, unconditional donations and independent commercial plugins remain permitted. Future project-wide relicensing requires both authors' express written consent and authority from affected rights holders; existing rights remain unaffected.
+
+The previous draft founder agreement, governance, common-material plan and admission tooling are superseded and removed from the current tree. Historical changelog records and Git history remain intact. Third-party notices and their audit remain in place. No runtime or deployment changes other than wording in generated notice headers; no actual licence activation or authority to distribute uncleared material. All existing third-party release obligations remain.
+
+Pending: explicit approval of the exact revised text by both authors, verified covered scope and actual contributor permissions, final publication and coordinated upstream adoption. The draft notice is retained until these conditions are met.
+
+Local verification: new same-licence regression failed against the previous draft; 12 licensing tests and 132 repository script tests passed after replacement. All four HNCL copies are identical; third-party notice collection and packaging regressions retained. Obsolete founder-specific tests and the retired admission CLI tests were removed with their policy and implementation. Final binary/source-distribution compliance and hosted CI/Security remain unverified.

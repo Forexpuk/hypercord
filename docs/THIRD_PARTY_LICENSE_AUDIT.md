@@ -1,6 +1,6 @@
 # Third-party licence audit (draft evidence record)
 
-**Not a legal clearance or a complete redistribution notice set.** This is an evolving evidence record for licensing PR #157, reviewed on 2026-12-11. Reconcile this record against the final release candidate, every target platform and architecture, and upstream notices before adoption. The HCL draft remains ineffective; this document does not grant rights in third-party material.
+**Not a legal clearance or a complete redistribution notice set.** This is an evolving evidence record for licensing PR #157, reviewed on 2026-12-11. Reconcile this record against the final release candidate, every target platform and architecture, and upstream notices before adoption. The proposed HNCL-1.0 remains ineffective; this document does not grant rights in third-party material.
 
 ## Evidence
 
@@ -196,4 +196,5 @@ Local strict Gradle resolution of both debugRuntimeClasspath and releaseRuntimeC
 - Prepare an accurate per-platform notice set and satisfy applicable source distribution/source offer obligations. Include relevant .NET runtime, Go toolchain/runtime, JavaScript bundle, and OS package notices even where not enumerated by application lockfiles.
 - Confirm provenance for project branding and other bundled assets; distinguish third-party assets from first-party material.
 - Package notices alongside Linux/Windows deliverables, inside Android distributions or in accompanying accessible distribution materials, and in the web and container outputs as applicable; validate the real final release artifacts. The Geist fix is not a substitute for these steps.
-- Obtain both project authors' explicit approval of the exact substantive licence and immutable public-licence rights record, clear existing contributions and applicable third-party obligations, and obtain qualified legal review. For a distribution relying on separate founder permissions, also verify the executed Founders Agreement and completed common-material rights schedule, approved Governance, and exact separate rights-holder grants. Ordinary public HCL adoption does not require those separate contractual permissions. Do not treat this record or green tests as approval.
+- Before distributing under HNCL-1.0, verify that each actual distributable carries the final project licence, required attribution, and a working public link to its exact corresponding source. This draft change does not certify existing release artifacts.
+- Obtain both project authors' explicit approval of the exact substantive licence and immutable public-licence rights record, clear existing contributions and applicable third-party obligations, and obtain qualified legal review. Adoption of HNCL-1.0 requires verification of the necessary rights under Section 7 of LICENSE. Do not treat this record or green tests as approval.
