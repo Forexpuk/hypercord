@@ -3,6 +3,7 @@ package config
 import (
 	"net/url"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -189,6 +190,25 @@ func TestLoadValidatedRejectsTurnDurationOverflow(t *testing.T) {
 	}
 }
 
+func TestValidateOriginAuthorityBoundaries(t *testing.T) {
+	for _, raw := range []string{"https://:443", "https://example.test?", "https://example.test#", "https://example.test:", "https://example.test:0", "https://example.test:65536", "https://example.test:9999999999999999999999"} {
+		t.Run(raw, func(t *testing.T) {
+			t.Setenv("CORS_ALLOWED_ORIGINS", raw)
+			if _, err := LoadValidated(); err == nil {
+				t.Fatal("invalid origin accepted")
+			}
+		})
+	}
+	for _, raw := range []string{"https://example.test", "https://example.test:443", "http://localhost:1", "http://localhost:65535", "https://[::1]:443", "https://[::1]"} {
+		t.Run(raw, func(t *testing.T) {
+			t.Setenv("CORS_ALLOWED_ORIGINS", raw)
+			if _, err := LoadValidated(); err != nil {
+				t.Fatalf("valid origin rejected: %v", err)
+			}
+		})
+	}
+}
+
 func FuzzValidateOrigin(f *testing.F) {
 	for _, seed := range []string{"https://example.test", "http://localhost:3000", "https://[::1]:443", "https://example.test/path", "https://", "https://user@example.test", "invalid"} {
 		f.Add(seed)
@@ -197,15 +217,21 @@ func FuzzValidateOrigin(f *testing.F) {
 		err := validateOrigin(raw)
 		if err != nil {
 			switch err.Error() {
-			case "invalid origin URL", "scheme must be http or https", "host must not be empty", "userinfo is not allowed", "path, query, and fragment are not allowed":
+			case "invalid origin URL", "scheme must be http or https", "host must not be empty", "userinfo is not allowed", "path, query, and fragment are not allowed", "port must be between 1 and 65535":
 			default:
 				t.Fatal("unexpected diagnostic class")
 			}
 			return
 		}
 		u, parseErr := url.Parse(raw)
-		if parseErr != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		if parseErr != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Path != "" || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") {
 			t.Fatal("accepted origin violates structural constraints")
+		}
+		if port := u.Port(); port != "" || strings.HasSuffix(u.Host, ":") {
+			n, err := strconv.Atoi(port)
+			if err != nil || n < 1 || n > 65535 {
+				t.Fatal("accepted origin has invalid port")
+			}
 		}
 	})
 }

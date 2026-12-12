@@ -246,14 +246,20 @@ func validateOrigin(origin string) error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return errors.New("scheme must be http or https")
 	}
-	if u.Host == "" {
+	if u.Hostname() == "" {
 		return errors.New("host must not be empty")
 	}
 	if u.User != nil {
 		return errors.New("userinfo is not allowed")
 	}
-	if u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+	if u.Path != "" || u.ForceQuery || u.RawQuery != "" || strings.Contains(origin, "#") {
 		return errors.New("path, query, and fragment are not allowed")
+	}
+	if port := u.Port(); port != "" || strings.HasSuffix(u.Host, ":") {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return errors.New("port must be between 1 and 65535")
+		}
 	}
 	return nil
 }
