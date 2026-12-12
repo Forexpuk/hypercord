@@ -118,3 +118,8 @@
 
 - Refuse a lower or unidentifiable image version before production mutation; require candidate version to match its authenticated release tag and retain existing independent approval and immutable digest constraints. Equal versions remain permitted under existing gates. Existing exact predecessor recovery is unaffected.
 - 141 infrastructure tests, real isolated Docker version metadata comparison and the signed promotion/receipt-retry prefix passed. Synthetic labels and cached app image were used; no live image identity or migration compatibility acceptance claimed.
+
+## Maintenance evidence custody
+
+- Preserve the prior deployment observation before periodic maintenance and link the private history record from snapshot and deployment state. Persist the history directory entry on each attempt and refuse downtime when history retention fails. Old promotion receipts remain historical evidence only.
+- 144 infrastructure tests and 25 release automation tests passed. Real isolated signed promotion and PROD maintenance confirmed retained evidence, same-container restart and old-receipt refusal; later full maintenance/restore E2E remains pending.

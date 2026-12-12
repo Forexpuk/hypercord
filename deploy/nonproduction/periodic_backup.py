@@ -19,7 +19,7 @@ from operations_readiness import operations_directory
 from production_rollout import load_production
 from rollout import (BACKUP_IMAGE, DIGEST, IMAGE, Refusal, backup, bind_observed_instance,
                      docker, inspect, load_target, owned, private_record, require,
-                     require_stage_unleased, save, target_lock)
+                     require_stage_unleased, retain_deployment_record, save, target_lock)
 
 ENVIRONMENTS = ("development", "staging", "production")
 FAILURES = (Refusal, OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.TimeoutExpired)
@@ -137,10 +137,15 @@ def take_snapshot(name, target, policy, *, wait=90):
                     "image_id": container["Image"], "container_id": before_id,
                     "previous_started_at": before_start, "previous_phase": previous["phase"],
                     "started_at": utcnow().isoformat(), "backup": None}
+        # Preserve the exact prior observation before any maintenance changes
+        # its instance identity. History is evidence, never current authority.
+        prior_id = retain_deployment_record(target.control if production else target.directory, previous)
+        evidence["prior_maintenance_record_id"] = prior_id
         # Last check immediately before persisting a pending maintenance fence.
         admit(policy, previous)
         save(history_path, evidence)
-        pending = dict(previous, phase="pending", maintenance_id=snapshot_id)
+        pending = dict(previous, phase="pending", maintenance_id=snapshot_id,
+                       prior_maintenance_record_id=prior_id)
         save(path, pending)
 
         def finish(*, success):
@@ -161,7 +166,7 @@ def take_snapshot(name, target, policy, *, wait=90):
                     if time.monotonic() >= deadline:
                         raise
                     time.sleep(0.5)
-            state = dict(previous)
+            state = dict(previous, prior_maintenance_record_id=prior_id)
             if production:
                 # A restart is not the previously accepted deployment receipt.
                 # Preserve old promotion evidence but refuse receipt replay.

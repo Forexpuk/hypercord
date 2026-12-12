@@ -454,18 +454,26 @@ def main():
             assert recovered["container_id"] == dev_id and recovered["deployment_id"] != before_dev["deployment_id"]
             failed_evidence = private_record(dev.directory / "snapshots" / (recovered["last_maintenance_id"] + ".json"))
             assert failed_evidence["phase"] == "failed"
+            def check_prior_maintenance(directory, evidence, current, previous):
+                record_id = evidence["prior_maintenance_record_id"]
+                assert record_id == current["prior_maintenance_record_id"]
+                retained = private_record(directory / "deployment-history" / (record_id + ".json"))
+                assert retained["record"] == previous
+            check_prior_maintenance(dev.directory, failed_evidence, recovered, before_dev)
             assert dev.container(image)["Image"] == image
 
             dev_snapshot = maintenance.take_snapshot("development", dev, schedule)
             dev_state = private_record(dev.directory / "deployment.json")
             assert dev_snapshot["phase"] == "ready" and dev_state["container_id"] == dev_id
             assert dev_state["periodic_backup"]["snapshot_id"] == dev_snapshot["snapshot_id"]
+            check_prior_maintenance(dev.directory, dev_snapshot, dev_state, recovered)
             rejected(lambda: maintenance.take_snapshot("development", dev, schedule), "interval not reached")
             assert dev.container(image)["State"]["StartedAt"] == dev_state["started_at"]
 
             prod_snapshot = maintenance.take_snapshot("production", prod, schedule)
             prod_state = private_record(prod.state_path)
             assert prod_state["phase"] == "maintenance-ready"
+            check_prior_maintenance(prod.control, prod_snapshot, prod_state, before_prod)
             assert prod_state["backup"] == before_prod["backup"]
             assert prod_state["subject"] == before_prod["subject"]
             assert prod_state["observed"]["container_id"] == before_prod["observed"]["container_id"]
@@ -489,6 +497,7 @@ def main():
             assert stage_snapshot["phase"] == "ready"
             restore_periodic(stage, stage_snapshot, "stage", root, suffix)
             stage_before_replacement = private_record(stage.directory / "deployment.json")
+            check_prior_maintenance(stage.directory, stage_snapshot, stage_before_replacement, before_stage)
             all_ready = snapshot(targets_by_name, policy, verify_hash=True)
             assert all(value["service"] == "pass" and value["backup"]["integrity"] == "verified"
                        for value in all_ready["contours"].values()), all_ready

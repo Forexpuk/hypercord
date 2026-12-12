@@ -62,6 +62,77 @@ class PeriodicPolicyTests(unittest.TestCase):
             with self.assertRaises(Refusal):
                 retain_deployment_record(root, record)
 
+    def test_history_parent_is_synced_even_on_retry(self):
+        import os
+        import rollout
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            real_sync = os.fsync
+            def fail_parent(fd):
+                if os.fstat(fd).st_ino == root.stat().st_ino:
+                    raise OSError("synthetic parent sync failure")
+                return real_sync(fd)
+            for _ in range(2):
+                with patch.object(rollout.os, "fsync", side_effect=fail_parent):
+                    with self.assertRaisesRegex(OSError, "parent sync failure"):
+                        retain_deployment_record(root, {"phase": "ready"})
+            record_id = retain_deployment_record(root, {"phase": "ready"})
+            self.assertEqual(private_record(root / "deployment-history" / (record_id + ".json"))["record"],
+                             {"phase": "ready"})
+
+    def test_maintenance_preserves_previous_observation_before_stop(self):
+        self.exercise_maintenance_history(fail_history=False)
+
+    def test_maintenance_history_failure_prevents_stop(self):
+        self.exercise_maintenance_history(fail_history=True)
+
+    def exercise_maintenance_history(self, *, fail_history):
+        import periodic_backup as maintenance
+        from rollout import save
+        from unittest.mock import Mock, patch
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = Mock()
+            target.directory = target.control = target.deploy_dir = root
+            target.state_path = root / "promotion.json"
+            target.project = "fixture"
+            target.volume = "fixture-volume"
+            observed = {"digest": "sha256:" + "a" * 64, "started_at": "old"}
+            previous = {"phase": "ready", "observed": observed, "subject": {"source_sha": "b" * 40}}
+            save(target.state_path, previous)
+            raw = target.state_path.read_bytes()
+            before = {"Id": "fixture", "Image": "fixture-image", "State": {"Running": True, "StartedAt": "old"}}
+            stopped = dict(before, State={"Running": False, "StartedAt": "old", "ExitCode": 0})
+            resumed = dict(before, State={"Running": True, "StartedAt": "new"})
+            def operation(*args, **kwargs):
+                if args[0] == "stop":
+                    pending = private_record(target.state_path)
+                    archived = root / "deployment-history" / (pending["prior_maintenance_record_id"] + ".json")
+                    self.assertEqual(private_record(archived)["record"], previous)
+            with patch.object(maintenance, "utcnow", return_value=utc(0, 0)), \
+                    patch.object(maintenance, "inspect", return_value=stopped), \
+                    patch.object(maintenance, "observe", side_effect=[(before, observed), (stopped, observed),
+                        (stopped, observed), (resumed, dict(observed, started_at="new"))]), \
+                    patch.object(maintenance, "backup", return_value={"file": "backups/fixture.tar.gz"}), \
+                    patch.object(maintenance, "docker", side_effect=operation) as docker, \
+                    patch.object(maintenance.os, "statvfs", return_value=SimpleNamespace(f_bavail=10**9, f_frsize=4096)):
+                if fail_history:
+                    with patch.object(maintenance, "retain_deployment_record", side_effect=OSError("archive unavailable")):
+                        with self.assertRaisesRegex(OSError, "archive unavailable"):
+                            maintenance.take_snapshot("production", target, policy())
+                    docker.assert_not_called()
+                    self.assertEqual(target.state_path.read_bytes(), raw)
+                else:
+                    evidence = maintenance.take_snapshot("production", target, policy())
+                    state = private_record(target.state_path)
+                    self.assertEqual(state["phase"], "maintenance-ready")
+                    self.assertEqual(state["observed"]["started_at"], "new")
+                    self.assertEqual(state["prior_maintenance_record_id"], evidence["prior_maintenance_record_id"])
+                    archive = root / "deployment-history" / (evidence["prior_maintenance_record_id"] + ".json")
+                    self.assertEqual(private_record(archive)["record"], previous)
+
     def test_requires_explicit_complete_policy(self):
         config = {"schema": 1, "contours": {name: policy() for name in ENVIRONMENTS}}
         self.assertEqual(validate_policy(config), config)

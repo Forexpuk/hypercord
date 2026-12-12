@@ -1037,6 +1037,13 @@ requires a new subject and signed approval.
 
 Subsequent rollouts preserve superseded private deployment records in
 `deployment-history/<record-id>.json` before replacing the current record.
+Periodic maintenance also preserves the complete prior deployment record
+before writing its pending fence or stopping the application. The snapshot
+and resulting deployment state link that record through
+`prior_maintenance_record_id`. A failed history write or parent directory
+sync refuses maintenance before downtime. The archived observation remains
+historical evidence, not a fresh receipt, and does not permit publication
+or deployment without the existing authorization checks.
 Periodic snapshots and previously captured rollback archive bytes are not
 pruned by this implementation. Retention of a record is not an immutable
 registry pin, protection against out-of-band Docker/registry pruning,

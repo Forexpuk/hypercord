@@ -132,6 +132,12 @@ def retain_deployment_record(directory, record):
     history = directory / "deployment-history"
     history.mkdir(mode=0o700, exist_ok=True)
     owned(history, directory=True)
+    # Persist the directory entry even on a retry after an interrupted mkdir.
+    fd = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     record_id = uuid.uuid4().hex
     path = history / (record_id + ".json")
     require(not path.exists() and not path.is_symlink(), "Deployment history collision")
