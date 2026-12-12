@@ -54,6 +54,10 @@ func TestQueuedSFUTrackMetaSourceSessionAuthority(t *testing.T) {
 	testQueuedSFUPeerEventAuthority(t, "sfu.track_meta", "source_session_valid", "source_session_acl", "source_session_permission", "source_session_expired", "source_session_deleted", "source_session_replaced", "source_session_device", "source_session_disabled", "source_session_wrong_binding")
 }
 
+func TestSFUOfferRecoversMissingTrackMetadata(t *testing.T) {
+	testQueuedSFUPeerEventAuthority(t, "sfu.offer", "recovery_source_session_valid", "recovery_source_session_deleted", "recovery_permission")
+}
+
 func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...string) {
 	t.Helper()
 	if len(changes) == 0 {
@@ -61,6 +65,7 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 	}
 	for _, change := range changes {
 		t.Run(change, func(t *testing.T) {
+			change, recoverMetadata := strings.CutPrefix(change, "recovery_")
 			h, st, admin, user, _ := setupHubWithUsersAndChannels(t)
 			t.Cleanup(h.CloseSFU)
 			h.SetSFUICEServers([]webrtc.ICEServer{})
@@ -210,6 +215,7 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 			// lock while restoring so concurrent producers cannot reorder it.
 			var retiredRecipient sfu.PeerRef
 			oldEvents := make(map[string]bool)
+			droppedMetadata := 0
 			observeEvent := func(answerID string) (string, string) {
 				t.Helper()
 				var answerRef sfu.PeerRef
@@ -269,6 +275,20 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 							t.Fatal("unexpected fixture queue overflow")
 						}
 						for _, queued := range held {
+							if recoverMetadata {
+								var event Envelope
+								if err := json.Unmarshal(queued.payload, &event); err != nil {
+									h.mu.Unlock()
+									t.Fatal(err)
+								}
+								// Reproduce the observable result of losing the
+								// independent metadata frame while preserving the
+								// subsequently queued offer and its authority.
+								if event.Type == "sfu.track_meta" {
+									droppedMetadata++
+									continue
+								}
+							}
 							c.Send <- queued
 						}
 						h.mu.Unlock()
@@ -281,6 +301,14 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 			pc := join()
 			answerID, eventID := observeEvent("")
 			want := change == "voice" || change == "text" || change == "source_session_valid"
+			if recoverMetadata {
+				if droppedMetadata != 1 {
+					t.Fatalf("fixture expected exactly one dropped metadata frame, got %d", droppedMetadata)
+				}
+				// An offer is recipient-scoped; publisher revocation must
+				// suppress metadata, not conflate the two audiences.
+				want = sourceSessionCase
+			}
 			oldEvents[eventID] = true
 			var err error
 			switch change {
@@ -455,8 +483,19 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 			release()
 			answerSeen, eventSeen, staleSeen := false, false, false
 			eventCount := 0
+			recoveredMetadata := 0
 			for {
 				ev := read()
+				if recoverMetadata && ev.Type == "sfu.track_meta" {
+					if !answerSeen || eventSeen {
+						t.Fatal("recovered metadata must precede the offer and follow the initial answer")
+					}
+					var p map[string]any
+					if err := json.Unmarshal(ev.Payload, &p); err != nil || len(p) != 6 || p["room_id"] != room || p["track_id"] != "dev-admin-fixture-audio" || p["stream_id"] != admin || p["user_id"] != admin || p["device_id"] != "dev-admin" || p["kind"] != "audio" {
+						t.Fatalf("invalid recovered metadata: %v %v", p, err)
+					}
+					recoveredMetadata++
+				}
 				if ev.Type == "fixture.after" {
 					break
 				}
@@ -551,6 +590,15 @@ func testQueuedSFUPeerEventAuthority(t *testing.T, eventType string, changes ...
 							t.Fatal(err)
 						}
 					}
+				}
+			}
+			if recoverMetadata {
+				wantMetadata := 0
+				if change == "source_session_valid" {
+					wantMetadata = 1
+				}
+				if recoveredMetadata != wantMetadata {
+					t.Errorf("recovered metadata=%d want=%d", recoveredMetadata, wantMetadata)
 				}
 			}
 			wantAnswer := want || sourceSessionCase || change == "source_leave" || change == "source_evicted"

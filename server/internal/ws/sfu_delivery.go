@@ -18,6 +18,9 @@ type queuedSFUPeer struct {
 	roomID string
 	ref    sfu.PeerRef
 	track  *sfu.TrackRef
+	// A server offer shares a queue slot with its metadata recovery.
+	// Capture source incarnations at enqueue; never retarget an old offer.
+	attachedTracks []sfu.AttachedTrackMetadata
 }
 
 func (h *Hub) queueSFUInitialAnswer(c *Client, channelID, roomID string, ref sfu.PeerRef, answerSDP string, peerCount int) bool {
@@ -86,6 +89,10 @@ func (h *Hub) queueSFUPeerEvent(c *Client, channelID, roomID string, ref sfu.Pee
 	if err != nil {
 		return false
 	}
+	audience := &queuedSFUPeer{roomID: roomID, ref: ref, track: track}
+	if eventType == "sfu.offer" && h.sfu != nil {
+		audience.attachedTracks = h.sfu.CaptureAttachedTrackMetadata(ref, roomID)
+	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	if h.clients[c.DeviceID] != c || c.isMCPClient() {
@@ -94,9 +101,37 @@ func (h *Hub) queueSFUPeerEvent(c *Client, channelID, roomID string, ref sfu.Pee
 	sent, _ := c.trySend(outboundFrame{
 		payload:   b,
 		channelID: channelID,
-		sfuPeer:   &queuedSFUPeer{roomID: roomID, ref: ref, track: track},
+		sfuPeer:   audience,
 	})
 	return sent
+}
+
+// recoverSFUTrackMetadata reconstructs the original wire event for each
+// still-authorized captured source. The existing per-source delivery gate
+// checks both persisted principals and exact peer/track incarnations.
+func (h *Hub) recoverSFUTrackMetadata(c *Client, offer outboundFrame, send func([]byte) error) error {
+	for _, meta := range offer.sfuPeer.attachedTracks {
+		source := meta.Source
+		frame := outboundFrame{
+			channelID: offer.channelID,
+			sfuPeer:   &queuedSFUPeer{roomID: offer.sfuPeer.roomID, ref: offer.sfuPeer.ref, track: &source},
+		}
+		if !h.canDeliverSFUPeerFrame(c, frame) {
+			continue
+		}
+		raw, err := json.Marshal(meta.Payload)
+		if err != nil {
+			return err
+		}
+		wire, err := json.Marshal(Envelope{Type: "sfu.track_meta", ID: uuid.NewString(), TS: time.Now().Unix(), Payload: raw})
+		if err != nil {
+			return err
+		}
+		if err := send(wire); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (h *Hub) canDeliverSFUPeerFrame(c *Client, frame outboundFrame) bool {

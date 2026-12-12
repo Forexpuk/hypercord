@@ -854,7 +854,26 @@ func TestSFUStaleAttachmentCannotReplaceOrResurrectSender(t *testing.T) {
 		t.Error("removed publication resurrected by stale attachment")
 	}
 	fresh := publish()
+	if got := mgr.CaptureAttachedTrackMetadata(sub, roomID); len(got) != 0 {
+		t.Fatal("unattached publication returned as subscriber metadata")
+	}
 	mgr.attachPublishedTrackAndRenegotiate(roomID, sub.peer, fresh)
+	snapshot := mgr.CaptureAttachedTrackMetadata(sub, roomID)
+	if len(snapshot) != 1 || snapshot[0].Source != (TrackRef{track: fresh}) ||
+		len(snapshot[0].Payload) != 6 || snapshot[0].Payload["user_id"] != "u-source" ||
+		snapshot[0].Payload["device_id"] != "source" || snapshot[0].Payload["track_id"] != tid ||
+		snapshot[0].Payload["stream_id"] != "u-source" || snapshot[0].Payload["room_id"] != roomID ||
+		snapshot[0].Payload["kind"] != "audio" {
+		t.Fatalf("attached metadata snapshot mismatch: %+v", snapshot)
+	}
+	for _, ref := range []PeerRef{{}, pub} {
+		if got := mgr.CaptureAttachedTrackMetadata(ref, roomID); len(got) != 0 {
+			t.Fatal("metadata snapshot returned for invalid or unattached subscriber")
+		}
+	}
+	if got := mgr.CaptureAttachedTrackMetadata(sub, "wrong-room"); len(got) != 0 {
+		t.Fatal("metadata snapshot returned across room boundary")
+	}
 	if senderTrack() != fresh.track {
 		t.Error("current publication not attached")
 	}
@@ -870,6 +889,9 @@ func TestSFUStaleAttachmentCannotReplaceOrResurrectSender(t *testing.T) {
 	if senderTrack() != nil {
 		t.Error("current sender not removed")
 	}
+	if mgr.IsCurrentTrack(snapshot[0].Source, roomID) || len(mgr.CaptureAttachedTrackMetadata(sub, roomID)) != 0 {
+		t.Fatal("removed attachment retained recovery authority")
+	}
 	mgr.Leave(roomID, "source")
 	// Model an obsolete registry snapshot left by a departed publisher.
 	mgr.mu.Lock()
@@ -881,6 +903,11 @@ func TestSFUStaleAttachmentCannotReplaceOrResurrectSender(t *testing.T) {
 	late.peer.mu.Unlock()
 	if staleSender != nil {
 		t.Error("initial join attached a departed publisher's stale track")
+	}
+	mgr.Leave(roomID, "sub")
+	if len(mgr.CaptureAttachedTrackMetadata(sub, roomID)) != 0 ||
+		len(mgr.CaptureAttachedTrackMetadata(late, roomID)) != 0 {
+		t.Fatal("stale publisher or subscriber retained recovery authority")
 	}
 }
 

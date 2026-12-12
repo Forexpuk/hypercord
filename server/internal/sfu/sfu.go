@@ -777,11 +777,8 @@ func (m *Manager) emitPeerOffer(roomID string, peer *peerSession, offer *webrtc.
 	}
 }
 
-func (m *Manager) emitPeerTrackMeta(roomID string, sub *peerSession, pt *publishedTrack) {
-	if m.peerTrackMeta == nil && m.signal == nil {
-		return
-	}
-	payload := map[string]any{
+func trackMetadataPayload(roomID string, pt *publishedTrack) map[string]any {
+	return map[string]any{
 		"room_id":   roomID,
 		"track_id":  pt.track.ID(),
 		"stream_id": pt.track.StreamID(),
@@ -789,6 +786,45 @@ func (m *Manager) emitPeerTrackMeta(roomID string, sub *peerSession, pt *publish
 		"device_id": pt.ownerDeviceID,
 		"kind":      pt.kind,
 	}
+}
+
+// AttachedTrackMetadata captures only current forwarding tracks actually
+// attached to the exact subscriber. The opaque source references must be
+// reauthorized at delivery, just like ordinary track metadata callbacks.
+type AttachedTrackMetadata struct {
+	Source  TrackRef
+	Payload map[string]any
+}
+
+func (m *Manager) CaptureAttachedTrackMetadata(ref PeerRef, roomID string) []AttachedTrackMetadata {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	peer := ref.peer
+	rm := m.rooms[roomID]
+	if peer == nil || rm == nil || m.byDevice[peer.deviceID] != roomID || rm.peers[peer.deviceID] != peer {
+		return nil
+	}
+	peer.mu.Lock()
+	defer peer.mu.Unlock()
+	if peer.closed || peer.pc == nil {
+		return nil
+	}
+	var out []AttachedTrackMetadata
+	for id, sender := range peer.senders {
+		pt := rm.tracks[id]
+		if sender == nil || !m.isCurrentTrackLocked(pt, roomID) || pt.ownerDeviceID == peer.deviceID || sender.Track() != pt.track {
+			continue
+		}
+		out = append(out, AttachedTrackMetadata{Source: TrackRef{track: pt}, Payload: trackMetadataPayload(roomID, pt)})
+	}
+	return out
+}
+
+func (m *Manager) emitPeerTrackMeta(roomID string, sub *peerSession, pt *publishedTrack) {
+	if m.peerTrackMeta == nil && m.signal == nil {
+		return
+	}
+	payload := trackMetadataPayload(roomID, pt)
 	if m.peerTrackMeta != nil {
 		m.peerTrackMeta(roomID, sub.deviceID, PeerRef{peer: sub}, TrackRef{track: pt}, payload)
 	} else {

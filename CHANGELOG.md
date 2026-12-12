@@ -1,5 +1,7 @@
 # Changelog
 
+SFU: [Recover authorized track metadata with surviving offers](changelogs/2026-12-12-design-system-rc9-sfu-metadata.md).
+
 UI: [RC9 island obstacle traversal and live account settings regression](changelogs/2026-12-12-design-system-rc9-island-live-gate.md).
 
 Chat: [RC9 expiry-aware history and concurrent deletion reconciliation](changelogs/2026-12-12-design-system-rc9-review-history.md).

@@ -1560,6 +1560,23 @@ func (h *Hub) writeLoop(ctx context.Context, c *Client) {
 				}
 			}
 			wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			// A surviving server offer can carry recovery for metadata
+			// lost to queue pressure. Write each separately authorized
+			// wire event before SDP, using the same bounded write budget.
+			if frame.sfuPeer != nil && len(frame.sfuPeer.attachedTracks) != 0 {
+				err := h.recoverSFUTrackMetadata(c, frame, func(wire []byte) error {
+					return c.Conn.Write(wctx, websocket.MessageText, wire)
+				})
+				if err != nil {
+					cancel()
+					return
+				}
+				// Authority may have changed while sending the metadata.
+				if !h.canDeliverSFUPeerFrame(c, frame) {
+					cancel()
+					continue
+				}
+			}
 			err := c.Conn.Write(wctx, websocket.MessageText, frame.payload)
 			cancel()
 			if err != nil {
