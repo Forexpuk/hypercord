@@ -166,3 +166,101 @@ func TestEventBusPanicDoesNotCorruptNextSubscriberClone(t *testing.T) {
 		t.Fatalf("expected unmutated clone for second subscriber, got %v", secondSeen.Payload["secret"])
 	}
 }
+
+func TestEventBusPreservesTypedNilSlices(t *testing.T) {
+	bus := NewEventBus(nil)
+
+	payload := map[string]any{
+		"nil_any":      []any(nil),
+		"empty_any":    []any{},
+		"nil_string":   []string(nil),
+		"empty_string": []string{},
+		"nil_byte":     []byte(nil),
+		"empty_byte":   []byte{},
+	}
+
+	var seen Event
+	called := false
+	bus.Subscribe("mod-observer", "demo.*", func(ev Event) {
+		called = true
+		seen = ev
+	})
+
+	delivered := bus.Publish(Event{
+		Topic:        "demo.typed-nils",
+		SourceModule: "core",
+		Payload:      payload,
+	})
+	if delivered != 1 {
+		t.Fatalf("expected 1 delivery, got %d", delivered)
+	}
+	if !called {
+		t.Fatal("expected subscriber to be invoked")
+	}
+
+	assertPreserved := func(label string, payload map[string]any) {
+		t.Helper()
+
+		nilAny, ok := payload["nil_any"].([]any)
+		if !ok {
+			t.Fatalf("%s: nil_any type = %T, want []any", label, payload["nil_any"])
+		}
+		if nilAny != nil {
+			t.Fatalf("%s: nil_any = %#v, want nil []any", label, nilAny)
+		}
+		emptyAny, ok := payload["empty_any"].([]any)
+		if !ok {
+			t.Fatalf("%s: empty_any type = %T, want []any", label, payload["empty_any"])
+		}
+		if emptyAny == nil {
+			t.Fatalf("%s: empty_any = nil, want non-nil empty []any", label)
+		}
+		if len(emptyAny) != 0 {
+			t.Fatalf("%s: empty_any len = %d, want 0", label, len(emptyAny))
+		}
+
+		nilString, ok := payload["nil_string"].([]string)
+		if !ok {
+			t.Fatalf("%s: nil_string type = %T, want []string", label, payload["nil_string"])
+		}
+		if nilString != nil {
+			t.Fatalf("%s: nil_string = %#v, want nil []string", label, nilString)
+		}
+		emptyString, ok := payload["empty_string"].([]string)
+		if !ok {
+			t.Fatalf("%s: empty_string type = %T, want []string", label, payload["empty_string"])
+		}
+		if emptyString == nil {
+			t.Fatalf("%s: empty_string = nil, want non-nil empty []string", label)
+		}
+		if len(emptyString) != 0 {
+			t.Fatalf("%s: empty_string len = %d, want 0", label, len(emptyString))
+		}
+
+		nilByte, ok := payload["nil_byte"].([]byte)
+		if !ok {
+			t.Fatalf("%s: nil_byte type = %T, want []byte", label, payload["nil_byte"])
+		}
+		if nilByte != nil {
+			t.Fatalf("%s: nil_byte = %#v, want nil []byte", label, nilByte)
+		}
+		emptyByte, ok := payload["empty_byte"].([]byte)
+		if !ok {
+			t.Fatalf("%s: empty_byte type = %T, want []byte", label, payload["empty_byte"])
+		}
+		if emptyByte == nil {
+			t.Fatalf("%s: empty_byte = nil, want non-nil empty []byte", label)
+		}
+		if len(emptyByte) != 0 {
+			t.Fatalf("%s: empty_byte len = %d, want 0", label, len(emptyByte))
+		}
+	}
+
+	assertPreserved("subscriber", seen.Payload)
+
+	recent := bus.Recent(1)
+	if len(recent) != 1 {
+		t.Fatalf("expected 1 recent event, got %d", len(recent))
+	}
+	assertPreserved("recent history", recent[0].Payload)
+}

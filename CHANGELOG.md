@@ -1,5 +1,7 @@
 # Changelog
 
+Compatibility maintenance: [EventBus typed-nil slice preservation](changelogs/2026-12-12-eventbus-typed-nil-compatibility.md) (no product release).
+
 Security maintenance: [Dynamic voice media-key acceptance and installation fencing](changelogs/2026-12-12-voice-key-acceptance-guard.md) (no product release).
 
 Storage maintenance: [Upload lifecycle barriers for chunk commit, completion, and deletion](changelogs/2026-12-12-upload-lifecycle-barriers.md) (no product release).

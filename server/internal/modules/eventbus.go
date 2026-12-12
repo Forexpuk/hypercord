@@ -185,7 +185,7 @@ func cloneValue(v any, depth int) any {
 		return clonePayload(x, depth)
 	case []any:
 		if x == nil {
-			return nil
+			return x
 		}
 		out := make([]any, len(x))
 		for i := range x {
@@ -194,14 +194,14 @@ func cloneValue(v any, depth int) any {
 		return out
 	case []string:
 		if x == nil {
-			return nil
+			return x
 		}
 		out := make([]string, len(x))
 		copy(out, x)
 		return out
 	case []byte:
 		if x == nil {
-			return nil
+			return x
 		}
 		out := make([]byte, len(x))
 		copy(out, x)
