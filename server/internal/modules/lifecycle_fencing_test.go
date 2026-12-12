@@ -428,8 +428,9 @@ func TestSetKVAndDisableConcurrentFencing(t *testing.T) {
 		wg.Add(1)
 		go func(worker int) {
 			defer wg.Done()
+			// Exercise repeated writes without exhausting the unrelated key quota.
+			key := fmt.Sprintf("k-%d", worker)
 			for i := 0; !stop.Load() && i < 200; i++ {
-				key := fmt.Sprintf("k-%d-%d", worker, i)
 				_, err := reg.SetKV(mod.ID, "global", key, json.RawMessage(`"ok"`), admin)
 				if err != nil && !errors.Is(err, ErrModuleDisabled) {
 					t.Errorf("unexpected SetKV error: %v", err)
