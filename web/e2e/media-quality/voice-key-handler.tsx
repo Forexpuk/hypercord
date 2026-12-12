@@ -40,6 +40,7 @@ export async function verifyVoiceKeyHandler() {
   };
   const sent: { t: string; payload: Record<string, unknown> }[] = [];
   const params: UseCallManagerParams = {
+    accountId: user,
     sessionRef: { current: { token: "fixture", userId: user, username: user, role: "member", deviceId: device, kekB64: "", bundleVersion: 1, bundle: localBundle } },
     wsRef: { current: { readyState: WebSocket.OPEN, send: (text: string) => sent.push(JSON.parse(text)) } as unknown as WebSocket },
     currentRoomKey: { epoch: 1, key: staticKey }, clientSettingsRef: { current: { ...DEFAULT_CLIENT_SETTINGS, mediaE2EE: true, callSounds: false } },
