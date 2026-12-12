@@ -30,6 +30,8 @@ Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-1
 - **Web session isolation:** Outbox restoration requires an exact active user/device match; pending entries from another user or device are not restored. The existing send-time ownership check remains in place.
 - No product version bump or release is included.
 
+Storage maintenance: [Durable blob deletion queue, atomic ID reuse and bounded retry behavior](changelogs/2026-12-12-durable-blob-deletion-retries.md) (no product release).
+
 ## Unreleased — Windows DPAPI vault hardening
 
 - **Windows:** new DPAPI vault writes use a versioned v2 record with SHA-256 entropy derived from the normalized server origin; writes use a flushed sibling temporary file and atomic replacement. Legacy v1 records remain readable and are not rewritten during load.
