@@ -69,8 +69,6 @@ func validBlobID(value string) bool {
 }
 
 func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
-	s.uploadLifecycleMu.RLock()
-	defer s.uploadLifecycleMu.RUnlock()
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	if _, perms, ok := s.currentUserPermissions(r); !ok || !perms.CanUploadFiles {
 		writeErr(w, http.StatusForbidden, "permission denied: can_upload_files")
@@ -97,6 +95,8 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
 	uploadID := uuid.NewString()
 	now := time.Now().Unix()
 	var exp *int64
@@ -132,8 +132,6 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
-	s.uploadLifecycleMu.RLock()
-	defer s.uploadLifecycleMu.RUnlock()
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	uploadID := r.PathValue("upload_id")
 	if !validBlobID(uploadID) {
@@ -192,6 +190,8 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "write error")
 		return
 	}
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
 	uploadLock, releaseUploadLock := s.acquireUploadLock(uploadID)
 	uploadLock.RLock()
 	defer func() {
