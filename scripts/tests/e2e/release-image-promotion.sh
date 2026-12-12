@@ -45,9 +45,66 @@ PYTHON
 }
 
 extract_step \
-  'Build and publish immutable release image' \
+  'Resolve immutable candidate build disposition' \
+  'Remove temporary GitHub Container Registry credentials' \
+  resolve-candidate.sh
+extract_step \
+  'Build immutable OCI archive without registry credentials' \
+  'Upload immutable unsigned OCI archive' \
+  export-candidate.sh
+extract_step \
+  'Validate exact OCI artifact identity and attempt' \
+  'Download exact raw OCI archive artifact' \
+  validate-transport.sh
+extract_step \
+  'Stage verified OCI layout before registry authentication' \
+  'Scan pinned OCI transport before registry access' \
+  stage-transport.sh
+extract_step \
+  'Publish or reuse exact immutable OCI candidate' \
   'Verify candidate index and platform source identity' \
-  build-candidate.sh
+  import-candidate.sh
+# The production copier always uses TLS. The isolated loopback registry in this
+# fixture intentionally uses HTTP; inject only the local transport settings.
+sed -i 's/docker run --rm --user/docker run --rm --network host --user/; s/image copy "ocidir:/image copy --host "reg=localhost:5000,tls=disabled" "ocidir:/; s/src=$DOCKER_CONFIG,dst=/src=$FIXTURE_DOCKER_AUTH,dst=/' "$WORK/import-candidate.sh"
+mkdir -p "$WORK/deploy/nonproduction" "$WORK/scripts" "$WORK/docker-auth"
+cp "$ROOT/deploy/nonproduction/resolve-release-image.sh" "$WORK/deploy/nonproduction/"
+cp "$ROOT/scripts/release_signing_input.py" "$ROOT/scripts/release_oci_input.py" "$WORK/scripts/"
+printf '{"auths":{}}\n' > "$WORK/docker-auth/config.json"
+chmod 600 "$WORK/docker-auth/config.json"
+export FIXTURE_DOCKER_AUTH="$WORK/docker-auth"
+cat > "$WORK/build-candidate.sh" <<'CYCLE'
+#!/usr/bin/env bash
+set -euo pipefail
+export RELEASE_TAG="${RELEASE_TAG:-$GITHUB_REF_NAME}" RELEASE_SHA="${RELEASE_SHA:-$GITHUB_SHA}"
+export RUNNER_TEMP="$PWD/runner/$GITHUB_RUN_ATTEMPT"
+mkdir -p "$RUNNER_TEMP"
+final_output="$GITHUB_OUTPUT"
+GITHUB_OUTPUT="$RUNNER_TEMP/plan" bash ./resolve-candidate.sh
+export PLAN_DIGEST="$(sed -n 's/^digest=//p' "$RUNNER_TEMP/plan")" DISPOSITION="$(sed -n 's/^disposition=//p' "$RUNNER_TEMP/plan")"
+export PLAN_ATTEMPT="$(sed -n 's/^attempt=//p' "$RUNNER_TEMP/plan")" BUILD_ATTEMPT="$GITHUB_RUN_ATTEMPT" BUILD_SOURCE="$RELEASE_SHA"
+export BUILD_DIGEST='' UNSIGNED_ARTIFACT_ID='' UNSIGNED_ARTIFACT_DIGEST=''
+if [[ "$DISPOSITION" == build ]]; then
+  GITHUB_OUTPUT="$RUNNER_TEMP/build" bash ./export-candidate.sh
+  export BUILD_DIGEST="$(sed -n 's/^digest=//p' "$RUNNER_TEMP/build")"
+  # Local model of the Actions artifact ZIP transport; hosted tests separately
+  # exercise the actual action upload/download. Use the actual custody parser.
+  mkdir "$RUNNER_TEMP/oci-archive"
+  python3 - "$RUNNER_TEMP" <<'PYTHON'
+import sys, zipfile
+from pathlib import Path
+p=Path(sys.argv[1])
+with zipfile.ZipFile(p/'oci-archive/artifact.zip','w') as archive:
+    archive.write(p/'oci-build/image.tar','image.tar')
+PYTHON
+  export UNSIGNED_ARTIFACT_ID=123 UNSIGNED_ARTIFACT_DIGEST="$(sha256sum "$RUNNER_TEMP/oci-archive/artifact.zip" | awk '{print $1}')"
+fi
+bash ./validate-transport.sh
+if [[ "$DISPOSITION" == build ]]; then
+  bash ./stage-transport.sh
+fi
+GITHUB_OUTPUT="$final_output" bash ./import-candidate.sh
+CYCLE
 extract_step \
   'Verify candidate index and platform source identity' \
   'Record source binding for newly built OCI candidate' \
@@ -70,7 +127,9 @@ LABEL org.opencontainers.image.source="https://github.com/nexxrt/safkjkgfasgfkdj
       org.opencontainers.image.revision="${HYPERCORD_REVISION}" \
       org.opencontainers.image.title="HyperCord release E2E fixture" \
       test.targetarch="${TARGETARCH}"
+COPY fixture-data /fixture-data
 DOCKERFILE
+printf 'Synthetic release E2E layer\n' > "$WORK/fixture-data"
 cat > "$WORK/buildkitd.toml" <<'TOML'
 [registry."localhost:5000"]
   http = true
@@ -110,7 +169,7 @@ export RUNNER_TEMP="$WORK/runner"
 export GITHUB_OUTPUT="$WORK/build-output.txt"
 cd "$WORK"
 
-printf '%s\n' 'Build candidate using the exact release workflow shell step.'
+printf '%s\n' 'Build candidate using the exact isolated release workflow shell steps.'
 bash -euo pipefail "$WORK/build-candidate.sh"
 DIGEST="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
 [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]

@@ -87,12 +87,12 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
     def test_release_jobs_verify_exact_source_tree_before_build(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         expected_jobs = {'android-build', 'android-release', 'windows-build', 'windows-release', 'linux-release', 'mcp-cli-release',
-                         'prepare-publication', 'container-publish', 'candidate-runtime', 'source-sbom'}
+                         'prepare-publication', 'container-resolve', 'container-build', 'container-publish', 'candidate-runtime', 'source-sbom'}
         jobs = dict(re.findall(r'^  ([a-z][a-z0-9-]+):\n(.*?)(?=^  [a-z][a-z0-9-]+:\n|\Z)',
                                workflow.split('jobs:\n', 1)[1], re.M | re.S))
         selected = {name for name, body in jobs.items()
                     if 'ref: ${{ needs.validate-tag.outputs.release_sha }}' in body}
-        policy_jobs = {'candidate-runtime', 'android-release', 'windows-release', 'prepare-publication'}
+        policy_jobs = {'candidate-runtime', 'android-release', 'windows-release', 'prepare-publication', 'container-resolve', 'container-publish'}
         self.assertEqual(selected, expected_jobs - policy_jobs)
         policy = {name for name, body in jobs.items()
                   if 'ref: ${{ needs.validate-tag.outputs.workflow_sha }}' in body}
@@ -459,8 +459,10 @@ else:
         self.assertIn('chmod 600 "$DOCKER_CONFIG/config.json"', workflow)
         container_job = workflow.split('  container-publish:\n', 1)[1]
         prepare_index = container_job.index('      - name: Prepare isolated Docker credentials directory\n')
-        qemu_index = container_job.index('      - name: Set up QEMU for ARM64 image builds\n')
-        self.assertLess(prepare_index, qemu_index)
+        auth_index = container_job.index('      - name: Authenticate to GitHub Container Registry\n')
+        self.assertLess(prepare_index, auth_index)
+        self.assertLess(container_job.index('Stage verified OCI layout before registry authentication'), auth_index)
+        self.assertNotIn('Set up QEMU for ARM64 image builds', container_job)
         scan_step = container_job.split('      - name: Scan both published image platforms by immutable digest\n', 1)[1].split('\n      - name:', 1)[0]
         self.assertIn('-v "$DOCKER_CONFIG:/root/.docker:ro"', scan_step)
         self.assertNotIn('-v "$HOME/.docker:/root/.docker:ro"', workflow)
@@ -548,11 +550,61 @@ else:
         self.assertIn('app-release-unsigned.apk', jobs['android-build'])
         self.assertIn('sign-release-android.sh', jobs['android-release'])
 
+    def test_oci_build_and_privileged_registry_custody_are_separate(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text()
+        plan = workflow.split('  container-resolve:\n',1)[1].split('  container-build:',1)[0]
+        build = workflow.split('  container-build:\n',1)[1].split('  container-publish:',1)[0]
+        publish = workflow.split('  container-publish:\n',1)[1].split('  candidate-runtime:',1)[0]
+        self.assertIn('packages: read', plan)
+        for forbidden in ('packages: write','id-token:', 'attestations:', 'docker buildx build'):
+            self.assertNotIn(forbidden, plan)
+        self.assertIn('permissions:\n      contents: read\n', build)
+        for forbidden in ('packages:', 'id-token:', 'attestations:', 'secrets.', 'docker login', 'DOCKER_CONFIG:', '--push', 'environment:'):
+            self.assertNotIn(forbidden, build)
+        self.assertIn("if: ${{ needs.container-resolve.outputs.disposition == 'build' }}", build)
+        self.assertIn('artifact-ids: ${{ needs.container-build.outputs.artifact_id }}', publish)
+        self.assertIn('skip-decompress: true', publish)
+        self.assertIn('digest-mismatch: error', publish)
+        self.assertLess(publish.index('Validate exact OCI artifact identity and attempt'), publish.index('Download exact raw OCI archive artifact'))
+        self.assertLess(publish.index('Stage verified OCI layout before registry authentication'), publish.index('Authenticate to GitHub Container Registry'))
+        self.assertLess(publish.index('Scan pinned OCI transport before registry access'), publish.index('Authenticate to GitHub Container Registry'))
+        self.assertIn('resolve-release-image.sh', publish)
+        self.assertNotIn('docker buildx build', publish)
+        self.assertNotIn('Set up QEMU', publish)
+        self.assertIn('if: ${{ steps.build.outputs.fresh == \'true\' }}', publish)
+
+    def test_oci_transport_context_rejects_stale_or_mixed_artifact_inputs(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text()
+        step = workflow.split('      - name: Validate exact OCI artifact identity and attempt\n', 1)[1].split('\n\n      - name:',1)[0]
+        shell = '\n'.join(line[10:] for line in step.split('        run: |\n',1)[1].splitlines())
+        sha, digest = 'a'*40, 'sha256:'+'b'*64
+        base = dict(os.environ, GITHUB_RUN_ATTEMPT='2', PLAN_ATTEMPT='2', BUILD_ATTEMPT='2',
+                    DISPOSITION='build', PLAN_DIGEST='', BUILD_SOURCE=sha, RELEASE_SHA=sha, BUILD_DIGEST=digest,
+                    UNSIGNED_ARTIFACT_ID='123', UNSIGNED_ARTIFACT_DIGEST='c'*64)
+        def check(env, expected):
+            result = subprocess.run(['bash','-c',shell], cwd=ROOT, env=env, capture_output=True, timeout=5)
+            self.assertEqual(result.returncode == 0, expected, result.stdout+result.stderr)
+        check(base, True)
+        for field, value in (('PLAN_ATTEMPT','1'), ('BUILD_ATTEMPT','1'), ('BUILD_SOURCE','d'*40),
+                             ('BUILD_DIGEST','bad'), ('PLAN_DIGEST',digest), ('UNSIGNED_ARTIFACT_ID','1,2'),
+                             ('UNSIGNED_ARTIFACT_DIGEST','bad'), ('DISPOSITION','unknown')):
+            with self.subTest(field=field):
+                check(dict(base, **{field:value}), False)
+        reuse = dict(base, DISPOSITION='reuse', PLAN_DIGEST=digest, BUILD_DIGEST='',
+                     UNSIGNED_ARTIFACT_ID='', UNSIGNED_ARTIFACT_DIGEST='')
+        check(reuse, True)
+        for field, value in (('BUILD_DIGEST',digest), ('UNSIGNED_ARTIFACT_ID','123'),
+                             ('UNSIGNED_ARTIFACT_DIGEST','c'*64), ('PLAN_DIGEST',''), ('BUILD_ATTEMPT','1')):
+            with self.subTest(reuse=field):
+                check(dict(reuse, **{field:value}), False)
+
     def test_server_candidate_build_does_not_depend_on_client_signing(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         container_job = workflow.split('  container-publish:', 1)[1].split('  publish:', 1)[0]
         container_needs = next(line.strip() for line in container_job.splitlines() if line.strip().startswith('needs:'))
-        self.assertEqual(container_needs, 'needs: [validate-tag, ci, security]')
+        self.assertEqual(container_needs, 'needs: [validate-tag, container-resolve, container-build]')
+        self.assertIn('needs: [validate-tag, ci, security]', workflow.split('  container-resolve:', 1)[1].split('  container-build:', 1)[0])
+        self.assertIn('needs: [validate-tag, container-resolve]', workflow.split('  container-build:', 1)[1].split('  container-publish:', 1)[0])
 
     def test_deployment_ssh_uses_exact_root_owned_sudo_command(self):
         authorized_keys = (ROOT / 'deploy/authorized_keys.example').read_text(encoding='utf-8')
@@ -603,11 +655,14 @@ else:
 
     def test_reusable_candidate_tag_is_created_only_after_both_security_scans(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
-        build = workflow.split('      - name: Build and publish immutable release image\n', 1)[1].split('      - name: Verify candidate index', 1)[0]
-        self.assertIn('attempt_tag="candidate-$release_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"', build)
-        self.assertIn('candidate_tag="candidate-verified-$release_sha"', build)
-        self.assertIn('--tag "$IMAGE:$attempt_tag"', build)
-        self.assertNotIn('--tag "$IMAGE:$candidate_tag"', build)
+        build = workflow.split('      - name: Build immutable OCI archive without registry credentials\n', 1)[1].split('      - name: Upload immutable unsigned OCI archive', 1)[0]
+        publish = workflow.split('      - name: Publish or reuse exact immutable OCI candidate\n', 1)[1].split('      - name: Verify candidate index', 1)[0]
+        self.assertIn('--output "type=oci,dest=$RUNNER_TEMP/oci-build/image.tar"', build)
+        self.assertNotIn('--push', build)
+        self.assertIn('attempt_tag="candidate-$release_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"', publish)
+        self.assertIn('image copy "ocidir:///layout@$BUILD_DIGEST" "$IMAGE:$attempt_tag"', publish)
+        self.assertIn('Attempt-specific candidate already exists; refusing overwrite.', publish)
+        self.assertNotIn('candidate-verified-', publish)
         verified = workflow.index('      - name: Verify trusted OCI build provenance including reuse')
         scan = workflow.index('      - name: Scan both published image platforms by immutable digest')
         reusable = workflow.index('      - name: Publish verified reusable candidate tag after security scans')
@@ -754,7 +809,7 @@ else:
         self.assertIn('bash scripts/tests/e2e/release-image-promotion.sh', workflow)
         e2e = script.read_text(encoding='utf-8')
         for required in (
-            'Build and publish immutable release image',
+            'Publish or reuse exact immutable OCI candidate',
             'Promote scanned digest to version and commit tags',
             'candidate-verified-$GITHUB_SHA',
             'Verify retry before promotion reuses the candidate without rebuilding',

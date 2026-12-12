@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate and stage only the exact unsigned signing artifact on a fresh runner."""
+"""Validate and stage only exact release build artifacts on a fresh runner."""
 import argparse
 import hashlib
 import os
@@ -13,6 +13,7 @@ import zipfile
 FILES = {
     'android': {'HyperCord-android-unsigned.apk'},
     'windows': {'HyperCord-win-x64.exe', 'HyperCord-windows-notices.zip'},
+    'oci': {'image.tar'},
 }
 MAX_BYTES = 2 * 1024**3
 

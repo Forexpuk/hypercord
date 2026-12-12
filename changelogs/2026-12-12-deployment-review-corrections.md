@@ -182,3 +182,7 @@
 ## Isolated source SBOM custody
 - Source SBOM generation runs with read-only checkout and no signing/attestation/registry privileges. Trusted publication preparation receives the exact same-attempt artifact ID and checks its SHA-256 and expected CycloneDX file before custody. Downstream requires successful producer and transfer steps. No legacy fallback or historical admission.
 - 171 infrastructure, 28 release automation tests, actionlint, actual pinned Trivy scan/transfer and synthetic hosted artifact ID transfer passed. Fixed disposable scanner cache ownership and confirmed cleanup. Full release and live VPS remain unverified.
+
+## Isolated OCI build and privileged registry custody
+- Read-only alias planning, credential-free OCI archive export and trusted publication runner. Exact same-attempt raw artifact custody, bounded graph/label/evidence validation and safe OCI layout reconstruction before registry login; pinned regctl is scanned under the existing vulnerability policy, copies without changing the index digest. Reuse preserves original evidence; no historical admission or fallback.
+- 171 infrastructure, 42 release/signing/OCI, 35 licensing tests, actual registry E2E, hosted synthetic authenticated OCI transfer and hosted copier security gate passed. Full real release and live VPS remain unverified.

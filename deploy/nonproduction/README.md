@@ -718,7 +718,9 @@ the workflow commit and verifies the actual image against the selected
 source. Android and Windows unsigned build jobs check out the source and
 have no signing environment or signing secrets; fresh signing runners check
 out the trusted workflow identity. Publication preparation also checks out
-the workflow; the source SBOM and other build jobs check out the source. Signing consumes only the same-run unsigned
+the workflow; the source SBOM and build jobs check out the source. OCI
+alias resolution and registry publication also use trusted workflow checkouts.
+Signing consumes only the same-run unsigned
 artifact ID and SHA-256 from the build job, checks the raw archive digest,
 and extracts only expected regular files into a fresh temporary directory.
 Android uses pinned build-tools 36.0.0 to sign and verify the aligned APK
@@ -733,9 +735,10 @@ release-only ref inputs) and skip the additional release guard. Hosted
 nonrelease reusable and ordinary-push fixtures on Linux and Windows
 verified these checkout semantics (runs 49013989309 and 49013989376).
 The current admission and all job guards still require the selected source
-and workflow identities, including trees, to be equal. Mixed jobs (notably
-source scans and credential-bearing OCI build/attestation)
-are not yet isolated for historical sources; do not remove that refusal.
+and workflow identities, including trees, to be equal. Remaining mixed
+source/security policy, historical source admission and original OCI signer
+custody for historical reuse still require coordinated migration; do not
+remove that refusal.
 If main advances beyond the reserved tag, the release fails closed. Historical
 source support remains a separate protocol migration; never move the immutable
 version tag or weaken the source/signer identity checks to retry it.
@@ -758,9 +761,33 @@ The registry may expose candidate bytes and the public repository's Actions
 artifacts to authorized readers before final publication. This is a release
 promotion gate, not a confidentiality or prerelease distribution boundary.
 
-After verifying index/platform content and source metadata, the candidate
-build issues GitHub SLSA provenance and a separate signed source-binding
-predicate for a newly built OCI digest, before the security scan. Both bind
+OCI candidate custody uses three jobs. `container-resolve` uses read-only
+registry credentials to agree on all immutable aliases. `container-build`
+uses no registry write, attestation, OIDC or release-secret permissions; it
+exports a multiarch OCI archive with BuildKit provenance and SBOM only when
+no immutable alias exists. The trusted `container-publish` runner checks
+source/attempt, exact artifact ID and raw ZIP SHA-256, accepts only the
+expected archive, verifies its bounded OCI descriptor graph (every blob
+size/hash, exact index, two platforms and source/version labels, both
+embedded provenance/SBOM manifests), and reconstructs a clean layout without
+extracting archive paths or metadata. It scans the pinned regctl v0.12.0
+transport using the existing HIGH/CRITICAL, ignore-unfixed Trivy policy
+before registry authentication. It then imports the exact validated index
+with read-only layout/credential mounts, without running the source Dockerfile
+or image. The final index digest must match the original build digest. The
+attempt tag must not exist, and all immutable aliases are checked again
+against the plan. On reuse, the build steps are skipped, no archive is
+accepted, and the original provenance is required. All transport steps
+require the same workflow run attempt; use Re-run all jobs rather than
+re-running only failed jobs after a partial attempt. The unsigned archive
+has one-day retention and is not final publication evidence. The public
+repository's Actions artifacts remain potentially visible to authorized
+readers. No changes to the immutable candidate/lease/bundle schema.
+
+After verifying index/platform content and source metadata, the trusted
+publication job issues GitHub SLSA provenance and a separate signed
+source-binding predicate for a newly built OCI digest, before the candidate
+security scan. Both bind
 the exact subject and original certificate invocation. The custom predicate
 `https://github.com/Forexpuk/hypercord/attestations/release-source/v1` contains
 schema 1, selected source SHA, workflow SHA, run invocation and artifact kind
