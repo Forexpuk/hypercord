@@ -173,6 +173,103 @@ func TestDisableRetryClearsPreviousCleanupError(t *testing.T) {
 	}
 }
 
+func TestLifecycleReservationThroughPublication(t *testing.T) {
+	ctx := context.Background()
+	admin := Actor{UserID: "u-admin", Role: "admin"}
+	reg := NewRegistry(newMemStore(), nil)
+	if err := reg.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mod := Manifest{ID: "community.lifecycle-publication", Name: "Lifecycle publication", Version: "1.0.0", Kind: KindServer, APIVersion: CoreAPIVersion, Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}}}
+	reserved := func() bool {
+		reg.mu.RLock()
+		defer reg.mu.RUnlock()
+		e := reg.entries[mod.ID]
+		return e != nil && e.transitioning
+	}
+	var cleanupReserved bool
+	reg.RegisterBuiltinHandler(mod.ID, &fencingTestHandler{onDisable: func(context.Context) error {
+		cleanupReserved = reserved()
+		return nil
+	}})
+	if _, err := reg.Install(ctx, mod, admin); err != nil {
+		t.Fatal(err)
+	}
+	var updates []bool
+	reg.SetBroadcaster(func(eventType string, payload map[string]any) {
+		if eventType != "module.updated" || payload["action"] != "state_changed" {
+			return
+		}
+		state, ok := payload["module"].(ModuleState)
+		if !ok || state.ModuleID != mod.ID {
+			return
+		}
+		if !reserved() {
+			t.Error("publication occurred outside the lifecycle reservation")
+		}
+		current, err := reg.Get(mod.ID)
+		if err != nil || current.Enabled != state.Enabled {
+			t.Errorf("publication disagrees with current state: %v", err)
+		}
+		updates = append(updates, state.Enabled)
+	})
+	for _, enabled := range []bool{false, true, false} {
+		state, err := reg.SetEnabled(ctx, mod.ID, enabled, admin)
+		if err != nil || state.Enabled != enabled {
+			t.Fatalf("ordinary transition to %v: %v", enabled, err)
+		}
+		if reserved() {
+			t.Fatal("reservation retained after transition completed")
+		}
+	}
+	if !cleanupReserved {
+		t.Fatal("cleanup did not retain lifecycle reservation")
+	}
+	if len(updates) != 3 || updates[0] || !updates[1] || updates[2] {
+		t.Fatalf("unexpected transition notifications: %v", updates)
+	}
+}
+
+func TestDisableCleanupReportsErrorWithUpdatedManifest(t *testing.T) {
+	ctx := context.Background()
+	admin := Actor{UserID: "u-admin", Role: "admin"}
+	reg := NewRegistry(newMemStore(), nil)
+	if err := reg.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mod := Manifest{ID: "community.cleanup-description", Name: "Cleanup description", Version: "1.0.0", Kind: KindServer, APIVersion: CoreAPIVersion, Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}}}
+	cleanupErr := errors.New("ordinary cleanup failure")
+	updated := mod
+	updated.Description = "Updated module description"
+	var editErr error
+	reg.RegisterBuiltinHandler(mod.ID, &fencingTestHandler{onDisable: func(context.Context) error {
+		_, editErr = reg.Update(ctx, mod.ID, updated, admin)
+		return cleanupErr
+	}})
+	if _, err := reg.Install(ctx, mod, admin); err != nil {
+		t.Fatal(err)
+	}
+	var notified ModuleState
+	reg.SetBroadcaster(func(eventType string, payload map[string]any) {
+		if eventType == "module.updated" && payload["action"] == "state_changed" {
+			notified, _ = payload["module"].(ModuleState)
+		}
+	})
+	state, err := reg.SetEnabled(ctx, mod.ID, false, admin)
+	if editErr != nil || !errors.Is(err, cleanupErr) {
+		t.Fatalf("description edit or cleanup outcome: %v, %v", editErr, err)
+	}
+	current, err := reg.Get(mod.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, observed := range []ModuleState{state, current, notified} {
+		if observed.Enabled || observed.Status != "failed" || observed.LastError != cleanupErr.Error() || observed.Manifest.Description != updated.Description {
+			t.Fatalf("cleanup outcome did not preserve the current description: %+v", observed)
+		}
+	}
+}
+
 func TestSetEnabledUnsubscribesBeforeOnDisableHook(t *testing.T) {
 	ctx := context.Background()
 	admin := Actor{UserID: "u-admin", Role: "admin"}

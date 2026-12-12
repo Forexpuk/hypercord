@@ -889,6 +889,16 @@ func (r *Registry) Update(ctx context.Context, moduleID string, m Manifest, acto
 	return pub, nil
 }
 
+// finishLifecycleTransition releases the reservation owned by this installation.
+// Call outside the registry lock after lifecycle cleanup and notification.
+func (r *Registry) finishLifecycleTransition(moduleID string, owner *loadedEntry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if current, exists := r.entries[moduleID]; exists && current == owner {
+		current.transitioning = false
+	}
+}
+
 // SetEnabled enables or disables any module (built-in or third-party) while enforcing dependency invariants,
 // lifecycle generation fencing, and persistence-first transitions without resurrecting revoked disable authority.
 func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool, actor Actor) (ModuleState, error) {
@@ -936,11 +946,7 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 			if handler != nil {
 				_ = handler.OnDisable(ctx)
 			}
-			r.mu.Lock()
-			if current, exists := r.entries[moduleID]; exists && current == originalEntry {
-				current.transitioning = false
-			}
-			r.mu.Unlock()
+			r.finishLifecycleTransition(moduleID, originalEntry)
 		}
 
 		if handler != nil {
@@ -1004,7 +1010,6 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 		}
 
 		entry.generation++
-		entry.transitioning = false
 		entry.state.Enabled = true
 		entry.state.Status = "active"
 		entry.state.LastError = ""
@@ -1012,6 +1017,7 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 		pub := PublicState(entry.state)
 		bc := r.broadcast
 		r.mu.Unlock()
+		defer r.finishLifecycleTransition(moduleID, entry)
 
 		r.bus.Publish(Event{
 			Topic:        "core.module.state_changed",
@@ -1065,7 +1071,7 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 	}
 
 	entry.generation++
-	disabledGen := entry.generation
+	entry.transitioning = true
 	entry.state.Enabled = false
 	entry.state.Status = "disabled"
 	entry.state.LastError = ""
@@ -1074,23 +1080,24 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 	pub := PublicState(entry.state)
 	bc := r.broadcast
 	r.mu.Unlock()
+	defer r.finishLifecycleTransition(moduleID, entry)
 
 	r.bus.UnsubscribeModule(moduleID)
 
 	var disableErr error
 	if handler != nil {
-		if err := handler.OnDisable(ctx); err != nil {
-			disableErr = err
-			r.mu.Lock()
-			if cur, stillExists := r.entries[moduleID]; stillExists && cur.generation == disabledGen {
-				cur.state.Enabled = false
-				cur.state.Status = "failed"
-				cur.state.LastError = err.Error()
-				pub = PublicState(cur.state)
-			}
-			r.mu.Unlock()
-		}
+		disableErr = handler.OnDisable(ctx)
 	}
+	// The reservation belongs to this installation, not one manifest generation.
+	r.mu.Lock()
+	if cur, stillExists := r.entries[moduleID]; stillExists && cur == entry {
+		if disableErr != nil {
+			cur.state.Status = "failed"
+			cur.state.LastError = disableErr.Error()
+		}
+		pub = PublicState(cur.state)
+	}
+	r.mu.Unlock()
 
 	r.bus.Publish(Event{
 		Topic:        "core.module.state_changed",
