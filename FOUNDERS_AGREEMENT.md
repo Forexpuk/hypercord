@@ -1,6 +1,6 @@
 # HyperCord Founders' Independence and IP Agreement
 
-**DRAFT — unsigned, not effective.** This instrument records proposed reciprocal permissions, not an assignment of copyright or a representation that all rights have been cleared. It must be executed by the identified legal parties with a completed Schedule A and approved governance policy before HCL adoption.
+**DRAFT — unsigned, not effective.** This instrument records proposed reciprocal permissions, not an assignment of copyright or a representation that all rights have been cleared. It must be executed by the identified legal parties with a completed Schedule A and approved governance policy before its reciprocal grants become effective. Public HCL adoption does not execute this agreement and does not require its execution.
 
 ## 1. Parties and effective date
 
