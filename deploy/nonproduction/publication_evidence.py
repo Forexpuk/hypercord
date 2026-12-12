@@ -15,6 +15,7 @@ from candidate_evidence import (DIGEST, REPO, Invalid, check_environment, decode
 PROMOTION_WORKFLOW = ".github/workflows/production-promotion.yml"
 PROMOTION_JOB = "Production / Promote independently accepted candidate"
 BUNDLE_JOB = "Prepare verified release publication bundle"
+SBOM_JOB = "Generate isolated release source SBOM"
 MAX_BUNDLE = 8 * 1024**3
 CUSTODY_STEPS = ("Reverify candidate and policy after Environment approval",
                  "Resolve exact release bundle for retention",
@@ -110,7 +111,15 @@ def original_bundle(candidate, *, api=gh_json, optional=False, select=True):
             "Release bundle job identity changed")
     if optional and job["conclusion"] in ("failure", "skipped", "cancelled", "timed_out"):
         return None
+    validate_jobs(jobs, run_id, attempt, source, name=SBOM_JOB, steps_required=(
+                      "Verify exact release checkout",
+                      "Generate source SBOM including development dependencies",
+                      "Record source SBOM identity",
+                      "Upload immutable source SBOM"))
     validate_jobs(jobs, run_id, attempt, source, name=BUNDLE_JOB, steps_required=(
+                      "Validate source SBOM identity",
+                      "Download exact source SBOM",
+                      "Verify and retain source SBOM",
                       "Generate artifact checksums",
                       "Scan release binaries and packaged files with YARA-X",
                       "Record exact release bundle manifest",

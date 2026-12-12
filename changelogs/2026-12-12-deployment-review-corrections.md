@@ -178,3 +178,7 @@
 ## Client build/signing isolation
 - Split unsigned Android/Windows build jobs from fresh trusted signing runners. Require exact same-run artifact ID, raw ZIP SHA-256 and expected regular files before signing; preserve final attempt-qualified artifacts and licensing notices. Reject incomplete signing configuration, verify signatures, and keep historical admission closed.
 - 168 infrastructure, 29 release automation, five custody tests, actionlint and real hosted isolated synthetic artifact handoff passed. Actual Android APK signing with disposable key passed locally and hosted; Windows optional unsigned and partial-configuration refusal passed hosted. Actual configured Authenticode signing/timestamp and real application release acceptance remain pending.
+
+## Isolated source SBOM custody
+- Source SBOM generation runs with read-only checkout and no signing/attestation/registry privileges. Trusted publication preparation receives the exact same-attempt artifact ID and checks its SHA-256 and expected CycloneDX file before custody. Downstream requires successful producer and transfer steps. No legacy fallback or historical admission.
+- 171 infrastructure, 28 release automation tests, actionlint, actual pinned Trivy scan/transfer and synthetic hosted artifact ID transfer passed. Fixed disposable scanner cache ownership and confirmed cleanup. Full release and live VPS remain unverified.

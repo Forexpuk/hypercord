@@ -717,8 +717,8 @@ check out the source commit. The release runtime acceptance job checks out
 the workflow commit and verifies the actual image against the selected
 source. Android and Windows unsigned build jobs check out the source and
 have no signing environment or signing secrets; fresh signing runners check
-out the trusted workflow identity. The other release build/bundle jobs
-still check out the source. Signing consumes only the same-run unsigned
+out the trusted workflow identity. Publication preparation also checks out
+the workflow; the source SBOM and other build jobs check out the source. Signing consumes only the same-run unsigned
 artifact ID and SHA-256 from the build job, checks the raw archive digest,
 and extracts only expected regular files into a fresh temporary directory.
 Android uses pinned build-tools 36.0.0 to sign and verify the aligned APK
@@ -734,11 +734,20 @@ nonrelease reusable and ordinary-push fixtures on Linux and Windows
 verified these checkout semantics (runs 49013989309 and 49013989376).
 The current admission and all job guards still require the selected source
 and workflow identities, including trees, to be equal. Mixed jobs (notably
-publication bundle/SBOM, source scans and credential-bearing OCI build/attestation)
+source scans and credential-bearing OCI build/attestation)
 are not yet isolated for historical sources; do not remove that refusal.
 If main advances beyond the reserved tag, the release fails closed. Historical
 source support remains a separate protocol migration; never move the immutable
 version tag or weaken the source/signer identity checks to retry it.
+Source SBOM generation uses a separate read-only source checkout, a pinned
+non-root Trivy container and no release Environment or signing/attestation
+privileges. Publication preparation uses the trusted workflow checkout and
+receives only the exact same-attempt SBOM artifact ID; the downloaded archive
+and the expected CycloneDX file are verified by digest, selected source and
+attempt before custody. The publication resolver requires the successful
+producer and transfer steps. Older bundles without this evidence are not
+eligible for client publication; retain their historical records and obtain
+fresh evidence. The existing server-only promotion policy is unchanged.
 The candidate build does not publish that draft, change rolling client tags,
 or create stable OCI version/commit aliases. Release management waits for the
 candidate pipeline only, not long-lived STAGE acceptance or final publication.

@@ -87,12 +87,12 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
     def test_release_jobs_verify_exact_source_tree_before_build(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         expected_jobs = {'android-build', 'android-release', 'windows-build', 'windows-release', 'linux-release', 'mcp-cli-release',
-                         'prepare-publication', 'container-publish', 'candidate-runtime'}
+                         'prepare-publication', 'container-publish', 'candidate-runtime', 'source-sbom'}
         jobs = dict(re.findall(r'^  ([a-z][a-z0-9-]+):\n(.*?)(?=^  [a-z][a-z0-9-]+:\n|\Z)',
                                workflow.split('jobs:\n', 1)[1], re.M | re.S))
         selected = {name for name, body in jobs.items()
                     if 'ref: ${{ needs.validate-tag.outputs.release_sha }}' in body}
-        policy_jobs = {'candidate-runtime', 'android-release', 'windows-release'}
+        policy_jobs = {'candidate-runtime', 'android-release', 'windows-release', 'prepare-publication'}
         self.assertEqual(selected, expected_jobs - policy_jobs)
         policy = {name for name, body in jobs.items()
                   if 'ref: ${{ needs.validate-tag.outputs.workflow_sha }}' in body}

@@ -185,11 +185,15 @@ class PublicationEvidenceTests(unittest.TestCase):
                 "Run disposable same-host, HTTPS and media acceptance on candidate",
                 "Record verified candidate evidence", "Upload immutable candidate evidence")),
             self.job(self.release, pe.BUNDLE_JOB, (
+                "Validate source SBOM identity", "Download exact source SBOM", "Verify and retain source SBOM",
                 "Generate artifact checksums", "Scan release binaries and packaged files with YARA-X",
                 "Record exact release bundle manifest", "Record source binding for client manifest",
                 "Attest release artifacts", "Attest source binding for client manifest",
                 "Verify client manifest provenance and source binding before custody",
                 "Upload immutable candidate publication bundle")),
+            self.job(self.release, pe.SBOM_JOB, (
+                "Verify exact release checkout", "Generate source SBOM including development dependencies",
+                "Record source SBOM identity", "Upload immutable source SBOM")),
         ]
         self.promotion_jobs = [self.job(self.promotion, pe.PROMOTION_JOB, (
             "Reverify candidate and policy after Environment approval",
@@ -266,6 +270,27 @@ class PublicationEvidenceTests(unittest.TestCase):
                     with self.assertRaises(ce.Invalid):
                         pe.resolve_bundle(self.record, api=self.api)
                     step["conclusion"] = "success"
+        self.assertEqual(pe.resolve_bundle(self.record, api=self.api)["id"], 105)
+
+    def test_original_bundle_requires_exact_sbom_producer_and_transfer(self):
+        self.assertEqual(pe.resolve_bundle(self.record, api=self.api)["id"], 105)
+        for job in self.release_jobs[1:]:
+            for step in job["steps"]:
+                if "SBOM" not in step["name"] and job["name"] != pe.SBOM_JOB:
+                    continue
+                with self.subTest(job=job["name"], step=step["name"]):
+                    step["conclusion"] = "skipped"
+                    with self.assertRaises(ce.Invalid):
+                        pe.resolve_bundle(self.record, api=self.api)
+                    step["conclusion"] = "success"
+        producer = self.release_jobs.pop()
+        with self.assertRaises(ce.Invalid):
+            pe.resolve_bundle(self.record, api=self.api)
+        self.release_jobs.append(producer)
+        producer["run_attempt"] -= 1
+        with self.assertRaises(ce.Invalid):
+            pe.resolve_bundle(self.record, api=self.api)
+        producer["run_attempt"] += 1
         self.assertEqual(pe.resolve_bundle(self.record, api=self.api)["id"], 105)
 
     def test_publication_requires_external_https_probe(self):
