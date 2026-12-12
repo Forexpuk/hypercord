@@ -110,3 +110,10 @@ See [DEPLOYMENT-READINESS-2026-12-12.md](DEPLOYMENT-READINESS-2026-12-12.md) for
 - Add positive coverage for a successful runtime candidate despite a client-build failure, assert that the legacy diagnostic never calls Docker, and run the mocked stale-history ownership test as root as well as non-root.
 - Metadata-only environment readback confirms development, staging, production-promotion and release-publication currently use protected-branches-only mode, not the exact selected-main rule required by the verifier. Documented correction is pending actual environment-policy reconciliation; no live settings or activation variables changed.
 - 109 infrastructure tests, 19 STAGE lease tests in a disposable root container, release automation and licensing tests passed. Exact-head hosted gates and remaining independent review are pending. No live VPS deployment.
+
+
+## CodeRabbit follow-up — disposable Docker cleanup
+
+- Continue each fixture-specific cleanup action independently after a Docker error, report every failed action and preserve the original E2E exception. If the test itself succeeded, a cleanup failure still fails the run.
+- Three isolated helper unit tests passed in a disposable local Python environment (all actions succeed, multiple cleanup failures do not skip later actions, original test exception preserved). The real Docker lab and full repository suite were unavailable after the Remote (Lin) tunnel disconnected. No exact-head CI result is claimed for this change.
+- PR #161 remains the integration target. Continue remaining review findings, verify exact-head CI/Security and independent review, then reconcile the exact-main Environment policies and VPS readiness. No live settings or deployment changed.

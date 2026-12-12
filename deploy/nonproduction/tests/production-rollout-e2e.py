@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Real isolated three-contour production transaction with synthetic signed evidence."""
 from datetime import datetime, timedelta, timezone
+from functools import partial
 import hashlib
 import json
 import os
@@ -24,6 +25,7 @@ from production_rollout import CUTOVER, NAMESPACE, Production, prepare, promote,
 from promote_candidate import make_request
 from operations_readiness import contour_sample, snapshot
 import periodic_backup as maintenance
+from lab_cleanup import cleanup_lab
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -564,17 +566,22 @@ def main():
             assert stage.container(bad)["State"]["Health"]["Status"] == "healthy"
             print("PASS: real offline capture with injected restart failure retains archive and fences repeat; neighboring STAGE unaffected")
         finally:
+            primary_error = sys.exc_info()[1]
+            actions = []
             if prod is not None:
-                prod.compose("down", "--volumes")
+                actions.append(("PROD Compose", partial(prod.compose, "down", "--volumes")))
             if restored_volume is not None:
-                docker("volume", "rm", restored_volume)
+                actions.append(("restore volume", partial(docker, "volume", "rm", restored_volume)))
             for target in targets:
-                target.compose(image, "down", "--volumes")
-                docker("network", "rm", target.project + "_edge")
+                actions.append((target.project + " Compose",
+                                partial(target.compose, image, "down", "--volumes")))
+                actions.append((target.project + " edge",
+                                partial(docker, "network", "rm", target.project + "_edge")))
             for container in created:
-                docker("rm", "-fv", container)
+                actions.append(("fixture container " + container, partial(docker, "rm", "-fv", container)))
             for derived_image in derived:
-                docker("image", "rm", derived_image)
+                actions.append(("fixture image " + derived_image, partial(docker, "image", "rm", derived_image)))
+            cleanup_lab(actions, primary_error=primary_error)
 
 
 if __name__ == "__main__":

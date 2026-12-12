@@ -17,3 +17,9 @@
 - Extend runtime-candidate, legacy probe and root/non-root ownership regression coverage.
 - Document the exact selected-main Environment policy and the observed provisioning mismatch; live policy reconciliation remains pending.
 - 109 nonproduction tests and 19 root-container STAGE history tests passed; the two new functional regressions failed before correction.
+
+
+## Disposable lab cleanup
+
+- Preserve the original E2E failure and independently attempt all existing fixture cleanup actions; fail successful tests if cleanup fails.
+- Three isolated helper unit tests passed. Full Docker E2E and repository suite remain pending because the Linux tunnel became unavailable.
