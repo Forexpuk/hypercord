@@ -55,6 +55,7 @@ import {
   type ChannelComposerState,
 } from "@/lib/composer-channel-state";
 import { copyToClipboard } from "@/lib/sound";
+import { signPasskeyRegistrationProof } from "@/lib/crypto";
 import { saveChannelNotifyMode } from "@/lib/channel-notifications";
 import {
   TemplateAvatar,
@@ -3803,6 +3804,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         onMembersChanged={onMembersChanged}
         onReissueRoomKey={onReissueRoomKey}
         onRegisterPqcKey={onRegisterPqcKey}
+        onSignPasskeyRegistrationChallenge={(challenge, credentialId, clientDataJSON, registrationPayload) =>
+          signPasskeyRegistrationProof(session.bundle, session.userId, session.deviceId, challenge, credentialId, clientDataJSON, registrationPayload)
+        }
         pqcSeed={session.bundle.mlkem_seed}
         onLogout={onLogout}
         wsConnected={wsConnected}

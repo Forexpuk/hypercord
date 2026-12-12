@@ -143,3 +143,45 @@ func TestReconcilePendingBlobDeletionsStopsOnQueueCompletionError(t *testing.T) 
 		t.Fatalf("retry should clear queue after database recovers: %v err=%v", pending, err)
 	}
 }
+
+func TestCleanupInterruptedChunkStagingPreservesUnrelatedArtifacts(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "uploads")
+	if err := cleanupInterruptedChunkStaging(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	id := uuid.NewString()
+	stale := filepath.Join(root, ".staging-"+id+"-0-12345.part")
+	preserve := []string{filepath.Join(root, ".staging-unrelated.part"), filepath.Join(root, "keep.part"), filepath.Join(root, ".staging-"+id+"-bad-123.part")}
+	for _, name := range append([]string{stale}, preserve...) {
+		if err := os.WriteFile(name, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	active := filepath.Join(root, id)
+	if err := os.Mkdir(active, 0700); err != nil {
+		t.Fatal(err)
+	}
+	chunk := filepath.Join(active, "0.part")
+	if err := os.WriteFile(chunk, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preserve = append(preserve, chunk)
+	if err := cleanupInterruptedChunkStaging(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Fatalf("staging remains: %v", err)
+	}
+	for _, name := range preserve {
+		if _, err := os.Stat(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cleanupInterruptedChunkStaging(dir); err != nil {
+		t.Fatal(err)
+	}
+}

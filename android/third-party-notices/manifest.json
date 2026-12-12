@@ -56,29 +56,24 @@
       }
     },
     {
-      "artifacts": [
-        {
-          "name": "annotation-experimental-1.4.0.aar",
-          "sha256": "c6eb7e676011ec65b32428373d450debdfc45179c4f8b3a752174fb87c17b08a"
-        }
-      ],
-      "coordinate": "androidx.annotation:annotation-experimental:1.4.0",
+      "coordinate": "androidx.annotation:annotation-experimental:1.4.1",
+      "pom_xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">\n  <!-- This module was also published with a richer model, Gradle metadata,  -->\n  <!-- which should be used instead. Do not delete the following line which  -->\n  <!-- is to indicate to Gradle or any Gradle module metadata file consumer  -->\n  <!-- that they should prefer consuming it instead. -->\n  <!-- do_not_remove: published-with-gradle-metadata -->\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>androidx.annotation</groupId>\n  <artifactId>annotation-experimental</artifactId>\n  <version>1.4.1</version>\n  <packaging>aar</packaging>\n  <name>Experimental annotation</name>\n  <description>Java annotation for use on unstable Android API surfaces. When used in conjunction with the Experimental annotation lint checks, this annotation provides functional parity with Kotlin's Experimental annotation.</description>\n  <url>https://developer.android.com/jetpack/androidx/releases/annotation#1.4.1</url>\n  <inceptionYear>2019</inceptionYear>\n  <organization>\n    <name>The Android Open Source Project</name>\n  </organization>\n  <licenses>\n    <license>\n      <name>The Apache Software License, Version 2.0</name>\n      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>\n      <distribution>repo</distribution>\n    </license>\n  </licenses>\n  <developers>\n    <developer>\n      <name>The Android Open Source Project</name>\n    </developer>\n  </developers>\n  <scm>\n    <connection>scm:git:https://android.googlesource.com/platform/frameworks/support</connection>\n    <url>https://cs.android.com/androidx/platform/frameworks/support</url>\n  </scm>\n  <dependencies>\n    <dependency>\n      <groupId>org.jetbrains.kotlin</groupId>\n      <artifactId>kotlin-stdlib</artifactId>\n      <version>1.7.10</version>\n      <scope>compile</scope>\n    </dependency>\n  </dependencies>\n</project>",
+      "pom_sha256": "fe57b228417f4d7c677903dc61fb4a7cf993d603499de26d8d8113e477cc4f1b",
+      "pom_url": "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-experimental/1.4.1/annotation-experimental-1.4.1.pom",
+      "packaging": "aar",
+      "scm_url": "https://cs.android.com/androidx/platform/frameworks/support",
       "licenses": [
         {
           "name": "The Apache Software License, Version 2.0",
           "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
         }
       ],
-      "packaging": "aar",
-      "pom_sha256": "41d2b9d879fc9221acda8e873ec7d26b153b9b8e04770ac79491e0576baef038",
-      "pom_url": "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0.pom",
-      "pom_xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">\n  <!-- This module was also published with a richer model, Gradle metadata,  -->\n  <!-- which should be used instead. Do not delete the following line which  -->\n  <!-- is to indicate to Gradle or any Gradle module metadata file consumer  -->\n  <!-- that they should prefer consuming it instead. -->\n  <!-- do_not_remove: published-with-gradle-metadata -->\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>androidx.annotation</groupId>\n  <artifactId>annotation-experimental</artifactId>\n  <version>1.4.0</version>\n  <packaging>aar</packaging>\n  <name>Experimental annotation</name>\n  <description>Java annotation for use on unstable Android API surfaces. When used in conjunction with the Experimental annotation lint checks, this annotation provides functional parity with Kotlin's Experimental annotation.</description>\n  <url>https://developer.android.com/jetpack/androidx/releases/annotation#1.4.0</url>\n  <inceptionYear>2019</inceptionYear>\n  <organization>\n    <name>The Android Open Source Project</name>\n  </organization>\n  <licenses>\n    <license>\n      <name>The Apache Software License, Version 2.0</name>\n      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>\n      <distribution>repo</distribution>\n    </license>\n  </licenses>\n  <developers>\n    <developer>\n      <name>The Android Open Source Project</name>\n    </developer>\n  </developers>\n  <scm>\n    <connection>scm:git:https://android.googlesource.com/platform/frameworks/support</connection>\n    <url>https://cs.android.com/androidx/platform/frameworks/support</url>\n  </scm>\n  <dependencies>\n    <dependency>\n      <groupId>org.jetbrains.kotlin</groupId>\n      <artifactId>kotlin-stdlib</artifactId>\n      <version>1.7.10</version>\n      <scope>compile</scope>\n    </dependency>\n  </dependencies>\n</project>",
-      "scm_url": "https://cs.android.com/androidx/platform/frameworks/support",
-      "source_archive": {
-        "sha256": "783a221a7c1093ff8932053998a69a24489f7930806a32b55366108146d29c1d",
-        "standalone_notices_found": 0,
-        "url": "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation-experimental/1.4.0/annotation-experimental-1.4.0-sources.jar"
-      }
+      "artifacts": [
+        {
+          "name": "annotation-experimental-1.4.1.aar",
+          "sha256": "6bd4c7c7476f8260cd3bdbb81183583e93fc9f790c27dea7dc314181cbf87aa0"
+        }
+      ]
     },
     {
       "artifacts": [
@@ -171,6 +166,26 @@
       }
     },
     {
+      "coordinate": "androidx.biometric:biometric:1.1.0",
+      "pom_xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\" xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n  <!-- This module was also published with a richer model, Gradle metadata,  -->\n  <!-- which should be used instead. Do not delete the following line which  -->\n  <!-- is to indicate to Gradle or any Gradle module metadata file consumer  -->\n  <!-- that they should prefer consuming it instead. -->\n  <!-- do_not_remove: published-with-gradle-metadata -->\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>androidx.biometric</groupId>\n  <artifactId>biometric</artifactId>\n  <version>1.1.0</version>\n  <packaging>aar</packaging>\n  <name>Biometric</name>\n  <description>The Biometric library is a static library that you can add to your Android application. It invokes BiometricPrompt on devices running P and greater, and on older devices will show a compat dialog. Compatible on devices running API 14 or later.</description>\n  <url>https://developer.android.com/jetpack/androidx/releases/biometric#1.1.0</url>\n  <inceptionYear>2018</inceptionYear>\n  <licenses>\n    <license>\n      <name>The Apache Software License, Version 2.0</name>\n      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>\n      <distribution>repo</distribution>\n    </license>\n  </licenses>\n  <developers>\n    <developer>\n      <name>The Android Open Source Project</name>\n    </developer>\n  </developers>\n  <scm>\n    <connection>scm:git:https://android.googlesource.com/platform/frameworks/support</connection>\n    <url>https://cs.android.com/androidx/platform/frameworks/support</url>\n  </scm>\n  <dependencies>\n    <dependency>\n      <groupId>androidx.annotation</groupId>\n      <artifactId>annotation</artifactId>\n      <version>1.1.0</version>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.core</groupId>\n      <artifactId>core</artifactId>\n      <version>1.3.2</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.fragment</groupId>\n      <artifactId>fragment</artifactId>\n      <version>1.2.5</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.activity</groupId>\n      <artifactId>activity</artifactId>\n      <version>1.1.0</version>\n      <scope>runtime</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.appcompat</groupId>\n      <artifactId>appcompat</artifactId>\n      <version>1.2.0</version>\n      <scope>runtime</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-livedata-core</artifactId>\n      <version>2.2.0</version>\n      <scope>runtime</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-viewmodel</artifactId>\n      <version>2.2.0</version>\n      <scope>runtime</scope>\n      <type>aar</type>\n    </dependency>\n  </dependencies>\n</project>\n",
+      "pom_sha256": "aeb69e76988f43b06c84fca25efab2e418bb98b5aabcd03fa7913bd3ed1bcaa9",
+      "pom_url": "https://dl.google.com/dl/android/maven2/androidx/biometric/biometric/1.1.0/biometric-1.1.0.pom",
+      "packaging": "aar",
+      "scm_url": "https://cs.android.com/androidx/platform/frameworks/support",
+      "licenses": [
+        {
+          "name": "The Apache Software License, Version 2.0",
+          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
+        }
+      ],
+      "artifacts": [
+        {
+          "name": "biometric-1.1.0.aar",
+          "sha256": "270c7b7d99942d5ec1dd88594e4648feb33d8e31d8c3c2ab2321d49d9abdfc1f"
+        }
+      ]
+    },
+    {
       "artifacts": [
         {
           "name": "collection-jvm-1.4.2.jar",
@@ -233,56 +248,6 @@
         "sha256": "cc06fb6045a6c066f50e237a3c2126bc88c16d358a57b3612ba633c9f530b0a0",
         "standalone_notices_found": 0,
         "url": "https://dl.google.com/dl/android/maven2/androidx/concurrent/concurrent-futures/1.1.0/concurrent-futures-1.1.0-sources.jar"
-      }
-    },
-    {
-      "artifacts": [
-        {
-          "name": "core-ktx-1.13.1.aar",
-          "sha256": "19ba50d094c7368ede1b4ccf1195ceb83e35970736593f823e5af716f8d05d70"
-        }
-      ],
-      "coordinate": "androidx.core:core-ktx:1.13.1",
-      "licenses": [
-        {
-          "name": "The Apache Software License, Version 2.0",
-          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
-        }
-      ],
-      "packaging": "aar",
-      "pom_sha256": "31cc345b8c6cdd2046dcf67872df8a8cb4f44ea0cade4df80002caa7e3b71809",
-      "pom_url": "https://dl.google.com/dl/android/maven2/androidx/core/core-ktx/1.13.1/core-ktx-1.13.1.pom",
-      "pom_xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">\n  <!-- This module was also published with a richer model, Gradle metadata,  -->\n  <!-- which should be used instead. Do not delete the following line which  -->\n  <!-- is to indicate to Gradle or any Gradle module metadata file consumer  -->\n  <!-- that they should prefer consuming it instead. -->\n  <!-- do_not_remove: published-with-gradle-metadata -->\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>androidx.core</groupId>\n  <artifactId>core-ktx</artifactId>\n  <version>1.13.1</version>\n  <packaging>aar</packaging>\n  <name>Core Kotlin Extensions</name>\n  <description>Kotlin extensions for 'core' artifact</description>\n  <url>https://developer.android.com/jetpack/androidx/releases/core#1.13.1</url>\n  <inceptionYear>2018</inceptionYear>\n  <organization>\n    <name>The Android Open Source Project</name>\n  </organization>\n  <licenses>\n    <license>\n      <name>The Apache Software License, Version 2.0</name>\n      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>\n      <distribution>repo</distribution>\n    </license>\n  </licenses>\n  <developers>\n    <developer>\n      <name>The Android Open Source Project</name>\n    </developer>\n  </developers>\n  <scm>\n    <connection>scm:git:https://android.googlesource.com/platform/frameworks/support</connection>\n    <url>https://cs.android.com/androidx/platform/frameworks/support</url>\n  </scm>\n  <dependencyManagement>\n    <dependencies>\n      <dependency>\n        <groupId>androidx.core</groupId>\n        <artifactId>core</artifactId>\n        <version>1.13.1</version>\n      </dependency>\n    </dependencies>\n  </dependencyManagement>\n  <dependencies>\n    <dependency>\n      <groupId>androidx.annotation</groupId>\n      <artifactId>annotation</artifactId>\n      <version>1.1.0</version>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.core</groupId>\n      <artifactId>core</artifactId>\n      <version>1.13.1</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>org.jetbrains.kotlin</groupId>\n      <artifactId>kotlin-stdlib</artifactId>\n      <version>1.8.22</version>\n      <scope>compile</scope>\n    </dependency>\n  </dependencies>\n</project>",
-      "scm_url": "https://cs.android.com/androidx/platform/frameworks/support",
-      "source_archive": {
-        "sha256": "b6646f76cd2d59210561dffb16b32a4e5fcca6de37ca027f1dae82bfb0cf6493",
-        "standalone_notices_found": 0,
-        "url": "https://dl.google.com/dl/android/maven2/androidx/core/core-ktx/1.13.1/core-ktx-1.13.1-sources.jar"
-      }
-    },
-    {
-      "artifacts": [
-        {
-          "name": "core-1.13.1.aar",
-          "sha256": "2c27de199535675005553066597a4b20fa1eea7c228ab4ef6b32b5fe39ca1f59"
-        }
-      ],
-      "coordinate": "androidx.core:core:1.13.1",
-      "licenses": [
-        {
-          "name": "The Apache Software License, Version 2.0",
-          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
-        }
-      ],
-      "packaging": "aar",
-      "pom_sha256": "527abfa5a8d6af748b37e1c0162d1633a2d5ea4387b0205a8b436b6214ba1cf6",
-      "pom_url": "https://dl.google.com/dl/android/maven2/androidx/core/core/1.13.1/core-1.13.1.pom",
-      "pom_xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">\n  <!-- This module was also published with a richer model, Gradle metadata,  -->\n  <!-- which should be used instead. Do not delete the following line which  -->\n  <!-- is to indicate to Gradle or any Gradle module metadata file consumer  -->\n  <!-- that they should prefer consuming it instead. -->\n  <!-- do_not_remove: published-with-gradle-metadata -->\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>androidx.core</groupId>\n  <artifactId>core</artifactId>\n  <version>1.13.1</version>\n  <packaging>aar</packaging>\n  <name>Core</name>\n  <description>Provides backward-compatible implementations of Android platform APIs and features.</description>\n  <url>https://developer.android.com/jetpack/androidx/releases/core#1.13.1</url>\n  <inceptionYear>2015</inceptionYear>\n  <organization>\n    <name>The Android Open Source Project</name>\n  </organization>\n  <licenses>\n    <license>\n      <name>The Apache Software License, Version 2.0</name>\n      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>\n      <distribution>repo</distribution>\n    </license>\n  </licenses>\n  <developers>\n    <developer>\n      <name>The Android Open Source Project</name>\n    </developer>\n  </developers>\n  <scm>\n    <connection>scm:git:https://android.googlesource.com/platform/frameworks/support</connection>\n    <url>https://cs.android.com/androidx/platform/frameworks/support</url>\n  </scm>\n  <dependencyManagement>\n    <dependencies>\n      <dependency>\n        <groupId>androidx.core</groupId>\n        <artifactId>core-ktx</artifactId>\n        <version>1.13.1</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.core</groupId>\n        <artifactId>core-testing</artifactId>\n        <version>1.13.1</version>\n      </dependency>\n    </dependencies>\n  </dependencyManagement>\n  <dependencies>\n    <dependency>\n      <groupId>androidx.annotation</groupId>\n      <artifactId>annotation</artifactId>\n      <version>1.6.0</version>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.annotation</groupId>\n      <artifactId>annotation-experimental</artifactId>\n      <version>1.4.0</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.collection</groupId>\n      <artifactId>collection</artifactId>\n      <version>1.0.0</version>\n      <scope>runtime</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.concurrent</groupId>\n      <artifactId>concurrent-futures</artifactId>\n      <version>1.0.0</version>\n      <scope>runtime</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.interpolator</groupId>\n      <artifactId>interpolator</artifactId>\n      <version>1.0.0</version>\n      <scope>runtime</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-runtime</artifactId>\n      <version>2.6.2</version>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.versionedparcelable</groupId>\n      <artifactId>versionedparcelable</artifactId>\n      <version>1.1.1</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>org.jetbrains.kotlin</groupId>\n      <artifactId>kotlin-stdlib</artifactId>\n      <version>1.8.22</version>\n      <scope>compile</scope>\n    </dependency>\n  </dependencies>\n</project>",
-      "scm_url": "https://cs.android.com/androidx/platform/frameworks/support",
-      "source_archive": {
-        "sha256": "947cc4b95df57d5d2ed16149458f4d3757da63a019d2d55a740db625bb3efcd6",
-        "standalone_notices_found": 0,
-        "url": "https://dl.google.com/dl/android/maven2/androidx/core/core/1.13.1/core-1.13.1-sources.jar"
       }
     },
     {
@@ -686,29 +651,24 @@
       }
     },
     {
-      "artifacts": [
-        {
-          "name": "fragment-1.5.4.aar",
-          "sha256": "bc3c2431dda42e94bb9511c587eae890d276e4aafe393a8da7b00169186dafde"
-        }
-      ],
-      "coordinate": "androidx.fragment:fragment:1.5.4",
+      "coordinate": "androidx.fragment:fragment:1.5.7",
+      "pom_xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">\n  <!-- This module was also published with a richer model, Gradle metadata,  -->\n  <!-- which should be used instead. Do not delete the following line which  -->\n  <!-- is to indicate to Gradle or any Gradle module metadata file consumer  -->\n  <!-- that they should prefer consuming it instead. -->\n  <!-- do_not_remove: published-with-gradle-metadata -->\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>androidx.fragment</groupId>\n  <artifactId>fragment</artifactId>\n  <version>1.5.7</version>\n  <packaging>aar</packaging>\n  <name>Android Support Library fragment</name>\n  <description>The Support Library is a static library that you can add to your Android application in order to use APIs that are either not available for older platform versions or utility APIs that aren't a part of the framework APIs. Compatible on devices running API 14 or later.</description>\n  <url>https://developer.android.com/jetpack/androidx/releases/fragment#1.5.7</url>\n  <inceptionYear>2011</inceptionYear>\n  <licenses>\n    <license>\n      <name>The Apache Software License, Version 2.0</name>\n      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>\n      <distribution>repo</distribution>\n    </license>\n  </licenses>\n  <developers>\n    <developer>\n      <name>The Android Open Source Project</name>\n    </developer>\n  </developers>\n  <scm>\n    <connection>scm:git:https://android.googlesource.com/platform/frameworks/support</connection>\n    <url>https://cs.android.com/androidx/platform/frameworks/support</url>\n  </scm>\n  <dependencies>\n    <dependency>\n      <groupId>androidx.activity</groupId>\n      <artifactId>activity</artifactId>\n      <version>1.5.1</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.annotation</groupId>\n      <artifactId>annotation</artifactId>\n      <version>1.1.0</version>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.annotation</groupId>\n      <artifactId>annotation-experimental</artifactId>\n      <version>1.0.0</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.collection</groupId>\n      <artifactId>collection</artifactId>\n      <version>1.1.0</version>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.core</groupId>\n      <artifactId>core-ktx</artifactId>\n      <version>1.2.0</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-livedata-core</artifactId>\n      <version>2.5.1</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-viewmodel</artifactId>\n      <version>2.5.1</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-viewmodel-savedstate</artifactId>\n      <version>2.5.1</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.loader</groupId>\n      <artifactId>loader</artifactId>\n      <version>1.0.0</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.savedstate</groupId>\n      <artifactId>savedstate</artifactId>\n      <version>1.2.0</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.viewpager</groupId>\n      <artifactId>viewpager</artifactId>\n      <version>1.0.0</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>org.jetbrains.kotlin</groupId>\n      <artifactId>kotlin-stdlib</artifactId>\n      <version>1.6.21</version>\n      <scope>compile</scope>\n    </dependency>\n  </dependencies>\n</project>",
+      "pom_sha256": "61ba11bc9618d2cfc08d56dd3999a5c699bf8a8cd3ff4a2fa8b02e820fff74a3",
+      "pom_url": "https://dl.google.com/dl/android/maven2/androidx/fragment/fragment/1.5.7/fragment-1.5.7.pom",
+      "packaging": "aar",
+      "scm_url": "https://cs.android.com/androidx/platform/frameworks/support",
       "licenses": [
         {
           "name": "The Apache Software License, Version 2.0",
           "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
         }
       ],
-      "packaging": "aar",
-      "pom_sha256": "f8ca1877c66e642c554907e1ce5a493a897ca29270cb19e2bb6d424ba43b6c98",
-      "pom_url": "https://dl.google.com/dl/android/maven2/androidx/fragment/fragment/1.5.4/fragment-1.5.4.pom",
-      "pom_xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">\n  <!-- This module was also published with a richer model, Gradle metadata,  -->\n  <!-- which should be used instead. Do not delete the following line which  -->\n  <!-- is to indicate to Gradle or any Gradle module metadata file consumer  -->\n  <!-- that they should prefer consuming it instead. -->\n  <!-- do_not_remove: published-with-gradle-metadata -->\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>androidx.fragment</groupId>\n  <artifactId>fragment</artifactId>\n  <version>1.5.4</version>\n  <packaging>aar</packaging>\n  <name>Android Support Library fragment</name>\n  <description>The Support Library is a static library that you can add to your Android application in order to use APIs that are either not available for older platform versions or utility APIs that aren't a part of the framework APIs. Compatible on devices running API 14 or later.</description>\n  <url>https://developer.android.com/jetpack/androidx/releases/fragment#1.5.4</url>\n  <inceptionYear>2011</inceptionYear>\n  <licenses>\n    <license>\n      <name>The Apache Software License, Version 2.0</name>\n      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>\n      <distribution>repo</distribution>\n    </license>\n  </licenses>\n  <developers>\n    <developer>\n      <name>The Android Open Source Project</name>\n    </developer>\n  </developers>\n  <scm>\n    <connection>scm:git:https://android.googlesource.com/platform/frameworks/support</connection>\n    <url>https://cs.android.com/androidx/platform/frameworks/support</url>\n  </scm>\n  <dependencies>\n    <dependency>\n      <groupId>androidx.activity</groupId>\n      <artifactId>activity</artifactId>\n      <version>1.5.1</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.annotation</groupId>\n      <artifactId>annotation</artifactId>\n      <version>1.1.0</version>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.annotation</groupId>\n      <artifactId>annotation-experimental</artifactId>\n      <version>1.0.0</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.collection</groupId>\n      <artifactId>collection</artifactId>\n      <version>1.1.0</version>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.core</groupId>\n      <artifactId>core-ktx</artifactId>\n      <version>1.2.0</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-livedata-core</artifactId>\n      <version>2.5.1</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-viewmodel</artifactId>\n      <version>2.5.1</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-viewmodel-savedstate</artifactId>\n      <version>2.5.1</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.loader</groupId>\n      <artifactId>loader</artifactId>\n      <version>1.0.0</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.savedstate</groupId>\n      <artifactId>savedstate</artifactId>\n      <version>1.2.0</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.viewpager</groupId>\n      <artifactId>viewpager</artifactId>\n      <version>1.0.0</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>org.jetbrains.kotlin</groupId>\n      <artifactId>kotlin-stdlib</artifactId>\n      <version>1.6.21</version>\n      <scope>compile</scope>\n    </dependency>\n  </dependencies>\n</project>",
-      "scm_url": "https://cs.android.com/androidx/platform/frameworks/support",
-      "source_archive": {
-        "sha256": "388140b5e899ea70dceb7de93ebe732b7d534a14ca87014895faf19ef74ac8fe",
-        "standalone_notices_found": 0,
-        "url": "https://dl.google.com/dl/android/maven2/androidx/fragment/fragment/1.5.4/fragment-1.5.4-sources.jar"
-      }
+      "artifacts": [
+        {
+          "name": "fragment-1.5.7.aar",
+          "sha256": "59c74110b99378885ed06242f8a26da305ea4dca53ed60163540dd0e2e3c6675"
+        }
+      ]
     },
     {
       "artifacts": [
@@ -808,31 +768,6 @@
         "sha256": "cacbe1dc9c099df7fd37069266986eeb8c4447c3e08c4a31762c7466a0082568",
         "standalone_notices_found": 0,
         "url": "https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-livedata-core/2.6.2/lifecycle-livedata-core-2.6.2-sources.jar"
-      }
-    },
-    {
-      "artifacts": [
-        {
-          "name": "lifecycle-livedata-2.6.2.aar",
-          "sha256": "67359f609dfc2bf65da1270b23033f856064ec279f058e0a70c715f7c9003031"
-        }
-      ],
-      "coordinate": "androidx.lifecycle:lifecycle-livedata:2.6.2",
-      "licenses": [
-        {
-          "name": "The Apache Software License, Version 2.0",
-          "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
-        }
-      ],
-      "packaging": "aar",
-      "pom_sha256": "d7c9e019cf68779387481877878f6c499d1786b85f2c0480e9264dd5097c51c0",
-      "pom_url": "https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-livedata/2.6.2/lifecycle-livedata-2.6.2.pom",
-      "pom_xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">\n  <!-- This module was also published with a richer model, Gradle metadata,  -->\n  <!-- which should be used instead. Do not delete the following line which  -->\n  <!-- is to indicate to Gradle or any Gradle module metadata file consumer  -->\n  <!-- that they should prefer consuming it instead. -->\n  <!-- do_not_remove: published-with-gradle-metadata -->\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>androidx.lifecycle</groupId>\n  <artifactId>lifecycle-livedata</artifactId>\n  <version>2.6.2</version>\n  <packaging>aar</packaging>\n  <name>Android Lifecycle LiveData</name>\n  <description>Android Lifecycle LiveData</description>\n  <url>https://developer.android.com/jetpack/androidx/releases/lifecycle#2.6.2</url>\n  <inceptionYear>2017</inceptionYear>\n  <licenses>\n    <license>\n      <name>The Apache Software License, Version 2.0</name>\n      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>\n      <distribution>repo</distribution>\n    </license>\n  </licenses>\n  <developers>\n    <developer>\n      <name>The Android Open Source Project</name>\n    </developer>\n  </developers>\n  <scm>\n    <connection>scm:git:https://android.googlesource.com/platform/frameworks/support</connection>\n    <url>https://cs.android.com/androidx/platform/frameworks/support</url>\n  </scm>\n  <dependencyManagement>\n    <dependencies>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-common</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-common-java8</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-compiler</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-livedata-core</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-livedata-core-ktx</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-livedata-core-ktx-lint</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-livedata-core-truth</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-livedata-ktx</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-process</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-reactivestreams</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-reactivestreams-ktx</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-runtime</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-runtime-compose</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-runtime-compose-samples</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-runtime-ktx</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-runtime-ktx-lint</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-runtime-testing</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-service</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-viewmodel</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-viewmodel-compose</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-viewmodel-compose-samples</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-viewmodel-ktx</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n      <dependency>\n        <groupId>androidx.lifecycle</groupId>\n        <artifactId>lifecycle-viewmodel-savedstate</artifactId>\n        <version>2.6.2</version>\n      </dependency>\n    </dependencies>\n  </dependencyManagement>\n  <dependencies>\n    <dependency>\n      <groupId>androidx.arch.core</groupId>\n      <artifactId>core-common</artifactId>\n      <version>2.1.0</version>\n      <scope>runtime</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.arch.core</groupId>\n      <artifactId>core-runtime</artifactId>\n      <version>2.1.0</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-livedata-core</artifactId>\n      <version>[2.6.2]</version>\n      <scope>compile</scope>\n      <type>aar</type>\n    </dependency>\n    <dependency>\n      <groupId>org.jetbrains.kotlin</groupId>\n      <artifactId>kotlin-stdlib</artifactId>\n      <version>1.8.10</version>\n      <scope>compile</scope>\n    </dependency>\n  </dependencies>\n</project>",
-      "scm_url": "https://cs.android.com/androidx/platform/frameworks/support",
-      "source_archive": {
-        "sha256": "5e55ddad2a4a2cf7c33650059f11274a579db92dd88a04800912d70576227f61",
-        "standalone_notices_found": 0,
-        "url": "https://dl.google.com/dl/android/maven2/androidx/lifecycle/lifecycle-livedata/2.6.2/lifecycle-livedata-2.6.2-sources.jar"
       }
     },
     {
@@ -986,29 +921,24 @@
       }
     },
     {
-      "artifacts": [
-        {
-          "name": "loader-1.0.0.aar",
-          "sha256": "11f735cb3b55c458d470bed9e25254375b518b4b1bad6926783a7026db0f5025"
-        }
-      ],
-      "coordinate": "androidx.loader:loader:1.0.0",
+      "coordinate": "androidx.loader:loader:1.1.0",
+      "pom_xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd\" xmlns=\"http://maven.apache.org/POM/4.0.0\"\n    xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>androidx.loader</groupId>\n  <artifactId>loader</artifactId>\n  <version>1.1.0</version>\n  <packaging>aar</packaging>\n  <name>Android Support Library loader</name>\n  <description>The Support Library is a static library that you can add to your Android application in order to use APIs that are either not available for older platform versions or utility APIs that aren't a part of the framework APIs. Compatible on devices running API 14 or later.</description>\n  <url>http://developer.android.com/tools/extras/support-library.html</url>\n  <inceptionYear>2011</inceptionYear>\n  <licenses>\n    <license>\n      <name>The Apache Software License, Version 2.0</name>\n      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>\n      <distribution>repo</distribution>\n    </license>\n  </licenses>\n  <developers>\n    <developer>\n      <name>The Android Open Source Project</name>\n    </developer>\n  </developers>\n  <scm>\n    <connection>scm:git:https://android.googlesource.com/platform/frameworks/support</connection>\n    <url>http://source.android.com</url>\n  </scm>\n  <dependencies>\n    <dependency>\n      <groupId>androidx.annotation</groupId>\n      <artifactId>annotation</artifactId>\n      <version>1.0.0</version>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.core</groupId>\n      <artifactId>core</artifactId>\n      <version>1.0.0</version>\n      <type>aar</type>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-livedata-core</artifactId>\n      <version>2.0.0</version>\n      <type>aar</type>\n      <scope>compile</scope>\n      <exclusions>\n        <exclusion>\n          <artifactId>*</artifactId>\n          <groupId>androidx.annotation</groupId>\n        </exclusion>\n      </exclusions>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-viewmodel</artifactId>\n      <version>2.0.0</version>\n      <type>aar</type>\n      <scope>compile</scope>\n      <exclusions>\n        <exclusion>\n          <artifactId>*</artifactId>\n          <groupId>androidx.annotation</groupId>\n        </exclusion>\n      </exclusions>\n    </dependency>\n    <dependency>\n      <groupId>androidx.collection</groupId>\n      <artifactId>collection</artifactId>\n      <version>1.0.0</version>\n      <scope>compile</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
+      "pom_sha256": "2c74ecc13bd93b8c2a48340057f3fd083b88ff51e9169ae70d63f998d686a2dc",
+      "pom_url": "https://dl.google.com/dl/android/maven2/androidx/loader/loader/1.1.0/loader-1.1.0.pom",
+      "packaging": "aar",
+      "scm_url": "http://source.android.com",
       "licenses": [
         {
           "name": "The Apache Software License, Version 2.0",
           "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
         }
       ],
-      "packaging": "aar",
-      "pom_sha256": "c978d550808b47434aa49a63164110a50b55b0bcc6160a93a2e37d5110df8c5e",
-      "pom_url": "https://dl.google.com/dl/android/maven2/androidx/loader/loader/1.0.0/loader-1.0.0.pom",
-      "pom_xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd\" xmlns=\"http://maven.apache.org/POM/4.0.0\"\n    xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>androidx.loader</groupId>\n  <artifactId>loader</artifactId>\n  <version>1.0.0</version>\n  <packaging>aar</packaging>\n  <name>Android Support Library loader</name>\n  <description>The Support Library is a static library that you can add to your Android application in order to use APIs that are either not available for older platform versions or utility APIs that aren't a part of the framework APIs. Compatible on devices running API 14 or later.</description>\n  <url>http://developer.android.com/tools/extras/support-library.html</url>\n  <inceptionYear>2011</inceptionYear>\n  <licenses>\n    <license>\n      <name>The Apache Software License, Version 2.0</name>\n      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>\n      <distribution>repo</distribution>\n    </license>\n  </licenses>\n  <developers>\n    <developer>\n      <name>The Android Open Source Project</name>\n    </developer>\n  </developers>\n  <scm>\n    <connection>scm:git:https://android.googlesource.com/platform/frameworks/support</connection>\n    <url>http://source.android.com</url>\n  </scm>\n  <dependencies>\n    <dependency>\n      <groupId>androidx.annotation</groupId>\n      <artifactId>annotation</artifactId>\n      <version>1.0.0</version>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.core</groupId>\n      <artifactId>core</artifactId>\n      <version>1.0.0</version>\n      <type>aar</type>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-livedata</artifactId>\n      <version>2.0.0</version>\n      <type>aar</type>\n      <scope>compile</scope>\n    </dependency>\n    <dependency>\n      <groupId>androidx.lifecycle</groupId>\n      <artifactId>lifecycle-viewmodel</artifactId>\n      <version>2.0.0</version>\n      <type>aar</type>\n      <scope>compile</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
-      "scm_url": "http://source.android.com",
-      "source_archive": {
-        "sha256": "efcbafaac8fc06bd5b162b57ac1e146d11919b79dea2202339470c931cecdc67",
-        "standalone_notices_found": 0,
-        "url": "https://dl.google.com/dl/android/maven2/androidx/loader/loader/1.0.0/loader-1.0.0-sources.jar"
-      }
+      "artifacts": [
+        {
+          "name": "loader-1.1.0.aar",
+          "sha256": "a83b597cd2409dc177f7f932f7c4082ef7b5508b69b6c4ba71607e75dbd99971"
+        }
+      ]
     },
     {
       "artifacts": [
@@ -1161,29 +1091,24 @@
       }
     },
     {
-      "artifacts": [
-        {
-          "name": "tracing-1.0.0.aar",
-          "sha256": "07b8b6139665b884a162eccf97891ca50f7f56831233bf25168ae04f7b568612"
-        }
-      ],
-      "coordinate": "androidx.tracing:tracing:1.0.0",
+      "coordinate": "androidx.tracing:tracing:1.2.0",
+      "pom_xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\" xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">\n  <!-- This module was also published with a richer model, Gradle metadata,  -->\n  <!-- which should be used instead. Do not delete the following line which  -->\n  <!-- is to indicate to Gradle or any Gradle module metadata file consumer  -->\n  <!-- that they should prefer consuming it instead. -->\n  <!-- do_not_remove: published-with-gradle-metadata -->\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>androidx.tracing</groupId>\n  <artifactId>tracing</artifactId>\n  <version>1.2.0</version>\n  <packaging>aar</packaging>\n  <name>Android Tracing</name>\n  <description>Android Tracing</description>\n  <url>https://developer.android.com/jetpack/androidx/releases/tracing#1.2.0</url>\n  <inceptionYear>2020</inceptionYear>\n  <licenses>\n    <license>\n      <name>The Apache Software License, Version 2.0</name>\n      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>\n      <distribution>repo</distribution>\n    </license>\n  </licenses>\n  <developers>\n    <developer>\n      <name>The Android Open Source Project</name>\n    </developer>\n  </developers>\n  <scm>\n    <connection>scm:git:https://android.googlesource.com/platform/frameworks/support</connection>\n    <url>https://cs.android.com/androidx/platform/frameworks/support</url>\n  </scm>\n  <dependencyManagement>\n    <dependencies>\n      <dependency>\n        <groupId>androidx.tracing</groupId>\n        <artifactId>tracing-ktx</artifactId>\n        <version>1.2.0</version>\n      </dependency>\n    </dependencies>\n  </dependencyManagement>\n  <dependencies>\n    <dependency>\n      <groupId>androidx.annotation</groupId>\n      <artifactId>annotation</artifactId>\n      <version>1.2.0</version>\n      <scope>runtime</scope>\n    </dependency>\n  </dependencies>\n</project>",
+      "pom_sha256": "f34bec4eb58871d31002901377108aaa1ebfe77fa6d882b8b86200b158e26ea1",
+      "pom_url": "https://dl.google.com/dl/android/maven2/androidx/tracing/tracing/1.2.0/tracing-1.2.0.pom",
+      "packaging": "aar",
+      "scm_url": "https://cs.android.com/androidx/platform/frameworks/support",
       "licenses": [
         {
           "name": "The Apache Software License, Version 2.0",
           "url": "http://www.apache.org/licenses/LICENSE-2.0.txt"
         }
       ],
-      "packaging": "aar",
-      "pom_sha256": "cd0299a90d4720d78f1cfb5ff7505f4dbc1a70d05fe23fd9f4d4b77ea59ca05e",
-      "pom_url": "https://dl.google.com/dl/android/maven2/androidx/tracing/tracing/1.0.0/tracing-1.0.0.pom",
-      "pom_xml": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<project xmlns=\"http://maven.apache.org/POM/4.0.0\" xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n  <!-- This module was also published with a richer model, Gradle metadata,  -->\n  <!-- which should be used instead. Do not delete the following line which  -->\n  <!-- is to indicate to Gradle or any Gradle module metadata file consumer  -->\n  <!-- that they should prefer consuming it instead. -->\n  <!-- do_not_remove: published-with-gradle-metadata -->\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>androidx.tracing</groupId>\n  <artifactId>tracing</artifactId>\n  <version>1.0.0</version>\n  <packaging>aar</packaging>\n  <name>Android Tracing</name>\n  <description>Android Tracing</description>\n  <url>https://developer.android.com/jetpack/androidx/releases/tracing#1.0.0</url>\n  <inceptionYear>2020</inceptionYear>\n  <licenses>\n    <license>\n      <name>The Apache Software License, Version 2.0</name>\n      <url>http://www.apache.org/licenses/LICENSE-2.0.txt</url>\n      <distribution>repo</distribution>\n    </license>\n  </licenses>\n  <developers>\n    <developer>\n      <name>The Android Open Source Project</name>\n    </developer>\n  </developers>\n  <scm>\n    <connection>scm:git:https://android.googlesource.com/platform/frameworks/support</connection>\n    <url>https://cs.android.com/androidx/platform/frameworks/support</url>\n  </scm>\n  <dependencies>\n    <dependency>\n      <groupId>androidx.annotation</groupId>\n      <artifactId>annotation</artifactId>\n      <version>1.1.0</version>\n      <scope>runtime</scope>\n    </dependency>\n  </dependencies>\n</project>\n",
-      "scm_url": "https://cs.android.com/androidx/platform/frameworks/support",
-      "source_archive": {
-        "sha256": "a593c115d145df9cb9ae2226960da1d53ff8590eff1c285e7c9de2b6727d3c21",
-        "standalone_notices_found": 0,
-        "url": "https://dl.google.com/dl/android/maven2/androidx/tracing/tracing/1.0.0/tracing-1.0.0-sources.jar"
-      }
+      "artifacts": [
+        {
+          "name": "tracing-1.2.0.aar",
+          "sha256": "6faa90390d1fdbf0adb9a99bf99de67b94c6c6f35aea9510593a9d17973736a2"
+        }
+      ]
     },
     {
       "artifacts": [

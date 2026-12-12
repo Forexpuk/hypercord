@@ -79,6 +79,8 @@ export async function runSecurityV2LocalizationFlow(): Promise<string[]> {
     root.render(<Fixture />);
     await wait(() => contains("Unused codes: 1 of 8") && contains("Algorithm: Ed25519 • Uses: 3"), "English baseline");
     const initial = panel()!;
+    const registerPasskey = initial.querySelector<HTMLButtonElement>('[data-testid="register-passkey-btn"]');
+    if (!registerPasskey?.disabled) throw new Error("Passkey enrollment must stay disabled when the account-key signer is unavailable");
     if (!contains("TOTP recovery codes") || !contains("Activate PQC") || !contains(name) || /[А-Яа-яЁё]/u.test(initial.textContent ?? "") || initial.querySelector('[data-testid="toggle-audit-logs-btn"]')) throw new Error("English baseline or member audit gate");
     const generate = initial.querySelector<HTMLButtonElement>('[data-testid="generate-recovery-codes-btn"]')!;
     generate.click();
