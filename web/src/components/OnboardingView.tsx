@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Check, Copy, Fingerprint } from "lucide-react";
 import { copyToClipboard } from "@/lib/sound";
+import { isWebAuthnAvailable } from "@/lib/webauthn";
 
 interface OnboardingProps {
   error: string | null;
@@ -129,12 +130,7 @@ export function OnboardingView({
   const [passkeySupported, setPasskeySupported] = useState<boolean | null>(null);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const supported =
-      Boolean(window.isSecureContext) &&
-      typeof window.PublicKeyCredential !== "undefined" &&
-      typeof navigator.credentials?.get === "function";
-    setPasskeySupported(supported);
+    setPasskeySupported(isWebAuthnAvailable());
   }, []);
 
   const copySecret = async () => {

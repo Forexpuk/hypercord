@@ -309,23 +309,32 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	origin, rpID := requestOriginAndRPID(r)
+	existing, err := s.store.ListWebAuthnCredentials(userID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "passkey lookup failed")
+		return
+	}
 	ch, err := s.auth.NewWebAuthnChallenge(userID, "register", origin, rpID)
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, "challenge capacity reached")
 		return
 	}
-	existing, _ := s.store.ListWebAuthnCredentials(userID)
-	excludeIDs := make([]string, 0, len(existing))
+	excludeCredentials := make([]map[string]string, 0, len(existing))
 	for _, c := range existing {
-		excludeIDs = append(excludeIDs, c.CredID)
+		excludeCredentials = append(excludeCredentials, map[string]string{"type": "public-key", "id": c.CredID})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"challenge":           ch.Challenge,
-		"rp":                  map[string]string{"id": rpID, "name": "HyperCord"},
-		"user":                map[string]string{"id": base64.RawURLEncoding.EncodeToString([]byte(u.UserID)), "name": u.Username, "displayName": u.DisplayName},
-		"pubKeyCredParams":    []map[string]any{{"type": "public-key", "alg": -7}, {"type": "public-key", "alg": -8}},
-		"exclude_credentials": excludeIDs,
-		"timeout":             120000,
+		"challenge":          ch.Challenge,
+		"rp":                 map[string]string{"id": rpID, "name": "HyperCord"},
+		"user":               map[string]string{"id": base64.RawURLEncoding.EncodeToString([]byte(u.UserID)), "name": u.Username, "displayName": u.DisplayName},
+		"pubKeyCredParams":   []map[string]any{{"type": "public-key", "alg": -7}, {"type": "public-key", "alg": -8}},
+		"excludeCredentials": excludeCredentials,
+		"authenticatorSelection": map[string]string{
+			"userVerification": "required",
+			"residentKey":      "preferred",
+		},
+		"attestation": "none",
+		"timeout":     120000,
 	})
 }
 
@@ -340,6 +349,7 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		Alg               int    `json:"alg"`
 		ClientDataJSON    string `json:"client_data_json"`
 		AuthenticatorData string `json:"authenticator_data"`
+		AttestationObject string `json:"attestation_object"`
 	}
 	if err := decodeJSONBody(w, r, &req, 64*1024); err != nil {
 		writeJSONDecodeError(w, err)
@@ -359,30 +369,61 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if strings.TrimSpace(req.AuthenticatorData) != "" {
-		authDataBytes, decErr := decodeB64(strings.TrimSpace(req.AuthenticatorData))
-		if decErr != nil {
-			writeErr(w, http.StatusBadRequest, "invalid authenticator_data")
-			return
-		}
-		if err := auth.VerifyWebAuthnRegistrationAuthData(authDataBytes, ch.RPID); err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
 	credID := strings.TrimSpace(req.CredID)
-	if credID == "" || len(credID) > 256 {
+	if credID == "" || len(credID) > 1400 {
 		writeErr(w, http.StatusBadRequest, "invalid cred_id")
 		return
 	}
-	alg := req.Alg
-	if alg == 0 {
-		alg = -7
-	}
-	pubSPKI, err := decodeB64(strings.TrimSpace(req.PubKeySPKIB64))
-	if err != nil || len(pubSPKI) < 32 || len(pubSPKI) > 512 || auth.ValidateWebAuthnPublicKey(pubSPKI, alg) != nil {
-		writeErr(w, http.StatusBadRequest, "invalid pubkey_spki for algorithm")
+	credentialIDBytes, err := base64.RawURLEncoding.DecodeString(credID)
+	if err != nil || len(credentialIDBytes) == 0 || len(credentialIDBytes) > 1023 || base64.RawURLEncoding.EncodeToString(credentialIDBytes) != credID {
+		writeErr(w, http.StatusBadRequest, "invalid cred_id encoding")
 		return
+	}
+
+	var pubSPKI []byte
+	var alg int
+	var signCount uint32
+	if strings.TrimSpace(req.AttestationObject) != "" {
+		if strings.TrimSpace(req.AuthenticatorData) != "" || strings.TrimSpace(req.PubKeySPKIB64) != "" || req.Alg != 0 {
+			writeErr(w, http.StatusBadRequest, "ambiguous passkey registration data")
+			return
+		}
+		attestationObject, decErr := decodeB64(strings.TrimSpace(req.AttestationObject))
+		if decErr != nil {
+			writeErr(w, http.StatusBadRequest, "invalid attestation_object")
+			return
+		}
+		authDataBytes, parseErr := auth.ParseWebAuthnAttestationObject(attestationObject)
+		if parseErr != nil {
+			writeErr(w, http.StatusBadRequest, parseErr.Error())
+			return
+		}
+		pubSPKI, alg, signCount, err = auth.ParseWebAuthnRegistrationCredential(authDataBytes, ch.RPID, credentialIDBytes)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	} else {
+		authDataBytes, decErr := decodeB64(strings.TrimSpace(req.AuthenticatorData))
+		if decErr != nil || len(authDataBytes) == 0 {
+			writeErr(w, http.StatusBadRequest, "invalid or missing authenticator_data")
+			return
+		}
+		alg = req.Alg
+		if alg != -7 && alg != -8 {
+			writeErr(w, http.StatusBadRequest, "unsupported passkey algorithm")
+			return
+		}
+		pubSPKI, err = decodeB64(strings.TrimSpace(req.PubKeySPKIB64))
+		if err != nil || len(pubSPKI) < 32 || len(pubSPKI) > 512 || auth.ValidateWebAuthnPublicKey(pubSPKI, alg) != nil {
+			writeErr(w, http.StatusBadRequest, "invalid pubkey_spki for algorithm")
+			return
+		}
+		signCount, err = auth.VerifyWebAuthnRegistrationCredential(authDataBytes, ch.RPID, credentialIDBytes, pubSPKI, alg)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
@@ -397,7 +438,7 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		Name:       name,
 		PubKeySPKI: pubSPKI,
 		Alg:        alg,
-		SignCount:  0,
+		SignCount:  signCount,
 		CreatedAt:  time.Now().Unix(),
 	}
 	if err := s.store.CreateWebAuthnCredential(cred); err != nil {
@@ -474,15 +515,16 @@ func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusServiceUnavailable, "challenge capacity reached")
 		return
 	}
-	allowIDs := make([]string, 0, len(creds))
+	allowCredentials := make([]map[string]string, 0, len(creds))
 	for _, c := range creds {
-		allowIDs = append(allowIDs, c.CredID)
+		allowCredentials = append(allowCredentials, map[string]string{"type": "public-key", "id": c.CredID})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"challenge":         ch.Challenge,
-		"rp_id":             rpID,
-		"allow_credentials": allowIDs,
-		"timeout":           120000,
+		"challenge":        ch.Challenge,
+		"rpId":             rpID,
+		"allowCredentials": allowCredentials,
+		"userVerification": "required",
+		"timeout":          120000,
 	})
 }
 

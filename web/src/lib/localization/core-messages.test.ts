@@ -627,7 +627,7 @@ describe("Embedded Core settings catalog", () => {
       "settings.securityV2.passkey.error",
       "settings.securityV2.passkey.http",
       "settings.securityV2.passkey.name",
-      "settings.securityV2.passkey.noSpki",
+      "settings.securityV2.passkey.noAttestationObject",
       "settings.securityV2.passkey.title",
       "settings.securityV2.passkey.unsupported",
       "settings.securityV2.pqc.activate",

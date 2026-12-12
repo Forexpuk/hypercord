@@ -7,9 +7,10 @@ import { b64uDecode, b64uEncode } from "@/lib/crypto";
 import { generateMLKEM1024Keypair } from "@/lib/pqc-crypto";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
 import { formatCoreDateTime, formatCoreMessage, type CoreMessageLookup } from "@/lib/localization/core-messages";
+import { isWebAuthnAvailable, parsePasskeyCreationOptions } from "@/lib/webauthn";
 
 type HttpMessageKey = "settings.securityV2.recovery.http" | "settings.securityV2.passkey.http" | "settings.securityV2.passkey.deleteHttp" | "settings.securityV2.pqc.http";
-type PlainMessageKey = "settings.securityV2.recovery.error" | "settings.securityV2.passkey.unsupported" | "settings.securityV2.passkey.cancelled" | "settings.securityV2.passkey.noSpki" | "settings.securityV2.passkey.added" | "settings.securityV2.passkey.error" | "settings.securityV2.pqc.saved" | "settings.securityV2.pqc.registered" | "settings.securityV2.pqc.error";
+type PlainMessageKey = "settings.securityV2.recovery.error" | "settings.securityV2.passkey.unsupported" | "settings.securityV2.passkey.cancelled" | "settings.securityV2.passkey.noAttestationObject" | "settings.securityV2.passkey.added" | "settings.securityV2.passkey.error" | "settings.securityV2.pqc.saved" | "settings.securityV2.pqc.registered" | "settings.securityV2.pqc.error";
 type OperationMessage = {key: PlainMessageKey} | {key: HttpMessageKey; status: number};
 function renderOperationMessage(t: CoreMessageLookup, message: OperationMessage): string {
   return "status" in message ? formatCoreMessage(t, message.key, {status: message.status}) : t(message.key);
@@ -161,7 +162,7 @@ export function SecurityV2Panel({
 
   const handleRegisterPasskey = async () => {
     if (!token || busy) return;
-    if (typeof window === "undefined" || !window.PublicKeyCredential || !navigator.credentials) {
+    if (!isWebAuthnAvailable()) {
       setPasskeyMsg({key: "settings.securityV2.passkey.unsupported"});
       return;
     }
@@ -176,55 +177,29 @@ export function SecurityV2Panel({
         setPasskeyMsg({key: "settings.securityV2.passkey.http", status: beginRes.status});
         return;
       }
-      const opts = await beginRes.json();
-
-      const excludeCredentials = Array.isArray(opts.excludeCredentials)
-        ? (opts.excludeCredentials as Array<{ id: string }>).map((c) => ({
-            type: "public-key" as const,
-            id: b64uDecode(c.id) as unknown as BufferSource,
-          }))
-        : undefined;
-
-      const cred = (await navigator.credentials.create({
-        publicKey: {
-          challenge: b64uDecode(opts.challenge) as unknown as BufferSource,
-          rp: opts.rp,
-          user: {
-            id: b64uDecode(opts.user.id) as unknown as BufferSource,
-            name: opts.user.name,
-            displayName: opts.user.displayName || opts.user.name,
-          },
-          pubKeyCredParams: opts.pubKeyCredParams,
-          excludeCredentials,
-          authenticatorSelection: { userVerification: "required" },
-          timeout: opts.timeout || 120000,
-        },
-      })) as PublicKeyCredential | null;
+      const beginData = await beginRes.json();
+      const opts = parsePasskeyCreationOptions(beginData);
+      const cred = (await navigator.credentials.create({ publicKey: opts })) as PublicKeyCredential | null;
       if (!cred) {
         setPasskeyMsg({key: "settings.securityV2.passkey.cancelled"});
         return;
       }
 
       const att = cred.response as AuthenticatorAttestationResponse;
-      const spki = att.getPublicKey?.();
-      if (!spki) {
-        setPasskeyMsg({key: "settings.securityV2.passkey.noSpki"});
+      if (!att.attestationObject || att.attestationObject.byteLength === 0) {
+        setPasskeyMsg({key: "settings.securityV2.passkey.noAttestationObject"});
         return;
       }
-      const alg = att.getPublicKeyAlgorithm?.() ?? -7;
-      const authData = att.getAuthenticatorData?.();
 
       const finishRes = await fetch("/api/auth/passkeys/register/finish", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
-          challenge: opts.challenge,
-          cred_id: cred.id,
+          challenge: beginData.challenge,
+          cred_id: b64uEncode(new Uint8Array(cred.rawId)),
           name: passkeyName.trim() || "Устройство Passkey",
-          pubkey_spki: b64uEncode(new Uint8Array(spki)),
-          alg,
           client_data_json: b64uEncode(new Uint8Array(att.clientDataJSON)),
-          ...(authData ? { authenticator_data: b64uEncode(new Uint8Array(authData)) } : {}),
+          attestation_object: b64uEncode(new Uint8Array(att.attestationObject)),
         }),
       });
       if (!finishRes.ok) {

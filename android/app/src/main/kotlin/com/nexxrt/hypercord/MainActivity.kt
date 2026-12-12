@@ -28,6 +28,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import com.google.firebase.installations.FirebaseInstallations
 import com.google.firebase.messaging.FirebaseMessaging
 import org.json.JSONObject
@@ -43,6 +45,8 @@ class MainActivity : AppCompatActivity() {
     private var configuredServerUrl: String = AndroidUrlPolicy.DEFAULT_SERVER_URL
     @Volatile
     private var isTrustedAppPage = false
+    @Volatile
+    private var webAuthnEnabled = false
     @Volatile
     private var nativeDownloadToken: String? = null
     @Volatile
@@ -109,6 +113,7 @@ class MainActivity : AppCompatActivity() {
         settings.allowContentAccess = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.userAgentString = settings.userAgentString + " HyperCordAndroid/2.0"
+        configureWebAuthn(settings)
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
@@ -241,6 +246,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // WebView WebAuthn is opt-in. Use the app-scoped mode only; the privileged browser mode
+    // would let this embedded client authenticate arbitrary unrelated origins.
+    private fun configureWebAuthn(settings: WebSettings) {
+        webAuthnEnabled = false
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) return
+        try {
+            WebSettingsCompat.setWebAuthenticationSupport(
+                settings,
+                WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP,
+            )
+            webAuthnEnabled = WebSettingsCompat.getWebAuthenticationSupport(settings) ==
+                WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP
+        } catch (_: RuntimeException) {
+            webAuthnEnabled = false
+        }
+    }
+
     private fun loadConfiguredServerUrl(): String {
         val saved = getSharedPreferences(HyperCordFirebaseService.PREFS, Context.MODE_PRIVATE)
             .getString(HyperCordFirebaseService.KEY_SERVER_URL, null)
@@ -360,11 +382,17 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         isScreenVisible = false
         isTrustedAppPage = false
+        webAuthnEnabled = false
         nativeDownloadToken = null
         super.onDestroy()
     }
 
     inner class AndroidBridge {
+        @JavascriptInterface
+        fun isWebAuthnSupported(): Boolean {
+            return isTrustedAppPage && webAuthnEnabled
+        }
+
         @JavascriptInterface
         fun showNotification(title: String, body: String, kind: String?) {
             if (!isTrustedAppPage) return

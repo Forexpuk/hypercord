@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -10,6 +11,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"testing"
+
+	"github.com/fxamacker/cbor/v2"
 	"time"
 )
 
@@ -20,6 +23,53 @@ func buildWebAuthnAuthData(rpID string, flags byte, signCount uint32) []byte {
 	authData[32] = flags
 	binary.BigEndian.PutUint32(authData[33:37], signCount)
 	return authData
+}
+
+func buildWebAuthnRegistrationAuthData(rpID string, flags byte, signCount uint32, credentialID, coseKey []byte) []byte {
+	authData := make([]byte, 55+len(credentialID)+len(coseKey))
+	rpHash := sha256.Sum256([]byte(rpID))
+	copy(authData[:32], rpHash[:])
+	authData[32] = flags | webAuthnFlagAttestedCredentialData
+	binary.BigEndian.PutUint32(authData[33:37], signCount)
+	binary.BigEndian.PutUint16(authData[53:55], uint16(len(credentialID)))
+	copy(authData[55:55+len(credentialID)], credentialID)
+	copy(authData[55+len(credentialID):], coseKey)
+	return authData
+}
+
+func mustMarshalSPKI(t *testing.T, publicKey any) []byte {
+	t.Helper()
+	encoded, err := x509.MarshalPKIXPublicKey(publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+func buildWebAuthnEd25519COSEKey(t *testing.T, publicKey ed25519.PublicKey) []byte {
+	t.Helper()
+	encoded, err := cbor.Marshal(map[int64]any{
+		1: int64(1), 3: int64(-8), -1: int64(6), -2: []byte(publicKey),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+func buildWebAuthnES256COSEKey(t *testing.T, publicKey *ecdsa.PublicKey) []byte {
+	t.Helper()
+	x := make([]byte, 32)
+	y := make([]byte, 32)
+	publicKey.X.FillBytes(x)
+	publicKey.Y.FillBytes(y)
+	encoded, err := cbor.Marshal(map[int64]any{
+		1: int64(2), 3: int64(-7), -1: int64(1), -2: x, -3: y,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
 }
 
 func TestWebAuthnComprehensiveSecurityGuards(t *testing.T) {
@@ -121,12 +171,128 @@ func TestWebAuthnComprehensiveSecurityGuards(t *testing.T) {
 		t.Fatal("assertion without User Present (UP) flag MUST fail closed")
 	}
 
-	// Registration authData validation.
-	if err := VerifyWebAuthnRegistrationAuthData(ad0, "hc.nexxrt.com"); err != nil {
+	// AT is registration-only and must never be accepted in an authentication assertion.
+	adWithAT := buildWebAuthnAuthData("hc.nexxrt.com", webAuthnFlagUserPresent|webAuthnFlagUserVerified|webAuthnFlagAttestedCredentialData, 6)
+	if _, err := VerifyWebAuthnAssertion(edSPKI, -8, adWithAT, clientData, signEd(adWithAT), "hc.nexxrt.com", 5); err == nil {
+		t.Fatal("assertion with AT flag set MUST fail closed")
+	}
+
+	assertionExtension, err := cbor.Marshal(map[string]any{"credProps": map[string]any{"rk": true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adWithExtension := append(buildWebAuthnAuthData("hc.nexxrt.com", webAuthnFlagUserPresent|webAuthnFlagUserVerified|webAuthnFlagExtensions, 6), assertionExtension...)
+	if _, err := VerifyWebAuthnAssertion(edSPKI, -8, adWithExtension, clientData, signEd(adWithExtension), "hc.nexxrt.com", 5); err != nil {
+		t.Fatalf("valid assertion extension data rejected: %v", err)
+	}
+	adMissingExtension := buildWebAuthnAuthData("hc.nexxrt.com", webAuthnFlagUserPresent|webAuthnFlagUserVerified|webAuthnFlagExtensions, 6)
+	if _, err := VerifyWebAuthnAssertion(edSPKI, -8, adMissingExtension, clientData, signEd(adMissingExtension), "hc.nexxrt.com", 5); err == nil {
+		t.Fatal("assertion with ED flag but no extension map MUST fail closed")
+	}
+	adUnexpectedTrailing := append(buildWebAuthnAuthData("hc.nexxrt.com", webAuthnFlagUserPresent|webAuthnFlagUserVerified, 6), 0x00)
+	if _, err := VerifyWebAuthnAssertion(edSPKI, -8, adUnexpectedTrailing, clientData, signEd(adUnexpectedTrailing), "hc.nexxrt.com", 5); err == nil {
+		t.Fatal("assertion with unflagged trailing data MUST fail closed")
+	}
+
+	// Registration requires UP+UV+AT and binds the credential ID and COSE key to the SPKI key.
+	edCredentialID := []byte("credential-ed25519")
+	edRegistrationData := buildWebAuthnRegistrationAuthData(
+		"hc.nexxrt.com",
+		webAuthnFlagUserPresent|webAuthnFlagUserVerified,
+		7,
+		edCredentialID,
+		buildWebAuthnEd25519COSEKey(t, edPub),
+	)
+	if err := VerifyWebAuthnRegistrationAuthData(edRegistrationData, "hc.nexxrt.com"); err != nil {
 		t.Fatalf("valid registration authData rejected: %v", err)
 	}
-	if err := VerifyWebAuthnRegistrationAuthData(ad0, "other.example"); err == nil {
+	if err := VerifyWebAuthnRegistrationAuthData(edRegistrationData, "other.example"); err == nil {
 		t.Fatal("registration authData rpIdHash mismatch must fail")
+	}
+	if count, err := VerifyWebAuthnRegistrationCredential(edRegistrationData, "hc.nexxrt.com", edCredentialID, edSPKI, -8); err != nil || count != 7 {
+		t.Fatalf("valid Ed25519 registration failed or lost initial signCount: count=%d err=%v", count, err)
+	}
+	if _, err := VerifyWebAuthnRegistrationCredential(edRegistrationData, "hc.nexxrt.com", []byte("different-credential"), edSPKI, -8); err == nil {
+		t.Fatal("credential ID not matching attested credential data must fail")
+	}
+	otherEdPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherEdSPKI, err := x509.MarshalPKIXPublicKey(otherEdPub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyWebAuthnRegistrationCredential(edRegistrationData, "hc.nexxrt.com", edCredentialID, otherEdSPKI, -8); err == nil {
+		t.Fatal("SPKI key not matching the authenticator COSE key must fail")
+	}
+	if err := VerifyWebAuthnRegistrationAuthData(buildWebAuthnRegistrationAuthData("hc.nexxrt.com", webAuthnFlagUserPresent, 0, edCredentialID, buildWebAuthnEd25519COSEKey(t, edPub)), "hc.nexxrt.com"); err == nil {
+		t.Fatal("registration without UV must fail closed")
+	}
+	if err := VerifyWebAuthnRegistrationAuthData(buildWebAuthnAuthData("hc.nexxrt.com", webAuthnFlagUserPresent|webAuthnFlagUserVerified, 0), "hc.nexxrt.com"); err == nil {
+		t.Fatal("registration without AT must fail closed")
+	}
+	if _, err := VerifyWebAuthnRegistrationCredential(buildWebAuthnRegistrationAuthData("hc.nexxrt.com", webAuthnFlagUserPresent|webAuthnFlagUserVerified, 0, edCredentialID, []byte{0xff}), "hc.nexxrt.com", edCredentialID, edSPKI, -8); err == nil {
+		t.Fatal("malformed COSE key must fail closed")
+	}
+	extensionData, err := cbor.Marshal(map[string]any{"credProps": map[string]any{"rk": true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registrationWithExtension := append(buildWebAuthnRegistrationAuthData("hc.nexxrt.com", webAuthnFlagUserPresent|webAuthnFlagUserVerified|webAuthnFlagExtensions, 2, edCredentialID, buildWebAuthnEd25519COSEKey(t, edPub)), extensionData...)
+	if _, _, count, err := ParseWebAuthnRegistrationCredential(registrationWithExtension, "hc.nexxrt.com", edCredentialID); err != nil || count != 2 {
+		t.Fatalf("valid registration extension data rejected: count=%d err=%v", count, err)
+	}
+	registrationMissingExtension := buildWebAuthnRegistrationAuthData("hc.nexxrt.com", webAuthnFlagUserPresent|webAuthnFlagUserVerified|webAuthnFlagExtensions, 2, edCredentialID, buildWebAuthnEd25519COSEKey(t, edPub))
+	if _, _, _, err := ParseWebAuthnRegistrationCredential(registrationMissingExtension, "hc.nexxrt.com", edCredentialID); err == nil {
+		t.Fatal("registration with ED flag but no extension map must fail")
+	}
+	if err := verifyWebAuthnAuthenticatorFlags(webAuthnFlagUserPresent | webAuthnFlagUserVerified | webAuthnFlagReserved1); err == nil {
+		t.Fatal("reserved authenticator flags must fail closed")
+	}
+	if err := verifyWebAuthnAuthenticatorFlags(webAuthnFlagUserPresent | webAuthnFlagUserVerified | webAuthnFlagBackupState); err == nil {
+		t.Fatal("backup state without backup eligibility must fail closed")
+	}
+
+	// The standard none-attestation object is parsed server-side; malformed or non-none
+	// attestation statements are rejected rather than trusting client-supplied SPKI fields.
+	validAttestation, err := cbor.Marshal(map[string]any{
+		"fmt": "none", "attStmt": map[string]any{}, "authData": edRegistrationData,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedAuthData, err := ParseWebAuthnAttestationObject(validAttestation)
+	if err != nil || !bytes.Equal(parsedAuthData, edRegistrationData) {
+		t.Fatalf("valid none attestation object failed: err=%v", err)
+	}
+	packedAttestation, _ := cbor.Marshal(map[string]any{
+		"fmt": "packed", "attStmt": map[string]any{}, "authData": edRegistrationData,
+	})
+	if _, err := ParseWebAuthnAttestationObject(packedAttestation); err == nil {
+		t.Fatal("unexpected packed attestation format must fail closed")
+	}
+	nonEmptyAttestation, _ := cbor.Marshal(map[string]any{
+		"fmt": "none", "attStmt": map[string]any{"unexpected": []byte{1}}, "authData": edRegistrationData,
+	})
+	if _, err := ParseWebAuthnAttestationObject(nonEmptyAttestation); err == nil {
+		t.Fatal("none attestation with a non-empty statement must fail closed")
+	}
+	if _, err := ParseWebAuthnAttestationObject(make([]byte, 16*1024+1)); err == nil {
+		t.Fatal("oversized attestation object must fail closed")
+	}
+
+	// ES256 COSE key and SPKI must also match exactly.
+	ecCredentialID := []byte("credential-es256")
+	ecRegistrationData := buildWebAuthnRegistrationAuthData(
+		"hc.nexxrt.com",
+		webAuthnFlagUserPresent|webAuthnFlagUserVerified,
+		3,
+		ecCredentialID,
+		buildWebAuthnES256COSEKey(t, &ecPriv.PublicKey),
+	)
+	if count, err := VerifyWebAuthnRegistrationCredential(ecRegistrationData, "hc.nexxrt.com", ecCredentialID, mustMarshalSPKI(t, &ecPriv.PublicKey), -7); err != nil || count != 3 {
+		t.Fatalf("valid ES256 registration failed: count=%d err=%v", count, err)
 	}
 
 	// 4. Challenge purpose mismatch & pruning in pruneLocked.
