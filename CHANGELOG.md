@@ -2,6 +2,8 @@
 
 Security: [Configured WebAuthn origins and default-port normalization](changelogs/2026-12-12-webauthn-origin-policy.md).
 
+Security: [Offline DM push audience and metadata minimization](changelogs/2026-12-12-offline-dm-push-acl.md).
+
 Security: [Authenticate incoming call signals before committing replay state](changelogs/2026-12-12-call-signal-replay-state.md).
 
 Security: [Module webhook fail-closed dispatch and response validation](changelogs/2026-12-12-module-webhook-validation.md).
