@@ -452,12 +452,115 @@ type fencingKVStore struct {
 }
 
 func (s *fencingKVStore) SetModuleKVWithQuota(entry KVEntry, maxKeys int, maxTotalBytes int64) error {
+	err := s.memStore.SetModuleKVWithQuota(entry, maxKeys, maxTotalBytes)
 	s.mu.Lock()
-	if s.disableFinished {
+	if err == nil && s.disableFinished {
 		s.writeAfterStop = true
 	}
 	s.mu.Unlock()
-	return s.memStore.SetModuleKVWithQuota(entry, maxKeys, maxTotalBytes)
+	return err
+}
+
+// A normal admitted write can be paused before the backing store commits it.
+// This fixture also records the ordering of the subsequent disable persistence.
+type pendingKVCommitStore struct {
+	*memStore
+	entered             chan struct{}
+	release             chan struct{}
+	committed           atomic.Bool
+	disableObserved     atomic.Bool
+	disableBeforeCommit atomic.Bool
+}
+
+func (s *pendingKVCommitStore) SetModuleKVWithQuota(entry KVEntry, maxKeys int, maxTotalBytes int64) error {
+	close(s.entered)
+	<-s.release
+	err := s.memStore.SetModuleKVWithQuota(entry, maxKeys, maxTotalBytes)
+	if err == nil {
+		s.committed.Store(true)
+	}
+	return err
+}
+
+func (s *pendingKVCommitStore) UpsertModule(rec PersistedModule) error {
+	if rec.ModuleID == "community.pending-kv-commit" && !rec.Enabled {
+		s.disableObserved.Store(true)
+		if !s.committed.Load() {
+			s.disableBeforeCommit.Store(true)
+		}
+	}
+	return s.memStore.UpsertModule(rec)
+}
+
+func TestDisableWaitsForPendingKVCommit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	admin := Actor{UserID: "u-admin", Role: "admin"}
+	store := &pendingKVCommitStore{memStore: newMemStore(), entered: make(chan struct{}), release: make(chan struct{})}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(store.release) }) }
+	defer release()
+	reg := NewRegistry(store, nil)
+	if err := reg.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mod := Manifest{ID: "community.pending-kv-commit", Name: "Pending KV commit", Version: "1.0.0", Kind: KindServer, APIVersion: CoreAPIVersion, Permissions: []Permission{PermServerKV}, Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}}}
+	if _, err := reg.Install(ctx, mod, admin); err != nil {
+		t.Fatal(err)
+	}
+	writeDone := make(chan error, 1)
+	go func() {
+		_, err := reg.SetKV(mod.ID, "global", "ordinary", json.RawMessage(`"value"`), admin)
+		writeDone <- err
+	}()
+	select {
+	case <-store.entered:
+	case <-ctx.Done():
+		t.Fatal("ordinary write did not reach persistence")
+	}
+	// Verify the current registry synchronization contract while the write is
+	// definitely in flight, rather than relying on scheduler timing or sleeps.
+	if reg.mu.TryLock() {
+		reg.mu.Unlock()
+		t.Fatal("registry write lock available before pending KV commit")
+	}
+	disableStarted := make(chan struct{})
+	disableDone := make(chan error, 1)
+	go func() {
+		close(disableStarted)
+		_, err := reg.SetEnabled(ctx, mod.ID, false, admin)
+		disableDone <- err
+	}()
+	select {
+	case <-disableStarted:
+	case <-ctx.Done():
+		t.Fatal("disable did not start")
+	}
+	release()
+	for _, result := range []struct {
+		name string
+		done <-chan error
+	}{{"write", writeDone}, {"disable", disableDone}} {
+		select {
+		case err := <-result.done:
+			if err != nil {
+				t.Fatalf("%s: %v", result.name, err)
+			}
+		case <-ctx.Done():
+			t.Fatalf("%s did not finish", result.name)
+		}
+	}
+	if !store.committed.Load() || !store.disableObserved.Load() || store.disableBeforeCommit.Load() {
+		t.Fatal("expected the ordinary write commit before disable persistence")
+	}
+	value, err := store.GetModuleKV(mod.ID, "global", "ordinary")
+	if err != nil || string(value.Value) != `"value"` {
+		t.Fatalf("committed value: %v, %v", value.Value, err)
+	}
+	state, err := reg.Get(mod.ID)
+	if err != nil || state.Enabled || state.Status != "disabled" {
+		t.Fatalf("final module state: %+v, %v", state, err)
+	}
 }
 
 func TestSetKVAndDisableConcurrentFencing(t *testing.T) {
