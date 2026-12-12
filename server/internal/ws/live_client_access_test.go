@@ -86,6 +86,25 @@ func TestLiveClientAccessFailsClosedOnMissingStoreUserOrRevokedDevice(t *testing
 		}
 	})
 
+	// Verify that the exact same supported event reaches a persisted, authorized
+	// observer before the sender's authority is withdrawn.
+	fxEvent := Envelope{Type: "fx.trigger", Payload: json.RawMessage(`{"channel_id":"general","effect":"pee"}`)}
+	assertDelivery := func(t *testing.T, sender, observer *Client) {
+		t.Helper()
+		hub.handleMessage(sender, fxEvent)
+		env := readHubTestEnvelope(t, observer.Send)
+		var payload struct {
+			From    string `json:"from_user_id"`
+			Channel string `json:"channel_id"`
+			Effect  string `json:"effect"`
+		}
+		if err := json.Unmarshal(env.Payload, &payload); err != nil || env.Type != "fx.trigger" || payload.From != sender.UserID || payload.Channel != "general" || payload.Effect != "pee" {
+			t.Fatalf("unexpected positive-control event: %+v, error: %v", env, err)
+		}
+		if len(observer.Send) != 0 {
+			t.Fatal("duplicate positive-control event")
+		}
+	}
 	t.Run("revoked device fails closed and blocks fx.trigger", func(t *testing.T) {
 		observer := &Client{UserID: bob.UserID, DeviceID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Role: "member", Active: true, Send: make(chan outboundFrame, 4)}
 		revoked := &Client{UserID: alice.UserID, DeviceID: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", Role: "member", Active: true, Send: make(chan outboundFrame, 4)}
@@ -94,39 +113,38 @@ func TestLiveClientAccessFailsClosedOnMissingStoreUserOrRevokedDevice(t *testing
 		hub.clients[revoked.DeviceID] = revoked
 		hub.mu.Unlock()
 
+		assertDelivery(t, revoked, observer)
 		if err := st.RevokeDevice(alice.UserID, revoked.DeviceID); err != nil {
 			t.Fatal(err)
 		}
 		if role, _, active := hub.liveClientAccess(revoked); active || role != "" {
 			t.Fatalf("expected fail-closed after device revocation, got role=%q active=%t", role, active)
 		}
-		hub.handleMessage(revoked, Envelope{
-			Type:    "fx.trigger",
-			Payload: json.RawMessage(`{"channel_id":"general","effect":"horn"}`),
-		})
+		hub.handleMessage(revoked, fxEvent)
 		if len(observer.Send) != 0 {
 			t.Fatalf("expected 0 broadcasts from revoked device, got %d", len(observer.Send))
 		}
 	})
 
 	t.Run("disabled user fails closed and blocks fx.trigger", func(t *testing.T) {
-		observer := &Client{UserID: alice.UserID, DeviceID: "obs-dev", Role: "member", Active: true, Send: make(chan outboundFrame, 4)}
+		if err := st.UpsertDevice(store.Device{DeviceID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", UserID: alice.UserID}); err != nil {
+			t.Fatal(err)
+		}
+		observer := &Client{UserID: alice.UserID, DeviceID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", Role: "member", Active: true, Send: make(chan outboundFrame, 4)}
 		disabledClient := &Client{UserID: bob.UserID, DeviceID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", Role: "admin", Active: true, Send: make(chan outboundFrame, 4)}
 		hub.mu.Lock()
 		hub.clients[observer.DeviceID] = observer
 		hub.clients[disabledClient.DeviceID] = disabledClient
 		hub.mu.Unlock()
 
+		assertDelivery(t, disabledClient, observer)
 		if _, err := st.DB.Exec(`UPDATE users SET disabled = 1 WHERE user_id = ?`, bob.UserID); err != nil {
 			t.Fatal(err)
 		}
 		if role, _, active := hub.liveClientAccess(disabledClient); active || role != "" {
 			t.Fatalf("expected fail-closed after disable, got role=%q active=%t", role, active)
 		}
-		hub.handleMessage(disabledClient, Envelope{
-			Type:    "fx.trigger",
-			Payload: json.RawMessage(`{"channel_id":"general","effect":"horn"}`),
-		})
+		hub.handleMessage(disabledClient, fxEvent)
 		if len(observer.Send) != 0 {
 			t.Fatalf("expected 0 broadcasts from disabled user, got %d", len(observer.Send))
 		}
