@@ -140,7 +140,7 @@ export async function runNotificationLocalizationFlow(): Promise<string[]> {
     await wait(() => Boolean(appearance()?.textContent?.includes("Panel sizes")), "English Appearance panel");
     const initialAppearance = appearance();
     const appearanceEnglish = initialAppearance?.textContent ?? "";
-    for (const label of ["Appearance", "Message density and chat appearance.", "Compact message list", "Reduce spacing between messages.", "Seasonal effects", "Light snow and frost around the message composer.", "Smooth scrolling", "Smooth wheel scrolling and transitions. System reduced motion takes precedence.", "Panel sizes", "Reset all", "Drag a boundary. Double-click to restore its default size."]) {
+    for (const label of ["Appearance", "Message density and chat appearance.", "Compact message list", "Reduce spacing between messages.", "Seasonal effects", "Light snow and frost around the message composer.", "Smooth scrolling", "Smooth wheel scrolling and navigation to the latest message. System reduced motion takes precedence.", "Panel sizes", "Reset all", "Drag a boundary. Double-click to restore its default size."]) {
       if (!appearanceEnglish.includes(label)) throw new Error("Missing English Appearance text: " + label);
     }
     if (/[А-Яа-яЁё]/u.test(appearanceEnglish) || status()?.getAttribute("aria-live") !== "polite") throw new Error("Appearance baseline or accessibility regression");

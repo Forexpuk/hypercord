@@ -25,14 +25,33 @@ import { SignedWidgetInstaller, type SignedWidgetInstall } from "./SignedWidgetI
 import { SignedWidgetActivation } from "./SignedWidgetActivation";
 import type { WidgetActivationConsent } from "@/modules/widget-activation";
 
+import { resolveScrollLevel, scrollPreferencePatch, isScrollLevel, SCROLL_PROFILES, type ScrollLevel } from "@/lib/scroll-preferences";
+
 export interface TemplateUIPrefs {
   layout: "team" | "focus" | "tabs";
   compact: boolean;
   seasonal: boolean;
   smoothScroll: boolean;
+  scrollLevel?: ScrollLevel;
   enterToSend: boolean;
   quietByDefault: boolean;
   sounds: boolean;
+}
+
+export function ScrollPreferenceSelect({ prefs, onChange }: {
+  prefs: Pick<TemplateUIPrefs, "smoothScroll" | "scrollLevel">;
+  onChange: (level: ScrollLevel) => void;
+}) {
+  const t = useCoreMessages();
+  return (
+    <select id="profile-smooth" aria-label={t("settings.appearance.smoothScroll")} value={resolveScrollLevel(prefs)} onChange={(e) => {
+      if (isScrollLevel(e.target.value)) onChange(e.target.value);
+    }}>
+      {(Object.keys(SCROLL_PROFILES) as ScrollLevel[]).map(level => (
+        <option key={level} value={level}>{t(`settings.appearance.scrollLevel.${level}`)}</option>
+      ))}
+    </select>
+  );
 }
 
 export function StudioDialog({
@@ -413,12 +432,7 @@ export function SettingsDialog({
                     <strong>Плавная прокрутка</strong>
                     <small>Прокрутка колёсиком и переходы без рывков.</small>
                   </span>
-                  <input
-                    id="profile-smooth"
-                    type="checkbox"
-                    checked={draft.smoothScroll}
-                    onChange={(e) => setDraft({ ...draft, smoothScroll: e.target.checked })}
-                  />
+                  <ScrollPreferenceSelect prefs={draft} onChange={(level) => setDraft({ ...draft, ...scrollPreferencePatch(level) })} />
                 </label>
               </section>
 

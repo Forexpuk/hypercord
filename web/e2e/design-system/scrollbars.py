@@ -33,5 +33,11 @@ with sync_playwright() as playwright:
     # The custom rules must not replace the standard high-contrast fallback.
     page.emulate_media(forced_colors='active')
     assert page.locator('.scroll').evaluate("el => getComputedStyle(el).scrollbarWidth") == 'thin'
+    assert page.locator('.scroll').evaluate("el => getComputedStyle(el, '::-webkit-scrollbar').width") == '7px'
+    assert page.locator('.scroll').evaluate("el => getComputedStyle(el, '::-webkit-scrollbar-button').display") != 'none'
+    page.emulate_media(forced_colors='none')
+    page.evaluate("document.body.insertAdjacentHTML('beforeend', '<div class=\"ctx-menu\" style=\"width:180px;height:100px;overflow:scroll\"><div class=\"content\"></div></div>')")
+    assert page.locator('.ctx-menu').evaluate("el => getComputedStyle(el, '::-webkit-scrollbar-button').display") == 'none'
+    assert page.locator('.ctx-menu').evaluate("el => getComputedStyle(el, '::-webkit-scrollbar').width") == '5px'
     browser.close()
 print('RC9 scrollbar regression: PASS')

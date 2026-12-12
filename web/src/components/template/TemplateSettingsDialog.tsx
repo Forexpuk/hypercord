@@ -11,10 +11,11 @@ import { DeviceListError, fetchActiveDevices, type ActiveDevice } from "@/lib/de
 import { logger, type LogLevel } from "@/lib/logger";
 import { formatPttKeyLabel } from "@/lib/push-to-talk";
 import { formatBytes, type UnifiedSettingsTab } from "@/lib/app-types";
-import { StudioDialog, type TemplateUIPrefs } from "./TemplateDialogs";
+import { StudioDialog, ScrollPreferenceSelect, type TemplateUIPrefs } from "./TemplateDialogs";
 import { TIcon } from "./TemplateIcons";
 import type { LayoutResetStatus } from "@/hooks/useResizableLayout";
 import { formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageLookup } from "@/lib/localization/core-messages";
+import { scrollPreferencePatch } from "@/lib/scroll-preferences";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
 
 const SecurityV2Panel = dynamic(
@@ -444,12 +445,7 @@ export function TemplateSettingsDialog({
                     <strong>{t("settings.appearance.smoothScroll")}</strong>
                     <small>{t("settings.appearance.smoothScroll.help")}</small>
                   </span>
-                  <input
-                    id="profile-smooth"
-                    type="checkbox"
-                    checked={uiPrefs.smoothScroll}
-                    onChange={(e) => commitUi({ smoothScroll: e.target.checked })}
-                  />
+                  <ScrollPreferenceSelect prefs={uiPrefs} onChange={(level) => commitUi(scrollPreferencePatch(level))} />
                 </label>
                 <div className="settings-layout-reset">
                   <span>

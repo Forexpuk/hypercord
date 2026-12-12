@@ -366,17 +366,17 @@ html :is(.shell .scroll,.shell .nav-scroll,.roster-list,#team-pane,dialog,dialog
    WebKit pseudo-elements. Keep native thin bars outside this engine and
    in forced-colors mode. Preserve the existing active/idle thumb palette. */
 @supports selector(::-webkit-scrollbar) {
- @media (forced-colors:none) {
-  :is(.shell,.shell *,dialog.studio-window,dialog.studio-window *,dialog.media-viewer,dialog.media-viewer *) {
+ @media not all and (forced-colors:active) {
+  :is(.shell,.shell *,dialog.studio-window,dialog.studio-window *,.ctx-menu,.ctx-menu *) {
    scrollbar-width:auto!important;
    scrollbar-color:auto!important;
    --hc-scrollbar-size:10px;
   }
-  :is(.shell,.shell *,dialog.studio-window,dialog.studio-window *,dialog.media-viewer,dialog.media-viewer *)::-webkit-scrollbar {
+  :is(.shell,.shell *,dialog.studio-window,dialog.studio-window *,.ctx-menu,.ctx-menu *)::-webkit-scrollbar {
    width:calc(var(--hc-scrollbar-size,7px) / 2)!important;
    height:calc(var(--hc-scrollbar-size,7px) / 2)!important;
   }
-  :is(.shell,.shell *,dialog.studio-window,dialog.studio-window *,dialog.media-viewer,dialog.media-viewer *)::-webkit-scrollbar-button {
+  :is(.shell,.shell *,dialog.studio-window,dialog.studio-window *,.ctx-menu,.ctx-menu *)::-webkit-scrollbar-button {
    display:none!important;
    width:0!important;
    height:0!important;
@@ -1839,3 +1839,11 @@ dialog.studio-window .signed-widget-installer .choice input{flex:none}
 @media(prefers-reduced-motion:no-preference){
  .managed-widget-button[data-widget-motion=bounce] svg{animation:managed-widget-bounce 1.8s ease-in-out infinite}
 }
+
+/* RC9 scroll-level selector and explicit latest-message navigation. */
+html #settings-dialog #profile-smooth{width:116px;max-width:100%;min-height:32px;padding:5px 8px;border:0;border-radius:7px;background:#ffffff0b;color:inherit;font:inherit;font-size:12px;cursor:pointer;color-scheme:dark;flex:none}
+html #settings-dialog #profile-smooth:hover{background:#ffffff12}
+html #settings-dialog #profile-smooth:focus-visible,#hc-jump-latest:focus-visible{outline:2px solid #9dbbe1;outline-offset:2px}
+#hc-jump-latest{position:absolute;bottom:calc(100% + 10px);right:0;z-index:5;display:flex;align-items:center;gap:7px;min-height:34px;padding:7px 12px;color:#f2f2f2;background:#1f1f1f;box-shadow:0 4px 16px #0006,inset 0 0 0 1px #ffffff18;border-radius:20px;font-size:12px;white-space:nowrap}
+#hc-jump-latest:hover{background:#303030}#hc-jump-latest svg{width:15px;height:15px}
+@media(forced-colors:active){html #settings-dialog #profile-smooth,#hc-jump-latest{background:Canvas;color:CanvasText;border:1px solid CanvasText}}

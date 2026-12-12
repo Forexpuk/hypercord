@@ -15,7 +15,8 @@ import {
   type SessionData,
   type VoiceRoomsMap,
 } from "@/lib/app-types";
-import { attachSmoothWheelScroll } from "@/lib/smooth-wheel";
+import { resolveScrollLevel, scrollPreferencePatch } from "@/lib/scroll-preferences";
+import { attachSmoothWheelScroll, glideToLatest } from "@/lib/smooth-wheel";
 import type { ClientSettings } from "@/components/SettingsModal";
 import type { TelemetryPoint } from "@/components/ServerMonitorModal";
 import type { ServerMetricsState } from "@/hooks/useWebSocketConnection";
@@ -98,6 +99,7 @@ const DEFAULT_UI_PREFS: TemplateUIPrefs = {
   compact: false,
   seasonal: false,
   smoothScroll: true,
+  scrollLevel: "medium",
   enterToSend: true,
   quietByDefault: false,
   sounds: true,
@@ -123,7 +125,9 @@ function loadUiPrefs(): TemplateUIPrefs {
   try {
     const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
     if (!raw) return DEFAULT_UI_PREFS;
-    return { ...DEFAULT_UI_PREFS, ...(JSON.parse(raw) as Partial<TemplateUIPrefs>) };
+    const stored = JSON.parse(raw) as Partial<TemplateUIPrefs>;
+    if (!stored || typeof stored !== "object" || Array.isArray(stored)) return DEFAULT_UI_PREFS;
+    return { ...DEFAULT_UI_PREFS, ...stored, ...scrollPreferencePatch(resolveScrollLevel(stored)) };
   } catch {
     return DEFAULT_UI_PREFS;
   }
@@ -486,6 +490,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     | { kind: "voice"; room: Channel; x: number; y: number; trigger?: HTMLElement | null };
 
   const [uiPrefs, setUiPrefs] = useState<TemplateUIPrefs>(loadUiPrefs);
+  const scrollLevel = resolveScrollLevel(uiPrefs);
+  const [showLatest, setShowLatest] = useState(false);
+  const latestCancelRef = useRef<() => void>(() => {});
+
   const [pinnedModules, setPinnedModules] = useState<string[] | null>(loadPinnedModules);
   const [navClosed, setNavClosed] = useState(false);
   const [navOpenMobile, setNavOpenMobile] = useState(false);
@@ -732,11 +740,21 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [slashMenuOpen]);
 
-  // Real interruptible rAF smooth mouse-wheel scroll on chat feed (Kanban 6540f85e)
+  // RC9 scroll profiles apply to the real workspace, including nested dialogs.
+  useEffect(() => attachSmoothWheelScroll(document, scrollLevel), [scrollLevel, activeChannelId]);
+  useEffect(() => () => latestCancelRef.current(), [scrollLevel, activeChannelId]);
   useEffect(() => {
-    if (!uiPrefs.smoothScroll) return;
-    return attachSmoothWheelScroll(feedRef.current);
-  }, [uiPrefs.smoothScroll, activeChannelId, feedRef]);
+    const feed = feedRef.current;
+    if (!feed) return;
+    const refresh = () => setShowLatest(feed.scrollHeight - feed.clientHeight - feed.scrollTop > 32);
+    refresh();
+    feed.addEventListener("scroll", refresh, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(refresh);
+    observer?.observe(feed);
+    const content = feed.querySelector(".messages");
+    if (content) observer?.observe(content);
+    return () => { feed.removeEventListener("scroll", refresh); observer?.disconnect(); };
+  }, [feedRef, activeChannelId]);
 
   const setDraft = useCallback(
     (next: string | ((prev: string) => string)) => {
@@ -781,12 +799,13 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     const root = document.documentElement;
     root.dataset.layout = uiPrefs.layout;
     root.dataset.compact = String(uiPrefs.compact);
-    root.dataset.smoothScroll = String(uiPrefs.smoothScroll);
+    root.dataset.smoothScroll = String(scrollLevel !== "off");
+    root.dataset.scrollLevel = scrollLevel;
     root.dataset.season = uiPrefs.seasonal ? "winter" : "off";
     try {
       localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(uiPrefs));
     } catch {}
-  }, [uiPrefs]);
+  }, [uiPrefs, scrollLevel]);
 
   useEffect(() => {
     if (pinnedModules == null) return;
@@ -3030,6 +3049,16 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
           {/* COMPOSER FOOTER */}
           <footer className="foot">
+            {showLatest && messages.length > 0 && (
+              <button type="button" id="hc-jump-latest" onClick={() => {
+                const feed = feedRef.current;
+                if (!feed) return;
+                latestCancelRef.current();
+                // Focus before starting the glide; keyboard focus must not scroll the feed.
+                feed.focus({ preventScroll: true });
+                latestCancelRef.current = glideToLatest(feed, scrollLevel);
+              }}><TIcon id="down" /><span>{t("workspace.history.latest")}</span></button>
+            )}
             {activeUploadProgress && (
               <div
                 id="chat-upload-progress"

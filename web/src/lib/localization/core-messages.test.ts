@@ -4,7 +4,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(674);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(679);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
       "call.common.decline",
       "call.common.hide",
@@ -257,6 +257,7 @@ describe("Embedded Core settings catalog", () => {
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.history.")).sort()).toEqual([
       "workspace.history.empty",
       "workspace.history.label",
+      "workspace.history.latest",
       "workspace.history.load",
       "workspace.history.loading",
       "workspace.history.scroll",
@@ -720,6 +721,10 @@ describe("Embedded Core settings catalog", () => {
       "settings.appearance.layout.reset",
       "settings.appearance.layout.restored",
       "settings.appearance.layout.title",
+      "settings.appearance.scrollLevel.high",
+      "settings.appearance.scrollLevel.low",
+      "settings.appearance.scrollLevel.medium",
+      "settings.appearance.scrollLevel.off",
       "settings.appearance.seasonal",
       "settings.appearance.seasonal.help",
       "settings.appearance.smoothScroll",

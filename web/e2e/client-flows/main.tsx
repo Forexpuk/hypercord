@@ -35,6 +35,7 @@ import { runWorkspaceComposerLocalizationFlow } from "./workspace-composer-local
 import { runWorkspaceDmLocalizationFlow } from "./workspace-dm-localization";
 import { runWorkspaceSlashLocalizationFlow } from "./workspace-slash-localization";
 import { runWorkspaceRosterLocalizationFlow } from "./workspace-roster-localization";
+import { runScrollPreferencesFlow } from "./scroll-preferences";
 import { runWorkspaceHistoryLocalizationFlow } from "./workspace-history-localization";
 import { runWorkspaceReceiptLocalizationFlow } from "./workspace-receipt-localization";
 import { runWorkspaceReplyMediaLocalizationFlow } from "./workspace-reply-media-localization";
@@ -65,6 +66,7 @@ import { clearSessionClientStorage } from "../../src/lib/session-cleanup";
 declare global {
   interface Window {
     runClientFlowsE2E?: () => Promise<{ ok: boolean; checks: string[]; cryptoWireResponse: WireFixture }>;
+    runRC9ScrollPreferencesE2E?: () => Promise<string[]>;
     unmountClientFlowsFixture?: () => void;
   }
 }
@@ -114,6 +116,7 @@ function App() {
       throw new Error(`Timed out waiting for ${label}`);
     };
 
+    window.runRC9ScrollPreferencesE2E = runScrollPreferencesFlow;
     window.runClientFlowsE2E = async () => {
       const { checks, response: cryptoWireResponse } = await runCryptoWireExchange();
       checks.push(...await runModuleContributionFlow());
@@ -151,6 +154,7 @@ function App() {
       checks.push(...await runWorkspaceSlashLocalizationFlow());
       checks.push(...await runWorkspaceRosterLocalizationFlow());
       checks.push(...await runWorkspaceHistoryLocalizationFlow());
+      checks.push(...await runScrollPreferencesFlow());
       checks.push(...await runWorkspaceReceiptLocalizationFlow());
       checks.push(...await runWorkspaceReplyMediaLocalizationFlow());
       checks.push(...await runWorkspaceBodyLocalizationFlow());
