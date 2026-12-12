@@ -9,7 +9,7 @@ export type DirectPreviewMessage = Pick<ChatMessage,
 export type DirectPreview =
   | { status: "ready"; message: DirectPreviewMessage }
   | { status: "empty" | "unavailable" | "denied" };
-export type PreviewInvalidation = { channelId: string } | { messageId: string };
+export type PreviewInvalidation = { channelId: string } | { messageId: string } | { message: ChatMessage };
 
 export function directPreviewChannelIds(channels: readonly Channel[], self: string): string[] {
   return [...new Set(channels.filter(c => {
@@ -59,17 +59,17 @@ export function decodeDirectPreviewResponse(
 /** One memory-only snapshot per authorized conversation, bounded request concurrency.
  * Invalidation revisions prevent an in-flight stale response from resurfacing a deleted/edited preview. */
 export function createDirectPreviewLoader({
-  channelIds, initialDenied = [], load, onChange,
+  channelIds, initialSnapshots = new Map(), load, onChange,
 }: {
   channelIds: readonly string[];
-  initialDenied?: readonly string[];
+  initialSnapshots?: ReadonlyMap<string, DirectPreview>;
   load: (channelId: string, signal: AbortSignal) => Promise<DirectPreview>;
   onChange: (previews: ReadonlyMap<string, DirectPreview>) => void;
 }) {
   const authorized = new Set(channelIds);
   const queued = new Set(authorized);
   const snapshots = new Map<string, DirectPreview>(
-    initialDenied.filter(id => authorized.has(id)).map(id => [id, { status: "denied" }]),
+    [...initialSnapshots].filter(([id, value]) => authorized.has(id) && value.status !== "unavailable"),
   );
   const revisions = new Map<string, number>();
   const inFlight = new Map<string, AbortController>();
@@ -89,9 +89,10 @@ export function createDirectPreviewLoader({
         return load(id, controller.signal);
       }).catch((): DirectPreview => ({ status: "unavailable" })).then(result => {
         if (!closed && (revisions.get(id) ?? 0) === revision) {
-          if (snapshots.get(id)?.status !== "denied" || result.status !== "unavailable") {
-            snapshots.set(id, result);
-          }
+          // A failed refresh cannot erase a previously accepted snapshot or
+          // turn an explicit denial into a cache fallback. Successful empty,
+          // ready and denied responses still replace it authoritatively.
+          if (result.status !== "unavailable" || !snapshots.has(id)) snapshots.set(id, result);
           publish();
         }
       }).finally(() => {
@@ -102,7 +103,23 @@ export function createDirectPreviewLoader({
   };
   const invalidate = (event: PreviewInvalidation) => {
     if (closed) return;
-    const ids = "channelId" in event ? [event.channelId] : [
+    if ("message" in event) {
+      const m = event.message;
+      if (!authorized.has(m.channel_id)) return;
+      const previous = snapshots.get(m.channel_id);
+      // Advance only a settled, previously authorized snapshot from a
+      // confirmed live event. Never bypass an initial/denied/ongoing HTTP
+      // authorization check, or resurrect an explicitly invalidated preview.
+      if (!queued.has(m.channel_id) && !inFlight.has(m.channel_id) &&
+          (previous?.status === "ready" || previous?.status === "empty") &&
+          Number.isSafeInteger(m.seq) && m.seq > 0 && !m.deleted && m.message_id) {
+        if (previous.status === "ready" && m.seq <= previous.message.seq) return;
+        snapshots.set(m.channel_id, { status: "ready", message: previewMessage(m) });
+        publish();
+        return;
+      }
+    }
+    const ids = "message" in event ? [event.message.channel_id] : "channelId" in event ? [event.channelId] : [
       ...inFlight.keys(),
       ...[...snapshots].filter(([, value]) => value.status === "ready" && value.message.message_id === event.messageId).map(([id]) => id),
     ];

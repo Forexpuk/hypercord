@@ -544,7 +544,12 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
             case "msg.new": {
               const m = wsHandlersRef.current.decodeWireMessage(p, sess.bundle);
               if (m) {
-                wsHandlersRef.current.invalidateDirectPreview?.({ channelId: m.channel_id });
+                // Only a live event from this session's current socket may
+                // directly advance a previously authorized sidebar snapshot.
+                if (!closed && wsRef.current === ws && sess.token === session.token &&
+                    sess.userId === session.userId && sess.deviceId === session.deviceId) {
+                  wsHandlersRef.current.invalidateDirectPreview?.({ message: m });
+                }
                 wsHandlersRef.current.markMessageDelivered(m.message_id, m.seq);
                 if (m.sender_user_id !== sess.userId) {
                   wsHandlersRef.current.clearPeerTyping(m.channel_id, m.sender_user_id);

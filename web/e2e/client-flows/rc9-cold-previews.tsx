@@ -127,15 +127,31 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     chat.setMessages([cached]);
     await wait(() => chat.messages.length === 1, "cache fixture");
     if (host.textContent?.includes("DENIED_CACHED_TEXT")) throw new Error("Denied cache shown");
-    chat.invalidateDirectPreview({ messageId: "cold-bob-10" });
+    await nextFrame();
+    const beforeLive = requests.length;
+    const live = chat.decodeWireMessage(wire("cold-bob", 11, "u-bob", "LIVE_PREVIEW_WITHOUT_HTTP"), sessionA.bundle)!;
+    chat.invalidateDirectPreview({ message: live });
+    await wait(() => subtitle("u-bob")?.textContent === "LIVE_PREVIEW_WITHOUT_HTTP", "live event advances settled preview");
+    chat.invalidateDirectPreview({ message: chat.decodeWireMessage(wire("cold-bob", 9, "u-bob", "STALE_PREVIEW_NEVER_RENDER"), sessionA.bundle)! });
+    await nextFrame();
+    if (requests.length !== beforeLive || subtitle("u-bob")?.textContent !== "LIVE_PREVIEW_WITHOUT_HTTP") {
+      throw new Error("Live preview issued redundant history read or regressed");
+    }
+    chat.invalidateDirectPreview({ messageId: "cold-bob-11" });
     await wait(() => !!pending("cold-bob"), "deleted preview reloaded");
-    if (host.textContent?.includes("COLD_AUTHENTICATED_TEXT")) throw new Error("Deleted snapshot remained visible");
+    if (host.textContent?.includes("LIVE_PREVIEW_WITHOUT_HTTP")) throw new Error("Deleted snapshot remained visible");
     answer(pending("cold-bob")!, { messages: [] });
     await wait(() => subtitle("u-bob")?.textContent === "No messages", "delete refresh shows authoritative empty");
-    // Reconnection revalidates even conversations which were previously empty.
+    await nextFrame();
+    chat.invalidateDirectPreview({ message: chat.decodeWireMessage(wire("cold-bob", 12, "u-bob", "RETAIN_DURING_REFRESH"), sessionA.bundle)! });
+    await wait(() => subtitle("u-bob")?.textContent === "RETAIN_DURING_REFRESH", "empty preview advances from live event");
     setConnected(true);
     await wait(() => !!pending("cold-bob") && !!pending("cold-empty") && !!pending("cold-denied"), "reconnect refresh");
-    if (host.textContent?.includes("DENIED_CACHED_TEXT")) throw new Error("Reconnect re-exposed denied cached content");
+    if (subtitle("u-bob")?.textContent !== "RETAIN_DURING_REFRESH" || subtitle("empty-peer")?.textContent !== "No messages" ||
+        host.textContent?.includes("DENIED_CACHED_TEXT")) throw new Error("Same-session reconnect lost settled preview authority");
+    answer(pending("cold-bob")!, { error: "temporarily unavailable" }, 503);
+    await nextFrame(); await nextFrame();
+    if (subtitle("u-bob")?.textContent !== "RETAIN_DURING_REFRESH") throw new Error("Transient refresh lost settled preview");
     const previous = requests.filter(r => !r.done && r.token === sessionA.token);
     // Start another old-token API response independently; 401 after replacement must not log out B.
     const stale401 = auth.apiFetch("/api/rc9-fixture-401").catch(() => undefined);
@@ -154,7 +170,7 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     answer(pending("new-bob", sessionB.token)!, { messages: [wire("new-bob", 1, "u-bob", "NEW_ACCOUNT_PREVIEW")] });
     await wait(() => subtitle("u-bob")?.textContent === "NEW_ACCOUNT_PREVIEW", "new account isolated preview");
     if (auth.session?.token !== sessionB.token || cleanupCalls !== 0 || host.textContent?.includes("OLD_ACCOUNT_MUST_NOT_RENDER") ||
-        [...storageSnapshot(localStorage), ...storageSnapshot(sessionStorage)].some(([, value]) => /COLD_AUTHENTICATED_TEXT|NEW_ACCOUNT_PREVIEW|OLD_ACCOUNT_MUST_NOT_RENDER/.test(value))) {
+        [...storageSnapshot(localStorage), ...storageSnapshot(sessionStorage)].some(([, value]) => /COLD_AUTHENTICATED_TEXT|NEW_ACCOUNT_PREVIEW|OLD_ACCOUNT_MUST_NOT_RENDER|LIVE_PREVIEW_WITHOUT_HTTP|RETAIN_DURING_REFRESH/.test(value))) {
       throw new Error("Stale session response or plaintext storage regression");
     }
     // A real 401 for the active token must retain the existing logout contract.
@@ -164,7 +180,7 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     await current401;
     await wait(() => !!query('[data-testid="rc9-logged-out"]') && auth.sessionRef.current === null && chat.directMessagePreviews.size === 0, "active 401 clears previews");
     if (Number(cleanupCalls) !== 1) throw new Error("Logout cleanup contract changed");
-    return ["rc9-cold-dm-authorized-decryption-and-empty", "rc9-cold-dm-inflight-invalidation-and-denied-cache", "rc9-cold-dm-reconnect-and-account-switch", "rc9-preview-stale-and-current-401-authority"];
+    return ["rc9-cold-dm-authorized-decryption-and-empty", "rc9-cold-dm-inflight-invalidation-and-denied-cache", "rc9-cold-dm-reconnect-and-account-switch", "rc9-preview-stale-and-current-401-authority", "rc9-preview-retention-and-live-event-deduplication"];
   } finally {
     root.unmount(); host.remove(); style.remove(); window.fetch = originalFetch;
     localStorage.clear(); for (const [k,v] of savedLocal) localStorage.setItem(k,v);

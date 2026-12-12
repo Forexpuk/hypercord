@@ -22,7 +22,7 @@ export function useDirectMessagePreviews({
   const scope = sessionScope(session);
   const idsKey = useMemo(() => JSON.stringify(directPreviewChannelIds(channels, session?.userId ?? "")), [channels, session?.userId]);
   const [snapshot, setSnapshot] = useState<{ scope: string; idsKey: string; values: ReadonlyMap<string, DirectPreview> } | null>(null);
-  const loaderRef = useRef<ReturnType<typeof createDirectPreviewLoader> | null>(null);
+  const loaderRef = useRef<{scope: string; idsKey: string; loader: ReturnType<typeof createDirectPreviewLoader>} | null>(null);
   const snapshotRef = useRef(snapshot);
   const activeToken = session?.token;
   const bundle = session?.bundle;
@@ -30,9 +30,10 @@ export function useDirectMessagePreviews({
     if (!scope || !activeToken) { snapshotRef.current = null; setSnapshot(null); return; }
     const ids: string[] = JSON.parse(idsKey);
     const previous = snapshotRef.current;
-    const denied = previous?.scope === scope
-      ? [...previous.values].filter(([id, value]) => ids.includes(id) && value.status === "denied").map(([id]) => id)
-      : [];
+    const authorized = new Set(ids);
+    const retained = previous?.scope === scope
+      ? new Map([...previous.values].filter(([id, value]) => authorized.has(id) && value.status !== "unavailable"))
+      : new Map<string, DirectPreview>();
     const publish = (values: ReadonlyMap<string, DirectPreview>) => {
       if (sessionScope(sessionRef.current) !== scope) return;
       const next = { scope, idsKey, values };
@@ -41,7 +42,7 @@ export function useDirectMessagePreviews({
     };
     const loader = createDirectPreviewLoader({
       channelIds: ids,
-      initialDenied: denied,
+      initialSnapshots: retained,
       async load(channelId, signal) {
         if (signal.aborted || sessionScope(sessionRef.current) !== scope) return { status: "unavailable" };
         try {
@@ -56,14 +57,17 @@ export function useDirectMessagePreviews({
       },
       onChange: publish,
     });
-    loaderRef.current = loader;
-    publish(new Map(denied.map(id => [id, { status: "denied" } as const])));
+    loaderRef.current = {scope, idsKey, loader};
+    publish(retained);
     loader.start();
-    return () => { loader.close(); if (loaderRef.current === loader) loaderRef.current = null; };
+    return () => { loader.close(); if (loaderRef.current?.loader === loader) loaderRef.current = null; };
   }, [scope, idsKey, activeToken, bundle, wsConnected, apiFetch, decodeWireMessage, sessionRef]);
   const invalidateDirectPreview = useCallback((event: PreviewInvalidation) => {
-    loaderRef.current?.invalidate(event);
-  }, []);
+    const current = loaderRef.current;
+    if (current && current.scope === scope && current.idsKey === idsKey && sessionScope(sessionRef.current) === scope) {
+      current.loader.invalidate(event);
+    }
+  }, [scope, idsKey, sessionRef]);
   const values = useMemo(() => {
     if (!snapshot || snapshot.scope !== scope) return EMPTY;
     if (snapshot.idsKey === idsKey) return snapshot.values;
