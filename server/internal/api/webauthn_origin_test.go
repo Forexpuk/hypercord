@@ -85,8 +85,9 @@ func extractPasskeyRPID(t *testing.T, isRegister bool, rr *httptest.ResponseReco
 }
 
 func TestWebAuthnOriginConfiguredPolicy(t *testing.T) {
-	_, h, st, adminID, adminTok, _, _, _, _ := setupV16APIServer(t)
+	srv, h, st, adminID, adminTok, _, _, _, _, _ := setupV16APIServer(t)
 	seedTestPasskeyForOriginTests(t, st, adminID, "cred-origin-test-1")
+	srv.cfg.AllowedOrigins = []string{"https://hc.nexxrt.com:443"}
 
 	cases := []struct {
 		name       string
@@ -167,7 +168,7 @@ func TestWebAuthnOriginConfiguredPolicy(t *testing.T) {
 		body       any
 		isRegister bool
 	}{
-		{name: "register_begin", path: "/api/auth/passkeys/register/begin", tok: adminTok, isRegister: true},
+		{name: "register_begin", path: "/api/auth/passkeys/register/begin", tok: adminTok, body: v16PasskeyRegistrationBeginBody(), isRegister: true},
 		{name: "login_begin", path: "/api/auth/passkeys/login/begin", body: map[string]any{"username": "alice"}, isRegister: false},
 	}
 
@@ -189,7 +190,7 @@ func TestWebAuthnOriginConfiguredPolicy(t *testing.T) {
 }
 
 func TestWebAuthnOriginUnconfiguredLocalPolicy(t *testing.T) {
-	srv, h, st, adminID, adminTok, _, _, _, _ := setupV16APIServer(t)
+	srv, h, st, adminID, adminTok, _, _, _, _, _ := setupV16APIServer(t)
 	srv.cfg.AllowedOrigins = nil
 	seedTestPasskeyForOriginTests(t, st, adminID, "cred-origin-local-1")
 
@@ -200,7 +201,7 @@ func TestWebAuthnOriginUnconfiguredLocalPolicy(t *testing.T) {
 		body       any
 		isRegister bool
 	}{
-		{name: "register_begin", path: "/api/auth/passkeys/register/begin", tok: adminTok, isRegister: true},
+		{name: "register_begin", path: "/api/auth/passkeys/register/begin", tok: adminTok, body: v16PasskeyRegistrationBeginBody(), isRegister: true},
 		{name: "login_begin", path: "/api/auth/passkeys/login/begin", body: map[string]any{"username": "alice"}, isRegister: false},
 	}
 
@@ -223,6 +224,23 @@ func TestWebAuthnOriginUnconfiguredLocalPolicy(t *testing.T) {
 			})
 			if rr.Code != http.StatusForbidden {
 				t.Fatalf("cross-origin request status = %d, want 403; body=%s", rr.Code, rr.Body.String())
+			}
+		})
+	}
+}
+
+func TestWebAuthnOriginCanonicalPorts(t *testing.T) {
+	for _, tc := range []struct{ raw, origin, rpID string }{
+		{"https://example.test:443", "https://example.test", "example.test"},
+		{"http://localhost:80", "http://localhost", "localhost"},
+		{"https://example.test:8443", "https://example.test:8443", "example.test"},
+		{"http://localhost:8080", "http://localhost:8080", "localhost"},
+		{"http://[::1]:80", "http://[::1]", "::1"},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			got, rpID, ok := parseCanonicalOrigin(tc.raw)
+			if !ok || got != tc.origin || rpID != tc.rpID {
+				t.Fatalf("got %q %q %v; want %q %q true", got, rpID, ok, tc.origin, tc.rpID)
 			}
 		})
 	}

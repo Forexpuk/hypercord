@@ -344,11 +344,15 @@ func (s *Server) originAllowed(r *http.Request, origin string) bool {
 	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https") {
 		scheme = "https"
 	}
-	if strings.EqualFold(u.Scheme, scheme) && strings.EqualFold(u.Host, r.Host) {
+	canonicalOrigin, _, ok := parseCanonicalOrigin(origin)
+	if !ok {
+		return false
+	}
+	if sameOrigin, _, valid := parseCanonicalOrigin(scheme + "://" + r.Host); valid && sameOrigin == canonicalOrigin {
 		return true
 	}
 	for _, allowed := range s.cfg.AllowedOrigins {
-		if strings.EqualFold(strings.TrimRight(allowed, "/"), origin) {
+		if allowedOrigin, _, valid := parseCanonicalOrigin(allowed); valid && allowedOrigin == canonicalOrigin {
 			return true
 		}
 	}
@@ -358,14 +362,15 @@ func (s *Server) originAllowed(r *http.Request, origin string) bool {
 type ctxKey string
 
 const (
-	ctxUserID   ctxKey = "user_id"
-	ctxDeviceID ctxKey = "device_id"
-	ctxRole     ctxKey = "role"
+	ctxUserID      ctxKey = "user_id"
+	ctxDeviceID    ctxKey = "device_id"
+	ctxRole        ctxKey = "role"
+	ctxSessionHash ctxKey = "session_hash"
 )
 
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		userID, deviceID, role, ok := s.authenticateRequest(r)
+		userID, deviceID, role, sessionHash, ok := s.authenticateRequest(r)
 		if !ok {
 			writeErr(w, http.StatusUnauthorized, "unauthorized")
 			return
@@ -373,16 +378,22 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 		ctx := context.WithValue(r.Context(), ctxUserID, userID)
 		ctx = context.WithValue(ctx, ctxDeviceID, deviceID)
 		ctx = context.WithValue(ctx, ctxRole, role)
+		ctx = context.WithValue(ctx, ctxSessionHash, sessionHash)
 		next(w, r.WithContext(ctx))
 	}
 }
 
-func (s *Server) authenticateRequest(r *http.Request) (string, string, string, bool) {
+func (s *Server) authenticateRequest(r *http.Request) (string, string, string, string, bool) {
 	h := r.Header.Get("Authorization")
 	if !strings.HasPrefix(h, "Bearer ") {
-		return "", "", "", false
+		return "", "", "", "", false
 	}
-	return s.authenticateToken(strings.TrimSpace(strings.TrimPrefix(h, "Bearer ")))
+	token := strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
+	userID, deviceID, role, ok := s.authenticateToken(token)
+	if !ok {
+		return "", "", "", "", false
+	}
+	return userID, deviceID, role, auth.HashString(token), true
 }
 
 func (s *Server) authenticateWebSocketRequest(r *http.Request) (string, string, string, ws.ClientOptions, bool) {

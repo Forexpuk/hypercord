@@ -65,7 +65,7 @@ require(androidVersionCode in 1..2_100_000_000) { "Derived Android versionCode i
 
 android {
     namespace = "com.nexxrt.hypercord"
-    compileSdk = 34
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.nexxrt.hypercord"
@@ -114,10 +114,14 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.activity:activity-ktx:1.9.1")
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
+    implementation("androidx.webkit:webkit:1.18.0")
     implementation(platform("com.google.firebase:firebase-bom:35.2.0"))
     implementation("com.google.firebase:firebase-messaging")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20260719")
 }
 
 // Resolve the same locked runtime configurations as the APK build. Export paths only
