@@ -1,0 +1,113 @@
+name: Nonrelease source SBOM transfer fixture
+
+on:
+  push:
+    branches: [test/provenance-fixture-20261212]
+    paths: [.github/workflows/source-sbom-fixture.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  validate-tag:
+    runs-on: ubuntu-latest
+    outputs:
+      release_sha: ${{ github.sha }}
+    steps:
+      - run: echo 'Nonrelease synthetic file custody only'
+  source-sbom:
+    needs: [validate-tag]
+    runs-on: ubuntu-latest
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      source_sha: ${{ steps.sbom.outputs.source_sha }}
+      attempt: ${{ steps.sbom.outputs.attempt }}
+      sha256: ${{ steps.sbom.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Write synthetic SBOM only
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/source-sbom"
+          printf '{"bomFormat":"CycloneDX","specVersion":"1.6","version":1,"components":[]}\n' > "$RUNNER_TEMP/source-sbom/hypercord-sbom.cdx.json"
+      - name: Record source SBOM identity
+        id: sbom
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/source-sbom/hypercord-sbom.cdx.json"
+          [[ -f "$file" && ! -L "$file" && -s "$file" ]]
+          jq -es 'length == 1 and (.[0] | type == "object" and .bomFormat == "CycloneDX" and (.specVersion | type == "string" and length > 0))' "$file" >/dev/null
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_SHA" && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,18}$ ]]
+          digest="$(sha256sum "$file" | awk '{print $1}')"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          printf 'source_sha=%s\nattempt=%s\nsha256=%s\n' "$RELEASE_SHA" "$GITHUB_RUN_ATTEMPT" "$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Upload immutable source SBOM
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-source-sbom-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-sbom/hypercord-sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 14
+
+  consume:
+    needs: [validate-tag, source-sbom]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create empty release fixture directory
+        run: mkdir release
+      - name: Validate source SBOM identity
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          SBOM_SOURCE_SHA: ${{ needs.source-sbom.outputs.source_sha }}
+          SBOM_ATTEMPT: ${{ needs.source-sbom.outputs.attempt }}
+          SBOM_ARTIFACT_ID: ${{ needs.source-sbom.outputs.artifact_id }}
+          SBOM_SHA256: ${{ needs.source-sbom.outputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$SBOM_SOURCE_SHA" == "$RELEASE_SHA" ]]
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,18}$ && "$SBOM_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]
+          [[ "$SBOM_ARTIFACT_ID" =~ ^[1-9][0-9]{0,18}$ && "$SBOM_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ ! -e "$RUNNER_TEMP/source-sbom" && ! -L "$RUNNER_TEMP/source-sbom" ]]
+
+      - name: Download exact source SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.source-sbom.outputs.artifact_id }}
+          path: ${{ runner.temp }}/source-sbom
+          merge-multiple: true
+          digest-mismatch: error
+
+      - name: Verify and retain source SBOM
+        env:
+          SBOM_SHA256: ${{ needs.source-sbom.outputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          incoming="$RUNNER_TEMP/source-sbom"
+          file="$incoming/hypercord-sbom.cdx.json"
+          target=release/hypercord-sbom.cdx.json
+          [[ -d "$incoming" && ! -L "$incoming" && -f "$file" && ! -L "$file" && -s "$file" ]]
+          [[ "$(find "$incoming" -mindepth 1 -maxdepth 1 -printf x)" == x ]]
+          [[ "$SBOM_SHA256" =~ ^[0-9a-f]{64}$ && "$(sha256sum "$file" | awk '{print $1}')" == "$SBOM_SHA256" ]]
+          jq -es 'length == 1 and (.[0] | type == "object" and .bomFormat == "CycloneDX" and (.specVersion | type == "string" and length > 0))' "$file" >/dev/null
+          [[ -d release && ! -L release && ! -e "$target" && ! -L "$target" ]]
+          cp --no-clobber "$file" "$target"
+          [[ "$(sha256sum "$target" | awk '{print $1}')" == "$SBOM_SHA256" ]]
+
+      - name: Verify the exact real Actions transfer
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.source-sbom.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$(sha256sum release/hypercord-sbom.cdx.json | awk '{print $1}')" == "$EXPECTED" ]]
+          echo 'PASS: actual immutable artifact ID transfer and exact SBOM custody'
