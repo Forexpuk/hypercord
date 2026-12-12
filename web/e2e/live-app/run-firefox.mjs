@@ -233,6 +233,23 @@ function totp(secret, offset = 0) {
   const digest=createHmac("sha1",Buffer.from(bytes)).update(counter).digest();
   return String((digest.readUInt32BE(digest.at(-1)&15)&0x7fffffff)%1000000).padStart(6,"0");
 }
+const accountSelector = '.rail-footer [data-testid="workspace-profile-btn"][data-open-settings]';
+async function waitWorkspace() {
+  await wait("authenticated workspace ready", () => evaluate("const element=document.querySelector(arguments[0]);if(!element)return false;const rect=element.getBoundingClientRect();const style=getComputedStyle(element);return rect.width>0&&rect.height>0&&style.display!=='none'&&style.visibility!=='hidden'", [accountSelector]));
+}
+async function openAccountSettings() {
+  await click(accountSelector);
+  await wait("unified profile visible", () => evaluate("return document.querySelector('#settings-dialog')?.open===true && document.querySelector('#settings-tab-profile')?.getAttribute('aria-selected')==='true' && document.querySelector('#settings-panel-profile')?.hidden===false && !document.querySelector('#profile-dialog') && Boolean(document.querySelector('#settings-panel-profile #profile-form'))"));
+}
+async function logoutFromProfile() {
+  await openAccountSettings();
+  // Select only the actual visible profile action, never a hidden tab.
+  const logout = await wait("profile logout button", async()=>{
+    const el=await command("/element","POST",{using:"xpath",value:"//section[@id='settings-panel-profile']//form[@id='profile-form']//button[normalize-space(.)='Выйти']"},true);
+    return el?.["element-6066-11e4-a52e-4f735466cecf"];
+  });
+  await command("/element/"+logout+"/click","POST",{});
+}
 const codeSelector = 'input[autocomplete="one-time-code"]';
 const usedTotpCodes = new Map();
 async function freshTotp(secret) {
@@ -264,7 +281,7 @@ async function loginWithPassword(browser, username, password, secret) {
   await type('input[autocomplete="current-password"]', password);
   await type(codeSelector, await freshTotp(secret));
   await click(".hc-auth-primary");
-  await wait("authenticated workspace ready", () => evaluate("const element=document.querySelector('[aria-label=\"Мой профиль\"]');if(!element)return false;const rect=element.getBoundingClientRect();const style=getComputedStyle(element);return rect.width>0&&rect.height>0&&style.display!=='none'&&style.visibility!=='hidden'"));
+  await waitWorkspace();
   return wait("authenticated browser session", async () => (await sessionFor(browser))?.token || null);
 }
 const checks=[];
@@ -474,7 +491,7 @@ try {
   await command("/element/" + await find(codeSelector) + "/clear","POST",{});
   await type(codeSelector,await freshTotp(secret));
   await click(".hc-auth-primary");
-  await find('[aria-label="Мой профиль"]');
+  await waitWorkspace();
   let token=await wait("authenticated session",async()=>(await sessionFor(primary))?.token||null);
   assert.equal((await api("/api/users/me/permissions",token)).status,200,"authenticated API denied");
   assert.equal(await evaluate("return localStorage.getItem('hc_web_session')===null && sessionStorage.getItem('hc_web_session')===null"),true,"browser persisted a bearer session token");
@@ -533,9 +550,24 @@ try {
   const initialAccountRecord=await initialAccountRecordResponse.json();
   assert.equal(initialAccountRecord.key_generation,1,"new account did not start at key-record generation 1");
   activeBrowser=primary;
-  await click('[data-testid="workspace-profile-btn"]');
+  await openAccountSettings();
+  const bio="Live RC9 profile persistence";
+  await command("/element/"+await find("#profile-bio")+"/clear","POST",{});
+  await type("#profile-bio",bio);
+  await click('#profile-form button[type="submit"]');
+  await wait("server-confirmed profile save",()=>evaluate("return document.querySelector('#settings-dialog')?.open===true && document.querySelector('#profile-form [role=status]')?.textContent==='Профиль сохранён.'"));
+  const userId=(await sessionFor(primary)).userId;
+  await wait("profile persisted by server",async()=>{
+    const res=await api("/api/room/members",token);
+    assert.equal(res.status,200);
+    return (await res.json()).members.some(member=>member.user_id===userId&&member.bio===bio);
+  });
+  await click('[data-testid="settings-dialog-close-btn"]');
+  await openAccountSettings();
+  assert.equal(await evaluate("return document.querySelector('#profile-bio')?.value"),bio,"saved profile was not restored");
+  checks.push("unified profile saves through real server and reopens with persisted values");
   await click('[data-testid="profile-open-security-btn"]');
-  await wait("security panel ready",()=>evaluate("return Boolean(document.querySelector('[data-testid=\"security-v2-panel\"]'))"));
+  await wait("security panel ready",()=>evaluate("return document.querySelector('#settings-dialog')?.open===true && document.querySelector('#settings-tab-security')?.getAttribute('aria-selected')==='true' && document.querySelector('#settings-panel-security')?.hidden===false && Boolean(document.querySelector('[data-testid=\"security-v2-panel\"]'))"));
   assert.equal(await evaluate("return typeof navigator.locks?.request==='function'"),true,"browser lacks the cross-tab lock required for safe TOFU pinning");
   await click('[data-testid="register-pqc-key-btn"]');
   await wait("signed generation-2 ML-KEM registration",async()=>{
@@ -579,7 +611,7 @@ try {
   const enrollmentCode=await freshTotp(peerSecret);
   await type(codeSelector,enrollmentCode);
   await click(".hc-auth-primary");
-  await find('[aria-label="Мой профиль"]');
+  await waitWorkspace();
   let peerToken=await wait("peer authenticated session",async()=>(await sessionFor(peer))?.token||null);
   assert.ok(peerToken!==token,"peer token equals primary token");
   assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"peer session not accepted");
@@ -657,7 +689,7 @@ try {
   await type('input[autocomplete="current-password"]',encryptionPassword);
   await type(codeSelector,await freshTotp(peerSecret));
   await click(".hc-auth-primary");
-  await find('[aria-label="Мой профиль"]');
+  await waitWorkspace();
   let secondToken=await wait("second device authenticated",async()=>(await sessionFor(secondDevice))?.token||null);
   assert.ok(secondToken!==peerToken&&secondToken!==token,"second device reused an existing session");
   const secondIdentity=await deviceIdentity();
@@ -672,7 +704,7 @@ try {
 
   // Exercise an ordinary administrator-initiated room-key reissue through UI.
   activeBrowser=primary;
-  await click('[aria-label="Настройки"]');
+  await openAccountSettings();
   await click('#settings-tab-security');
   await clickText("Перевыпустить ключ");
   await wait("admin reissue advances epoch",async()=>await latestEpoch()===peerEpoch+1);
@@ -731,7 +763,7 @@ try {
   assert.equal((await api("/api/users/me/permissions",secondToken)).status,200,"offline device session unexpectedly revoked");
   checks.push("one device disconnects while the server-side session remains authorized");
   activeBrowser=primary;
-  await click('[aria-label="Настройки"]');
+  await openAccountSettings();
   await click('#settings-tab-security');
   await clickText("Перевыпустить ключ");
   await wait("admin advances epoch during offline interval",async()=>await latestEpoch()===peerEpoch+2);
@@ -767,8 +799,7 @@ try {
   assert.ok(!JSON.stringify(recoveredMessages).includes(afterReturn),"recovered device plaintext persisted");
   checks.push("returning device writes current-epoch ciphertext decryptable by both clients");
   activeBrowser=secondDevice;
-  await click('[aria-label="Мой профиль"]');
-  await clickText("Выйти");
+  await logoutFromProfile();
   await find(".hc-auth-card");
   await wait("second device session revoked",async()=>(await api("/api/users/me/permissions",secondToken)).status===401);
   assert.equal(await evaluate("return localStorage.getItem('hc_web_session') === null"),true,"legacy persisted-session key unexpectedly present after logout");
@@ -777,8 +808,7 @@ try {
   assert.equal(await visible(fromDeviceTwo),true,"remaining device lost history after independent logout");
   checks.push("same-account device logout preserves other device session");
   activeBrowser=primary;
-  await click('[aria-label="Мой профиль"]');
-  await clickText("Выйти");
+  await logoutFromProfile();
   await find(".hc-auth-card");
   assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"signed widget retained after logout");
   await wait("revoked session",async()=>(await api("/api/users/me/permissions",token)).status===401);
@@ -790,8 +820,7 @@ try {
   activeBrowser=peer;
   assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"primary logout revoked independent peer session");
   assert.equal(await visible(fromPeer),true,"peer workspace disappeared after primary logout");
-  await click('[aria-label="Мой профиль"]');
-  await clickText("Выйти");
+  await logoutFromProfile();
   await find(".hc-auth-card");
   await wait("revoked peer session",async()=>(await api("/api/users/me/permissions",peerToken)).status===401);
   checks.push("independent account sessions revoke separately");
