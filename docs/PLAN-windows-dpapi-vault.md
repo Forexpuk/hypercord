@@ -20,9 +20,8 @@ Harden the Windows DPAPI cache against cross-origin blob substitution and interr
 - [x] Clear removes abandoned temporary files for the selected origin without deleting another origin's files.
 - [x] Locked temporary-file cleanup fails closed and can be retried after the lock is released.
 - [x] Rollback incompatibility and the password-based recovery action are documented.
-- [x] Exact-current-head Windows Release tests passed 42/42 (0 failed, 0 skipped); self-contained Windows x64 publish passed.
-- [x] Exact-current-head Security workflow 48916069409 passed all jobs.
-- [ ] Full CI 48916106639 remains in progress; Server/Go race, Container and Integration jobs have not completed.
+- [ ] Verify Windows Release tests (including the full DPAPI regression set) and self-contained Windows x64 publish on the live PR head immediately before merge; historical results are recorded below.
+- [ ] Verify the complete CI and Security workflows on the live PR head immediately before merge; never reuse run IDs from an earlier SHA.
 - [x] HeyDeer rollback/changelog finding addressed; its inline thread was replied to and resolved. CodeRabbit's stale-temp finding addressed with origin-scoped cleanup and locked-temp regression. Rollback incompatibility and password-based recovery are documented.
 - [ ] Fresh independent review of the final head remains pending.
 - [ ] Product PR #182 is merged only after the applicable gates and review are satisfied.
@@ -38,10 +37,11 @@ Harden the Windows DPAPI cache against cross-origin blob substitution and interr
 
 - Historical code-bearing test subject 7ce5f6dbdb36b8172dc074335f282c1d6772a23a: GitHub Windows runner job 150443665766 passed the Release test assembly 42/42 (0 failed, 0 skipped) and self-contained Windows x64 publish; Security run 48916069409 passed all jobs on that exact SHA.
 - Historical docs-only successor 139794d5f146c6f68b118161f238730c1e153929 reran Windows job 150445954263, again passing 42/42 and publish. Its CI run 48916851301 and Security run 48916833720 were superseded/cancelled before overall workflow acceptance; do not treat them as full passes.
+- Live PR head observed 747622af69844ff2cf683bf72da31a264ccdca16 (2026-12-12): CI run 48917747459 passed all 10 jobs; Windows job 150449094906 passed 42/42 (0 failed, 0 skipped) and self-contained Windows x64 publish. Security run 48917747514 passed all 11 jobs on attempt 2. Attempt 1's third-party inventory job hit Maven Central HTTP 429 while resolving the Bouncy Castle BOM; retrying only failed jobs passed without dependency or workflow changes. These results apply only to SHA 747622a; any newer commit requires fresh exact-head checks.
 - Live-head acceptance: fetch PR #182 and resolve its current head SHA before checking workflows. A CI or Security result is applicable only when its head SHA exactly equals that live PR head. Do not reuse workflow run IDs from this historical record for a later revision.
 - No real Windows WebView2 application E2E or installed-client rollback drill has been performed.
 - The Kilo 7.8.1 binary is present on the authorized Linux host, but kilo auth list reports zero credentials. Further product-source edits are blocked until the Kilo provider is authenticated; do not substitute a different editor.
 
 ## Next action
 
-Read the live PR #182 head from GitHub, then query CI and Security runs for that exact SHA. Never reuse historical run IDs or label a prior code-bearing SHA as the live head. Inspect fresh review findings and update this ledger/changelog with the actual current-head results. Do not merge while a required job is failed, skipped, cancelled, or pending.
+Resolve the live PR #182 head from GitHub immediately before merge. Query CI and Security for that exact SHA and reconcile every current review thread. The recorded 747622a results are historical once a newer commit exists. Do not merge while any required job is failed, skipped, cancelled, missing, or pending.
