@@ -1535,6 +1535,52 @@ html:root #call-mute .call-key>svg{position:relative;z-index:1}
 .call-hidden-btn.is-danger{background:#a43b45;color:#fff}
 .call-hidden-btn.is-danger:hover{background:#bd4650}
 
+/* RC9 incoming island. The consent variant expands instead of obscuring
+   camera choice, encryption changes or active-call replacement warnings. */
+.call-incoming-overlay{
+ position:fixed;top:54px;right:12px;z-index:90;box-sizing:border-box;
+ width:clamp(244px,40vw,284px);max-width:calc(100vw - 16px);
+ color:#eef1f3;background:rgb(2 3 4 / .82);border-radius:999px;
+ -webkit-backdrop-filter:blur(22px) saturate(.76);backdrop-filter:blur(22px) saturate(.76);
+ box-shadow:0 3px 9px #0003;
+}
+.call-incoming-surface{display:flex;align-items:center;gap:6px;min-height:52px;padding:4px 5px 4px 9px;box-sizing:border-box}
+.call-incoming-copy{display:flex;align-items:center;gap:7px;min-width:0;flex:1}
+.call-incoming-avatar{display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;border-radius:50%;object-fit:cover;overflow:hidden;background:#27292b}
+.call-incoming-meta{display:grid;min-width:0;gap:2px;line-height:1.15}
+.call-incoming-label{margin:0;color:#a7a9ac;font-size:10px;font-weight:450;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.call-incoming-name{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.call-incoming-actions{display:flex;gap:6px;flex:none}
+.call-incoming-actions .call-island-action{width:44px;height:44px;flex-basis:44px;color:#fff}
+.call-incoming-actions .call-island-action svg{width:20px;height:20px}
+.call-incoming-actions .call-incoming-reject{background:#e94347}
+.call-incoming-actions .call-incoming-reject:hover{background:#f4575b}
+.call-incoming-actions .call-incoming-accept{background:#2bad55}
+.call-incoming-actions .call-incoming-accept:hover{background:#37c463}
+.call-incoming-reject svg{rotate:135deg}
+.call-incoming-overlay[data-expanded=false] :is(.call-incoming-kind,.call-incoming-protection,.call-incoming-button-label),.call-incoming-announcement{
+ position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
+}
+@media(min-width:761px) and (pointer:fine){
+ .call-incoming-surface{min-height:46px}
+ .call-incoming-actions .call-island-action{width:36px;height:36px;flex-basis:36px}
+ .call-incoming-actions .call-island-action svg{width:18px;height:18px}
+}
+.call-incoming-overlay[data-expanded=true]{width:min(410px,calc(100vw - 16px));border-radius:22px;overflow:auto;background:rgb(13 14 15 / .96)}
+.call-incoming-overlay[data-expanded=true] .call-incoming-surface{display:grid;gap:10px;padding:12px}
+.call-incoming-overlay[data-expanded=true] .call-incoming-label,.call-incoming-overlay[data-expanded=true] .call-incoming-name{white-space:normal;overflow-wrap:anywhere}
+.call-incoming-overlay[data-expanded=true] .call-incoming-kind{font-size:11px;color:#a7a9ac}
+.call-incoming-protection{font-size:12px;line-height:1.4;color:#d4d7da;overflow-wrap:anywhere}
+.call-incoming-protection p{margin:0}
+.call-incoming-protection p+p{margin-top:5px}
+.call-incoming-overlay[data-expanded=true] .call-incoming-actions{flex-wrap:wrap;justify-content:flex-end}
+.call-incoming-overlay[data-expanded=true] .call-island-action{
+ display:inline-flex;gap:6px;align-items:center;justify-content:center;flex:0 1 auto;width:auto;min-width:0;height:auto;min-height:36px;
+ padding:8px 10px;border-radius:12px;font-size:12px;white-space:normal;text-align:center;overflow-wrap:anywhere;
+}
+.call-incoming-overlay[data-expanded=true] .call-island-action svg{flex:none}
+@media(prefers-reduced-transparency:reduce){.call-incoming-overlay,.call-incoming-overlay[data-expanded=true]{background:#101113;backdrop-filter:none}}
+@media(forced-colors:active){.call-incoming-overlay,.call-incoming-overlay[data-expanded=true]{background:Canvas;color:CanvasText;outline:1px solid CanvasText;backdrop-filter:none}.call-incoming-actions .call-island-action{border:1px solid ButtonText;color:ButtonText}}
 /* HC-08: Exact v14 Resizable layout: hit areas sit on separators, never on a scroll track. */
 .layout-grip{position:absolute;display:block;z-index:6;border:0;padding:0;background:transparent;
  color:#a0a9ba;touch-action:none;user-select:none;outline-offset:-1px!important}

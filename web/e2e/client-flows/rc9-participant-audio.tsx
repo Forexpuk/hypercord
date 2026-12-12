@@ -171,6 +171,28 @@ export async function runRC9ParticipantAudioFlow(): Promise<string[]> {
     mute()!.click();
     await wait(() => audioIs("bob-replacement", .37, false), "unmute preserves durable volume");
     await close();
+    // Metadata can be lost and reacquired while an unmuted peer has a saved
+    // low volume. Inspect the native property setter at the transition, not
+    // just the settled state: releasing mute at volume=1 is a regression.
+    setMeta(metadata("eve-stream", "eve"));
+    await wait(() => audioIs("bob-replacement", 1, true), "metadata lost, source remains muted");
+    const replacement = audio("bob-replacement");
+    const mutedDescriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "muted")!;
+    const releases: number[] = [];
+    Object.defineProperty(replacement, "muted", {
+      configurable: true, get() { return mutedDescriptor.get!.call(this); },
+      set(value: boolean) {
+        if (!value && mutedDescriptor.get!.call(this)) releases.push(this.volume);
+        mutedDescriptor.set!.call(this, value);
+      },
+    });
+    try {
+      setMeta({ ...metadata("bob-replacement", "u-bob"), ...metadata("eve-stream", "eve") });
+      await wait(() => audioIs("bob-replacement", .37, false), "metadata restored with unmuted low-volume preference");
+      if (!releases.length || releases.some(v => Math.abs(v - .37) > .001)) {
+        throw new Error("Mute released before volume was restored: " + JSON.stringify(releases));
+      }
+    } finally { Reflect.deleteProperty(replacement, "muted"); }
     setDeafen(true);
     await wait(() => audioIs("bob-replacement", .37, true) && audioIs("eve-stream", 1, true), "global deafen overrides");
     setDeafen(false);

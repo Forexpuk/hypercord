@@ -42,7 +42,7 @@ export async function runRC9CallIslandFlow(): Promise<string[]> {
   const wait=async(test:()=>boolean,label:string)=>{
     const deadline=performance.now()+8000;
     while(performance.now()<deadline){if(test())return;await new Promise<void>(r=>requestAnimationFrame(()=>r()));}
-    throw new Error("RC9 call island: "+label);
+    throw new Error("RC9 call island: "+label+"; generated audio context="+ac.state+", currentTime="+ac.currentTime+", userActivation="+navigator.userActivation?.hasBeenActive+", visibility="+document.visibilityState);
   };
   const jump=()=>query<HTMLButtonElement>("#call-hidden-bar-jump");
   const arrow=(name:string,shiftKey=false)=>jump().dispatchEvent(new KeyboardEvent("keydown",{key:name,shiftKey,bubbles:true,cancelable:true}));

@@ -52,6 +52,7 @@ import { runNavigationLocalizationFlow } from "./navigation-localization";
 import { runHeaderLocalizationFlow } from "./header-localization";
 import { runRailLocalizationFlow } from "./rail-localization";
 import { runTransientLocalizationFlow } from "./transient-localization";
+import { runRC9IncomingCallFlow } from "./rc9-incoming-call";
 import { runRC9CallIslandFlow, mountRC9IslandDragFixture } from "./rc9-call-island";
 import { runCallSurfaceLocalizationFlow } from "./call-surface-localization";
 
@@ -78,6 +79,7 @@ declare global {
     runRC9PeerContextE2E?: () => Promise<string[]>;
     runRC9ParticipantAudioE2E?: () => Promise<string[]>;
     runRC9CallIslandE2E?: () => Promise<string[]>;
+    runRC9IncomingCallE2E?: () => Promise<string[]>;
     mountRC9IslandDragFixture?: () => Promise<void>;
     unmountClientFlowsFixture?: () => void;
   }
@@ -135,6 +137,7 @@ function App() {
     window.runRC9PeerContextE2E = runRC9PeerContextFlow;
     window.runRC9ParticipantAudioE2E = runRC9ParticipantAudioFlow;
     window.runRC9CallIslandE2E = runRC9CallIslandFlow;
+    window.runRC9IncomingCallE2E = runRC9IncomingCallFlow;
     window.mountRC9IslandDragFixture = mountRC9IslandDragFixture;
     window.runClientFlowsE2E = async () => {
       const { checks, response: cryptoWireResponse } = await runCryptoWireExchange();
@@ -191,6 +194,7 @@ function App() {
       checks.push(...await runTransientLocalizationFlow());
       checks.push(...await runCallSurfaceLocalizationFlow());
       checks.push(...await runRC9CallIslandFlow());
+      checks.push(...await runRC9IncomingCallFlow());
 
       // 1. Typing indicator bar renders active typers and hides when cleared
       stateRef.current.setTypingNames(["alice"]);

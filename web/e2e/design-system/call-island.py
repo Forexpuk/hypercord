@@ -39,6 +39,9 @@ try:
             page.locator("#rc9-activation").click()
             checks = page.evaluate("window.runRC9CallIslandE2E()")
             assert len(checks)==3,checks
+            incoming_checks=page.evaluate("window.runRC9IncomingCallE2E()")
+            assert len(incoming_checks)==3,incoming_checks
+            print(f"Chromium incoming {width}x{height}: {incoming_checks}",flush=True)
             assert not page.evaluate("window.__clientFlowsErrors"),page.evaluate("window.__clientFlowsErrors")
             print(f"Chromium {width}x{height}: {checks}",flush=True)
             page.close()

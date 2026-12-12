@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { StreamAudioPreference } from "@/lib/workspace-peer-controls";
 import type { Member } from "@/lib/chat-types";
@@ -21,6 +21,7 @@ import { formatCoreMessage, formatNumberedDeviceLabel } from "@/lib/localization
 import { TemplateAvatar, memberDisplayName } from "./TemplateAvatar";
 import { TIcon } from "./TemplateIcons";
 import { TemplateCallIsland } from "./TemplateCallIsland";
+import { TemplateIncomingCall } from "./TemplateIncomingCall";
 import { CallActivityMeter } from "./CallActivityMeter";
 import type { IslandPosition } from "@/lib/call-island-placement";
 
@@ -94,12 +95,20 @@ function RemoteAudioElement({
     el.setSinkId(sinkId).catch(() => {});
   }, [audioOutputId]);
 
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const replacing = el.srcObject !== stream;
+    if (muted || replacing) el.muted = true;
+    el.volume = Math.max(0, Math.min(1, volume));
+    // Keep a previous source silent until the replacement is attached.
+    if (replacing) el.srcObject = stream;
+    if (!muted) el.muted = false;
+  }, [stream, muted, volume]);
+
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.muted = muted;
-    el.volume = Math.max(0, Math.min(1, volume));
-    if (el.srcObject !== stream) el.srcObject = stream;
     const onPlaying = () => onPlaybackState(streamId, "playing");
     const onPause = () => {
       if (!muted) onPlaybackState(streamId, "paused");
@@ -151,7 +160,6 @@ function RemoteAudioElement({
       autoPlay
       playsInline
       aria-hidden="true"
-      muted={muted}
       data-remote-audio={streamId}
       style={{ position: "fixed", width: 0, height: 0, opacity: 0, pointerEvents: "none" }}
     />
@@ -1411,86 +1419,11 @@ export function TemplateCallSurface({
         {showFloating ? surfaceContent : null}
       </dialog>
 
-      {/* Incoming Direct P2P Call notification (rings WITHOUT dropping an active voice room or P2P call!) */}
-      {incomingCall && (
-        <div
-          className="studio-window studio-compact"
-          data-theme="graphite"
-          style={{
-            position: "fixed",
-            right: "18px",
-            bottom: "18px",
-            zIndex: 90,
-            width: "min(410px, calc(100vw - 24px))",
-            maxWidth: "calc(100vw - 24px)",
-          }}
-        >
-          <section className="modal" style={{ width: "100%", maxWidth: "100%", minWidth: 0 }}>
-            <header className="modal-head">
-              <div className="modal-heading">
-                <span className="item-icon">
-                  <TIcon id={incomingCall.video ? "video" : "phone"} />
-                </span>
-                <div>
-                  <h3>{incomingCall.replacesActiveCall ? t("call.incoming.titleReplace") : t("call.incoming.title")}</h3>
-                  <p>
-                    {memberDisplayName(
-                      members.find((m) => m.user_id === incomingCall.fromUserId),
-                      t("call.incoming.participantFallback"),
-                    )}
-                    {isVoiceRoom
-                      ? ` · ${t("call.incoming.inVoiceRoom")}`
-                      : incomingCall.replacesActiveCall
-                        ? ` · ${t("call.incoming.inCall")}`
-                        : ""}
-                  </p>
-                </div>
-              </div>
-            </header>
-            <div className="modal-body" style={{ fontSize: "12px", color: "var(--sub)", display: "grid", gap: "6px" }}>
-              {incomingCall.requiresE2EEEnable && (
-                <div style={{ color: "var(--ink)" }}>
-                  {t("call.incoming.e2eeAuto")}
-                </div>
-              )}
-              <div>
-                {isVoiceRoom
-                  ? t("call.incoming.switchFromVoice")
-                  : incomingCall.replacesActiveCall
-                    ? t("call.incoming.switchFromCall")
-                    : incomingCall.mediaE2EE
-                      ? t("call.incoming.protectedE2ee")
-                      : t("call.incoming.protectedP2p")}
-              </div>
-            </div>
-            <footer className="modal-foot">
-              <p>{incomingCall.video ? t("call.incoming.videoCall") : t("call.incoming.audioCall")}</p>
-              <div className="actions">
-                <button type="button" className="secondary" onClick={onRejectIncoming}>
-                  {t("call.common.decline")}
-                </button>
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => onAcceptIncoming(false, Boolean(incomingCall.requiresE2EEEnable))}
-                >
-                  {incomingCall.requiresE2EEEnable ? t("call.incoming.acceptE2ee") : t("call.incoming.answer")}
-                </button>
-                {incomingCall.video && (
-                  <button
-                    type="button"
-                    className="primary"
-                    onClick={() => onAcceptIncoming(true, Boolean(incomingCall.requiresE2EEEnable))}
-                  >
-                    {incomingCall.requiresE2EEEnable ? t("call.incoming.withVideoE2ee") : t("call.incoming.withVideo")}
-                  </button>
-                )}
-              </div>
-            </footer>
-          </section>
-        </div>
-      )}
-
+      {/* The existing call stays alive while another participant rings. */}
+      {incomingCall && <TemplateIncomingCall call={incomingCall}
+        member={members.find(m => m.user_id === incomingCall.fromUserId)}
+        inVoiceRoom={isVoiceRoom} active={isActive}
+        onAccept={onAcceptIncoming} onDecline={onRejectIncoming}/>}
       {/* Unexpected P2P disconnect recovery banner with one-click reconnect */}
       {!isActive && !incomingCall && disconnectedCallPeer && onReconnectCall && (
         <div
