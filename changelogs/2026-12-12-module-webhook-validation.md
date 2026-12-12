@@ -1,0 +1,7 @@
+# Module webhook fail-closed dispatch and response validation — 2026-12-12
+
+Previously, a failed secret lookup could be treated as an empty secret set, and malformed non-empty successful webhook responses could be treated as success. The registry now refuses dispatch on secret-store errors and preserves unsigned dispatch when a successful lookup returns no signing secret. The HTTP response parser rejects non-2xx status, bodies larger than 256 KiB, invalid UTF-8, invalid or non-object JSON, null, and trailing data. Empty or whitespace-only 2xx responses retain their existing success representation. Module authors returning plain text or another non-object format must migrate to an empty response or a single JSON object.
+
+Affected components: server/internal/modules/registry.go, server/internal/api/modules_handlers.go, their regression tests, and plugins/README.md. No deployment or external webhook execution is claimed.
+
+Local verification after integrating main `15831a1261000fcfaf9431e3c18fcbc0b14e3d3b`: race-enabled focused module and API tests passed (`TestInvokeActionWebhook|TestActionAllowlist`, `TestParseModuleWebhookResponse|TestModule`); `go vet ./internal/modules ./internal/api` and `git diff --check` passed. The first API build failed because the shared `/tmp` tmpfs was full; the unchanged test was rerun with a dedicated temporary directory on the data filesystem. Hosted checks on the final PR head remain required.
