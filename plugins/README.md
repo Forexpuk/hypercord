@@ -1,3 +1,5 @@
+All rights reserved in first-party HyperCord material by the respective copyright holders, except to the extent rights are available under applicable law, existing valid licences or other authorisations from the relevant rights holders, or the GitHub Terms of Service. While the proposed public licences remain ineffective, public access does not itself grant permission to copy, modify, redistribute, relicense, or commercially exploit protected first-party material outside those permissions. Third-party material remains governed by its own terms. This notice does not claim ownership of material belonging to others, revoke existing rights, or alter the proposed HCL or MIT terms.
+
 # HyperCord Plugins SDK & Developer Guide (API v2.0)
 
 Эта директория содержит всё необходимое для создания, валидации и установки плагинов (модулей) для **HyperCord v2.3+**, а также структурированную инструкцию для людей и ИИ-агентов.

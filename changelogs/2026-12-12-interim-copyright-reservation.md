@@ -1,0 +1,3 @@
+# Interim copyright reservation
+
+Clarify the existing copyright status of public first-party source while HCL and plugin MIT remain drafts. Preserve valid earlier permissions, GitHub Terms of Service, third-party notices and legal exceptions. The notice grants no new rights, claims no third-party ownership, and does not change substantive proposed licence terms. Root HCL and package copies remain identical. No runtime, deployment or build changes. Adoption, rights-holder clearance and founder signatures remain pending; this is not legal clearance. See `docs/PLAN-founder-independence.md`. A textual regression guards the notice and existing licensing tests remain unchanged; CI execution is pending at commit creation.

@@ -1,5 +1,7 @@
 # Changelog
 
+Legal maintenance: [Interim copyright reservation](changelogs/2026-12-12-interim-copyright-reservation.md) (no product release or licence adoption).
+
 Storage maintenance: [Upload lifecycle barriers for chunk commit, completion, and deletion](changelogs/2026-12-12-upload-lifecycle-barriers.md) (no product release).
 
 Security maintenance: [WebSocket live client access](changelogs/2026-12-12-ws-live-client-access.md) (no product release).

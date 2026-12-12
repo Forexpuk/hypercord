@@ -10,6 +10,16 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class LicensingMetadataTests(unittest.TestCase):
+    def test_interim_copyright_notice_preserves_existing_rights(self) -> None:
+        for path in ("LICENSE", "README.md", "NOTICE.md", "linux/LICENSE", "plugins/LICENSE", "plugins/README.md", "plugins/packages/LICENSE"):
+            with self.subTest(path=path):
+                content = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn("All rights reserved in first-party HyperCord material", content)
+                self.assertIn("existing valid licences", content)
+                self.assertIn("GitHub Terms of Service", content)
+                self.assertIn("Third-party material remains governed by its own terms", content)
+                self.assertIn("revoke existing rights, or alter the proposed HCL or MIT terms", content)
+
     def test_linux_crate_uses_the_custom_hcl_license_file(self) -> None:
         manifest = tomllib.loads((ROOT / "linux" / "Cargo.toml").read_text(encoding="utf-8"))
         package = manifest["package"]
