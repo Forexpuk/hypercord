@@ -169,7 +169,7 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 | Document | Contents |
 |:---|:---|
 | [`SPEC.md`](SPEC.md) | Technical architecture, E2EE/PQC/CNSA cryptography, SFU, MCP v2, and API specification. |
-| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) / [`.github/workflows/security.yml`](.github/workflows/security.yml) | Deduplicated CI/CD pipelines, security gates, Linux/Windows/Android/MCP releases, and verification checks. |
+| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) / [`.github/workflows/security.yml`](.github/workflows/security.yml) / [`.github/workflows/release.yml`](.github/workflows/release.yml) | Deduplicated CI/CD pipelines, security gates, Linux/Windows/Android/MCP releases, and verification checks. |
 | [`deploy/README.md`](deploy/README.md) | Production Docker Compose, Caddy PQC TLS, coturn, SSH monitoring, and rollback deployment. |
 | [`SECURITY.md`](SECURITY.md) | Vulnerability reporting and security boundaries. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and engineering notes. |
