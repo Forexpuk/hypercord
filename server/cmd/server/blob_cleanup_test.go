@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -129,5 +130,62 @@ func TestBlobDeletionCrashRecoveryAndFailedUnlinkRetry(t *testing.T) {
 	pendingAfterRetry, err := st2.ListPendingBlobDeletions(100)
 	if err != nil || len(pendingAfterRetry) != 0 {
 		t.Fatalf("expected empty queue after retry cleanup, got %v err=%v", pendingAfterRetry, err)
+	}
+}
+
+func TestStartupDefersPhysicalBlobCleanup(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	expires := int64(100)
+	expiredID, pendingID, liveID := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	expiredBlob, expiredChunk := seedBlobAndDiskFiles(t, st, expiredID, &expires)
+	pendingBlob, pendingChunk := seedBlobAndDiskFiles(t, st, pendingID, nil)
+	liveBlob, liveChunk := seedBlobAndDiskFiles(t, st, liveID, nil)
+	if err := st.DeleteBlob(pendingID); err != nil {
+		t.Fatal(err)
+	}
+	runExpiredCleanupWithReconciliation(st, log, false)
+	for _, id := range []string{expiredID, pendingID} {
+		if _, err := st.GetBlob(id); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("metadata for %s should be removed, err=%v", id, err)
+		}
+	}
+	pending, err := st.ListPendingBlobDeletions(10)
+	if err != nil || len(pending) != 2 {
+		t.Fatalf("startup must preserve both pending deletions: %v err=%v", pending, err)
+	}
+	seen := map[string]bool{}
+	for _, id := range pending {
+		seen[id] = true
+	}
+	if !seen[expiredID] || !seen[pendingID] {
+		t.Fatalf("unexpected pending IDs: %v", pending)
+	}
+	for _, path := range []string{expiredBlob, expiredChunk, pendingBlob, pendingChunk, liveBlob, liveChunk} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("startup unexpectedly removed file %s: %v", path, err)
+		}
+	}
+	reconcilePendingBlobDeletions(st, log)
+	pending, err = st.ListPendingBlobDeletions(10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("background reconciliation must drain pending deletions: %v err=%v", pending, err)
+	}
+	for _, path := range []string{expiredBlob, expiredChunk, pendingBlob, pendingChunk} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("pending file survived reconciliation %s: %v", path, err)
+		}
+	}
+	if _, err := st.GetBlob(liveID); err != nil {
+		t.Fatalf("live blob metadata changed: %v", err)
+	}
+	for _, path := range []string{liveBlob, liveChunk} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("live file changed %s: %v", path, err)
+		}
 	}
 }

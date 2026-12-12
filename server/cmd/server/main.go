@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -61,7 +62,9 @@ func main() {
 	if recovered > 0 {
 		log.Warn("recovered interrupted uploads", "count", recovered)
 	}
-	runExpiredCleanup(st, log)
+	// Expire metadata before serving requests, but do not drain inherited
+	// physical deletions on the HTTP startup path.
+	runExpiredCleanupWithReconciliation(st, log, false)
 
 	am := auth.NewManager()
 	hub := ws.NewHub(st, log)
@@ -92,9 +95,28 @@ func main() {
 		defer hub.StopPushWorkers()
 	}
 
+	listener, err := net.Listen("tcp", httpServer.Addr)
+	if err != nil {
+		log.Error("http server error", "err", err)
+		os.Exit(1)
+	}
+
+	go func() {
+		log.Info("HyperCord server listening", "addr", cfg.HTTPAddr, "data_dir", cfg.DataDir, "max_users", cfg.MaxUsers)
+		if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
+			log.Error("http server error", "err", err)
+			os.Exit(1)
+		}
+	}()
+
 	go func() {
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
+		// The listener is bound; retry the durable queue immediately, then
+		// continue with the existing periodic cleanup in this same worker.
+		if ctx.Err() == nil {
+			reconcilePendingBlobDeletions(st, log)
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -102,14 +124,6 @@ func main() {
 			case <-ticker.C:
 				runExpiredCleanup(st, log)
 			}
-		}
-	}()
-
-	go func() {
-		log.Info("HyperCord server listening", "addr", cfg.HTTPAddr, "data_dir", cfg.DataDir, "max_users", cfg.MaxUsers)
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Error("http server error", "err", err)
-			os.Exit(1)
 		}
 	}()
 
@@ -168,12 +182,18 @@ func cleanupInterruptedChunkStaging(dataDir string) error {
 }
 
 func runExpiredCleanup(st *store.Store, log *slog.Logger) {
+	runExpiredCleanupWithReconciliation(st, log, true)
+}
+
+func runExpiredCleanupWithReconciliation(st *store.Store, log *slog.Logger, reconcileBlobs bool) {
 	now := time.Now().Unix()
 	if _, err := st.CleanupExpired(now); err != nil {
 		log.Error("expired data cleanup failed", "err", err)
 		return
 	}
-	reconcilePendingBlobDeletions(st, log)
+	if reconcileBlobs {
+		reconcilePendingBlobDeletions(st, log)
+	}
 
 	expiredMedia, err := st.ListExpiredSharedMedia(now)
 	if err != nil {
