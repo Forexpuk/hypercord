@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import hashlib
 import os
 from pathlib import Path
 import platform
@@ -19,7 +20,7 @@ import uuid
 
 from candidate_evidence import Invalid
 from rollout import (BACKUP_IMAGE, DIGEST, IMAGE, Refusal, backup, docker, inspect, load_target,
-                     owned, private_record, require, retain_deployment_record, save, stage_lease, target_lock,
+                     owned, private_record, private_record_snapshot, require, retain_deployment_record, save, stage_lease, target_lock,
                      PROMOTION_WORK_SECONDS, PROMOTION_RECOVERY_SECONDS, command_deadline,
                      bounded_timeout, check_deadline)
 from stage_acceptance import PRINCIPAL, sha256_file, verify_review_locked
@@ -336,37 +337,52 @@ def require_separate_signing_key(signature, other_policy):
             "Reviewer signing key overlaps the other approval policy or cannot be verified")
 
 
+def require_approval_time(approval, subject):
+    issued = datetime.fromisoformat(approval["issued_at"])
+    expires = datetime.fromisoformat(approval["expires_at"])
+    now = datetime.now(timezone.utc)
+    require(issued.tzinfo is not None and expires.tzinfo is not None
+            and issued <= now < expires <= issued + timedelta(hours=24)
+            and expires <= datetime.fromisoformat(subject["stage"]["expires_at"]),
+            "Production approval expired or invalid")
+
+
+def require_current_approval(prod, subject, expected_digest):
+    # The caller already authenticated these exact bytes under both target
+    # locks. Recheck the bounded current record and clock after image.env
+    # persistence; do not extend the approval or re-sign anything.
+    approval, raw = private_record_snapshot(prod.control / "approval.json")
+    require("sha256:" + hashlib.sha256(raw).hexdigest() == expected_digest,
+            "Production approval changed")
+    require_approval_time(approval, subject)
+
+
 def signed_approval(stage, prod, subject):
     path = prod.control / "approval.json"
     signature = prod.control / "approval.json.sig"
-    approval = private_record(path)
+    approval, raw = private_record_snapshot(path)
+    digest = "sha256:" + hashlib.sha256(raw).hexdigest()
     require(set(approval) == {"schema", "subject", "reviewer", "issued_at", "expires_at"}
             and type(approval["schema"]) is int and approval["schema"] == 1
             and approval["subject"] == subject and PRINCIPAL.fullmatch(approval["reviewer"])
             and approval["reviewer"] not in (subject["stage"]["reviewer"], subject["stage_issuer"]),
             "Production approval subject or independent reviewer mismatch")
-    now = datetime.now(timezone.utc)
-    issued = datetime.fromisoformat(approval["issued_at"])
-    expires = datetime.fromisoformat(approval["expires_at"])
-    require(issued.tzinfo is not None and expires.tzinfo is not None
-            and issued <= now < expires <= issued + timedelta(hours=24)
-            and expires <= datetime.fromisoformat(subject["stage"]["expires_at"]),
-            "Production approval expired or invalid")
+    require_approval_time(approval, subject)
     sha256_file(signature, 65536)
     signers = prod.control / "reviewer-allowed-signers"
     sha256_file(signers, 65536)
-    with path.open("rb") as message:
-        result = subprocess.run(
-            ["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(signers),
-             "-I", approval["reviewer"], "-n", NAMESPACE, "-s", str(signature)],
-            stdin=message, capture_output=True, timeout=bounded_timeout(10), check=False,
-            env={"PATH": "/usr/bin:/bin", "HOME": "/root", "LC_ALL": "C"})
+    result = subprocess.run(
+        ["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(signers),
+         "-I", approval["reviewer"], "-n", NAMESPACE, "-s", str(signature)],
+        input=raw, capture_output=True, timeout=bounded_timeout(10), check=False,
+        env={"PATH": "/usr/bin:/bin", "HOME": "/root", "LC_ALL": "C"})
     require(result.returncode == 0, "Production reviewer signature not trusted")
     require_separate_signing_key(signature, stage.directory / "reviewer-allowed-signers")
     stage_signature = (stage.directory / "acceptance-evidence" /
                        subject["stage"]["lease_id"] / "review.json.sig")
     require_separate_signing_key(stage_signature, signers)
-    return sha256_file(path, 65536)
+    require_current_approval(prod, subject, digest)
+    return digest
 
 
 def prepare(stage, prod, lease_id, predecessor):
@@ -479,6 +495,7 @@ def _promote(stage, prod, lease_id, predecessor, *, wait, expected_request, reco
             check_deadline()
             write_image_env(prod.image_env, reference)
             check_deadline()
+            require_current_approval(prod, subject, approval_digest)
             candidate_started = True
             prod.compose("up", "-d", "--no-deps", "--pull", "never", "--wait",
                          "--wait-timeout", str(wait), "server", timeout=wait + 30)

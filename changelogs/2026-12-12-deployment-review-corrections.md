@@ -77,3 +77,9 @@
 
 - Bound production command execution and streamed evidence checks by a monotonic 40-minute work budget, preserve a distinct recovery window within the 50-minute host budget, and place the 55-minute SSH and 70-minute job deadlines outside it. Reserve time for backup cleanup. Persist recovery-required if recovery expires; no asynchronous interruption of state writes.
 - 127 infrastructure, 22 release automation, 24 root-container STAGE tests, actual isolated SSH boundary and disposable Docker shared-budget backup cleanup passed. The limits are provisional, not measured production RTO or a hard guarantee against stalled kernel/daemon operations. Full exact-head production E2E remains pending.
+
+
+## Final production approval freshness
+
+- Bind the production signature and digest to the same parsed bytes; recheck current approval identity and validity after signature verification and immediately before submitting candidate startup. Preserve existing pre-start recovery if authorization expires or changes.
+- Three timing/identity tests passed locally and in a root fixture, including genuine OpenSSH signature verification; all 130 infrastructure and 22 release automation tests passed. Controlled-clock orchestration uses synthetic Docker dependencies; full exact-head production E2E remains pending.

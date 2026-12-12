@@ -163,5 +163,138 @@ class PromotionBudgetTests(unittest.TestCase):
             self.assertEqual(rollout.bounded_timeout(120), 120)
 
 
+class PromotionApprovalTimingTests(unittest.TestCase):
+    def test_expiry_during_signature_verification_is_refused(self):
+        from datetime import datetime, timedelta, timezone
+        from stage_acceptance_lab import create_key
+        import subprocess
+        from rollout import save
+
+        now = datetime.now(timezone.utc)
+        expiry = now + timedelta(minutes=1)
+        clock = [now]
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return clock[0]
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stage = SimpleNamespace(directory=root / "stage")
+            prod = SimpleNamespace(control=root / "prod")
+            stage.directory.mkdir(mode=0o700)
+            prod.control.mkdir(mode=0o700)
+            stage_key, prod_key = root / "stage-key", root / "prod-key"
+            create_key(stage_key)
+            create_key(prod_key)
+            lease_id = "a" * 32
+            evidence = stage.directory / "acceptance-evidence" / lease_id
+            evidence.mkdir(parents=True, mode=0o700)
+            review = evidence / "review.json"
+            save(review, {"fixture": True})
+            subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(stage_key), "-n",
+                            "hypercord-stage-acceptance", str(review)], check=True, capture_output=True)
+            for path, key, principal in ((stage.directory, stage_key, "stage-reviewer"),
+                                         (prod.control, prod_key, "prod-reviewer")):
+                signers = path / "reviewer-allowed-signers"
+                signers.write_text(principal + " " + key.with_suffix(".pub").read_text())
+                signers.chmod(0o600)
+            subject = {"stage": {"reviewer": "stage-reviewer", "lease_id": lease_id,
+                                 "expires_at": (now + timedelta(hours=1)).isoformat()},
+                       "stage_issuer": "issuer"}
+            path = prod.control / "approval.json"
+            save(path, {"schema": 1, "subject": subject, "reviewer": "prod-reviewer",
+                        "issued_at": (now - timedelta(seconds=1)).isoformat(), "expires_at": expiry.isoformat()})
+            subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(prod_key), "-n",
+                            transaction.NAMESPACE, str(path)], check=True, capture_output=True)
+            path.with_suffix(".json.sig").chmod(0o600)
+            with patch.object(transaction, "datetime", Clock):
+                self.assertEqual(transaction.signed_approval(stage, prod, subject), transaction.sha256_file(path))
+                real_separation = transaction.require_separate_signing_key
+                def verify_then_expire(*args):
+                    real_separation(*args)
+                    clock[0] = expiry
+                with patch.object(transaction, "require_separate_signing_key", side_effect=verify_then_expire):
+                    with self.assertRaisesRegex(Refusal, "expired"):
+                        transaction.signed_approval(stage, prod, subject)
+
+    def test_final_approval_check_binds_authenticated_bytes(self):
+        from datetime import datetime, timedelta, timezone
+        from rollout import save
+        now = datetime.now(timezone.utc)
+        with tempfile.TemporaryDirectory() as directory:
+            prod = SimpleNamespace(control=Path(directory))
+            path = prod.control / "approval.json"
+            subject = {"stage": {"expires_at": (now + timedelta(hours=1)).isoformat()}}
+            approval = {"issued_at": (now - timedelta(seconds=1)).isoformat(),
+                        "expires_at": (now + timedelta(minutes=1)).isoformat()}
+            save(path, approval)
+            digest = transaction.sha256_file(path)
+            transaction.require_current_approval(prod, subject, digest)
+            save(path, dict(approval, expires_at=(now + timedelta(minutes=2)).isoformat()))
+            with self.assertRaisesRegex(Refusal, "approval changed"):
+                transaction.require_current_approval(prod, subject, digest)
+            path.unlink()
+            with self.assertRaises(FileNotFoundError):
+                transaction.require_current_approval(prod, subject, digest)
+
+    def test_expiry_after_image_env_write_recovers_without_launch(self):
+        from datetime import datetime, timedelta, timezone
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        from rollout import save, private_record
+
+        now = datetime.now(timezone.utc)
+        expiry = now + timedelta(minutes=1)
+        clock = [now]
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return clock[0]
+        predecessor = "sha256:" + "a" * 64
+        candidate = "sha256:" + "b" * 64
+        previous = {"container_id": "c" * 64, "image_id": predecessor,
+                    "policy_generation": {}, "runtime_shape": {}}
+        subject = {"production": previous, "candidate_digest": candidate,
+                   "candidate_image": candidate, "stage": {"expires_at": (now + timedelta(hours=1)).isoformat()}}
+        with tempfile.TemporaryDirectory() as directory:
+            prod = Mock()
+            prod.lab = True
+            prod.control = prod.deploy_dir = Path(directory)
+            prod.state_path = prod.control / "promotion.json"
+            prod.image_env = prod.control / "image.env"
+            prod.reference.side_effect = lambda value: value
+            prod.image_digest.side_effect = lambda: prod.image_env.read_text().strip().split("=", 1)[1]
+            transaction.write_image_env(prod.image_env, predecessor)
+            prod.container.return_value = {"Id": previous["container_id"], "Image": predecessor,
+                                           "State": {"Running": False}}
+            prod.policy_generation.return_value = previous["policy_generation"]
+            prod.observe.return_value = previous
+            approval = prod.control / "approval.json"
+            save(approval, {"issued_at": (now - timedelta(seconds=1)).isoformat(), "expires_at": expiry.isoformat()})
+            digest = transaction.sha256_file(approval)
+            real_write = transaction.write_image_env
+            def write_then_expire(path, reference):
+                real_write(path, reference)
+                if reference == candidate:
+                    clock[0] = expiry
+            with patch.object(transaction, "datetime", Clock), \
+                    patch.object(transaction, "target_lock", side_effect=lambda _: nullcontext()), \
+                    patch.object(transaction, "full_subject", return_value=subject), \
+                    patch.object(transaction, "signed_approval", return_value=digest), \
+                    patch.object(transaction, "accepted_subject", return_value={k: v for k, v in subject.items() if k != "production"}), \
+                    patch.object(transaction, "preflight_backup"), \
+                    patch.object(transaction, "backup", return_value={"fixture": True}), \
+                    patch.object(transaction, "inspect", return_value={"Id": candidate}), \
+                    patch.object(transaction, "write_image_env", side_effect=write_then_expire), \
+                    patch.object(transaction, "docker") as docker:
+                with self.assertRaisesRegex(Refusal, "expired"):
+                    transaction.promote(Mock(), prod, "fixture", predecessor)
+                docker.assert_called_once_with("start", previous["container_id"])
+            self.assertFalse(any(call.args[0] == "up" for call in prod.compose.call_args_list))
+            self.assertEqual(prod.image_digest(), predecessor)
+            self.assertEqual(private_record(prod.state_path)["phase"], "aborted")
+
+
 if __name__ == "__main__":
     unittest.main()
