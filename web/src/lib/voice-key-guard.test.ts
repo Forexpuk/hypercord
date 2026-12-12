@@ -12,6 +12,8 @@ function makeBaseInput(
     channelId: "voice-room-1",
     activeChannelId: "voice-room-1",
     mediaE2EEActive: true,
+    expectedCallGeneration: 4,
+    currentCallGeneration: 4,
     expectedUserId: "user-1",
     expectedDeviceId: "dev-1",
     currentUserId: "user-1",
@@ -59,6 +61,12 @@ describe("canAcceptDynamicVoiceKey", () => {
     expect(
       canAcceptDynamicVoiceKey(makeBaseInput({ activeChannelId: "other-room" })).ok,
     ).toBe(false);
+  });
+
+  it("rejects a pending key from an earlier call generation even in the same room and session", () => {
+    const pending = { ...makeBaseInput({ currentEpoch: 0, hasActiveKey: false }), expectedCallGeneration: 4, currentCallGeneration: 6 };
+    expect(canAcceptDynamicVoiceKey(pending).ok).toBe(false);
+    expect(canAcceptDynamicVoiceKey({ ...pending, currentCallGeneration: 4 }).ok).toBe(true);
   });
 
   it("rejects keys when session user or device changed while unsealing", () => {

@@ -3720,6 +3720,7 @@ export function useCallManager({
             (epoch === voiceKeyEpochRef.current && activeVoiceMediaKeyRef.current)) {
           return;
         }
+        const expectedCallGeneration = callGenRef.current;
         void (async () => {
           let membersList = membersRef?.current || [];
           let senderMember = membersList.find((member) => member.user_id === fromUserId);
@@ -3773,6 +3774,8 @@ export function useCallManager({
             channelId: cid,
             activeChannelId: activeVoiceChannelIdRef.current,
             mediaE2EEActive: mediaE2EEForCallRef.current,
+            expectedCallGeneration,
+            currentCallGeneration: callGenRef.current,
             expectedUserId: sess.userId,
             expectedDeviceId: sess.deviceId,
             currentUserId: sessionRef.current?.userId ?? null,

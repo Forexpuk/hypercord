@@ -4,6 +4,8 @@ export interface DynamicVoiceKeyAcceptanceInput {
   channelId: string;
   activeChannelId: string | null;
   mediaE2EEActive: boolean;
+  expectedCallGeneration: number;
+  currentCallGeneration: number;
   expectedUserId: string;
   expectedDeviceId: string;
   currentUserId: string | null;
@@ -20,12 +22,15 @@ export type DynamicVoiceKeyAcceptanceVerdict =
 
 /**
  * Validates that a candidate dynamic voice media key matches the active call,
- * enabled media E2EE mode, live user/device session, monotonic epoch policy,
+ * enabled media E2EE mode, call generation, live user/device session, monotonic epoch policy,
  * and exact 32-byte key length before any local epoch or worker key state advances.
  */
 export function canAcceptDynamicVoiceKey(
   input: DynamicVoiceKeyAcceptanceInput,
 ): DynamicVoiceKeyAcceptanceVerdict {
+  if (input.expectedCallGeneration !== input.currentCallGeneration) {
+    return { ok: false, reason: "call generation changed before key acceptance" };
+  }
   if (!input.mediaE2EEActive) {
     return { ok: false, reason: "media E2EE is not active for this call" };
   }
