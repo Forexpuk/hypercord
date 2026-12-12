@@ -2,6 +2,8 @@
 
 Storage maintenance: [Upload lifecycle barriers for chunk commit, completion, and deletion](changelogs/2026-12-12-upload-lifecycle-barriers.md) (no product release).
 
+Security: [Offline DM push audience and metadata minimization](changelogs/2026-12-12-offline-dm-push-acl.md).
+
 Security: [Authenticate incoming call signals before committing replay state](changelogs/2026-12-12-call-signal-replay-state.md).
 
 Security: [Module webhook fail-closed dispatch and response validation](changelogs/2026-12-12-module-webhook-validation.md).
