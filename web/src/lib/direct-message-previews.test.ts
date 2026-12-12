@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { chooseDirectPreview, createDirectPreviewLoader, decodeDirectPreviewResponse, directPreviewChannelIds, previewMessage, type DirectPreview } from "./direct-message-previews";
+import { chooseDirectPreview, createDirectPreviewLoader, DIRECT_PREVIEW_REQUEST_TIMEOUT_MS, decodeDirectPreviewResponse, directPreviewChannelIds, previewMessage, type DirectPreview } from "./direct-message-previews";
 import type { ChatMessage } from "./chat-types";
 import type { Channel } from "./app-types";
 
@@ -173,9 +173,10 @@ describe("bounded session preview loader", () => {
     loader.invalidate({messageId:"m-a-9"});
     deleted(ready("a",9));
     expect(visible.get("a")).toBeUndefined();
-    await flush();
-    expect(load.mock.calls.length).toBe(4);
-    expect(visible.get("a")).toEqual({status:"empty"});
+    await vi.waitFor(() => {
+      expect(load.mock.calls.length).toBe(4);
+      expect(visible.get("a")).toEqual({status:"empty"});
+    });
     loader.close();
   });
   it("refreshes only a matching authorized conversation after a settled message event", async () => {
@@ -188,5 +189,69 @@ describe("bounded session preview loader", () => {
     expect(load).toHaveBeenCalledTimes(3);
     expect(load.mock.calls[2][0]).toBe("a");
     loader.close();
+  });
+});
+
+
+describe("preview request deadline and pending history authority", () => {
+  it("releases stalled requests, aborts body reads, retains settled authority and ignores late completion", async () => {
+    vi.useFakeTimers();
+    const calls: { id: string; signal: AbortSignal; resolve: (value: DirectPreview) => void }[] = [];
+    let visible: ReadonlyMap<string, DirectPreview> = new Map();
+    const loader = createDirectPreviewLoader({
+      channelIds: ["a", "b", "c", "d"],
+      initialSnapshots: new Map([["a", ready("a")], ["b", {status:"denied"}]]),
+      load: (id, signal) => new Promise(resolve => calls.push({id, signal, resolve})),
+      onChange: values => { visible = values; },
+    });
+    try {
+      loader.start();
+      await flush();
+      expect(calls.map(c => c.id)).toEqual(["a","b","c"]);
+      await vi.advanceTimersByTimeAsync(DIRECT_PREVIEW_REQUEST_TIMEOUT_MS - 1);
+      expect(calls).toHaveLength(3);
+      expect(calls.some(c => c.signal.aborted)).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(calls.slice(0,3).every(c => c.signal.aborted)).toBe(true);
+      expect(calls.map(c=>c.id)).toEqual(["a","b","c","d"]);
+      expect(visible.get("a")).toEqual(ready("a"));
+      expect(visible.get("b")).toEqual({status:"denied"});
+      expect(visible.get("c")).toEqual({status:"unavailable"});
+      calls[0].resolve(ready("a",99));
+      calls[1].resolve(ready("b",99));
+      calls[3].resolve(ready("d",7));
+      await flush();
+      expect(visible.get("a")).toEqual(ready("a"));
+      expect(visible.get("b")).toEqual({status:"denied"});
+      expect(visible.get("d")).toEqual(ready("d",7));
+      expect(vi.getTimerCount()).toBe(0);
+      loader.invalidate({revalidateChannelId:"d"});
+      await flush();
+      expect(vi.getTimerCount()).toBe(1);
+      loader.close();
+      await flush();
+      expect(calls[4].signal.aborted).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      loader.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not commit an unseen deleted message from pending full history over a settled empty snapshot", async () => {
+    let visible: ReadonlyMap<string, DirectPreview> = new Map();
+    const load = vi.fn(async (): Promise<DirectPreview> => ({status:"empty"}));
+    const loader = createDirectPreviewLoader({channelIds:["a"],load,onChange:values=>{visible=values;}});
+    try {
+      loader.start(); await flush();
+      expect(visible.get("a")).toEqual({status:"empty"});
+      const pendingHistory = loader.beginHistory("a");
+      loader.invalidate({messageId:"m-a-8"});
+      pendingHistory(ready("a",8));
+      expect(visible.get("a")).toEqual({status:"empty"});
+      await flush();
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(visible.get("a")).toEqual({status:"empty"});
+    } finally { loader.close(); }
   });
 });

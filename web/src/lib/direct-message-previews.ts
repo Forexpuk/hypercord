@@ -56,6 +56,10 @@ export function decodeDirectPreviewResponse(
   return { status: "ready", message: previewMessage(decoded) };
 }
 
+// Include body parsing in the deadline. Abort also releases the slot if a
+// transport implementation ignores AbortSignal, without accepting its result.
+export const DIRECT_PREVIEW_REQUEST_TIMEOUT_MS = 15_000;
+
 /** One memory-only snapshot per authorized conversation, bounded request concurrency.
  * Invalidation revisions prevent an in-flight stale response from resurfacing a deleted/edited preview. */
 export function createDirectPreviewLoader({
@@ -74,6 +78,10 @@ export function createDirectPreviewLoader({
   const revisions = new Map<string, number>();
   const inFlight = new Map<string, AbortController>();
   let closed = false;
+  // An ID-only mutation may refer to a message selected by a pending full
+  // history request but not yet seen by this loader. A scalar generation
+  // covers such reads without retaining a potentially unbounded ID set.
+  let unknownMutationRevision = 0;
   const publish = () => { if (!closed) onChange(new Map(snapshots)); };
   const drain = () => {
     if (closed) return;
@@ -84,10 +92,17 @@ export function createDirectPreviewLoader({
       const controller = new AbortController();
       inFlight.set(id, controller);
       const revision = revisions.get(id) ?? 0;
-      void Promise.resolve().then(() => {
+      let onAbort!: () => void;
+      const aborted = new Promise<DirectPreview>(resolve => {
+        onAbort = () => resolve({ status: "unavailable" });
+        controller.signal.addEventListener("abort", onAbort, { once: true });
+      });
+      const timer = setTimeout(() => controller.abort(), DIRECT_PREVIEW_REQUEST_TIMEOUT_MS);
+      const request = Promise.resolve().then(() => {
         if (closed || controller.signal.aborted) return { status: "unavailable" } as const;
         return load(id, controller.signal);
-      }).catch((): DirectPreview => ({ status: "unavailable" })).then(result => {
+      }).catch((): DirectPreview => ({ status: "unavailable" }));
+      void Promise.race([request, aborted]).then(result => {
         if (!closed && (revisions.get(id) ?? 0) === revision) {
           // A failed refresh cannot erase a previously accepted snapshot or
           // turn an explicit denial into a cache fallback. Successful empty,
@@ -96,6 +111,8 @@ export function createDirectPreviewLoader({
           publish();
         }
       }).finally(() => {
+        clearTimeout(timer);
+        controller.signal.removeEventListener("abort", onAbort);
         inFlight.delete(id);
         drain();
       });
@@ -103,6 +120,7 @@ export function createDirectPreviewLoader({
   };
   const invalidate = (event: PreviewInvalidation) => {
     if (closed) return;
+    if ("messageId" in event) unknownMutationRevision++;
     if ("message" in event) {
       const m = event.message;
       if (!authorized.has(m.channel_id)) return;
@@ -139,13 +157,15 @@ export function createDirectPreviewLoader({
     if (closed || !authorized.has(channelId)) return () => {};
     const revision = revisions.get(channelId) ?? 0;
     const previous = snapshots.get(channelId);
+    const unknownRevision = unknownMutationRevision;
     let used = false;
     return result => {
       if (used || closed) return;
       used = true;
       // The authorized latest HTTP page is itself a preview source. An
       // intervening event or preview response makes its ordering ambiguous.
-      if ((revisions.get(channelId) ?? 0) !== revision || snapshots.get(channelId) !== previous ||
+      if ((revisions.get(channelId) ?? 0) !== revision || unknownMutationRevision !== unknownRevision ||
+          snapshots.get(channelId) !== previous ||
           result.status === "unavailable") {
         invalidate({ revalidateChannelId: channelId });
         return;

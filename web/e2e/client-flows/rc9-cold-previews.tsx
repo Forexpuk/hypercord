@@ -9,6 +9,7 @@ import { useChatMessages } from "../../src/hooks/useChatMessages";
 import { encryptMessage, b64uDecode } from "../../src/lib/crypto";
 import type { Channel, SessionData } from "../../src/lib/app-types";
 import type { ChatMessage } from "../../src/lib/chat-types";
+import { createDirectPreviewLoader, DIRECT_PREVIEW_REQUEST_TIMEOUT_MS, type DirectPreview } from "../../src/lib/direct-message-previews";
 
 const noop = () => {};
 const sessionA: SessionData = { ...ADMIN_SESSION, token: "fixture-preview-session-a", kekB64: "" };
@@ -195,4 +196,39 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     sessionStorage.clear(); for (const [k,v] of savedSession) sessionStorage.setItem(k,v);
     attrs.forEach((name, i) => savedAttrs[i] === null ? document.documentElement.removeAttribute(name) : document.documentElement.setAttribute(name, savedAttrs[i]!));
   }
+}
+
+// Called by the focused Chromium script with a real local HTTP server.
+// No fake clock or aborted-fetch mock: the first three bodies really stall.
+export async function runRC9PreviewDeadlineFlow() {
+  const calls: {id:string;signal:AbortSignal}[] = [];
+  let values: ReadonlyMap<string,DirectPreview> = new Map();
+  const retained:DirectPreview={status:"ready",message:{
+    message_id:"retained",channel_id:"a",sender_user_id:"fixture",seq:1,created_at:1700000000,text:"settled preview",
+  }};
+  const loader=createDirectPreviewLoader({
+    channelIds:["a","b","c","d"],
+    initialSnapshots:new Map<string,DirectPreview>([["a",retained],["b",{status:"denied"}]]),
+    async load(id,signal) {
+      calls.push({id,signal});
+      const res=await fetch("/rc9-preview-deadline/"+id,{signal});
+      const body=await res.json();
+      return body as DirectPreview;
+    },
+    onChange:next=>{values=next;},
+  });
+  const began=performance.now();
+  try{
+    loader.start();
+    while(performance.now()-began<DIRECT_PREVIEW_REQUEST_TIMEOUT_MS+5000){
+      if(values.get("d")?.status==="empty")break;
+      await new Promise<void>(r=>requestAnimationFrame(()=>r()));
+    }
+    if(calls.map(c=>c.id).join(",")!=="a,b,c,d"||
+        !calls.slice(0,3).every(c=>c.signal.aborted)||
+        calls[3].signal.aborted||values.get("a")!==retained||
+        values.get("b")?.status!=="denied"||values.get("c")?.status!=="unavailable"||
+        values.get("d")?.status!=="empty")throw Error("Real stalled body did not release preview queue with retained authority");
+    return {elapsedMs:Math.round(performance.now()-began),checks:["rc9-preview-deadline-real-stalled-http-bodies"]};
+  }finally{loader.close();}
 }

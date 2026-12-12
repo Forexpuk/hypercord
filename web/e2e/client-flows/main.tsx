@@ -37,7 +37,7 @@ import { runWorkspaceSlashLocalizationFlow } from "./workspace-slash-localizatio
 import { runWorkspaceRosterLocalizationFlow } from "./workspace-roster-localization";
 import { runRC9ParticipantAudioFlow } from "./rc9-participant-audio";
 import { runRC9PeerContextFlow } from "./rc9-peer-context";
-import { runRC9ColdPreviewFlow } from "./rc9-cold-previews";
+import { runRC9ColdPreviewFlow, runRC9PreviewDeadlineFlow } from "./rc9-cold-previews";
 import { runRC9LatestHistoryFlow } from "./rc9-latest-history";
 import { runScrollPreferencesFlow, mountRC9WheelBoundaryFixture } from "./scroll-preferences";
 import { runWorkspaceHistoryLocalizationFlow } from "./workspace-history-localization";
@@ -79,6 +79,7 @@ declare global {
     mountRC9WheelBoundaryFixture?: () => void;
     runRC9LatestHistoryE2E?: () => Promise<string[]>;
     runRC9ColdPreviewE2E?: () => Promise<string[]>;
+    runRC9PreviewDeadlineE2E?: typeof runRC9PreviewDeadlineFlow;
     runRC9PeerContextE2E?: () => Promise<string[]>;
     runRC9ParticipantAudioE2E?: () => Promise<string[]>;
     runRC9CallIslandE2E?: () => Promise<string[]>;
@@ -142,6 +143,7 @@ function App() {
     window.mountRC9WheelBoundaryFixture = mountRC9WheelBoundaryFixture;
     window.runRC9LatestHistoryE2E = runRC9LatestHistoryFlow;
     window.runRC9ColdPreviewE2E = runRC9ColdPreviewFlow;
+    window.runRC9PreviewDeadlineE2E = runRC9PreviewDeadlineFlow;
     window.runRC9PeerContextE2E = runRC9PeerContextFlow;
     window.runRC9ParticipantAudioE2E = runRC9ParticipantAudioFlow;
     window.runRC9CallIslandE2E = runRC9CallIslandFlow;
