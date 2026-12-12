@@ -199,11 +199,40 @@ func TestManifestExpandsAuthorityComparison(t *testing.T) {
 	reducedSrv.Routes = nil
 	reducedSrv.WSEvents = nil
 	reducedSrv.Actions = []string{"ping"}
-	reducedSrv.KVNamespaces = nil
+	// Retain the existing namespace restriction for this reduction-only case.
+	reducedSrv.KVNamespaces = append([]string(nil), base.Entrypoints.Server.KVNamespaces...)
 	reducedSrv.WebhookURL = ""
 	reduced.Entrypoints.Server = &reducedSrv
 	if ManifestExpandsAuthority(base, reduced) {
 		t.Fatalf("expected reduced authority to return false, reasons=%v", ManifestAuthorityExpansionReasons(base, reduced))
+	}
+}
+
+func TestManifestKVNamespacePolicyComparison(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		old, next     []string
+		wantExpansion bool
+	}{
+		{"default_unchanged", nil, []string{}, false},
+		{"explicit_equivalent_defaults", nil, []string{"global", "me"}, false},
+		{"restrict_default_policy", nil, []string{"global"}, false},
+		{"personal_alias", []string{"user"}, []string{"me"}, false},
+		{"personal_alias_equivalent", []string{"user:*"}, []string{"me"}, false},
+		{"remove_custom_scope", []string{"cfg", "archive"}, []string{"cfg"}, false},
+		{"add_custom_scope", []string{"cfg"}, []string{"cfg", "archive"}, true},
+		{"default_to_explicit_custom", nil, []string{"cfg"}, true},
+		{"default_policy_replacement", []string{"cfg"}, nil, true},
+		{"explicit_defaults_to_implicit", []string{"global", "me"}, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			old := Manifest{Kind: KindServer, Permissions: []Permission{PermServerKV}, Entrypoints: Entrypoints{Server: &ServerEntrypoint{KVNamespaces: tc.old}}}
+			next := old
+			next.Entrypoints.Server = &ServerEntrypoint{KVNamespaces: tc.next}
+			if got := ManifestExpandsAuthority(old, next); got != tc.wantExpansion {
+				t.Fatalf("policy expansion = %v, want %v", got, tc.wantExpansion)
+			}
+		})
 	}
 }
 

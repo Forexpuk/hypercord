@@ -812,6 +812,32 @@ func addedStringEntries(oldList, newList []string) []string {
 	return added
 }
 
+// effectiveKVNamespaces represents effective namespace classes without
+// conflating personal scope aliases with explicit literal namespaces.
+func effectiveKVNamespaces(namespaces []string) []string {
+	if len(namespaces) == 0 {
+		return []string{"global", "personal"}
+	}
+	effective := make([]string, 0, len(namespaces)+1)
+	for _, ns := range namespaces {
+		switch ns {
+		case "global":
+			effective = append(effective, "global")
+		case "me", "user:*":
+			effective = append(effective, "personal")
+		case "user":
+			effective = append(effective, "personal", "literal:user")
+		default:
+			// Explicit user identifiers are handled by the personal scope
+			// resolver, not as custom namespaces.
+			if !strings.HasPrefix(ns, "user:") {
+				effective = append(effective, "literal:"+ns)
+			}
+		}
+	}
+	return effective
+}
+
 // ManifestAuthorityExpansionReasons describes any effective privilege, runtime surface,
 // webhook/action/KV/event, or dependency expansion between an existing manifest and a candidate update.
 func ManifestAuthorityExpansionReasons(oldM, newM Manifest) []string {
@@ -855,8 +881,10 @@ func ManifestAuthorityExpansionReasons(oldM, newM Manifest) []string {
 			for _, act := range addedStringEntries(oldSrv.Actions, newSrv.Actions) {
 				reasons = append(reasons, "adds server action "+act)
 			}
-			for _, ns := range addedStringEntries(oldSrv.KVNamespaces, newSrv.KVNamespaces) {
-				reasons = append(reasons, "adds kv namespace "+ns)
+			if oldM.HasPermission(PermServerKV) && newM.HasPermission(PermServerKV) {
+				for _, ns := range addedStringEntries(effectiveKVNamespaces(oldSrv.KVNamespaces), effectiveKVNamespaces(newSrv.KVNamespaces)) {
+					reasons = append(reasons, "adds kv namespace "+ns)
+				}
 			}
 			newWebhook := strings.TrimSpace(newSrv.WebhookURL)
 			oldWebhook := strings.TrimSpace(oldSrv.WebhookURL)
