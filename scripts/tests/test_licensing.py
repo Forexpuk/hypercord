@@ -332,6 +332,31 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("initial Schedule A may include material from either repository", agreement)
         self.assertIn("No public grant or financial obligation is created by this preamble", hcl)
 
+    def test_joint_finance_controls_preserve_operator_and_accounting_boundaries(self) -> None:
+        agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
+        finance = agreement.split("## 6. Financial and organisational independence", 1)[1].split("## 7.", 1)[0]
+        for phrase in (
+            "binding written undertaking enforceable by both Founders",
+            "before the operator begins work or receives joint consideration",
+            "pre-effective-date accruals and obligations remain outside the allocation",
+            "non-cash consideration",
+            "no double counting",
+            "repayment of excess distributions",
+            "even if no future joint receipts remain",
+            "limited to the excess distribution actually received",
+            "within the previously approved commercial mandate",
+            "does not authorise new obligations for the departing Founder",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, finance)
+        governance = (ROOT / "GOVERNANCE.md").read_text(encoding="utf-8")
+        self.assertIn("binding written undertaking", governance)
+        self.assertIn("previously approved commercial mandate", governance)
+        self.assertIn("true-up", governance)
+        changelog = (ROOT / "changelogs/2026-12-12-joint-independent-commercialization.md").read_text(encoding="utf-8")
+        self.assertIn("Before:", changelog)
+        self.assertIn("After:", changelog)
+
     def test_initial_opt_in_and_post_separation_upstream_scope(self) -> None:
         agreement = (ROOT / "FOUNDERS_AGREEMENT.md").read_text(encoding="utf-8")
         initial = agreement.split("## Schedule A", 1)[1]
