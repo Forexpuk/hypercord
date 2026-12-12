@@ -4,6 +4,8 @@ Security maintenance: [Dynamic voice media-key acceptance and installation fenci
 
 Security: [Configured WebAuthn origins and default-port normalization](changelogs/2026-12-12-webauthn-origin-policy.md).
 
+Legal maintenance: [Interim copyright reservation](changelogs/2026-12-12-interim-copyright-reservation.md) (no product release or licence adoption).
+
 Security maintenance: [Temporary TOTP reset expiry and upgrade requirements](changelogs/2026-12-12-temporary-totp-reset-expiry.md) (no product release).
 
 Storage maintenance: [Upload lifecycle barriers for chunk commit, completion, and deletion](changelogs/2026-12-12-upload-lifecycle-barriers.md) (no product release).
@@ -21,6 +23,12 @@ Security: [Authenticate incoming call signals before committing replay state](ch
 Security: [Module webhook fail-closed dispatch and response validation](changelogs/2026-12-12-module-webhook-validation.md).
 
 Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-12-12-webauthn-passkeys-hardening.md) (exact-session enrollment proof and stale-client version negotiation, isolated challenge budgets and single-use ceremony lifecycle, strict attestation validation, resilient legacy credential descriptors, complete Webpack client-license inventory, race-safe Android Digital Asset Links gating and patched Android test dependency).
+
+## Unreleased — Web outbox session restoration
+
+- **Web reliability:** Pending encrypted outbox entries are retained when their room-key epoch has not yet been loaded. The ciphertext remains queued, and the existing encrypted-pending placeholder is shown when the historical epoch is not yet available at restore time.
+- **Web session isolation:** Outbox restoration requires an exact active user/device match; pending entries from another user or device are not restored. The existing send-time ownership check remains in place.
+- No product version bump or release is included.
 
 Architecture maintenance: [Stage 0 boundary specification and import guard](changelogs/2026-12-07-architecture-boundaries-stage0.md) (no product release).
 
