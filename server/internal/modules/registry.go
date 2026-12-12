@@ -110,9 +110,10 @@ type EventDeliverFunc func(audience EventAudience, actorUserID, eventType string
 type ChannelAccessChecker func(channelID, userID, role string) (bool, error)
 
 type loadedEntry struct {
-	state      ModuleState
-	handler    ServerHandler
-	generation uint64
+	state         ModuleState
+	handler       ServerHandler
+	generation    uint64
+	transitioning bool
 	// For legacy monitor only, preserve the original stored document rather
 	// than persisting the normalized runtime projection on unrelated writes.
 	retainedMonitorSettings *string
@@ -897,6 +898,15 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 		r.mu.Unlock()
 		return ModuleState{}, ErrModuleNotFound
 	}
+	if entry.transitioning {
+		r.mu.Unlock()
+		return ModuleState{}, fmt.Errorf("%w: module %q lifecycle transition already in progress", ErrModuleDisabled, moduleID)
+	}
+	if enabled && entry.state.Enabled {
+		pub := PublicState(entry.state)
+		r.mu.Unlock()
+		return pub, nil
+	}
 	if enabled {
 		if err := ValidateManifest(entry.state.Manifest); err != nil {
 			r.mu.Unlock()
@@ -911,48 +921,58 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 			return ModuleState{}, err
 		}
 
+		originalEntry := entry
 		expectedGen := entry.generation
 		handler := entry.handler
 		settingsCopy := cloneMap(entry.state.Settings)
+		entry.transitioning = true
 		r.mu.Unlock()
+
+		// OnEnable can partially register EventBus subscriptions before returning
+		// an error. Every failed enable attempt must revoke those subscriptions
+		// before best-effort handler cleanup, even when OnDisable itself fails.
+		cleanupFailedEnable := func() {
+			r.bus.UnsubscribeModule(moduleID)
+			if handler != nil {
+				_ = handler.OnDisable(ctx)
+			}
+			r.mu.Lock()
+			if current, exists := r.entries[moduleID]; exists && current == originalEntry {
+				current.transitioning = false
+			}
+			r.mu.Unlock()
+		}
 
 		if handler != nil {
 			if err := handler.OnEnable(ctx, settingsCopy); err != nil {
+				cleanupFailedEnable()
 				return ModuleState{}, err
 			}
 		}
 
 		r.mu.Lock()
 		entry, ok = r.entries[moduleID]
-		if !ok || entry.generation != expectedGen {
+		if !ok || entry != originalEntry || entry.generation != expectedGen {
 			r.mu.Unlock()
-			if handler != nil {
-				_ = handler.OnDisable(ctx)
-			}
-			if !ok {
+			cleanupFailedEnable()
+			if !ok || entry != originalEntry {
 				return ModuleState{}, ErrModuleNotFound
 			}
 			return ModuleState{}, fmt.Errorf("%w: module %q state changed concurrently during enable", ErrModuleDisabled, moduleID)
 		}
 		if err := ValidateManifest(entry.state.Manifest); err != nil {
 			r.mu.Unlock()
-			if handler != nil {
-				_ = handler.OnDisable(ctx)
-			}
+			cleanupFailedEnable()
 			return ModuleState{}, err
 		}
 		if err := r.detectDependencyCycleLocked(moduleID, entry.state.Manifest.Dependencies); err != nil {
 			r.mu.Unlock()
-			if handler != nil {
-				_ = handler.OnDisable(ctx)
-			}
+			cleanupFailedEnable()
 			return ModuleState{}, err
 		}
 		if err := r.checkDependenciesLocked(entry.state.Manifest, true); err != nil {
 			r.mu.Unlock()
-			if handler != nil {
-				_ = handler.OnDisable(ctx)
-			}
+			cleanupFailedEnable()
 			return ModuleState{}, err
 		}
 
@@ -978,14 +998,13 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 		if r.store != nil {
 			if err := r.store.UpsertModule(targetRec); err != nil {
 				r.mu.Unlock()
-				if handler != nil {
-					_ = handler.OnDisable(ctx)
-				}
+				cleanupFailedEnable()
 				return ModuleState{}, err
 			}
 		}
 
 		entry.generation++
+		entry.transitioning = false
 		entry.state.Enabled = true
 		entry.state.Status = "active"
 		entry.state.LastError = ""
@@ -1098,6 +1117,10 @@ func (r *Registry) Uninstall(ctx context.Context, moduleID string, actor Actor) 
 	if entry.state.Builtin {
 		r.mu.Unlock()
 		return ErrBuiltinProtected
+	}
+	if entry.transitioning {
+		r.mu.Unlock()
+		return fmt.Errorf("%w: module %q lifecycle transition already in progress", ErrModuleDisabled, moduleID)
 	}
 	for otherID, other := range r.entries {
 		if otherID == moduleID {

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type fencingTestHandler struct {
@@ -363,17 +364,22 @@ func TestSetEnabledEnableAbortsOnConcurrentGenerationOrDependencyChange(t *testi
 		}()
 
 		<-entered
-		if err := reg.Uninstall(ctx, mod.ID, admin); err != nil {
-			t.Fatalf("concurrent Uninstall failed: %v", err)
+		if err := reg.Uninstall(ctx, mod.ID, admin); !errors.Is(err, ErrModuleDisabled) {
+			t.Fatalf("concurrent Uninstall = %v, want lifecycle-transition ErrModuleDisabled", err)
 		}
 		close(release)
 
-		if err := <-errCh; !errors.Is(err, ErrModuleNotFound) {
-			t.Fatalf("SetEnabled(true) after concurrent Uninstall = %v, want ErrModuleNotFound", err)
+		if err := <-errCh; err != nil {
+			t.Fatalf("SetEnabled(true) after rejected concurrent Uninstall = %v", err)
 		}
-		if disableCalls.Load() != 2 {
-			// Uninstall invoked OnDisable once and compensating SetEnabled rollback invoked it once.
-			t.Fatalf("expected 2 OnDisable cleanups across Uninstall + rollback, got %d", disableCalls.Load())
+		if err := reg.Uninstall(ctx, mod.ID, admin); err != nil {
+			t.Fatalf("Uninstall after enable transition completed failed: %v", err)
+		}
+		if disableCalls.Load() != 1 {
+			t.Fatalf("expected one OnDisable cleanup during post-transition Uninstall, got %d", disableCalls.Load())
+		}
+		if _, err := reg.Get(mod.ID); !errors.Is(err, ErrModuleNotFound) {
+			t.Fatalf("module remained registered after Uninstall: %v", err)
 		}
 	})
 }
@@ -467,5 +473,258 @@ func TestSetKVAndDisableConcurrentFencing(t *testing.T) {
 	}
 	if _, err := reg.SetKV(mod.ID, "global", "after-revoke", json.RawMessage(`"nope"`), admin); !errors.Is(err, ErrPermissionDenied) {
 		t.Fatalf("SetKV after Update revoked PermServerKV = %v, want ErrPermissionDenied", err)
+	}
+}
+
+func TestSetEnabledFailedOnEnableRevokesPartialEventBusSubscriptions(t *testing.T) {
+	ctx := context.Background()
+	admin := Actor{UserID: "u-admin", Role: "admin"}
+	reg := NewRegistry(newMemStore(), nil)
+	if err := reg.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	mod := Manifest{
+		ID:          "community.partial-enable",
+		Name:        "Partial Enable",
+		Version:     "1.0.0",
+		Kind:        KindServer,
+		APIVersion:  CoreAPIVersion,
+		Permissions: []Permission{PermEventsSubscribe},
+		Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}},
+	}
+	var failEnable atomic.Bool
+	var delivered atomic.Int32
+	reg.RegisterBuiltinHandler(mod.ID, &fencingTestHandler{
+		onEnable: func(ctx context.Context, settings map[string]any) error {
+			if !failEnable.Load() {
+				return nil
+			}
+			reg.Bus().Subscribe(mod.ID, "core.test.*", func(Event) {
+				delivered.Add(1)
+			})
+			return errors.New("simulated partial enable failure")
+		},
+		onDisable: func(ctx context.Context) error {
+			// Cleanup hook failure must not leave the EventBus subscription live.
+			return errors.New("simulated cleanup failure")
+		},
+	})
+	if _, err := reg.Install(ctx, mod, admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.SetEnabled(ctx, mod.ID, false, admin); err == nil {
+		t.Fatal("expected the test cleanup hook to report its failure")
+	}
+
+	failEnable.Store(true)
+	if _, err := reg.SetEnabled(ctx, mod.ID, true, admin); err == nil {
+		t.Fatal("expected partial OnEnable failure")
+	}
+	if reg.IsEnabled(mod.ID) {
+		t.Fatal("module became enabled after OnEnable failed")
+	}
+
+	reg.Bus().Publish(Event{Topic: "core.test.after_failed_enable", SourceModule: "core"})
+	if got := delivered.Load(); got != 0 {
+		t.Fatalf("partial OnEnable subscription survived failed enable cleanup: delivered=%d", got)
+	}
+	persisted, err := reg.store.GetModule(mod.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Enabled {
+		t.Fatal("persisted module became enabled after failed OnEnable")
+	}
+}
+
+func TestSetEnabledConcurrentEnableRunsOneHookAndIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	admin := Actor{UserID: "u-admin", Role: "admin"}
+	reg := NewRegistry(newMemStore(), nil)
+	if err := reg.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	mod := Manifest{
+		ID:          "community.concurrent-enable",
+		Name:        "Concurrent Enable",
+		Version:     "1.0.0",
+		Kind:        KindServer,
+		APIVersion:  CoreAPIVersion,
+		Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}},
+	}
+
+	blockEnable := atomic.Bool{}
+	var enableCalls atomic.Int32
+	var disableCalls atomic.Int32
+	var active atomic.Bool
+	entered := make(chan int, 2)
+	releaseFirst := make(chan struct{})
+	releaseSecond := make(chan struct{})
+	reg.RegisterBuiltinHandler(mod.ID, &fencingTestHandler{
+		onEnable: func(ctx context.Context, settings map[string]any) error {
+			call := enableCalls.Add(1)
+			if blockEnable.Load() {
+				entered <- int(call)
+				switch call {
+				case 1:
+					<-releaseFirst
+				case 2:
+					<-releaseSecond
+				}
+			}
+			active.Store(true)
+			return nil
+		},
+		onDisable: func(ctx context.Context) error {
+			disableCalls.Add(1)
+			active.Store(false)
+			return nil
+		},
+	})
+	if _, err := reg.Install(ctx, mod, admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.SetEnabled(ctx, mod.ID, false, admin); err != nil {
+		t.Fatal(err)
+	}
+	enableCalls.Store(0)
+	disableCalls.Store(0)
+	blockEnable.Store(true)
+
+	firstDone := make(chan error, 1)
+	go func() {
+		_, err := reg.SetEnabled(ctx, mod.ID, true, admin)
+		firstDone <- err
+	}()
+	select {
+	case call := <-entered:
+		if call != 1 {
+			t.Fatalf("first OnEnable call number = %d, want 1", call)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("first OnEnable did not start")
+	}
+
+	secondDone := make(chan error, 1)
+	go func() {
+		_, err := reg.SetEnabled(ctx, mod.ID, true, admin)
+		secondDone <- err
+	}()
+
+	duplicateHookStarted := false
+	select {
+	case call := <-entered:
+		duplicateHookStarted = call == 2
+	case err := <-secondDone:
+		if !errors.Is(err, ErrModuleDisabled) {
+			t.Fatalf("concurrent SetEnabled(true) = %v, want transition-in-progress ErrModuleDisabled", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("concurrent enable neither rejected nor entered its hook")
+	}
+
+	close(releaseFirst)
+	if err := <-firstDone; err != nil {
+		t.Fatalf("first SetEnabled(true) failed: %v", err)
+	}
+	if duplicateHookStarted {
+		close(releaseSecond)
+		if err := <-secondDone; !errors.Is(err, ErrModuleDisabled) {
+			t.Fatalf("second SetEnabled(true) after first commit = %v, want ErrModuleDisabled", err)
+		}
+	}
+
+	state, err := reg.Get(mod.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !state.Enabled || !active.Load() {
+		t.Fatalf("registry/runtime diverged after concurrent enable: state=%+v runtimeActive=%v", state, active.Load())
+	}
+	if duplicateHookStarted || enableCalls.Load() != 1 {
+		t.Fatalf("concurrent enable invoked OnEnable %d times; duplicate hook started=%v", enableCalls.Load(), duplicateHookStarted)
+	}
+
+	// Enabling an already-enabled module must be a no-op, not another lifecycle hook.
+	if _, err := reg.SetEnabled(ctx, mod.ID, true, admin); err != nil {
+		t.Fatalf("idempotent SetEnabled(true) failed: %v", err)
+	}
+	if enableCalls.Load() != 1 || disableCalls.Load() != 0 || !active.Load() {
+		t.Fatalf("idempotent enable changed lifecycle: enableCalls=%d disableCalls=%d active=%v", enableCalls.Load(), disableCalls.Load(), active.Load())
+	}
+}
+
+func TestSetEnabledPersistenceFailureRevokesPartialOnEnableSubscriptions(t *testing.T) {
+	ctx := context.Background()
+	admin := Actor{UserID: "u-admin", Role: "admin"}
+	store := newMemStore()
+	reg := NewRegistry(store, nil)
+	if err := reg.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	mod := Manifest{
+		ID:          "community.enable-persist-failure",
+		Name:        "Enable Persist Failure",
+		Version:     "1.0.0",
+		Kind:        KindServer,
+		APIVersion:  CoreAPIVersion,
+		Permissions: []Permission{PermEventsSubscribe},
+		Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}},
+	}
+	var delivered atomic.Int32
+	var disableCalls atomic.Int32
+	reg.RegisterBuiltinHandler(mod.ID, &fencingTestHandler{
+		onEnable: func(ctx context.Context, settings map[string]any) error {
+			reg.Bus().Subscribe(mod.ID, "core.test.*", func(Event) {
+				delivered.Add(1)
+			})
+			return nil
+		},
+		onDisable: func(ctx context.Context) error {
+			disableCalls.Add(1)
+			return nil
+		},
+	})
+	if _, err := reg.Install(ctx, mod, admin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.SetEnabled(ctx, mod.ID, false, admin); err != nil {
+		t.Fatal(err)
+	}
+	delivered.Store(0)
+	disableCalls.Store(0)
+
+	store.mu.Lock()
+	store.failOps["UpsertModule"] = errors.New("simulated persistence failure")
+	store.mu.Unlock()
+	if _, err := reg.SetEnabled(ctx, mod.ID, true, admin); err == nil {
+		t.Fatal("expected enable persistence failure")
+	}
+	store.mu.Lock()
+	delete(store.failOps, "UpsertModule")
+	store.mu.Unlock()
+
+	if reg.IsEnabled(mod.ID) {
+		t.Fatal("module became enabled after persistence failure")
+	}
+	if _, err := reg.RequirePermission(mod.ID, PermEventsSubscribe); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("RequirePermission after persistence failure = %v, want ErrModuleDisabled", err)
+	}
+	reg.Bus().Publish(Event{Topic: "core.test.after_failed_enable", SourceModule: "core"})
+	if delivered.Load() != 0 {
+		t.Fatalf("partial OnEnable EventBus subscription survived persistence failure: delivered=%d", delivered.Load())
+	}
+	if disableCalls.Load() != 1 {
+		t.Fatalf("expected one OnDisable cleanup after persistence failure, got %d", disableCalls.Load())
+	}
+	persisted, err := store.GetModule(mod.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if persisted.Enabled {
+		t.Fatal("persisted module became enabled after persistence failure")
 	}
 }
