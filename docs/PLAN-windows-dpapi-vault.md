@@ -35,12 +35,12 @@ Harden the Windows DPAPI cache against cross-origin blob substitution and interr
 
 ## Verification record
 
-- Exact current head 7ce5f6dbdb36b8172dc074335f282c1d6772a23a: GitHub Windows runner restored both locked projects, ran the Release test project with 42 passed, 0 failed, 0 skipped, and published the self-contained Windows x64 client.
-- Exact current head Security workflow 48916069409 passed all jobs, including Gitleaks, CodeQL C#/Go/Java-Kotlin/TypeScript, YARA-X, dependency/SBOM, static audit and the high/critical findings gate.
-- Exact current head CI workflow 48916106639 is still in progress. Windows, Android, Linux, Web, release-metadata and title jobs passed; Server/Go race, Container and Integration jobs remain in progress. No overall CI pass is claimed.
+- Current live PR head 139794d5f146c6f68b118161f238730c1e153929 is a documentation-only descendant of code-bearing head 7ce5f6dbdb36b8172dc074335f282c1d6772a23a; the Windows source and tests are unchanged.
+- On the exact current PR head, Windows job 150445954263 restored both locked projects, passed the Release test assembly 42/42 (0 failed, 0 skipped), and completed self-contained Windows x64 publish. Artifact upload was still in progress at the last readback.
+- Security workflow 48916833720 and full CI workflow 48916851301 are still in progress on the exact current PR head. No exact-head Security or overall CI pass is claimed. The previous Security run 48916069409 passed all jobs on code-bearing head 7ce5f6d.
 - No real Windows WebView2 application E2E or installed-client rollback drill has been performed.
 - The Kilo 7.8.1 binary is present on the authorized Linux host, but kilo auth list reports zero credentials. Further product-source edits are blocked until the Kilo provider is authenticated; do not substitute a different editor.
 
 ## Next action
 
-Read back CI and Security for the exact current candidate. Inspect all review findings and their resolution status. If the Windows test count and all mandatory gates pass, update this ledger and changelog with the exact results, then re-read PR #182's head/base/reviews before any merge decision. Do not merge while a required job is failed, skipped, cancelled, or pending.
+Read the live PR #182 head again before every verification update; never label a prior code-bearing SHA as the current head. Finish CI 48916851301 and Security 48916833720 on the exact current head, inspect fresh review findings, and update this ledger/changelog with their exact results. The latest HeyDeer review reported no issues and one handoff nitpick; this ledger now distinguishes the live PR head from the code-bearing test subject. Do not merge while a required job is failed, skipped, cancelled, or pending.
