@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -200,8 +201,8 @@ func (c Config) Validate() error {
 	if c.MaxUsers <= 0 {
 		errs = append(errs, errors.New("MAX_USERS must be positive"))
 	}
-	if c.MaxBots <= 0 {
-		errs = append(errs, errors.New("MAX_BOTS must be positive"))
+	if c.MaxBots < 0 {
+		errs = append(errs, errors.New("MAX_BOTS must not be negative"))
 	}
 	if c.TurnPort < 1 || c.TurnPort > 65535 {
 		errs = append(errs, errors.New("TURN_PORT must be between 1 and 65535"))
@@ -209,8 +210,8 @@ func (c Config) Validate() error {
 	if c.TurnTLSPort < 0 || c.TurnTLSPort > 65535 {
 		errs = append(errs, errors.New("TURN_TLS_PORT must be between 0 and 65535"))
 	}
-	if c.TurnTTLHours <= 0 {
-		errs = append(errs, errors.New("TURN_TTL_HOURS must be positive"))
+	if c.TurnTTLHours <= 0 || int64(c.TurnTTLHours) > int64(math.MaxInt64)/int64(time.Hour) {
+		errs = append(errs, errors.New("TURN_TTL_HOURS must be positive and fit in time.Duration"))
 	}
 	if c.StorageQuotaBytes <= 0 {
 		errs = append(errs, errors.New("STORAGE_QUOTA_GB must be positive"))
@@ -226,7 +227,7 @@ func (c Config) Validate() error {
 	}
 	for _, origin := range c.AllowedOrigins {
 		if err := validateOrigin(origin); err != nil {
-			errs = append(errs, fmt.Errorf("CORS_ALLOWED_ORIGINS entry %q: %w", origin, err))
+			errs = append(errs, fmt.Errorf("CORS_ALLOWED_ORIGINS: %w", err))
 		}
 	}
 	switch strings.ToLower(strings.TrimSpace(c.LogLevel)) {
@@ -240,7 +241,7 @@ func (c Config) Validate() error {
 func validateOrigin(origin string) error {
 	u, err := url.Parse(origin)
 	if err != nil {
-		return err
+		return errors.New("invalid origin URL")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return errors.New("scheme must be http or https")
@@ -275,7 +276,7 @@ func envIntStrict(key string, def int) (int, error) {
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(v))
 	if err != nil {
-		return 0, fmt.Errorf("%s must be a valid integer: %w", key, err)
+		return 0, fmt.Errorf("%s must be a valid integer", key)
 	}
 	return n, nil
 }

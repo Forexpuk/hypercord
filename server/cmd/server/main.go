@@ -33,11 +33,13 @@ func main() {
 		os.Exit(1)
 	}
 	lvl := slog.LevelInfo
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("LOG_LEVEL"))) {
-	case "production", "warn":
+	switch strings.ToLower(strings.TrimSpace(cfg.LogLevel)) {
+	case "production", "warn", "warning":
 		lvl = slog.LevelWarn
 	case "debug", "verbose":
 		lvl = slog.LevelDebug
+	case "error":
+		lvl = slog.LevelError
 	}
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: lvl}))
 
