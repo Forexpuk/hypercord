@@ -50,7 +50,7 @@ extract_step \
   build-candidate.sh
 extract_step \
   'Verify candidate index and platform source identity' \
-  'Attest only newly built immutable OCI candidate' \
+  'Record source binding for newly built OCI candidate' \
   verify-candidate.sh
 extract_step \
   'Publish verified reusable candidate tag after security scans' \
@@ -180,10 +180,18 @@ for arch in amd64 arm64; do
   printf -v "${arch^^}_IMAGE" '%s' "$config"
 done
 export AMD64_MANIFEST AMD64_IMAGE ARM64_MANIFEST ARM64_IMAGE
+# Synthetic build identity, not a verified GitHub certificate. The hosted
+# provenance fixture separately tests actual signed attestations.
+export OCI_BUILD_INVOCATION="https://github.com/Forexpuk/hypercord/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
 GITHUB_REPOSITORY=Forexpuk/hypercord GITHUB_REF=refs/heads/main INDEX_DIGEST="$DIGEST" TESTED_IMAGE="$AMD64_IMAGE" \
   python3 "$ROOT/deploy/nonproduction/candidate_evidence.py" record "$WORK/candidate.json"
-jq -e --arg digest "$DIGEST" --arg sha "$RELEASE_SHA" --arg image "$AMD64_IMAGE" \
-  '.index_digest == $digest and .source_sha == $sha and .platforms.amd64.image == $image' "$WORK/candidate.json" > /dev/null
+jq -e --arg digest "$DIGEST" --arg sha "$RELEASE_SHA" --arg image "$AMD64_IMAGE" --arg invocation "$OCI_BUILD_INVOCATION" \
+  '.schema == 2 and .index_digest == $digest and .source_sha == $sha and .platforms.amd64.image == $image and .run_attempt == 2 and .oci_build_invocation == $invocation' "$WORK/candidate.json" > /dev/null
+if OCI_BUILD_INVOCATION='' GITHUB_REPOSITORY=Forexpuk/hypercord GITHUB_REF=refs/heads/main INDEX_DIGEST="$DIGEST" TESTED_IMAGE="$AMD64_IMAGE" \
+  python3 "$ROOT/deploy/nonproduction/candidate_evidence.py" record "$WORK/missing-build-candidate.json"; then
+  echo 'Candidate evidence accepted a missing OCI build identity.' >&2; exit 1
+fi
+test ! -e "$WORK/missing-build-candidate.json"
 if GITHUB_REPOSITORY=Forexpuk/hypercord GITHUB_REF=refs/heads/main INDEX_DIGEST="$DIGEST" TESTED_IMAGE="$ARM64_IMAGE" \
   python3 "$ROOT/deploy/nonproduction/candidate_evidence.py" record "$WORK/mismatched-candidate.json"; then
   echo 'Candidate evidence accepted an untested image config.' >&2; exit 1
@@ -209,6 +217,11 @@ mv "$WORK/Dockerfile.saved" "$WORK/Dockerfile"
 REUSED="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
 test "$REUSED" = "$DIGEST"
 grep -qx 'fresh=false' "$GITHUB_OUTPUT"
+# Acceptance attempt 3 must retain the original synthetic build attempt 2.
+GITHUB_REPOSITORY=Forexpuk/hypercord GITHUB_REF=refs/heads/main RELEASE_SHA="$GITHUB_SHA" RELEASE_TAG="$GITHUB_REF_NAME" INDEX_DIGEST="$REUSED" TESTED_IMAGE="$AMD64_IMAGE" \
+  python3 "$ROOT/deploy/nonproduction/candidate_evidence.py" record "$WORK/reused-candidate.json"
+jq -e --arg digest "$DIGEST" --arg invocation "$OCI_BUILD_INVOCATION" \
+  '.schema == 2 and .index_digest == $digest and .run_attempt == 3 and .oci_build_invocation == $invocation' "$WORK/reused-candidate.json" > /dev/null
 for tag in "$GITHUB_REF_NAME" "sha-$GITHUB_SHA"; do
   if docker buildx imagetools inspect --raw "$IMAGE:$tag" >/dev/null 2>&1; then
     echo "Candidate retry prematurely published stable alias $tag." >&2; exit 1

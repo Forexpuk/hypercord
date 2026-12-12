@@ -162,3 +162,7 @@
 ## Versioned OCI build invocation custody
 - Candidate and client manifest schema 2 retain the verified OCI build invocation independently of the acceptance attempt, with exact downstream re-verification and no legacy fallback. Reuse refuses conflicting returned certificate invocation identities. Coordinate runner/host schema upgrade and obtain fresh approval before activation; no historical source enabled.
 - 163 infrastructure and 27 release automation tests passed; actual disposable DEV/STAGE rollout/restore and SSH/sudo boundary E2E passed. Corrected an earlier PROD E2E test variable shadowing bug; corrected full PROD and stop-uncertainty reruns remain unverified due to intermittent pinned utility pull failures. Hosted attestation compatibility and full exact-head gates remain pending.
+
+## Mandatory signed release source binding
+- Require GitHub SLSA and an exact custom source-binding predicate for each fresh/reused OCI subject and client manifest, with the original certificate invocation and trusted current-source workflow identity. Refuse missing/conflicting binding; no re-attestation of reuse or historical-source admission yet.
+- Fix schema-2 identity propagation in the real local registry E2E, including original build identity across acceptance attempts. 166 infrastructure, 27 release automation tests, actual local multiarch registry E2E and real hosted nonrelease online dual-predicate fixture passed. Real release OCI/client issuance and exact-head hosted gates remain pending.

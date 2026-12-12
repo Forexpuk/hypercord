@@ -11,6 +11,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'verify-release-provenance.sh'
 SOURCE = 'a' * 40
 OCI = 'oci://ghcr.io/nexxrt/hypercord@sha256:' + 'b' * 64
 INVOCATION = 'https://github.com/Forexpuk/hypercord/actions/runs/123/attempts/2'
+BINDING = 'https://github.com/Forexpuk/hypercord/attestations/release-source/v1'
 
 
 def verified(uri):
@@ -29,9 +30,28 @@ class ProvenanceTests(unittest.TestCase):
         gh.write_text('''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
-Path(os.environ['TRACE']).write_text(json.dumps(sys.argv[1:]))
-print(os.environ['FIXTURE'])
-sys.exit(int(os.environ['FIXTURE_STATUS']))
+flags = sys.argv[1:]
+trace = Path(os.environ['TRACE'])
+with trace.open('a') as out:
+    out.write(json.dumps(flags) + '\\n')
+kind = flags[flags.index('--predicate-type') + 1]
+if kind == 'https://slsa.dev/provenance/v1':
+    print(os.environ['FIXTURE'])
+    sys.exit(int(os.environ['FIXTURE_STATUS']))
+if kind != 'https://github.com/Forexpuk/hypercord/attestations/release-source/v1':
+    sys.exit(99)
+if 'BINDING_FIXTURE' in os.environ:
+    print(os.environ['BINDING_FIXTURE'])
+else:
+    source = flags[flags.index('--source-digest') + 1]
+    result = json.loads(os.environ['FIXTURE'])
+    for item in result:
+        v = item['verificationResult']
+        uri = v['signature']['certificate']['runInvocationURI']
+        v['statement'] = {'predicate': {'schema': 1, 'source_sha': source, 'workflow_sha': source,
+                         'run_invocation': uri, 'artifact_kind': 'oci' if flags[2].startswith('oci://') else 'client-manifest'}}
+    print(json.dumps(result))
+sys.exit(int(os.environ.get('BINDING_STATUS', '0')))
 ''')
         gh.chmod(0o700)
         self.env = dict(os.environ, PATH=temp.name + ':' + os.environ['PATH'], TRACE=str(self.trace),
@@ -45,7 +65,7 @@ sys.exit(int(os.environ['FIXTURE_STATUS']))
         self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
         self.assertEqual(self.trace.exists(), called)
         if called:
-            flags = json.loads(self.trace.read_text())
+            flags = json.loads(self.trace.read_text().splitlines()[0])
             self.assertEqual(flags[:3], ['attestation', 'verify', str(args[0])])
             for flag, value in (('--repo', 'Forexpuk/hypercord'),
                                 ('--signer-workflow', 'Forexpuk/hypercord/.github/workflows/release.yml'),
@@ -72,6 +92,125 @@ sys.exit(int(os.environ['FIXTURE_STATUS']))
         for raw in ('not json', json.dumps([verified(INVOCATION)])+'\n[]'):
             self.check(self.subject, SOURCE, '123', '2', raw=raw)
         self.check(self.subject, SOURCE, '123', '2', fixture=[verified(INVOCATION)], status=1)
+
+    def test_both_signed_predicates_must_match_exact_invocation_and_subject_role(self):
+        for subject, kind, args in ((OCI, 'oci', ('--invocation', INVOCATION)),
+                                    (self.subject, 'client-manifest', ('123', '2')),
+                                    (OCI, 'oci', ('--resolve-invocation',))):
+            good = {'schema': 1, 'source_sha': SOURCE, 'workflow_sha': SOURCE,
+                    'run_invocation': INVOCATION, 'artifact_kind': kind}
+            def binding(predicate, uri=INVOCATION):
+                item = verified(uri)
+                item['verificationResult']['statement'] = {'predicate': predicate}
+                return item
+            cases = [([binding(good)], 0, True), ([], 0, False),
+                     ([verified(INVOCATION)], 0, False), ([binding(good)], 1, False),
+                     ([binding(good, INVOCATION.replace('/attempts/2', '/attempts/1'))], 0, False)]
+            for field, value in (('source_sha', 'c' * 40), ('workflow_sha', 'c' * 40),
+                                 ('run_invocation', INVOCATION + '0'), ('artifact_kind', 'wrong'),
+                                 ('schema', 2), ('extra', True)):
+                cases.append(([binding(dict(good, **{field: value}))], 0, False))
+            cases += [([binding(good), binding(dict(good, artifact_kind='wrong'))], 0, False),
+                      ([binding(good), binding(good)], 0, True),
+                      ([binding(good), binding(dict(good, artifact_kind='wrong'), INVOCATION+'0')], 0, True)]
+            for fixture, status, accepted in cases:
+                with self.subTest(subject=subject, args=args, fixture=fixture, status=status):
+                    self.trace.unlink(missing_ok=True)
+                    result = subprocess.run(['bash', str(SCRIPT), str(subject), SOURCE, *args],
+                        env=dict(self.env, FIXTURE=json.dumps([verified(INVOCATION)]), FIXTURE_STATUS='0',
+                                 BINDING_FIXTURE=json.dumps(fixture), BINDING_STATUS=str(status)),
+                        capture_output=True, timeout=5)
+                    self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+                    calls = [json.loads(line) for line in self.trace.read_text().splitlines()]
+                    self.assertEqual(len(calls), 2)
+                    self.assertEqual(calls[0][:3], calls[1][:3])
+                    self.assertEqual(calls[1][calls[1].index('--predicate-type') + 1], BINDING)
+                    self.assertEqual(calls[0][:calls[0].index('--predicate-type')], calls[1][:calls[1].index('--predicate-type')])
+                    if '--resolve-invocation' in args:
+                        self.assertEqual(result.stdout.decode(), INVOCATION + '\n' if accepted else '')
+
+    def test_source_binding_record_requires_actual_admitted_checkout(self):
+        repo = self.root / 'checkout'
+        repo.mkdir()
+        def git(*args):
+            return subprocess.check_output(['git', *args], cwd=repo, stderr=subprocess.PIPE, text=True).strip()
+        git('init', '-q')
+        git('config', 'user.name', 'Fixture')
+        git('config', 'user.email', 'fixture@example.invalid')
+        tracked = repo / 'source.txt'
+        tracked.write_text('first\n')
+        git('add', '.')
+        git('commit', '-qm', 'first')
+        first = git('rev-parse', 'HEAD')
+        tracked.write_text('second\n')
+        git('commit', '-qam', 'second')
+        source = git('rev-parse', 'HEAD')
+        tree = git('rev-parse', 'HEAD^{tree}')
+        env = dict(os.environ, GITHUB_REPOSITORY='Forexpuk/hypercord', GITHUB_EVENT_NAME='workflow_dispatch',
+                   GITHUB_REF='refs/heads/main',
+                   GITHUB_WORKFLOW_REF='Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main',
+                   GITHUB_SHA=source, GITHUB_WORKFLOW_SHA=source, RELEASE_SHA=source, RELEASE_TREE=tree,
+                   GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='2')
+        generator = SCRIPT.with_name('record-release-source-binding.sh')
+        def check(kind='oci', overrides=None, accepted=False):
+            result = subprocess.run(['bash', str(generator), kind], cwd=repo, env=dict(env, **(overrides or {})),
+                                    capture_output=True, timeout=5)
+            self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+            if accepted:
+                self.assertEqual(json.loads(result.stdout), {'schema': 1, 'source_sha': source, 'workflow_sha': source,
+                    'run_invocation': INVOCATION, 'artifact_kind': kind})
+            else:
+                self.assertEqual(result.stdout, b'')
+        check(accepted=True)
+        (repo / 'output.bin').write_bytes(b'expected untracked output')
+        check('client-manifest', accepted=True)
+        check('wrong')
+        for field, value in (('GITHUB_REPOSITORY','Other/hypercord'), ('GITHUB_EVENT_NAME','push'),
+                             ('GITHUB_REF','refs/heads/other'), ('GITHUB_WORKFLOW_REF','other'),
+                             ('GITHUB_SHA',first), ('GITHUB_WORKFLOW_SHA',first), ('RELEASE_SHA',first),
+                             ('RELEASE_TREE','c'*40), ('GITHUB_RUN_ID','0'), ('GITHUB_RUN_ATTEMPT','02')):
+            with self.subTest(field=field):
+                check(overrides={field:value})
+        tracked.write_text('changed\n')
+        check()
+        git('add', 'source.txt')
+        check()
+        tracked.write_text('second\n')
+        check()
+        git('restore', '--staged', '--worktree', 'source.txt')
+        git('checkout', '--detach', first)
+        check()
+        check(overrides={'RELEASE_SHA':first, 'RELEASE_TREE':git('rev-parse','HEAD^{tree}')})
+        git('checkout', '--detach', source)
+        check(accepted=True)
+
+    def test_release_source_binding_steps_attest_exact_subjects_before_custody(self):
+        root = SCRIPT.parents[2]
+        workflow = (root / '.github/workflows/release.yml').read_text()
+        def step(name):
+            return workflow.split('      - name: ' + name + '\n',1)[1].split('\n\n      - name:',1)[0]
+        for kind, record, attest, verify_name, custody in (
+                ('oci', 'Record source binding for newly built OCI candidate',
+                 'Attest source binding only for newly built immutable OCI candidate',
+                 'Verify trusted OCI build provenance including reuse', 'Scan both published image platforms by immutable digest'),
+                ('client-manifest', 'Record source binding for client manifest', 'Attest source binding for client manifest',
+                 'Verify client manifest provenance and source binding before custody', 'Upload immutable candidate publication bundle')):
+            with self.subTest(kind=kind):
+                positions = [workflow.index('      - name: ' + name) for name in (record,attest,verify_name,custody)]
+                self.assertEqual(positions, sorted(positions))
+                self.assertIn('record-release-source-binding.sh ' + kind, step(record))
+                self.assertIn('RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}', step(record))
+                self.assertIn('actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6', step(attest))
+                self.assertIn('predicate-type: ' + BINDING, step(attest))
+                self.assertIn('push-to-registry: false', step(attest))
+                self.assertIn('create-storage-record: false', step(attest))
+                self.assertIn('verify-release-provenance.sh', step(verify_name))
+                if kind == 'oci':
+                    for part in (step(record),step(attest)):
+                        self.assertIn("if: ${{ steps.build.outputs.fresh == 'true' }}", part)
+                    self.assertIn('subject-digest: ${{ steps.build.outputs.digest }}', step(attest))
+                else:
+                    self.assertIn('subject-path: release/release-manifest.json', step(attest))
 
     def test_manifest_has_no_legacy_or_malformed_id_fallback(self):
         for args in ((self.subject, SOURCE), (self.subject, SOURCE, '123'),
@@ -140,7 +279,7 @@ sys.exit(int(os.environ['FIXTURE_STATUS']))
                 if accepted:
                     self.assertEqual(output.read_text(), 'build_invocation=' + uri + '\n')
                 if called:
-                    flags = json.loads(self.trace.read_text())
+                    flags = json.loads(self.trace.read_text().splitlines()[0])
                     self.assertEqual(flags[2], OCI)
                     self.assertEqual('--format' in flags, exact)
 
@@ -169,7 +308,7 @@ sys.exit(int(os.environ['FIXTURE_STATUS']))
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
                 self.assertEqual(self.trace.exists(), called)
                 if called:
-                    self.assertEqual(json.loads(self.trace.read_text())[2], OCI)
+                    self.assertEqual(json.loads(self.trace.read_text().splitlines()[0])[2], OCI)
 
     def test_both_workflow_consumers_use_original_candidate_invocation(self):
         from test_candidate_evidence import candidate

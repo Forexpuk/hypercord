@@ -733,12 +733,23 @@ artifacts to authorized readers before final publication. This is a release
 promotion gate, not a confidentiality or prerelease distribution boundary.
 
 After verifying index/platform content and source metadata, the candidate
-build issues a GitHub build-provenance attestation for a newly built OCI
-digest, before the security scan. Reused images are never re-attested as
-fresh builds. Both fresh and reused digests must verify against the canonical
-repository, exact release source SHA, main ref, exact signer workflow and
-signer SHA, SLSA provenance predicate, and GitHub-hosted runner policy using
-`gh attestation verify`. For a fresh build, the verified certificate must
+build issues GitHub SLSA provenance and a separate signed source-binding
+predicate for a newly built OCI digest, before the security scan. Both bind
+the exact subject and original certificate invocation. The custom predicate
+`https://github.com/Forexpuk/hypercord/attestations/release-source/v1` contains
+schema 1, selected source SHA, workflow SHA, run invocation and artifact kind
+(`oci` or `client-manifest`). The trusted producer checks the admitted commit
+and its tree, workflow context and unchanged tracked checkout before issuance.
+The commit itself fixes its tree; the current protocol still requires source
+SHA equal to workflow SHA and does not authorize historical checkout.
+Reused images are never re-attested as fresh builds. Both fresh and reused
+digests must verify against the canonical repository, exact release source
+SHA, main ref, exact signer workflow and signer SHA, both predicates, and
+GitHub-hosted runner policy using `gh attestation verify`. Missing or
+conflicting source-binding results for the required invocation refuse; old
+images with only SLSA provenance are not grandfathered or re-attested.
+A pre-existing immutable alias lacking this evidence requires operator
+reconciliation, not an overwrite or fallback. For a fresh build, the verified certificate must
 also identify the exact current release run and attempt. A reused digest
 must retain its original provenance; its build invocation is not replaced
 with the current acceptance run. Resolve the invocation only from verified
@@ -810,10 +821,13 @@ An unsuccessful client-bundle job still permits the independent server-only
 path. The retained manifest digest, when present, is included in the host
 request and must match the independently signed PROD subject before mutation
 and on receipt retry. Both retention and client publication also require a
-successfully verified SLSA attestation whose GitHub-issued certificate
-`runInvocationURI` matches the original candidate release run and attempt.
-The current promotion/publication run, or a run identifier claimed only in
-the signed predicate, is not a substitute. Missing or unsupported certificate
+successfully verified SLSA and exact source-binding attestations for the
+client manifest whose GitHub-issued certificate `runInvocationURI` matches
+the original candidate release run and attempt. The manifest is verified
+against both predicates before initial artifact custody, again before
+promotion retention, and again before publication. The current
+promotion/publication run, or a run identifier claimed only in the signed
+predicate, is not a substitute. Missing or unsupported certificate
 metadata refuses the client path. OCI reuse remains separate: the current
 acceptance run need not be the original OCI build run. Update the installed gateway and rollout implementation
 together with the workflow before activation; older gateways reject the new
@@ -894,11 +908,14 @@ The local registry E2E verifies absence of stable aliases during candidate
 build/retry, exact multiarch digest publication and conflict refusal; real
 local Git verifies atomic rolling refs and stale/newer ref denial. The
 publication API tests use synthetic state, not actual GitHub release writes.
-The current local gh CLI lacks attestation support; actual GitHub-hosted
-issuance and cryptographic verification for a HyperCord release require a
-trusted main candidate run after cutover. The pinned action input contracts
-and current CLI flags were checked, but no real attestation or live final
-publication is claimed. Disposable runner acceptance is not deployed
+The current local gh CLI lacks attestation support. Real GitHub-hosted
+nonrelease fixtures verified distinct checkout/workflow identities and signed
+custom predicates (run 49011412969), then verified the dual-predicate script
+through ordinary online lookup with isolated test signer/ref/predicate
+identities (run 49012123186, gh 2.106.0). Both used synthetic file subjects,
+not real OCI or client release artifacts. Actual release issuance and
+cryptographic verification still require a trusted main candidate run after
+cutover; no live final publication is claimed. Disposable runner acceptance is not deployed
 STAGE or real VPS/media/browser acceptance. Do not activate the draft as a
 completed operational release system until the remaining live gates pass.
 

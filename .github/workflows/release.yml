@@ -608,6 +608,13 @@ jobs:
           OCI_BUILD_INVOCATION: ${{ needs.container-publish.outputs.build_invocation }}
         run: python3 deploy/nonproduction/release_bundle.py record release
 
+      - name: Record source binding for client manifest
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+        shell: bash
+        run: bash deploy/nonproduction/record-release-source-binding.sh client-manifest > "$RUNNER_TEMP/client-source-binding.json"
+
       - name: Attest release artifacts
         if: ${{ github.repository_visibility == 'public' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -635,6 +642,22 @@ jobs:
             release/SHA256SUMS
             release/RELEASE_NOTES.md
             release/release-manifest.json
+
+      - name: Attest source binding for client manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/release-manifest.json
+          predicate-type: https://github.com/Forexpuk/hypercord/attestations/release-source/v1
+          predicate-path: ${{ runner.temp }}/client-source-binding.json
+          push-to-registry: false
+          create-storage-record: false
+
+      - name: Verify client manifest provenance and source binding before custody
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        shell: bash
+        run: bash deploy/nonproduction/verify-release-provenance.sh release/release-manifest.json "$RELEASE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
 
       - name: Upload immutable candidate publication bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -797,6 +820,14 @@ jobs:
             echo "Verified linux/$arch $platform_digest for $RELEASE_SHA ($RELEASE_TAG)."
           done
 
+      - name: Record source binding for newly built OCI candidate
+        if: ${{ steps.build.outputs.fresh == 'true' }}
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+        shell: bash
+        run: bash deploy/nonproduction/record-release-source-binding.sh oci > "$RUNNER_TEMP/oci-source-binding.json"
+
       - name: Attest only newly built immutable OCI candidate
         if: ${{ steps.build.outputs.fresh == 'true' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -804,6 +835,17 @@ jobs:
           subject-name: ghcr.io/nexxrt/hypercord
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: false
+
+      - name: Attest source binding only for newly built immutable OCI candidate
+        if: ${{ steps.build.outputs.fresh == 'true' }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/nexxrt/hypercord
+          subject-digest: ${{ steps.build.outputs.digest }}
+          predicate-type: https://github.com/Forexpuk/hypercord/attestations/release-source/v1
+          predicate-path: ${{ runner.temp }}/oci-source-binding.json
+          push-to-registry: false
+          create-storage-record: false
 
       - name: Verify trusted OCI build provenance including reuse
         id: provenance
