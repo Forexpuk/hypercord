@@ -122,12 +122,52 @@ jobs:
       - name: Checkout full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.release_sha || '' }}
-          fetch-depth: 0
+          ref: ${{ inputs.workflow_sha || '' }}
+          fetch-depth: ${{ inputs.release_sha != '' && 1 || 0 }}
           persist-credentials: false
 
       - name: Verify admitted release source
         if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
+      - name: Reserve separate selected scan source path
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ ! -e _release_scan_source && ! -L _release_scan_source ]]
+
+      - name: Checkout separate selected scan source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha }}
+          path: _release_scan_source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify separate selected scan source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        working-directory: _release_scan_source
         shell: bash
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
@@ -161,16 +201,43 @@ jobs:
       - name: Validate reviewed Gitleaks baseline metadata
         run: python3 -m unittest discover -s scripts/tests -p 'test_gitleaks_baseline.py' -v
 
+      - name: Refuse source-controlled Gitleaks ignore file
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        working-directory: _release_scan_source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ ! -e .gitleaksignore && ! -L .gitleaksignore ]]
+
       - name: Scan current source tree
-        run: gitleaks dir . --config .gitleaks.toml --redact --no-banner
+        working-directory: ${{ inputs.release_sha != '' && '_release_scan_source' || '.' }}
+        env:
+          POLICY_ROOT: ${{ github.workspace }}
+          RELEASE_SCAN: ${{ inputs.release_sha != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$RELEASE_SCAN" == true ]]; then
+            args+=(--ignore-gitleaks-allow)
+          fi
+          gitleaks dir . --config "$POLICY_ROOT/.gitleaks.toml" --gitleaks-ignore-path "$POLICY_ROOT" --redact --no-banner "${args[@]}"
 
       - name: Scan Git history against reviewed redacted baseline
+        working-directory: ${{ inputs.release_sha != '' && '_release_scan_source' || '.' }}
+        env:
+          POLICY_ROOT: ${{ github.workspace }}
+          RELEASE_SCAN: ${{ inputs.release_sha != '' }}
         shell: bash
         run: |
           set -euo pipefail
           report="$RUNNER_TEMP/gitleaks-history.json"
           status=0
-          gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner \
+          args=()
+          if [[ "$RELEASE_SCAN" == true ]]; then
+            args+=(--ignore-gitleaks-allow)
+          fi
+          gitleaks git . --config "$POLICY_ROOT/.gitleaks.toml" --gitleaks-ignore-path "$POLICY_ROOT" --baseline-path "$POLICY_ROOT/.gitleaks-baseline.json" --redact --no-banner "${args[@]}" \
             --report-format json --report-path "$report" || status=$?
           if [[ -s "$report" ]]; then
             python3 - "$report" <<'PY'
@@ -419,11 +486,50 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.release_sha || '' }}
+          ref: ${{ inputs.workflow_sha || '' }}
           persist-credentials: false
 
       - name: Verify admitted release source
         if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
+      - name: Reserve separate selected scan source path
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ ! -e _release_scan_source && ! -L _release_scan_source ]]
+
+      - name: Checkout separate selected scan source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha }}
+          path: _release_scan_source
+          persist-credentials: false
+
+      - name: Verify separate selected scan source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        working-directory: _release_scan_source
         shell: bash
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
@@ -446,7 +552,11 @@ jobs:
           [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Scan source tree and verify YARA pipeline
-        run: bash scripts/scan-yara.sh .
+        working-directory: ${{ inputs.release_sha != '' && '_release_scan_source' || '.' }}
+        env:
+          POLICY_ROOT: ${{ github.workspace }}
+        shell: bash
+        run: bash "$POLICY_ROOT/scripts/scan-yara.sh" . "$POLICY_ROOT/security/yara"
 
   codeql:
     name: CodeQL / ${{ matrix.language }}

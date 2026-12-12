@@ -40,3 +40,14 @@ paths = [
 regexes = [
   '''^AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8$''',
 ]
+
+[[allowlists]]
+description = "Exact RFC 6238 public test vector in its existing TOTP regression test; not a credential."
+condition = "AND"
+targetRules = ["generic-api-key"]
+paths = [
+  '''(^|/)server/internal/totp/totp_test\.go$''',
+]
+regexes = [
+  '''^GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ$''',
+]

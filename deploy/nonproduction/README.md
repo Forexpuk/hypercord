@@ -712,8 +712,9 @@ its actual checkout, canonical tag and optional expected source before
 running reusable CI/Security jobs. Admission supplies the selected source
 commit/tree and trusted workflow commit/tree separately. All 16 reusable
 jobs explicitly select their assigned identity: the static workflow audit
-and SARIF severity gate check out the workflow commit; the other 14 jobs
-check out the source commit. The release runtime acceptance job checks out
+and SARIF severity gate check out the workflow commit; the Gitleaks and
+YARA-X jobs check out trusted policy and verify a separate selected source
+checkout for releases; the other 12 jobs check out the source commit. The release runtime acceptance job checks out
 the workflow commit and verifies the actual image against the selected
 source. Android and Windows unsigned build jobs check out the source and
 have no signing environment or signing secrets; fresh signing runners check
@@ -734,6 +735,16 @@ checkout. Normal CI/Security events retain their original checkout (empty
 release-only ref inputs) and skip the additional release guard. Hosted
 nonrelease reusable and ordinary-push fixtures on Linux and Windows
 verified these checkout semantics (runs 49013989309 and 49013989376).
+For release scans, Gitleaks uses the trusted configuration and reviewed
+historical baseline, refuses a source-controlled root ignore file, and
+ignores inline suppressions. The existing public RFC 6238 test vector is
+allowed only by exact rule, value and path. YARA-X invokes the trusted
+scanner script and rules on the selected source root, without running a
+source-provided scanner script. The direct-event checkout and inline
+suppression behavior are preserved. The historical baseline includes one
+exact synthetic loopback OCI fixture finding, not a general credential
+exception. The remaining dependency/license and CodeQL source-policy
+boundaries require separate migration.
 The current admission and all job guards still require the selected source
 and workflow identities, including trees, to be equal. Remaining mixed
 source/security policy, historical source admission and original OCI signer

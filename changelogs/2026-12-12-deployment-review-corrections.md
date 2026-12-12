@@ -186,3 +186,7 @@
 ## Isolated OCI build and privileged registry custody
 - Read-only alias planning, credential-free OCI archive export and trusted publication runner. Exact same-attempt raw artifact custody, bounded graph/label/evidence validation and safe OCI layout reconstruction before registry login; pinned regctl is scanned under the existing vulnerability policy, copies without changing the index digest. Reuse preserves original evidence; no historical admission or fallback.
 - 171 infrastructure, 42 release/signing/OCI, 35 licensing tests, actual registry E2E, hosted synthetic authenticated OCI transfer and hosted copier security gate passed. Full real release and live VPS remain unverified.
+
+## Trusted release scanner policy
+- Gitleaks and YARA-X run trusted policy against separately verified source; release Gitleaks refuses unapproved ignore file and inline suppressions. Exact public RFC vector exception and one redacted historical synthetic OCI fixture finding, with no broad exemptions. Other Security jobs unchanged and historical admission still closed.
+- 171 infrastructure, 43 release/signing/OCI, 35 licensing and seven Gitleaks tests, actual Gitleaks source/history and YARA-X scans, hosted separate checkout and ordinary-event fixtures passed. Full hosted release scan, remaining Security policy separation and VPS acceptance remain unverified.

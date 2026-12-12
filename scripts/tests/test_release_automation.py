@@ -245,6 +245,26 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             git('checkout', '--detach', sha)
             check(accepted=True)
 
+    def test_release_secret_and_yara_scans_use_separate_trusted_policy(self):
+        workflow = (ROOT / '.github/workflows/security.yml').read_text()
+        jobs = dict(re.findall(r'^  ([a-z][a-z0-9-]+):\n(.*?)(?=^  [a-z][a-z0-9-]+:\n|\Z)',
+                               workflow.split('jobs:\n',1)[1], re.M | re.S))
+        for name in ('secrets', 'yara'):
+            with self.subTest(job=name):
+                body = jobs[name]
+                self.assertIn("ref: ${{ inputs.workflow_sha || '' }}", body)
+                self.assertIn('CHECKOUT_ROLE: workflow', body)
+                self.assertIn('ref: ${{ inputs.release_sha }}', body)
+                self.assertIn('path: _release_scan_source', body)
+                self.assertIn('Verify separate selected scan source', body)
+                self.assertIn('CHECKOUT_ROLE: source', body)
+                self.assertLess(body.index('Verify admitted release source'), body.index('Checkout separate selected scan source'))
+                self.assertLess(body.index('Checkout separate selected scan source'), body.index('Verify separate selected scan source'))
+        self.assertIn('bash "$POLICY_ROOT/scripts/scan-yara.sh" . "$POLICY_ROOT/security/yara"', jobs['yara'])
+        self.assertIn('--config "$POLICY_ROOT/.gitleaks.toml"', jobs['secrets'])
+        self.assertIn('--baseline-path "$POLICY_ROOT/.gitleaks-baseline.json"', jobs['secrets'])
+        self.assertIn('Refuse source-controlled Gitleaks ignore file', jobs['secrets'])
+
     def test_release_explicitly_selects_workflow_policy_and_source_checkouts(self):
         release = (ROOT / '.github/workflows/release.yml').read_text()
         for field in ('workflow_sha', 'workflow_tree'):
@@ -260,7 +280,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                 if 'Verify admitted release source' not in body:
                     continue
                 with self.subTest(workflow=name, job=job):
-                    policy = job in ('workflow-audit', 'codeql-gate')
+                    policy = job in ('workflow-audit', 'codeql-gate', 'secrets', 'yara')
                     role = 'workflow' if policy else 'source'
                     field = 'workflow_sha' if policy else 'release_sha'
                     self.assertIn(f"ref: ${{{{ inputs.{field} || '' }}}}", body)
