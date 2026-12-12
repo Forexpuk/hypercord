@@ -124,6 +124,30 @@ describe("bounded session preview loader", () => {
     expect(visible.get("b")).toEqual({status: "denied"});
     loader.close();
   });
+  it("retains a settled snapshot when a live event supersedes an unfinished refresh", async () => {
+    const calls: ((value: DirectPreview) => void)[] = [];
+    let visible: ReadonlyMap<string, DirectPreview> = new Map();
+    const loader = createDirectPreviewLoader({
+      channelIds: ["a"], initialSnapshots: new Map([["a", ready("a",10)]]),
+      load: () => new Promise(resolve => calls.push(resolve)),
+      onChange: values => { visible = values; },
+    });
+    try {
+      loader.start(); await flush();
+      loader.invalidate({message: message("a",11)});
+      expect(visible.get("a")).toEqual(ready("a",10));
+      calls[0](ready("a",9)); await flush();
+      expect(calls).toHaveLength(2);
+      expect(visible.get("a")).toEqual(ready("a",10));
+      calls[1]({status:"unavailable"}); await flush();
+      expect(visible.get("a")).toEqual(ready("a",10));
+      loader.invalidate({revalidateChannelId:"a"}); await flush();
+      loader.invalidate({message:message("a",12)});
+      calls[2](ready("a",12)); await flush();
+      calls[3]({status:"denied"}); await flush();
+      expect(visible.get("a")).toEqual({status:"denied"});
+    } finally { loader.close(); }
+  });
   it("does not bypass pending authorization with a live event", async () => {
     const calls: ((value: DirectPreview) => void)[] = [];
     let visible: ReadonlyMap<string, DirectPreview> = new Map();

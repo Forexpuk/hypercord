@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 preview continuity and corner persistence review fixes](changelogs/2026-12-12-design-system-rc9-review-preview-resize.md).
+
 UI: [RC9 command palette and pinned messages](changelogs/2026-12-12-design-system-rc9-palette-pins.md).
 
 UI: [RC9 search and attachment dialog chrome](changelogs/2026-12-12-design-system-rc9-search-files.md).

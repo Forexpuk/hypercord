@@ -71,6 +71,27 @@ try:
         size_is(committed["width"],committed["height"])
         corner.dblclick()
         page.wait_for_function("()=>{const p=JSON.parse(localStorage.getItem('hypercord.layout-sizes.v1'));return !('profile-dialog.width' in p)&&!('profile-dialog.height' in p)&&p.nav===260}")
+        # Width-only corner motion must leave responsive height unset.
+        baseline=get_box()
+        begin(24,0);page.mouse.up()
+        size_is(baseline["width"]+48,baseline["height"])
+        stored_width=page.evaluate("JSON.parse(localStorage.getItem('hypercord.layout-sizes.v1'))")
+        assert "profile-dialog.width" in stored_width and "profile-dialog.height" not in stored_width,stored_width
+        assert not dialog.get_attribute("data-layout-height")
+        # A vertical excursion returning to the origin restores the absent
+        # height entry, while the horizontal motion remains committed.
+        r=corner.bounding_box();x=r["x"]+r["width"]/2;y=r["y"]+r["height"]/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x-12,y+30,steps=8)
+        page.wait_for_function("document.querySelector('#profile-dialog').hasAttribute('data-layout-height')")
+        page.mouse.move(x-24,y,steps=8);page.mouse.up()
+        restored=page.evaluate("JSON.parse(localStorage.getItem('hypercord.layout-sizes.v1'))")
+        assert "profile-dialog.height" not in restored and restored["nav"]==260,restored
+        assert abs(restored["profile-dialog.width"]-baseline["width"])<2,restored
+        # A saved height is preserved when only the horizontal axis moves.
+        corner.press("ArrowDown")
+        saved_height=page.evaluate("JSON.parse(localStorage.getItem('hypercord.layout-sizes.v1'))['profile-dialog.height']")
+        begin(12,0);page.mouse.up()
+        assert page.evaluate("JSON.parse(localStorage.getItem('hypercord.layout-sizes.v1'))['profile-dialog.height']")==saved_height
         # Genuine backdrop dismissal must still work, including focus restoration.
         page.mouse.click(4,4)
         page.wait_for_function("!document.querySelector('#profile-dialog').open&&document.activeElement?.id==='studio-resize-trigger'")

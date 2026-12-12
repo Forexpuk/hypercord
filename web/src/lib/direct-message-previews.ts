@@ -198,6 +198,7 @@ export function createDirectPreviewLoader({
       }
     }
     const revalidation = "revalidateChannelId" in event;
+    const liveMessage = "message" in event && !event.message.deleted;
     const ids = revalidation ? [event.revalidateChannelId] : "message" in event ? [event.message.channel_id] : "channelId" in event && event.channelId ? [event.channelId] : [
       ...inFlight.keys(),
       ...[...snapshots].filter(([, value]) => value.status === "ready" && "messageId" in event && value.message.message_id === event.messageId).map(([id]) => id),
@@ -207,7 +208,10 @@ export function createDirectPreviewLoader({
       if (!authorized.has(id)) continue;
       revisions.set(id, (revisions.get(id) ?? 0) + 1);
       // Do not re-expose an older cached message while rechecking a denial.
-      if (!revalidation && snapshots.get(id)?.status !== "denied") snapshots.delete(id);
+      // A new live message can supersede an in-flight read without
+      // invalidating the previously accepted row. Keep its authority
+      // until the replacement request succeeds. Mutation events differ.
+      if (!revalidation && !liveMessage && snapshots.get(id)?.status !== "denied") snapshots.delete(id);
       queued.add(id);
       changed = true;
     }

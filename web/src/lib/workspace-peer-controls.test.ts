@@ -24,6 +24,13 @@ describe("RC9 direct-message projection", () => {
     expect(latestCachedDirectMessages([dm], messages, "self", { "dm-b": true }).size).toBe(0);
     expect(latestCachedDirectMessages([dm], messages, "other", {}).size).toBe(0);
   });
+  it("keeps only own pending messages when the latest confirmed window is missing", () => {
+    const own = message(0, { sender_user_id: "self", created_at: 20, delivery_status: "sending" });
+    const foreign = message(0, { sender_user_id: "bob", created_at: 30 });
+    const rows = [message(8), own, foreign, message(0, { sender_user_id: "self", deleted: true, created_at: 40 })];
+    expect(latestCachedDirectMessages([dm], rows, "self", {"dm-b":true}).get("dm-b")).toBe(own);
+    expect(latestCachedDirectMessages([dm], rows, "other", {"dm-b":true}).size).toBe(0);
+  });
   it("excludes expired messages before selecting the latest cached DM", () => {
     const older=message(7);
     const expiring=message(8,{expires_at:200});

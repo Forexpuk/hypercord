@@ -23,11 +23,14 @@ export function latestCachedDirectMessages(
   const directIds = new Set(channels.filter(c => {
     const pair = c.allowed_users?.length ? c.allowed_users : c.dm_peer_key?.split(":") ?? [];
     const peer = pair.find(id => id !== self);
-    return peer && findDirectChannel([c], self, peer) && !hasNewer[c.channel_id];
+    return peer && findDirectChannel([c], self, peer);
   }).map(c => c.channel_id));
   const result = new Map<string, ChatMessage>();
   for (const msg of messages) {
     if (!directIds.has(msg.channel_id) || msg.deleted || isMessageExpired(msg, now)) continue;
+    // An older loaded window cannot establish the latest confirmed row.
+    // Own pending sends, however, are still a current local candidate.
+    if (hasNewer[msg.channel_id] && !(msg.seq <= 0 && msg.sender_user_id === self)) continue;
     const prev = result.get(msg.channel_id);
     // Pending local messages have no server sequence; use their actual timestamp.
     const newer = !prev || (msg.seq > 0 && prev.seq > 0

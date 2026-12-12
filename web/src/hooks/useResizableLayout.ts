@@ -217,8 +217,14 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       }
     };
 
-    const commit = (changes: Array<{spec: GripSpec; value: number}>) => {
-      for (const {spec, value} of changes) {
+    const commit = (changes: Array<{spec: GripSpec; value: number | undefined; restore?: boolean}>) => {
+      for (const {spec, value, restore} of changes) {
+        if (restore) {
+          if (value === undefined) delete sizes[spec.id];
+          else sizes[spec.id] = value;
+          continue;
+        }
+        if (value === undefined) continue;
         const [lo, hi] = spec.bounds();
         sizes[spec.id] = round1(clampLayoutSize(value, lo, hi));
       }
@@ -335,7 +341,18 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
           document.documentElement.dataset.resizing = "";
           document.documentElement.style.setProperty("--drag-cursor", getComputedStyle(el).cursor);
         }
-        commit(drag.dimensions.map((d, i) => ({ spec: d.spec, value: d.start + deltas[i] * d.spec.factor })));
+        // A corner drag is one transaction, but each dimension owns its
+        // original size entry. Zero movement must not freeze an automatic
+        // dimension, and returning to the origin restores its exact entry.
+        const changes = drag.dimensions.flatMap((d, i) => {
+          const value = d.start + deltas[i] * d.spec.factor;
+          const [lo, hi] = d.spec.bounds();
+          const effective = round1(clampLayoutSize(value, lo, hi));
+          const restore = Math.abs(deltas[i]) < 2 || effective === d.start;
+          const next = restore ? d.saved : effective;
+          return sizes[d.spec.id] === next ? [] : [{spec:d.spec, value:next, restore}];
+        });
+        if (changes.length) commit(changes);
       };
 
       const onPointerUp = (e: PointerEvent) => {
