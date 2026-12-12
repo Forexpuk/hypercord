@@ -101,6 +101,8 @@ node plugins/sdk/validate-manifest.mjs plugins/templates
   - `X-HyperCord-Timestamp: <unix_seconds>`
   - `X-HyperCord-Signature: sha256=<hex(HMAC_SHA256(webhook_secret, timestamp + "." + raw_body))>`
 - Пример проверки подписи смотрите в [`templates/server-template/server.mjs`](templates/server-template/server.mjs).
+- Ошибка чтения секретов модуля блокирует отправку вебхука. Успешное чтение без `webhook_secret` сохраняет прежний режим без подписи.
+- Успешный ответ вебхука: HTTP 2xx, тело не более 256 КиБ (262144 байта), пустое/состоящее только из пробельных символов либо один JSON-объект в UTF-8. Массивы, скаляры, `null`, обычный текст, некорректный JSON/UTF-8 и дополнительные данные после объекта отклоняются. Для совместимости замените текстовые ответы на пустое тело или, например, `{"ok":true}`. Неуспешный HTTP-статус также считается ошибкой.
 
 ---
 
