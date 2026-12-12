@@ -113,7 +113,23 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		CreatedAt:      now,
 		ExpiresAt:      exp,
 	}
+	// Prepare a fresh, empty directory before committing the reservation.
+	// Filesystem setup failures must not require compensating database deletes.
+	uploadsRoot := filepath.Join(s.store.DataDir, "uploads")
+	if err := os.MkdirAll(uploadsRoot, 0o700); err != nil {
+		writeErr(w, http.StatusInternalServerError, "fs error")
+		return
+	}
+	uploadDir := filepath.Join(uploadsRoot, uploadID)
+	if err := os.Mkdir(uploadDir, 0o700); err != nil {
+		writeErr(w, http.StatusInternalServerError, "fs error")
+		return
+	}
 	if err := s.store.CreateBlobWithinQuota(blob, s.cfg.StorageQuotaBytes); err != nil {
+		// No upload ID was published. Remove only the new empty directory.
+		if cleanupErr := os.Remove(uploadDir); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
+			s.log.Warn("remove unused upload directory failed", "blob_id", uploadID, "err", cleanupErr)
+		}
 		if errors.Is(err, store.ErrUploadLimitReached) {
 			writeErr(w, http.StatusTooManyRequests, "file count or active upload limit reached")
 		} else if errors.Is(err, store.ErrQuotaExceeded) {
@@ -121,14 +137,6 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		} else {
 			writeErr(w, http.StatusInternalServerError, "db error")
 		}
-		return
-	}
-	if err := os.MkdirAll(filepath.Join(s.store.DataDir, "uploads", uploadID), 0o700); err != nil {
-		_ = s.store.DeleteBlob(uploadID)
-		if s.removeUploadArtifacts(uploadID) {
-			_ = s.store.CompletePendingBlobDeletion(uploadID)
-		}
-		writeErr(w, http.StatusInternalServerError, "fs error")
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"upload_id": uploadID})
