@@ -124,3 +124,39 @@ describe("keyboard placement intent",()=>{
     expect(next).not.toHaveProperty("snapY");
   });
 });
+
+describe("keyboard navigation across occupied regions",()=>{
+  const domain={left:8,right:700,top:58,bottom:600};
+  const obstacle={left:300,right:500,top:200,bottom:300};
+  const g=createIslandGeometry(domain,domain,200,100,undefined,undefined,[obstacle]);
+  const above={x:300,y:92,edgeX:null,edgeY:null} as const;
+  const below={...above,y:308};
+  it("moves past the obstacle in either vertical direction, retaining the untouched axis",()=>{
+    expect(moveIslandAxis(g,above,above,"y",1,false)).toEqual(below);
+    expect(moveIslandAxis(g,below,below,"y",-1,false)).toEqual(above);
+    expect(moveIslandAxis(g,below,below,"y",1,false)).toEqual({...below,y:324});
+  });
+  it("moves past the obstacle in either horizontal direction",()=>{
+    const left={x:92,y:200,edgeX:null,edgeY:null} as const;
+    const right={...left,x:508};
+    expect(moveIslandAxis(g,left,left,"x",1,false)).toEqual(right);
+    expect(moveIslandAxis(g,right,right,"x",-1,false)).toEqual(left);
+  });
+  it("chooses the nearest legal interval and stops at the actual boundary",()=>{
+    const second={left:300,right:500,top:450,bottom:500};
+    const multi=createIslandGeometry(domain,domain,200,100,undefined,undefined,[obstacle,second]);
+    expect(moveIslandAxis(multi,above,above,"y",1,false)).toEqual(below);
+    const blocked={...domain,bottom:250};
+    const limited=createIslandGeometry(blocked,blocked,200,100,undefined,undefined,[obstacle]);
+    expect(moveIslandAxis(limited,above,above,"y",1,false)).toEqual(above);
+  });
+  it("keeps the unmodified saved coordinate and affinity when constrained",()=>{
+    const saved={...above,x:900,edgeX:"right" as const,snapX:"right" as const};
+    const narrow={...domain,right:300};
+    const constrained=createIslandGeometry(narrow,narrow,200,100,undefined,undefined,[obstacle]);
+    expect(restoreIslandPosition(constrained,saved)).toMatchObject({x:300,y:92});
+    const result=moveIslandAxis(constrained,saved,above,"y",1,false);
+    expect(result).toEqual({...saved,y:308});
+    expect(restoreIslandPosition(constrained,result)).toMatchObject({x:300,y:308});
+  });
+});

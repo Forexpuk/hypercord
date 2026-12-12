@@ -118,6 +118,45 @@ try:
             assert pip.is_visible()
             print(f"Chromium {w}x{h}: trusted incoming drag/cancel, replacement, reload, account isolation, active/PiP avoidance and decline PASS",flush=True)
             page.close()
+        # A visible active call is a real obstacle for the incoming card.
+        # Move it into the middle of the stage, then traverse its occupied
+        # vertical interval using only trusted arrow-key events.
+        page=browser.new_page(viewport={"width":1366,"height":900},reduced_motion="reduce")
+        page.goto(url)
+        page.wait_for_function("typeof window.mountRC9IncomingDragFixture==='function'")
+        page.evaluate("window.mountRC9IncomingDragFixture()")
+        mover=page.locator("#call-incoming-move")
+        mover.wait_for(state="visible")
+        page.locator("#incoming-test-active").click()
+        active=page.locator("#call-hidden-bar")
+        active.wait_for(state="visible")
+        active_move=page.locator("#call-hidden-bar-jump")
+        active_move.press("Home")
+        for _ in range(18):
+            active_move.press("ArrowDown")
+        incoming=page.locator(".call-incoming-overlay")
+        mover.press("Home")
+        a=active.bounding_box()
+        r=incoming.bounding_box()
+        assert r["y"]>=a["y"]+a["height"]+7.5 and r["x"]<a["x"]+a["width"] and a["x"]<r["x"]+r["width"],(a,r)
+        initial_x=r["x"]
+        previous_y=r["y"]
+        crossed=False
+        for _ in range(50):
+            mover.press("ArrowUp")
+            r=incoming.bounding_box()
+            assert abs(r["x"]-initial_x)<1,(a,r)
+            assert r["y"]<=previous_y+0.1,(previous_y,r)
+            assert r["y"]>=a["y"]+a["height"]+7.5 or r["y"]+r["height"]+7.5<=a["y"],(a,r)
+            if r["y"]+r["height"]+7.5<=a["y"]:
+                crossed=True
+                break
+            previous_y=r["y"]
+        assert crossed,("Keyboard movement remained trapped below active island",a,r)
+        assert mover.evaluate("el=>el===document.activeElement")
+        assert not any(page.locator("#rc9-incoming-drag-fixture").get_attribute("data-"+action) for action in ("accepted","declined","hangup"))
+        print("Chromium trusted ArrowUp traverses active call obstacle without activating either call PASS",flush=True)
+        page.close()
         browser.close()
 finally:
     server.shutdown();server.server_close();thread.join()

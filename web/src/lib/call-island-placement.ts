@@ -187,6 +187,25 @@ export function moveIslandAxis(
   if (axis === "x") delete next.snapX;
   else delete next.snapY;
   const visible = restoreIslandPosition(geometry, next);
+  // Projection can send a 16px step inside an obstacle straight back
+  // to its near edge. Continue to the nearest legal interval along the
+  // same painted axis, without replacing the other axis's saved intent.
+  if (!snap && (visible[axis] - painted[axis]) * direction <= 0.1) {
+    const other = axis === "x" ? "y" : "x";
+    const candidates = geometry.regions.flatMap(region => {
+      const [crossMin, crossMax] = axis === "x" ? [region.top, region.bottom] : [region.left, region.right];
+      if (painted[other] < crossMin || painted[other] > crossMax) return [];
+      const [lo, hi] = axis === "x" ? [region.left, region.right] : [region.top, region.bottom];
+      const coordinate = clamp(next[axis], lo, hi);
+      return (coordinate - painted[axis]) * direction > 0.1 ? [coordinate] : [];
+    }).sort((a, b) => direction * (a - b));
+    for (const coordinate of candidates) {
+      const candidate = { ...next, [axis]: coordinate };
+      const projected = restoreIslandPosition(geometry, candidate);
+      if (Math.abs(projected[axis] - coordinate) <= 0.1 &&
+          Math.abs(projected[other] - painted[other]) <= 0.1) return candidate;
+    }
+  }
   // Only constrain the axis the user explicitly moved, never the other.
   return axis === "x" ? { ...next, x: visible.x } : { ...next, y: visible.y };
 }
