@@ -164,7 +164,6 @@ class LicensingMetadataTests(unittest.TestCase):
         for section in (
             "Upload MCP and monitor migration CLI binaries",
             "Attest release artifacts",
-            "Publish immutable versioned release",
         ):
             block = release.split(f"      - name: {section}\n", 1)[1].split("\n      - name:", 1)[0].split("\n  container-publish:", 1)[0]
             for filename in ("hypercord-go-LICENSE.txt", "hypercord-go-PATENTS.txt", "hypercord-go-THIRD_PARTY_NOTICES.txt"):
@@ -173,6 +172,15 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("hypercord-go-LICENSE.txt", checksums)
         self.assertIn("hypercord-go-PATENTS.txt", checksums)
         self.assertIn("hypercord-go-THIRD_PARTY_NOTICES.txt", checksums)
+        # Publication moved to the accepted-promotion workflow. Require the
+        # notices in the exact manifest consumed by that workflow, not an old
+        # direct publication step in the candidate builder.
+        publication = (ROOT / ".github/workflows/release-publication.yml").read_text(encoding="utf-8")
+        bundle = (ROOT / "deploy/nonproduction/release_bundle.py").read_text(encoding="utf-8")
+        self.assertIn("release_bundle.py verify", publication)
+        self.assertIn("publish_release.py", publication)
+        for filename in ("hypercord-go-LICENSE.txt", "hypercord-go-PATENTS.txt", "hypercord-go-THIRD_PARTY_NOTICES.txt"):
+            self.assertIn(f'"{filename}"', bundle)
 
     def test_equal_authors_and_draft_approval_are_recorded(self) -> None:
         authors = (ROOT / "AUTHORS.md").read_text(encoding="utf-8")

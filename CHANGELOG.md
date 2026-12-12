@@ -18,6 +18,33 @@ Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-1
 
 Architecture maintenance: [Stage 0 boundary specification and import guard](changelogs/2026-12-07-architecture-boundaries-stage0.md) (no product release).
 
+## 2026-12-12 — VPS Ingress, Backup Preflight and Environment Guards
+
+### Deployment
+
+* **deploy/nonproduction:** Add fail-closed adapter for the exact live VPS Caddyfile baseline (SHA-256 `4a53188681caf1c33199f9d1bb76c30116f7e4499445c44f50d50bb97186323b`). The renderer now accepts this exact three-site configuration, extracts and preserves the existing `gazenwagen.nexxrt.com` (static root `/srv/gazenwagen-staging/web`, SPA fallback, `/api/*`, `/ws`, `/mcp`, `/healthz`, `/captcha` backend matcher, HSTS and `X-Robots-Tag`) and `orch.nexxrt.com` (`/api/*`, `/health/*`, `/metrics` backend matcher, API to `hyper-orch-api:8080`, web to `hyper-orch-web:80`, HSTS) site blocks, injects `import strip_server_fingerprint` into each, and appends them alongside the hardened production, DEV, and STAGE routes. Any drift from the reviewed baseline fails closed. **This adapter has not been applied to the live VPS.**
+* **deploy/nonproduction/production_rollout.py:** Preflight the private backup directory, configured free-space threshold and digest-pinned backup utility before stopping PROD; revalidate STAGE, PROD and the independent approval after the image pull. The promotion E2E now verifies missing image/unsafe storage fail before downtime and backup execution failure restores only the same previous container.
+
+### Security
+
+* **deploy/nonproduction/candidate_evidence.py:** Enforce `can_admins_bypass=false` for the four deployment GitHub Environments validated by `candidate_evidence.py` (`development`, `staging`, `production-promotion`, `release-publication`). The `validate_environment()` check now fails closed when the field is missing or `true`. Existing fixtures updated with explicit `false`; regression tests added for `true` and missing field.
+
+### Tests
+
+* **deploy/nonproduction/tests/test_ingress.py:** Added `test_live_vps_adapter_preserves_existing_sites` and `test_live_vps_adapter_rejects_modified_baseline` using a synthetic fixture (no live secrets). Asserts preserved sites occur exactly once, static root, API routes, `X-Robots-Tag`, both orchestrator upstreams, header imports, and DEV/STAGE routes are present. One-byte modification of the fixture is rejected. Added a CRLF-input regression proving exact-byte hashing occurs before newline normalization. The synthetic fixture now mirrors the observed backend matchers, SPA fallback, response headers and proxy flush settings.
+* **deploy/nonproduction/tests/test_candidate_evidence.py:** Updated `test_environment_branch_and_reviewer_policy` fixture with `can_admins_bypass: false`. Added `test_environment_admin_bypass_enforcement` for explicit false (pass), true (fail), and missing (fail).
+* **deploy/nonproduction/tests/test_production_rollout.py:** Added preflight regressions for missing backup image, unsafe backup path, insufficient free space and production pre-pull order. The production-rollout Docker E2E now also verifies preflight failures occur before downtime and backup execution failure restores only the same predecessor.
+* **deploy/tests/caddy-hardening.test.sh:** Added a pinned-Caddy syntax-validation step for a generated DEV/STAGE ingress configuration built from the synthetic live-baseline fixture.
+
+### Documentation
+
+* **deploy/nonproduction/README.md:** Documented the live VPS baseline adapter, preserved existing routes, and that the adapter has not been deployed.
+* **docs/DEPLOYMENT-READINESS-2026-12-12.md** and **docs/PLAN-environment-foundation.md:** Recorded read-only findings, the preserved Caddy routes, verification results, blockers and ordered cutover gates.
+
+### Limitations
+
+* No live VPS changes were made. The adapter is covered by a synthetic fixture, pinned-Caddy validation in CI, and a read-only local render/compare against the exact installed VPS file. Hosted CI/Security on the final PR head is required. DNS for DEV/STAGE hostnames is not provisioned. Real ACME issuance/renewal, browser WebRTC over public TURN/TLS, production-schema migration and off-site SFTP/S3 backup/restore remain external acceptance checks; current tests use local or synthetic dependencies.
+
 ## [2.3.0](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/compare/v2.2.1...v2.3.0) (2026-12-07)
 
 
@@ -326,3 +353,64 @@ Architecture maintenance: [Stage 0 boundary specification and import guard](chan
 - Verify the real Go/Firefox hybrid-envelope and v1/v3 message exchange with fresh synthetic keys and ciphertexts in the opt-in browser E2E flow.
 
 See [cryptographic hardening details](changelogs/2026-12-10-crypto-hardening.md) and [the cryptographic audit](security/CRYPTOGRAPHIC_AUDIT.md).
+
+## 2026-12-12 — STAGE Lease Stale-Temp Crash Recovery
+
+### Bug Fixes
+
+- **deploy:** Fix crash-recovery defect in STAGE acceptance lease history archival where a process/power crash after successful hard-link + directory fsync but before temp file unlink left `.history-*.tmp` files behind. `_collect_valid_lease_ids()` treated all non-`.json` entries as invalid and refused future acquisitions permanently. Added `_cleanup_stale_history_temps()` helper that runs under `target_lock` to safely remove only regular non-symlink 0600 files owned by the effective user matching the exact `.history-*.tmp` pattern, then fsyncs the history directory. Fails closed on any unexpected type, ownership, or permissions.
+
+### Tests
+
+- Added regression test `test_stale_history_temp_cleanup_on_acquire` verifying crash residue cleanup, successful acquisition, and exact byte-for-byte archival of expired lease.
+- Added negative tests `test_stale_history_temp_symlink_fails_closed`, `test_stale_history_temp_wrong_mode_fails_closed`, `test_stale_history_temp_not_owned_fails_closed` verifying fail-closed behavior for suspicious temp files.
+
+### Documentation
+
+- Explicitly documented that automatic backup pruning is intentionally disabled; backups accumulate and operator must monitor disk capacity and perform manual cleanup only under a separately reviewed recovery/retention procedure.
+- Updated `docs/PLAN-artifact-retention.md` to record the independently reviewed false-positive: expired leases retain `phase='active'` in the stored record and are correctly archived based on `lease_active()` evaluating `expires_at`, so `_validate_history_record` must accept `active` and `revoked` phases. Do not restrict phase to `revoked`.
+
+See [crash recovery details](changelogs/2026-12-12-stage-lease-stale-temp-recovery.md).
+
+### Limitations
+
+- Tests use synthetic fixtures; real SSH signature verification not exercised in unit tests.
+- History validation does not re-verify cryptographic signatures on archived leases (audit-only).
+- No automated pruning or retention-days config reintroduced.
+
+### Verification (this session)
+- Nonproduction Python suite: 95 passed, 136 subtests.
+- Deployment regression: success, rollback, volume safety, architecture, no-token preflight, forced-command validation.
+- Shell syntax, `git diff --check`: passed.
+- ShellCheck v0.10.0 passed in the pinned local image, network disabled and worktree mounted read-only; host binary unavailable.
+- Source compile checks for `stage_acceptance.py`, `tests/test_stage_lease.py`, and `tests/stage_acceptance_lab.py` passed.
+- Real Docker STAGE lease/review E2E passed in a disposable project; exact archived bytes, 0700/0600 modes, evidence association, restart invalidation and authorized replacement were verified. All disposable containers, volumes, networks and synthetic temp directories were removed after the run.
+- Hosted CI/Security on PR #161 at `cf1fef18fcf0b18ec1bcfdf21cc380b7af23145e`: CI run `48888960813` and Security run `48888960989` both success; key gates include Container/Build multi-arch, ShellCheck, Terraform, SSH/sudo, Caddy/Coturn, backup/restore, DEV/STAGE isolation/recovery, production promotion/recovery, media, release immutability, Gitleaks, CodeQL (Go/JS/TS/Java/C#), dependency SBOM, YARA-X, Actions audit, High/Critical gate. PR remained draft at this historical check; the repository ruleset requires zero PR approvals and no reviewer was requested per owner policy. These checks cover the implementation head, not the current uncommitted doc-only edits.
+
+
+## 2026-12-12 — Deployment Backup Retention
+
+### Bug Fixes
+
+- **deploy:** Remove automatic age-based pruning of local backup archives and the implicit 14-day configuration. Preserve previous archives across successful and failed rollouts; require a separately approved retention/recovery policy before manual deletion. GitHub Actions artifact TTLs remain active.
+
+See [deployment backup retention details](changelogs/2026-12-12-deployment-backup-retention.md).
+
+
+## 2026-12-12 — Release Management Activation Gate
+
+### CI/CD
+
+- Gate push-triggered Release Please automation behind the explicit `RELEASE_MANAGEMENT_ENABLED=true` repository variable. With the variable absent, the job is skipped; provisioning the environment-scoped token alone does not activate release automation.
+
+
+## 2026-12-12 — Infrastructure upstream reconciliation
+
+- Preserve upstream licence notice packaging within the separately approved release bundle and maintain the immutable promotion flow.
+- See [integration details](changelogs/2026-12-12-infrastructure-upstream-reconciliation.md).
+
+
+## 2026-12-12 — Deployment review corrections
+
+- Correct legacy cached-image startup, verified pre-start recovery completion and production backup dependency installation checks.
+- See [review correction details](changelogs/2026-12-12-deployment-review-corrections.md).

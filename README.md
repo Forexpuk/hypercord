@@ -132,6 +132,10 @@ cd android
 
 ---
 
+## DEV / STAGE on one VPS
+
+See [the same-VPS environment foundation](deploy/nonproduction/README.md). It is not a live deployment or a production cutover.
+
 ## Production Deployment
 
 See [`deploy/README.md`](deploy/README.md) for the immutable GHCR rollout architecture, firewall ports (`80/tcp`, `443/tcp`, `3478/tcp+udp`, `5349/tcp`, `49160–49200/udp`), restricted SSH deployment, and backup/rollback recovery.

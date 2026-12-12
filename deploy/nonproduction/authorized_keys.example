@@ -1,0 +1,9 @@
+# Separate locked accounts, root-owned homes and authorized_keys files.
+# Root-owned homes/.ssh directories: 0755; authorized_keys: 0644.
+# Install only the corresponding line on each account; never reuse keys.
+# hypercord-dev-deploy:
+command="/usr/bin/sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-rollout.py dev",restrict ssh-ed25519 REPLACE_WITH_DEV_PUBLIC_KEY hypercord-dev
+# hypercord-stage-deploy:
+command="/usr/bin/sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-rollout.py stage",restrict ssh-ed25519 REPLACE_WITH_STAGE_PUBLIC_KEY hypercord-stage
+# hypercord-prod-deploy (only after authorized STAGE-gated cutover):
+command="/usr/bin/sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-production.py",restrict ssh-ed25519 REPLACE_WITH_PROD_PUBLIC_KEY hypercord-prod

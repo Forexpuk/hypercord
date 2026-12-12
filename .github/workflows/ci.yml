@@ -471,10 +471,55 @@ jobs:
             /mnt/deploy/rotate-turn-secret.sh /mnt/deploy/tests/turn-secret-rotation.test.sh \
             /mnt/deploy/tests/turn-secret-rotation.e2e.sh /mnt/deploy/tests/caddy-hardening.test.sh \
             /mnt/deploy/offsite-backup.sh /mnt/deploy/tests/offsite-backup.test.sh \
-            /mnt/scripts/install-server.sh /mnt/scripts/install-client.sh
+            /mnt/scripts/install-server.sh /mnt/scripts/install-client.sh \
+            /mnt/deploy/nonproduction/smoke.sh /mnt/deploy/nonproduction/vps-smoke.sh \
+            /mnt/deploy/nonproduction/ingress-smoke.sh /mnt/deploy/nonproduction/media-lab-smoke.sh
 
       - name: Validate Bash syntax
         run: bash -n deploy/remote-deploy.sh deploy/production-ssh-smoke.sh deploy/tests/remote-deploy.test.sh scripts/install-server.sh scripts/install-client.sh deploy/render-coturn-config.sh deploy/migrate-turn-secret.sh deploy/tests/turn-secret-migration.test.sh deploy/rotate-turn-secret.sh deploy/tests/turn-secret-rotation.test.sh deploy/tests/turn-secret-rotation.e2e.sh scripts/scan-yara.sh
+
+      - name: Set up Terraform for provider-free inventory checks
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.13.5
+          terraform_wrapper: false
+
+      - name: Check single-VPS Terraform inventory
+        working-directory: infra/terraform/inventory
+        env:
+          CHECKPOINT_DISABLE: "1"
+          TF_IN_AUTOMATION: "1"
+        run: |
+          terraform fmt -check -recursive
+          terraform init -backend=false -input=false
+          terraform validate
+          terraform test
+
+      - name: Test Terraform import-only admission and local state safety
+        env:
+          CHECKPOINT_DISABLE: "1"
+          TF_IN_AUTOMATION: "1"
+        run: |
+          python3 -m unittest discover -s infra/terraform/tests -p 'test_*.py'
+          python3 infra/terraform/tests/import-plan-e2e.py
+
+      - name: Validate nonproduction ingress, media inventory and Compose boundaries
+        run: python3 -m unittest discover -s deploy/nonproduction/tests -v
+
+      - name: Test actual isolated nonproduction SSH and sudo boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --pull -f deploy/nonproduction/tests/Dockerfile.ssh-boundary -t hypercord:ssh-boundary-test deploy/nonproduction/tests
+          docker run --rm --user 0:0 --network none --hostname hypercord-ssh-lab \
+            --mount "type=bind,src=$PWD/deploy/nonproduction,dst=/test,readonly" \
+            hypercord:ssh-boundary-test bash /test/tests/ssh-boundary-e2e.sh
+
+      - name: Set up Go for the dependency-free Caddy test fixture
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache: false
 
       - name: Test Caddy runtime hardening
         run: bash deploy/tests/caddy-hardening.test.sh
@@ -551,6 +596,32 @@ jobs:
             sha256sum -c SHA256SUMS
             test -s /app/web/out/fonts/OFL.txt
           '
+
+      - name: Test isolated DEV and STAGE projects on one Docker host
+        run: |
+          image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"
+          bash deploy/nonproduction/vps-smoke.sh "$image_id"
+
+      - name: Test persistent nonproduction rollout and isolated recovery
+        run: |
+          image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"
+          python3 deploy/nonproduction/tests/rollout-e2e.py "$image_id"
+
+      - name: Test STAGE-gated production transaction and recovery
+        run: |
+          image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"
+          python3 deploy/nonproduction/tests/production-rollout-e2e.py "$image_id"
+
+      - name: Test three-contour HTTPS routing and access boundaries
+        run: |
+          image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"
+          bash deploy/nonproduction/ingress-smoke.sh "$image_id"
+          bash deploy/nonproduction/tests/preserved-ingress-smoke.sh
+
+      - name: Test private DEV and STAGE media services
+        run: |
+          image_id="$(docker image inspect hypercord:ci --format '{{.Id}}')"
+          bash deploy/nonproduction/media-lab-smoke.sh "$image_id"
 
       - name: Test TURN secret rotation with real Docker containers
         run: sudo bash deploy/tests/turn-secret-rotation.e2e.sh

@@ -1,0 +1,182 @@
+name: Accepted release publication
+
+on:
+  workflow_dispatch:
+    inputs:
+      promotion_run_id:
+        description: Completed STAGE-gated production promotion run ID
+        required: true
+        type: string
+      promotion_run_attempt:
+        description: Latest successful production promotion attempt
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Do not publish historical rolling aliases concurrently with a PROD promotion.
+concurrency:
+  group: hypercord-production-deploy
+  cancel-in-progress: false
+
+jobs:
+  verify-promotion:
+    name: Verify completed promotion and publication policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      evidence: ${{ steps.evidence.outputs.evidence }}
+    steps:
+      - name: Require authorized main dispatch and explicit activation
+        env:
+          ENABLED: ${{ vars.RELEASE_PUBLICATION_ENABLED }}
+          LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$ENABLED" == true && "$LEGACY_PROD" != true ]] || {
+            echo '::error::Accepted release publication is not enabled.'
+            exit 1
+          }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve exact completed production promotion
+        id: evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROMOTION_RUN: ${{ inputs.promotion_run_id }}
+          PROMOTION_ATTEMPT: ${{ inputs.promotion_run_attempt }}
+        run: |
+          set -euo pipefail
+          python3 deploy/nonproduction/publication_evidence.py "$PROMOTION_RUN" "$PROMOTION_ATTEMPT" "$RUNNER_TEMP/publication.json"
+          printf 'evidence=%s\n' "$(jq -c . "$RUNNER_TEMP/publication.json")" >> "$GITHUB_OUTPUT"
+
+  publish-image-aliases:
+    name: Publish accepted immutable server aliases
+    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: [verify-promotion]
+    environment:
+      name: release-publication
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Reverify production evidence and reserved Git tag after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROMOTION_RUN: ${{ inputs.promotion_run_id }}
+          PROMOTION_ATTEMPT: ${{ inputs.promotion_run_attempt }}
+          VERIFIED_EVIDENCE: ${{ needs.verify-promotion.outputs.evidence }}
+          ENABLED: ${{ vars.RELEASE_PUBLICATION_ENABLED }}
+          LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}
+        run: |
+          set -euo pipefail
+          [[ "$ENABLED" == true && "$LEGACY_PROD" != true ]]
+          python3 deploy/nonproduction/publication_evidence.py "$PROMOTION_RUN" "$PROMOTION_ATTEMPT" "$RUNNER_TEMP/publication.json"
+          [[ "$(jq -c . "$RUNNER_TEMP/publication.json")" == "$VERIFIED_EVIDENCE" ]]
+          python3 deploy/nonproduction/publish_release.py "$RUNNER_TEMP/publication.json" "$RUNNER_TEMP" --preflight
+
+      - name: Promote scanned digest to version and commit tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ghcr.io/nexxrt/hypercord
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d)"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          export IMAGE_DIGEST RELEASE_TAG RELEASE_SHA
+          IMAGE_DIGEST="$(jq -er '.publication.candidate.index_digest' "$RUNNER_TEMP/publication.json")"
+          RELEASE_TAG="$(jq -er '.publication.candidate.release_tag' "$RUNNER_TEMP/publication.json")"
+          RELEASE_SHA="$(jq -er '.publication.candidate.source_sha' "$RUNNER_TEMP/publication.json")"
+          bash deploy/nonproduction/verify-release-provenance.sh "oci://$IMAGE@$IMAGE_DIGEST" "$RELEASE_SHA"
+          bash deploy/nonproduction/publish-image-aliases.sh
+
+  publish-clients:
+    name: Publish independently accepted client artifacts
+    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: [verify-promotion]
+    environment:
+      name: release-publication
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Reverify promotion and identify exact prepared client bundle
+        id: bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROMOTION_RUN: ${{ inputs.promotion_run_id }}
+          PROMOTION_ATTEMPT: ${{ inputs.promotion_run_attempt }}
+          VERIFIED_EVIDENCE: ${{ needs.verify-promotion.outputs.evidence }}
+          ENABLED: ${{ vars.RELEASE_PUBLICATION_ENABLED }}
+          LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}
+        run: |
+          set -euo pipefail
+          [[ "$ENABLED" == true && "$LEGACY_PROD" != true ]]
+          python3 deploy/nonproduction/publication_evidence.py "$PROMOTION_RUN" "$PROMOTION_ATTEMPT" "$RUNNER_TEMP/bundle.json" --bundle
+          [[ "$(jq -c '{publication}' "$RUNNER_TEMP/bundle.json")" == "$VERIFIED_EVIDENCE" ]]
+          printf 'artifact_id=%s\n' "$(jq -er '.bundle_id' "$RUNNER_TEMP/bundle.json")" >> "$GITHUB_OUTPUT"
+          printf 'release_run=%s\n' "$(jq -er '.publication.promotion_run_id' "$RUNNER_TEMP/bundle.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Download exact prepared client bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.bundle.outputs.artifact_id }}
+          github-token: ${{ github.token }}
+          repository: Forexpuk/hypercord
+          run-id: ${{ steps.bundle.outputs.release_run }}
+          path: ${{ runner.temp }}/release-bundle
+          merge-multiple: true
+          digest-mismatch: error
+
+      - name: Verify approved manifest and its provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          jq -c '.publication.candidate' "$RUNNER_TEMP/bundle.json" > "$RUNNER_TEMP/candidate.json"
+          manifest_digest="$(jq -er '.publication.client_artifacts_digest' "$RUNNER_TEMP/bundle.json")"
+          release_sha="$(jq -er '.publication.candidate.source_sha' "$RUNNER_TEMP/bundle.json")"
+          python3 deploy/nonproduction/release_bundle.py verify "$RUNNER_TEMP/release-bundle" "$RUNNER_TEMP/candidate.json" "$manifest_digest"
+          bash deploy/nonproduction/verify-release-provenance.sh "$RUNNER_TEMP/release-bundle/release-manifest.json" "$release_sha"
+
+      - name: Recheck exact evidence before publishing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROMOTION_RUN: ${{ inputs.promotion_run_id }}
+          PROMOTION_ATTEMPT: ${{ inputs.promotion_run_attempt }}
+        run: |
+          set -euo pipefail
+          python3 deploy/nonproduction/publication_evidence.py "$PROMOTION_RUN" "$PROMOTION_ATTEMPT" "$RUNNER_TEMP/bundle-recheck.json" --bundle
+          cmp "$RUNNER_TEMP/bundle.json" "$RUNNER_TEMP/bundle-recheck.json"
+
+      - name: Publish immutable versioned release then rolling aliases
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PUBLICATION_TOKEN }}
+        run: python3 deploy/nonproduction/publish_release.py "$RUNNER_TEMP/bundle.json" "$RUNNER_TEMP/release-bundle"

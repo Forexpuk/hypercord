@@ -1,5 +1,8 @@
 import json
 import re
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,6 +15,116 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
     def setUp(self):
         self.config = json.loads((ROOT / 'release-please-config.json').read_text(encoding='utf-8'))
         self.manifest = json.loads((ROOT / '.release-please-manifest.json').read_text(encoding='utf-8'))
+
+    def test_release_dispatch_rejects_tag_at_a_different_commit(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        step = workflow.split('      - name: Resolve and validate selected release tag\n', 1)[1]
+        body = step.split('        run: |\n', 1)[1].split('\n\n      - name:', 1)[0]
+        script = '\n'.join(line[10:] for line in body.splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            repo = Path(temp)
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=repo, text=True, stderr=subprocess.DEVNULL).strip()
+            git('init', '-q')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'release')
+            release_sha = git('rev-parse', 'HEAD')
+            git('tag', 'v1.2.3')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'later main')
+            later_sha = git('rev-parse', 'HEAD')
+            output = repo / 'output'
+            env = dict(os.environ, GITHUB_REF='refs/heads/main', REQUESTED_TAG='v1.2.3', GITHUB_OUTPUT=str(output))
+            good = subprocess.run(['bash', '-c', script], cwd=repo, env=dict(env, GITHUB_SHA=release_sha), capture_output=True, text=True)
+            self.assertEqual(good.returncode, 0, good.stderr + good.stdout)
+            self.assertIn(f'release_sha={release_sha}', output.read_text())
+            output.unlink()
+            bad = subprocess.run(['bash', '-c', script], cwd=repo, env=dict(env, GITHUB_SHA=later_sha), capture_output=True, text=True)
+            self.assertNotEqual(bad.returncode, 0, bad.stdout)
+            self.assertFalse(output.exists(), 'A mismatched tag must not produce authorized release outputs')
+            for expected in (later_sha, 'invalid'):
+                refused = subprocess.run(['bash', '-c', script], cwd=repo,
+                    env=dict(env, GITHUB_SHA=release_sha, EXPECTED_SOURCE_SHA=expected), capture_output=True, text=True)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertFalse(output.exists())
+            exact = subprocess.run(['bash', '-c', script], cwd=repo,
+                env=dict(env, GITHUB_SHA=release_sha, EXPECTED_SOURCE_SHA=release_sha), capture_output=True, text=True)
+            self.assertEqual(exact.returncode, 0, exact.stderr + exact.stdout)
+
+    def test_manager_tracks_only_returned_dispatch_run(self):
+        workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
+        step = workflow.split('      - name: Dispatch and verify the candidate build pipeline\n', 1)[1]
+        body = step.split('        run: |\n', 1)[1].split('\n\n      - name:', 1)[0]
+        script = '\n'.join(line[10:] for line in body.splitlines())
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            fake = root / 'gh'
+            fake.write_text("""#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+args = sys.argv[1:]
+with Path(os.environ['TRACE']).open('a') as out:
+    out.write(json.dumps(args) + '\\n')
+sha = 'a' * 40
+if 'git/ref/tags/v1.2.3' in ' '.join(args):
+    print(json.dumps({'object': {'type': 'commit', 'sha': sha}}))
+elif any(arg.endswith('/dispatches') for arg in args):
+    assert '-H' in args and 'X-GitHub-Api-Version: 2026-03-10' in args
+    body = json.load(sys.stdin)
+    assert body == {'ref': 'main', 'inputs': {'release_tag': 'v1.2.3', 'expected_source_sha': sha}}
+    print(os.environ['DISPATCH_REPLY'])
+elif any(arg.endswith('/actions/runs/42') for arg in args):
+    calls = [json.loads(line) for line in Path(os.environ['TRACE']).read_text().splitlines()]
+    watched = any(c[:3] == ['run', 'watch', '42'] for c in calls)
+    print(os.environ['FINAL_REPLY'] if watched else os.environ['RUN_REPLY'])
+elif args[:3] == ['run', 'watch', '42']:
+    sys.exit(0)
+else:
+    sys.exit(1)
+""")
+            # Keep polling deterministic and avoid delays in negative fixtures.
+            (root / 'sleep').write_text('#!/bin/sh\nexit 0\n')
+            fake.chmod(0o700)
+            (root / 'sleep').chmod(0o700)
+            trace = root / 'trace'
+            sha = 'a' * 40
+            run = {'id': 42, 'head_sha': sha, 'head_branch': 'main', 'event': 'workflow_dispatch',
+                   'path': '.github/workflows/release.yml', 'repository': {'full_name': 'Forexpuk/hypercord'},
+                   'head_repository': {'full_name': 'Forexpuk/hypercord'}, 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success'}
+            dispatch = {'workflow_run_id': 42}
+            env = dict(os.environ, PATH=temp + ':' + os.environ['PATH'], TRACE=str(trace),
+                       GITHUB_REPOSITORY='Forexpuk/hypercord', GITHUB_SHA='b'*40,
+                       RELEASE_TAG='v1.2.3', DISPATCH_REPLY=json.dumps(dispatch), RUN_REPLY=json.dumps(run), FINAL_REPLY=json.dumps(run))
+            for reply, metadata, accepted in ((dispatch, run, True), ({}, run, False),
+                    ({'workflow_run_id': '42'}, run, False), (dispatch, dict(run, head_sha='b'*40), False),
+                    (dispatch, dict(run, id=43), False), (dispatch, dict(run, path='.github/workflows/ci.yml'), False),
+                    (dispatch, dict(run, head_branch='other'), False), (dispatch, dict(run, run_attempt=2), False)):
+                with self.subTest(reply=reply, metadata=metadata):
+                    trace.write_text('')
+                    result = subprocess.run(['bash', '-c', script], cwd=root,
+                        env=dict(env, DISPATCH_REPLY=json.dumps(reply), RUN_REPLY=json.dumps(metadata)),
+                        capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+                    calls = [json.loads(line) for line in trace.read_text().splitlines()]
+                    self.assertEqual(any(c[:3] == ['run', 'watch', '42'] for c in calls), accepted)
+                    self.assertFalse(any(c[:2] == ['run', 'list'] for c in calls))
+            for final in (dict(run, run_attempt=2), dict(run, conclusion='failure'), dict(run, status='in_progress')):
+                with self.subTest(final=final):
+                    trace.write_text('')
+                    result = subprocess.run(['bash', '-c', script], cwd=root,
+                        env=dict(env, FINAL_REPLY=json.dumps(final)), capture_output=True, text=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    calls = [json.loads(line) for line in trace.read_text().splitlines()]
+                    self.assertTrue(any(c[:3] == ['run', 'watch', '42'] for c in calls))
+
+    def test_release_manager_opt_in_requires_exact_lowercase_true(self):
+        workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
+        step = workflow.split('      - name: Require exact lowercase release opt-in\n', 1)[1]
+        body = step.split('        run: |\n', 1)[1].split('\n\n      - name:', 1)[0]
+        script = '\n'.join(line[10:] for line in body.splitlines())
+        for value, expected in (('true', 0), ('TRUE', 1), ('True', 1), (' true', 1), ('false', 1), ('', 1)):
+            with self.subTest(value=value):
+                result = subprocess.run(['bash', '-c', script],
+                    env=dict(os.environ, RELEASE_MANAGEMENT_ENABLED=value), capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
     def test_release_please_manifest_tracks_the_canonical_product_version(self):
         self.assertEqual(self.manifest, {'.': read_version(ROOT)})
@@ -51,13 +164,15 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         for required in (
             'branches: [main]',
             'workflow_dispatch:',
+            "if: ${{ vars.RELEASE_MANAGEMENT_ENABLED == 'true' }}",
             'actions: write',
             'contents: write',
             'pull-requests: write',
             'gh workflow run ci.yml',
             'gh workflow run security.yml',
-            'gh workflow run release.yml',
-            '--ref main -f release_tag="$RELEASE_TAG"',
+            'actions/workflows/release.yml/dispatches',
+            'X-GitHub-Api-Version: 2026-03-10',
+            'expected_source_sha:$sha',
             'gh run watch',
             'local baseline="$2"',
             'databaseId > $baseline',
@@ -125,14 +240,53 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:', image_env)
         self.assertIn('org.opencontainers.image.source=\"https://github.com/nexxrt/safkjkgfasgfkdjalkaffa\"', dockerfile)
 
-    def test_server_image_publish_and_deploy_do_not_depend_on_client_signing(self):
+    def test_production_promotion_requires_verified_candidate_and_protected_job(self):
+        workflow = (ROOT / '.github/workflows/production-promotion.yml').read_text(encoding='utf-8')
+        release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        ci = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        self.assertIn('candidate_run_id:', workflow)
+        self.assertIn('candidate_run_attempt:', workflow)
+        self.assertNotIn('image_digest:', workflow)
+        self.assertIn('PRODUCTION_PROMOTION_ENABLED', workflow)
+        self.assertEqual(workflow.count('LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}'), 2)
+        self.assertIn('needs: [verify-candidate]', workflow)
+        self.assertIn('name: production-promotion', workflow)
+        self.assertIn('Reverify candidate and policy after Environment approval', workflow)
+        self.assertEqual(workflow.count('candidate_evidence.py verify'), 3)
+        self.assertIn('CANDIDATE_RECORD: ${{ needs.verify-candidate.outputs.candidate }}', workflow)
+        self.assertIn('PROD_APPROVAL_SHA256: ${{ secrets.PROD_APPROVAL_SHA256 }}', workflow)
+        self.assertNotIn('self-hosted', workflow)
+        self.assertNotIn('continue-on-error', workflow)
+        self.assertNotIn('always()', workflow)
+        self.assertNotIn('docker build', workflow)
+        self.assertNotIn('secrets.PRODUCTION_', workflow)
+        for text in (ci, release):
+            self.assertIn('python3 deploy/nonproduction/tests/production-rollout-e2e.py', text)
+
+    def test_release_refuses_legacy_direct_production_before_candidate_build(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        self.assertNotIn('  deploy-production:', workflow)
+        self.assertNotIn('  production-ssh-smoke:', workflow)
+        self.assertNotIn('secrets.PRODUCTION_', workflow)
+        self.assertNotIn('"deploy $GITHUB_ACTOR $IMAGE_DIGEST"', workflow)
+        marker = '      - name: Refuse legacy direct production deployment\n'
+        self.assertLess(workflow.index(marker), workflow.index('      - name: Checkout full history'))
+        block = workflow.split(marker, 1)[1].split('\n\n      - name:', 1)[0]
+        self.assertIn('LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}', block)
+        body = block.split('        run: |\n', 1)[1]
+        script = '\n'.join(line[10:] for line in body.splitlines())
+        for flag, expected in (('', 0), ('false', 0), ('true', 1)):
+            with self.subTest(flag=flag):
+                result = subprocess.run(['bash', '-euo', 'pipefail', '-c', script],
+                                        env=dict(os.environ, LEGACY_PROD=flag),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_server_candidate_build_does_not_depend_on_client_signing(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         container_job = workflow.split('  container-publish:', 1)[1].split('  publish:', 1)[0]
-        deploy_job = workflow.split('  deploy-production:', 1)[1]
         container_needs = next(line.strip() for line in container_job.splitlines() if line.strip().startswith('needs:'))
-        deploy_needs = next(line.strip() for line in deploy_job.splitlines() if line.strip().startswith('needs:'))
         self.assertEqual(container_needs, 'needs: [validate-tag, ci, security]')
-        self.assertEqual(deploy_needs, 'needs: [validate-tag, ci, security, container-publish, production-ssh-smoke]')
 
     def test_deployment_ssh_uses_exact_root_owned_sudo_command(self):
         authorized_keys = (ROOT / 'deploy/authorized_keys.example').read_text(encoding='utf-8')
@@ -142,22 +296,132 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('hypercord-deploy ALL=(root) NOPASSWD: /usr/local/sbin/hypercord-deploy ""', sudoers)
         self.assertNotIn('docker', sudoers.lower())
 
-    def test_release_workflow_requires_versioned_tag_and_scans_before_promotion(self):
+    def test_candidate_runtime_uses_published_digest_before_evidence(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        job = workflow.split('  candidate-runtime:\n', 1)[1]
+        self.assertIn('needs: [validate-tag, ci, security, container-publish]', job)
+        self.assertIn('packages: read', job)
+        self.assertNotIn('secrets.', job)
+        self.assertNotIn('docker build', job)
+        self.assertIn('IMAGE_DIGEST: ${{ needs.container-publish.outputs.digest }}', job)
+        self.assertIn('ref: ${{ needs.validate-tag.outputs.release_sha }}', job)
+        self.assertIn('docker pull --platform linux/amd64 "$image"', job)
+        self.assertIn('ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST', job)
+        for script in ('vps-smoke.sh', 'ingress-smoke.sh', 'media-lab-smoke.sh'):
+            self.assertIn(f'bash deploy/nonproduction/{script} "$IMAGE_ID"', job)
+        self.assertNotIn('continue-on-error', job)
+
+    def test_nonproduction_workflow_consumes_verified_candidate_not_user_digest(self):
+        workflow = (ROOT / '.github/workflows/nonproduction-rollout.yml').read_text(encoding='utf-8')
+        release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        self.assertIn('candidate_run_id:', workflow)
+        self.assertIn('candidate_run_attempt:', workflow)
+        self.assertNotIn('image_digest:', workflow)
+        self.assertIn('NONPRODUCTION_DEPLOY_ENABLED', workflow)
+        self.assertEqual(workflow.count('LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}'), 3)
+        self.assertIn('refs/heads/main', workflow)
+        self.assertIn('needs: [verify-candidate, deploy-development]', workflow)
+        self.assertEqual(workflow.count('CANDIDATE_RECORD: ${{ needs.verify-candidate.outputs.candidate }}'), 2)
+        self.assertEqual(workflow.count('Recheck environment policy and candidate attempt after approval'), 2)
+        self.assertIn('name: development', workflow)
+        self.assertIn('name: staging', workflow)
+        self.assertNotIn('secrets.PRODUCTION_', workflow)
+        self.assertNotIn('always()', workflow)
+        self.assertNotIn('continue-on-error', workflow)
+        self.assertNotIn('self-hosted', workflow)
+        self.assertIn('group: nonproduction-rollout-', workflow)
+        runtime = release.split('  candidate-runtime:\n', 1)[1]
+        self.assertLess(runtime.index('Run disposable same-host'), runtime.index('Record verified candidate evidence'))
+        self.assertLess(runtime.index('Record verified candidate evidence'), runtime.index('Upload immutable candidate evidence'))
+        self.assertIn('release-candidate-${{ github.run_id }}-${{ github.run_attempt }}', runtime)
+
+    def test_reusable_candidate_tag_is_created_only_after_both_security_scans(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        build = workflow.split('      - name: Build and publish immutable release image\n', 1)[1].split('      - name: Verify candidate index', 1)[0]
+        self.assertIn('attempt_tag="candidate-$release_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"', build)
+        self.assertIn('candidate_tag="candidate-verified-$release_sha"', build)
+        self.assertIn('--tag "$IMAGE:$attempt_tag"', build)
+        self.assertNotIn('--tag "$IMAGE:$candidate_tag"', build)
+        verified = workflow.index('      - name: Verify trusted OCI build provenance including reuse')
+        scan = workflow.index('      - name: Scan both published image platforms by immutable digest')
+        reusable = workflow.index('      - name: Publish verified reusable candidate tag after security scans')
+        alpine = workflow.index('      - name: Record Alpine source provenance for both candidate platforms')
+        self.assertLess(verified, scan)
+        self.assertLess(scan, reusable)
+        self.assertLess(reusable, alpine)
+        self.assertIn('candidate-verified-$RELEASE_SHA', workflow[reusable:alpine])
+        self.assertNotIn('candidate-$RELEASE_SHA', workflow[reusable:alpine])
+
+    def test_release_workflow_builds_only_candidates_and_requires_provenance(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        publication = (ROOT / '.github/workflows/release-publication.yml').read_text(encoding='utf-8')
+        aliases = (ROOT / 'deploy/nonproduction/publish-image-aliases.sh').read_text(encoding='utf-8')
         self.assertIn('workflow_dispatch:', workflow)
         self.assertIn('release_tag:', workflow)
         self.assertIn('Release workflows must be dispatched from main', workflow)
-        self.assertIn('environment: release-management', workflow)
-        build = workflow.index('candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT')
+        self.assertIn('environment: release-candidate', workflow)
+        build = workflow.index('candidate-$release_sha')
         scan = workflow.index('Scan both published image platforms by immutable digest')
-        promote = workflow.index('Promote scanned digest to version and commit tags')
-        self.assertLess(build, scan)
-        self.assertLess(scan, promote)
-        self.assertIn('Refusing to overwrite immutable tag', workflow)
-        self.assertIn('Preflight every target before writing any tag', workflow)
+        attest = workflow.index('Attest only newly built immutable OCI candidate')
+        verify = workflow.index('Verify trusted OCI build provenance including reuse')
+        self.assertLess(build, attest)
+        self.assertLess(attest, verify)
+        self.assertLess(verify, scan)
+        self.assertIn("if: ${{ steps.build.outputs.fresh == 'true' }}", workflow)
+        self.assertNotIn('Promote scanned digest to version and commit tags', workflow)
+        self.assertNotIn('softprops/action-gh-release', workflow)
+        self.assertNotIn('git push --force', workflow)
+        self.assertNotIn('contents: write', workflow)
+        self.assertIn('release-bundle-${{ github.run_id }}-${{ github.run_attempt }}', workflow)
+        self.assertIn('publish-image-aliases.sh', publication)
+        self.assertIn('Refusing to overwrite immutable tag', aliases)
+        self.assertIn('Preflight every target before writing any tag', aliases)
         self.assertIn('Require the Release Please draft release', workflow)
         self.assertIn('cache-disabled: true', workflow)
-        self.assertIn('release(tagName:$tag){description}', workflow)
+        self.assertEqual(workflow.count('secrets.RELEASE_DRAFT_READ_TOKEN'), 2)
+        self.assertNotIn('secrets.RELEASE_PLEASE_TOKEN', workflow)
+        self.assertNotIn('secrets.RELEASE_MANAGEMENT_TOKEN', workflow)
+        self.assertIn('read-release-draft.sh', workflow)
+
+    def test_final_publication_requires_completed_production_evidence_and_independent_gates(self):
+        publication = (ROOT / '.github/workflows/release-publication.yml').read_text(encoding='utf-8')
+        promotion = (ROOT / '.github/workflows/production-promotion.yml').read_text(encoding='utf-8')
+        self.assertIn('promotion_run_id:', publication)
+        self.assertIn('promotion_run_attempt:', publication)
+        self.assertNotIn('image_digest:', publication)
+        self.assertIn('RELEASE_PUBLICATION_ENABLED', publication)
+        self.assertIn('group: hypercord-production-deploy', publication)
+        self.assertIn('group: hypercord-production-deploy', promotion)
+        self.assertEqual(publication.count('needs: [verify-promotion]'), 2)
+        self.assertEqual(publication.count('name: release-publication'), 2)
+        self.assertIn('artifact-ids: ${{ steps.bundle.outputs.artifact_id }}', publication)
+        self.assertIn('digest-mismatch: error', publication)
+        self.assertIn('release_bundle.py verify', publication)
+        self.assertEqual(publication.count('verify-release-provenance.sh'), 2)
+        self.assertNotIn('docker build', publication)
+        self.assertNotIn('continue-on-error', publication)
+        self.assertNotIn('always()', publication)
+        self.assertNotIn('PROD_PROMOTION_SSH_KEY', publication)
+        self.assertIn('release-promotion-${{ github.run_id }}-${{ github.run_attempt }}', promotion)
+        self.assertIn('Upload public build-only promotion evidence', promotion)
+
+    def test_promotion_retains_verified_evidence_before_host_mutation(self):
+        workflow = (ROOT / '.github/workflows/production-promotion.yml').read_text(encoding='utf-8')
+        ordered = ('Resolve exact release bundle for retention', 'Download original client bundle for retention',
+                   'Verify retained client manifest and provenance', 'Retain authenticated candidate record',
+                   'Retain exact client bundle', 'Confirm retained evidence before production mutation',
+                   'Promote exact candidate through host-side signed acceptance gate',
+                   'Upload public build-only promotion evidence')
+        positions = [workflow.index('      - name: ' + step) for step in ordered]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(workflow.count('retention-days: 90'), 2)
+        self.assertIn('retention-days: 30', workflow)
+        self.assertIn('digest-mismatch: error', workflow)
+        self.assertIn('RETAINED_MANIFEST_DIGEST: ${{ steps.retained-manifest.outputs.digest }}', workflow)
+        self.assertNotIn('PROD_PROMOTION_SSH_KEY', workflow[:positions[-2]])
+        publication = (ROOT / '.github/workflows/release-publication.yml').read_text(encoding='utf-8')
+        self.assertIn(".publication.promotion_run_id", publication)
+        self.assertNotIn(".publication.candidate.run_id", publication)
 
     def test_monitor_migration_artifacts_are_built_attested_and_published(self):
         release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
@@ -166,11 +430,13 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         for arch in ('amd64', 'arm64'):
             name = f'hypercord-monitor-migrate-linux-{arch}'
             self.assertIn(f'GOARCH={arch} go build -trimpath -ldflags="-s -w" -o ../release/{name} ./cmd/monitor-migrate', release)
-            for section in ('Upload MCP and monitor migration CLI binaries', 'Attest release artifacts', 'Publish immutable versioned release'):
+            for section in ('Upload MCP and monitor migration CLI binaries', 'Attest release artifacts'):
                 block = release.split(f'      - name: {section}\n', 1)[1].split('\n      - name:', 1)[0].split('\n  container-publish:', 1)[0]
                 self.assertIn(f'release/{name}', block)
             checksums = release.split('      - name: Generate artifact checksums\n', 1)[1].split('\n      - name:', 1)[0]
             self.assertIn(name, checksums)
+            bundle = (ROOT / 'deploy/nonproduction/release_bundle.py').read_text(encoding='utf-8')
+            self.assertIn(name, bundle)
         self.assertIn('-o /out/hypercord-monitor-migrate ./cmd/monitor-migrate', dockerfile)
         self.assertIn('COPY --from=server-builder /out/hypercord-monitor-migrate /app/hypercord-monitor-migrate', dockerfile)
         self.assertIn('CMD ["/app/hypercord-server"]', dockerfile)
@@ -184,17 +450,14 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
 
     def test_production_ssh_smoke_is_tag_scoped_and_uses_only_a_no_token_probe(self):
         release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
-        smoke_job = release.split('  production-ssh-smoke:\n', 1)[1].split('\n  deploy-production:', 1)[0]
         ci_workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         manual = (ROOT / '.github/workflows/production-smoke.yml').read_text(encoding='utf-8')
         action = (ROOT / '.github/actions/production-ssh-smoke/action.yml').read_text(encoding='utf-8')
         smoke_script = (ROOT / 'deploy/production-ssh-smoke.sh').read_text(encoding='utf-8')
 
         self.assertNotIn('production-ssh-smoke:', ci_workflow)
-        self.assertIn("if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}", smoke_job)
-        self.assertIn('needs: [validate-tag, ci, security]', smoke_job)
-        self.assertIn('name: production', smoke_job)
-        self.assertIn('uses: ./.github/actions/production-ssh-smoke', smoke_job)
+        self.assertNotIn('production-ssh-smoke:', release)
+        self.assertNotIn('secrets.PRODUCTION_', release)
 
         self.assertIn('workflow_dispatch:', manual)
         self.assertIn('[[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF" == refs/tags/v* ]]', manual)
@@ -226,7 +489,9 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         for required in (
             'Build and publish immutable release image',
             'Promote scanned digest to version and commit tags',
-            'candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT',
+            'candidate-verified-$GITHUB_SHA',
+            'Verify retry before promotion reuses the candidate without rebuilding',
+            'Conflicting existing release aliases',
             'Refusing to overwrite immutable tag',
             'Promotion partially created the version tag',
             'registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373',

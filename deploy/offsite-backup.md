@@ -34,7 +34,21 @@ bash /path/to/approved/deploy/offsite-backup.sh \
   /etc/hypercord-backup/repository /etc/hypercord-backup/password
 ```
 
-Replace `YYYYMMDDTHHMMSSZ` with the actual archive timestamp. The helper acquires the existing deployment lock in shared non-blocking mode, stages a private stable copy (reflink when supported), releases the deployment lock before network I/O, validates the tar archive, and invokes restic with the archive on stdin. Allow enough local space for one extra archive when reflinks are unavailable. A deployment attempting to start during the short staging operation may fail its non-blocking lock and must be retried. No archive is deleted by the helper. Any non-zero restic status is a failure, including partial backups; do not mark the archive as protected on such a result. Interrupted temporary staging directories must be inspected and removed only when no backup process uses them.
+Replace `YYYYMMDDTHHMMSSZ` with the actual archive timestamp.
+
+For the STAGE-gated production transaction, the archive is instead named
+`data-<eight-character-suffix>.tar.gz` and the private
+`/etc/hypercord/production/promotion.json` backup record contains its
+relative path, SHA-256 and (for newly generated archives) capture timestamp.
+Supply the exact archive basename and recorded 64-character lowercase
+hexadecimal SHA-256 as the fifth argument. The new name format requires
+that checksum; the legacy timestamp format remains compatible with four
+arguments. The checksum is checked on the staged copy before any restic
+upload. Select the actual record under trusted operator custody; do not
+compute a new checksum of an unknown archive to bypass this verification.
+This helper is still scoped to the production application directory and
+its existing `deploy/.deploy.lock`; it is not a shared-contour backup
+scheduler. The helper acquires the existing deployment lock in shared non-blocking mode, stages a private stable copy (reflink when supported), releases the deployment lock before network I/O, validates the tar archive, and invokes restic with the archive on stdin. Allow enough local space for one extra archive when reflinks are unavailable. A deployment attempting to start during the short staging operation may fail its non-blocking lock and must be retried. No archive is deleted by the helper. Any non-zero restic status is a failure, including partial backups; do not mark the archive as protected on such a result. Interrupted temporary staging directories must be inspected and removed only when no backup process uses them.
 
 Schedule repeated transfers only after provisioning the destination and agreeing on source snapshot freshness, monitoring and recovery objectives. Avoid overlapping scheduled runs and do not put remote retention/prune credentials on the source host.
 
@@ -68,4 +82,4 @@ Inspect archive entries before extraction; do not extract untrusted archives as 
 
 ## Regression test
 
-`bash deploy/tests/offsite-backup.test.sh` uses a disposable local restic repository, synthetic SQLite data and a binary attachment, not production credentials or data. It verifies a full repository read, byte-identical archive recovery, SQLite integrity and content, attachment recovery, and failure on an unavailable repository, wrong password, unsafe archive permissions, a concurrent deployment, a symlink archive and corrupt gzip. The test does not verify the actual off-site endpoint, transport configuration, remote retention or full application disaster recovery.
+`bash deploy/tests/offsite-backup.test.sh` uses a disposable local restic repository, synthetic SQLite data and a binary attachment, not production credentials or data. It verifies a full repository read, byte-identical archive recovery, SQLite integrity and content, attachment recovery, and failure on an unavailable repository, wrong password, unsafe archive permissions, a concurrent deployment, a symlink archive and corrupt gzip. It also verifies the newer archive name and mandatory recorded SHA-256, with real byte-identical recovery and full repository check. The test does not verify the actual off-site endpoint, transport configuration, remote retention or full application disaster recovery.

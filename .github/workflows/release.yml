@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing Release Please version tag to build and deploy
+        description: Existing Release Please draft version tag to build as a candidate
+        required: false
+        type: string
+      expected_source_sha:
+        description: Optional full commit SHA reserved by release management
         required: false
         type: string
 
@@ -20,11 +24,22 @@ jobs:
     name: Validate release tag
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment: release-management
+    environment: release-candidate
     outputs:
       release_tag: ${{ steps.resolve.outputs.release_tag }}
       release_sha: ${{ steps.resolve.outputs.release_sha }}
     steps:
+      - name: Refuse legacy direct production deployment
+        env:
+          LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$LEGACY_PROD" != true ]] || {
+            echo '::error::Legacy direct production deployment is disabled. A separately authorized STAGE-gated promotion is required.'
+            exit 1
+          }
+
       - name: Checkout full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,12 +51,21 @@ jobs:
         shell: bash
         env:
           REQUESTED_TAG: ${{ inputs.release_tag }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::Release workflows must be dispatched from main.'; exit 1; }
           release_tag="${REQUESTED_TAG:-}"
           [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Expected a canonical vMAJOR.MINOR.PATCH tag.'; exit 1; }
           release_sha="$(git rev-parse "refs/tags/$release_tag^{commit}")"
+          if [[ -n "${EXPECTED_SOURCE_SHA:-}" ]]; then
+            [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$release_sha" == "$EXPECTED_SOURCE_SHA" ]] || {
+              echo '::error::Release tag differs from the reserved source commit.'; exit 1;
+            }
+          fi
+          # Reusable CI and Security run on the immutable dispatch SHA. A tag
+          # at another commit would build a different, untested source tree.
+          [[ "$release_sha" == "$GITHUB_SHA" ]] || { echo '::error::Release tag must match the dispatch commit tested by CI and Security.'; exit 1; }
           printf 'release_tag=%s\nrelease_sha=%s\n' "$release_tag" "$release_sha" >> "$GITHUB_OUTPUT"
 
       - name: Validate canonical version and release tag
@@ -51,24 +75,10 @@ jobs:
 
       - name: Require the Release Please draft release
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_DRAFT_READ_TOKEN }}
           RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
-          GRAPHQL_QUERY: 'query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){tagName isDraft}}}'
         shell: bash
-        run: |
-          owner="${GITHUB_REPOSITORY%%/*}"
-          name="${GITHUB_REPOSITORY#*/}"
-          release_json="$(gh api graphql \
-            -f query="$GRAPHQL_QUERY" \
-            -F owner="$owner" -F name="$name" -F tag="${RELEASE_TAG:-$GITHUB_REF_NAME}")" || {
-            echo '::error::Versioned releases must be created by Release Please. No draft GitHub Release exists for this tag.'
-            exit 1
-          }
-          release_state="$(jq -r '.data.repository.release.isDraft // false' <<<"$release_json")"
-          if [[ "$release_state" != true ]]; then
-            echo '::error::This versioned release is already published or is not a Release Please draft. Published releases are immutable; use a new version.'
-            exit 1
-          fi
+        run: bash deploy/nonproduction/read-release-draft.sh "$RELEASE_TAG" >/dev/null
 
       - name: Require release commit to be on main
         shell: bash
@@ -81,6 +91,7 @@ jobs:
 
   ci:
     name: Required CI
+    needs: [validate-tag]
     uses: ./.github/workflows/ci.yml
     permissions:
       actions: read
@@ -88,6 +99,7 @@ jobs:
 
   security:
     name: Required security checks
+    needs: [validate-tag]
     uses: ./.github/workflows/security.yml
     permissions:
       actions: read
@@ -171,7 +183,7 @@ jobs:
       - name: Upload signed Android release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hypercord-android-release
+          name: hypercord-android-release-${{ github.run_attempt }}
           path: release/HyperCord-android.apk
           if-no-files-found: error
           retention-days: 14
@@ -245,7 +257,7 @@ jobs:
       - name: Upload Windows release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hypercord-windows-release
+          name: hypercord-windows-release-${{ github.run_attempt }}
           path: |
             release/HyperCord-win-x64.exe
             release/HyperCord-windows-notices.zip
@@ -298,7 +310,7 @@ jobs:
       - name: Upload Linux release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hypercord-linux-release
+          name: hypercord-linux-release-${{ github.run_attempt }}
           path: release/HyperCord-linux-x86_64.tar.gz
           if-no-files-found: error
           retention-days: 14
@@ -351,7 +363,7 @@ jobs:
       - name: Upload MCP and monitor migration CLI binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hypercord-mcp-cli-release
+          name: hypercord-mcp-cli-release-${{ github.run_attempt }}
           path: |
             release/hypercord-mcp-linux-amd64
             release/hypercord-mcp-linux-arm64
@@ -365,47 +377,47 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  publish:
-    name: Publish versioned release and rolling aliases
-    needs: [validate-tag, android-release, windows-release, linux-release, mcp-cli-release, container-publish]
+  prepare-publication:
+    name: Prepare verified release publication bundle
+    needs: [validate-tag, android-release, windows-release, linux-release, mcp-cli-release, container-publish, candidate-runtime]
     runs-on: ubuntu-latest
-    environment: release-management
+    environment: release-candidate
     timeout-minutes: 20
     permissions:
       actions: read
-      contents: write
+      contents: read
       attestations: write
       id-token: write
     steps:
-      - name: Checkout release commit with tag write access
+      - name: Checkout exact release source without write credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Download signed Android artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hypercord-android-release
+          name: hypercord-android-release-${{ github.run_attempt }}
           path: release
 
       - name: Download Windows WebView2 artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hypercord-windows-release
+          name: hypercord-windows-release-${{ github.run_attempt }}
           path: release
 
       - name: Download Linux Rust/Tauri artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hypercord-linux-release
+          name: hypercord-linux-release-${{ github.run_attempt }}
           path: release
 
       - name: Download MCP and monitor migration CLI artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hypercord-mcp-cli-release
+          name: hypercord-mcp-cli-release-${{ github.run_attempt }}
           path: release
 
       - name: Generate source SBOM including development dependencies
@@ -422,19 +434,14 @@ jobs:
 
       - name: Preserve Release Please release notes
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_DRAFT_READ_TOKEN }}
           RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
-          GRAPHQL_QUERY: 'query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){description}}}'
         shell: bash
         run: |
-          owner="${GITHUB_REPOSITORY%%/*}"
-          name="${GITHUB_REPOSITORY#*/}"
-          gh api graphql \
-            -f query="$GRAPHQL_QUERY" \
-            -F owner="$owner" -F name="$name" -F tag="${RELEASE_TAG:-$GITHUB_REF_NAME}" \
-            --jq '.data.repository.release.description // ""' > release/RELEASE_NOTES.md
+          set -euo pipefail
+          bash deploy/nonproduction/read-release-draft.sh "$RELEASE_TAG" |
+            jq -er '.body | select(type == "string" and length > 0)' > release/RELEASE_NOTES.md
           test -n "$(tr -d '[:space:]' < release/RELEASE_NOTES.md)"
-          test -s release/RELEASE_NOTES.md
 
       - name: Generate artifact checksums
         shell: bash
@@ -480,7 +487,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          [[ -n "${VT_API_KEY:-}" ]] || { echo '::error::VT_REPUTATION_SCAN_ENABLED is true but VT_API_KEY is missing from the release-management Environment.'; exit 1; }
+          [[ -n "${VT_API_KEY:-}" ]] || { echo '::error::VT_REPUTATION_SCAN_ENABLED is true but VT_API_KEY is missing from the release-candidate Environment.'; exit 1; }
           [[ "$VT_API_KEY" =~ ^[A-Za-z0-9_-]+$ ]] || {
             echo '::error::VT_API_KEY contains characters unsafe for a curl config value.'
             exit 1
@@ -521,6 +528,13 @@ jobs:
             sleep 16
           done
 
+      - name: Record exact release bundle manifest
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          INDEX_DIGEST: ${{ needs.container-publish.outputs.digest }}
+        run: python3 deploy/nonproduction/release_bundle.py record release
+
       - name: Attest release artifacts
         if: ${{ github.repository_visibility == 'public' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -544,100 +558,21 @@ jobs:
             release/HyperCord-windows-notices.zip.sha256
             release/HyperCord-linux-x86_64.tar.gz.sha256
             release/hypercord-sbom.cdx.json
-
-      - name: Move rolling channel tags to this release commit
-        shell: bash
-        env:
-          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
-        run: |
-          release_sha="${RELEASE_SHA:-$GITHUB_SHA}"
-          git tag --force android-latest "$release_sha"
-          git tag --force windows-latest "$release_sha"
-          git tag --force linux-latest "$release_sha"
-          git push --force origin refs/tags/android-latest refs/tags/windows-latest refs/tags/linux-latest
-
-      - name: Update Android latest release alias
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-          tag_name: android-latest
-          target_commitish: ${{ needs.validate-tag.outputs.release_sha }}
-          name: HyperCord Android (latest)
-          body: Rolling alias for ${{ needs.validate-tag.outputs.release_tag }}. The APK is signed; verify HyperCord-android.apk.sha256 before installation.
-          fail_on_unmatched_files: true
-          overwrite_files: true
-          make_latest: false
-          files: |
-            release/HyperCord-android.apk
-            release/HyperCord-android.apk.sha256
-
-      - name: Update Windows latest release alias
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-          tag_name: windows-latest
-          target_commitish: ${{ needs.validate-tag.outputs.release_sha }}
-          name: HyperCord Windows (WebView2, latest)
-          body: Rolling alias for ${{ needs.validate-tag.outputs.release_tag }}. Verify HyperCord-win-x64.exe.sha256 before use.
-          fail_on_unmatched_files: true
-          overwrite_files: true
-          make_latest: false
-          files: |
-            release/HyperCord-win-x64.exe
-            release/HyperCord-windows-notices.zip
-            release/HyperCord-win-x64.exe.sha256
-            release/HyperCord-windows-notices.zip.sha256
-
-      - name: Update Linux latest release alias
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-          tag_name: linux-latest
-          target_commitish: ${{ needs.validate-tag.outputs.release_sha }}
-          name: HyperCord Linux (Rust / Tauri v2, latest)
-          body: Rolling alias for ${{ needs.validate-tag.outputs.release_tag }}. Verify HyperCord-linux-x86_64.tar.gz.sha256 before installation.
-          fail_on_unmatched_files: true
-          overwrite_files: true
-          make_latest: false
-          files: |
-            release/HyperCord-linux-x86_64.tar.gz
-            release/HyperCord-linux-x86_64.tar.gz.sha256
-
-      - name: Publish immutable versioned release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-          tag_name: ${{ needs.validate-tag.outputs.release_tag }}
-          name: HyperCord ${{ needs.validate-tag.outputs.release_tag }}
-          body_path: release/RELEASE_NOTES.md
-          draft: false
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          make_latest: true
-          files: |
-            release/HyperCord-android.apk
-            release/HyperCord-win-x64.exe
-            release/HyperCord-windows-notices.zip
-            release/HyperCord-linux-x86_64.tar.gz
-            release/hypercord-mcp-linux-amd64
-            release/hypercord-mcp-linux-arm64
-            release/hypercord-mcp-windows-amd64.exe
-            release/hypercord-mcp-darwin-arm64
-            release/hypercord-monitor-migrate-linux-amd64
-            release/hypercord-monitor-migrate-linux-arm64
-            release/hypercord-go-LICENSE.txt
-            release/hypercord-go-PATENTS.txt
-            release/hypercord-go-THIRD_PARTY_NOTICES.txt
-            release/HyperCord-android.apk.sha256
-            release/HyperCord-win-x64.exe.sha256
-            release/HyperCord-windows-notices.zip.sha256
-            release/HyperCord-linux-x86_64.tar.gz.sha256
-            release/hypercord-sbom.cdx.json
             release/hypercord-sbom.cdx.json.sha256
             release/SHA256SUMS
+            release/RELEASE_NOTES.md
+            release/release-manifest.json
+
+      - name: Upload immutable candidate publication bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 30
 
   container-publish:
-    name: Container / Publish immutable GHCR image
+    name: Container / Build isolated immutable GHCR candidate
     # Server deployment is independent of mobile client signing. The image is
     # built only from the validated release commit and still passes both scans.
     needs: [validate-tag, ci, security]
@@ -648,8 +583,14 @@ jobs:
     permissions:
       contents: read
       packages: write
+      attestations: write
+      id-token: write
     outputs:
       digest: ${{ steps.build.outputs.digest }}
+      amd64_manifest: ${{ steps.platforms.outputs.amd64_manifest }}
+      amd64_image: ${{ steps.platforms.outputs.amd64_image }}
+      arm64_manifest: ${{ steps.platforms.outputs.arm64_manifest }}
+      arm64_image: ${{ steps.platforms.outputs.arm64_image }}
     steps:
       - name: Checkout release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -686,22 +627,35 @@ jobs:
           RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
         shell: bash
         run: |
-          existing_manifest="$RUNNER_TEMP/hypercord-existing-version-index.json"
-          inspect_error="$RUNNER_TEMP/hypercord-existing-version-index.err"
+          set -euo pipefail
           release_tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
           release_sha="${RELEASE_SHA:-$GITHUB_SHA}"
-          if docker buildx imagetools inspect --raw "$IMAGE:$release_tag" > "$existing_manifest" 2> "$inspect_error"; then
-            # A previous attempt may have promoted the version tag before a later
-            # job failed. Reuse and re-scan that exact immutable digest; never rebuild
-            # and silently move an already-created version tag.
-            digest="$(sha256sum "$existing_manifest" | awk '{print "sha256:" $1}')"
-            echo "Reusing existing version tag $IMAGE:$release_tag at $digest."
-          else
-            if ! grep -Eiq 'manifest unknown|no such manifest|not found|404' "$inspect_error"; then
+          [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$release_sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          candidate_tag="candidate-verified-$release_sha"
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          attempt_tag="candidate-$release_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          digest=''
+          fresh=false
+          # Only a previously verified candidate can occupy the reusable tag.
+          # Attempt-specific builds are never reused without trusted provenance.
+          # Check every existing alias before accepting any of them.
+          for tag in "$release_tag" "sha-$release_sha" "$candidate_tag"; do
+            manifest="$RUNNER_TEMP/hypercord-existing-$tag.json"
+            inspect_error="$RUNNER_TEMP/hypercord-existing-$tag.err"
+            if docker buildx imagetools inspect --raw "$IMAGE:$tag" > "$manifest" 2> "$inspect_error"; then
+              existing_digest="$(sha256sum "$manifest" | awk '{print "sha256:" $1}')"
+              if [[ -n "$digest" && "$digest" != "$existing_digest" ]]; then
+                echo "::error::Conflicting existing release aliases for $release_sha; refusing to build or promote."; exit 1
+              fi
+              digest="$existing_digest"
+              echo "Reusing existing tag $IMAGE:$tag at $digest."
+            elif ! grep -Eiq 'manifest unknown|no such manifest|not found|404' "$inspect_error"; then
               cat "$inspect_error" >&2
-              echo '::error::Could not safely determine whether the versioned GHCR tag already exists.'
-              exit 1
+              echo '::error::Could not safely determine whether a release alias exists.'; exit 1
             fi
+          done
+          if [[ -z "$digest" ]]; then
+            rm -f "$RUNNER_TEMP/hypercord-image-metadata.json"
             docker buildx build \
               --platform linux/amd64,linux/arm64 \
               --build-arg HYPERCORD_VERSION="$(cat VERSION)" \
@@ -710,18 +664,67 @@ jobs:
               --pull \
               --provenance=true \
               --sbom=true \
-              --tag "$IMAGE:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+              --tag "$IMAGE:$attempt_tag" \
               --metadata-file "$RUNNER_TEMP/hypercord-image-metadata.json" \
               .
             digest="$(jq -r '.["containerimage.digest"] // empty' "$RUNNER_TEMP/hypercord-image-metadata.json")"
-            echo "Published isolated candidate $IMAGE:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT."
+            published_digest="$(docker buildx imagetools inspect --raw "$IMAGE:$attempt_tag" | sha256sum | awk '{print "sha256:" $1}')"
+            [[ "$published_digest" == "$digest" ]] || { echo '::error::Published candidate digest mismatch.'; exit 1; }
+            fresh=true
+            echo "Published isolated build attempt $IMAGE:$attempt_tag."
           fi
           if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
             echo '::error::Could not resolve a valid OCI image digest.'
             exit 1
           fi
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          printf 'digest=%s\nfresh=%s\n' "$digest" "$fresh" >> "$GITHUB_OUTPUT"
           echo "Release candidate digest: $IMAGE@$digest"
+
+      - name: Verify candidate index and platform source identity
+        id: platforms
+        env:
+          IMAGE: ghcr.io/nexxrt/hypercord
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ && "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          index_file="$RUNNER_TEMP/hypercord-candidate-index.json"
+          docker buildx imagetools inspect --raw "$IMAGE@$IMAGE_DIGEST" > "$index_file"
+          [[ "$(sha256sum "$index_file" | awk '{print "sha256:" $1}')" == "$IMAGE_DIGEST" ]] || { echo '::error::Candidate index digest mismatch.'; exit 1; }
+          for arch in amd64 arm64; do
+            platform_digest="$(jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] | if length == 1 then .[0].digest else error("Expected exactly one platform manifest") end' "$index_file")"
+            [[ "$platform_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            docker buildx imagetools inspect --format '{{json .Image}}' "$IMAGE@$platform_digest" | jq -e --arg arch "$arch" --arg sha "$RELEASE_SHA" --arg version "${RELEASE_TAG#v}" '
+              .os == "linux" and .architecture == $arch and
+              .config.Labels["org.opencontainers.image.revision"] == $sha and
+              .config.Labels["org.opencontainers.image.version"] == $version
+            ' > /dev/null || { echo "::error::Candidate source/version identity mismatch for linux/$arch."; exit 1; }
+            platform_file="$RUNNER_TEMP/hypercord-platform-$arch.json"
+            docker buildx imagetools inspect --raw "$IMAGE@$platform_digest" > "$platform_file"
+            [[ "$(sha256sum "$platform_file" | awk '{print "sha256:" $1}')" == "$platform_digest" ]]
+            config_digest="$(jq -er '.config.digest' "$platform_file")"
+            [[ "$config_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            printf '%s_manifest=%s\n%s_image=%s\n' "$arch" "$platform_digest" "$arch" "$config_digest" >> "$GITHUB_OUTPUT"
+            echo "Verified linux/$arch $platform_digest for $RELEASE_SHA ($RELEASE_TAG)."
+          done
+
+      - name: Attest only newly built immutable OCI candidate
+        if: ${{ steps.build.outputs.fresh == 'true' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/nexxrt/hypercord
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
+
+      - name: Verify trusted OCI build provenance including reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        run: bash deploy/nonproduction/verify-release-provenance.sh "oci://ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST" "$RELEASE_SHA"
 
       - name: Scan both published image platforms by immutable digest
         env:
@@ -739,6 +742,40 @@ jobs:
               --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 \
               "ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST"
           done
+
+      - name: Publish verified reusable candidate tag after security scans
+        env:
+          IMAGE: ghcr.io/nexxrt/hypercord
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          candidate_tag="candidate-verified-$RELEASE_SHA"
+          [[ "$(docker buildx imagetools inspect --raw "$IMAGE@$IMAGE_DIGEST" | sha256sum | awk '{print "sha256:" $1}')" == "$IMAGE_DIGEST" ]]
+          candidate_present=false
+          # The workflow is serialized. Recheck all permanent aliases after
+          # provenance verification; never replace an existing differing digest.
+          for tag in "$RELEASE_TAG" "sha-$RELEASE_SHA" "$candidate_tag"; do
+            manifest="$RUNNER_TEMP/hypercord-verified-$tag.json"
+            inspect_error="$RUNNER_TEMP/hypercord-verified-$tag.err"
+            if docker buildx imagetools inspect --raw "$IMAGE:$tag" > "$manifest" 2> "$inspect_error"; then
+              [[ "$(sha256sum "$manifest" | awk '{print "sha256:" $1}')" == "$IMAGE_DIGEST" ]] || {
+                echo "::error::Conflicting existing release aliases for $RELEASE_SHA; refusing reusable candidate publication."; exit 1;
+              }
+              if [[ "$tag" == "$candidate_tag" ]]; then candidate_present=true; fi
+            elif ! grep -Eiq 'manifest unknown|no such manifest|not found|404' "$inspect_error"; then
+              cat "$inspect_error" >&2
+              echo '::error::Could not safely determine whether a release alias exists.'; exit 1
+            fi
+          done
+          if [[ "$candidate_present" == false ]]; then
+            docker buildx imagetools create --tag "$IMAGE:$candidate_tag" "$IMAGE@$IMAGE_DIGEST"
+          fi
+          [[ "$(docker buildx imagetools inspect --raw "$IMAGE:$candidate_tag" | sha256sum | awk '{print "sha256:" $1}')" == "$IMAGE_DIGEST" ]]
+          echo "Verified reusable candidate $IMAGE:$candidate_tag at $IMAGE_DIGEST."
 
       - name: Record Alpine source provenance for both candidate platforms
         env:
@@ -766,60 +803,10 @@ jobs:
       - name: Upload candidate Alpine source inventories
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hypercord-alpine-source-inventory
+          name: hypercord-alpine-source-inventory-${{ github.run_attempt }}
           path: alpine-release-inventory/
           if-no-files-found: error
           retention-days: 90
-
-      - name: Promote scanned digest to version and commit tags
-        env:
-          IMAGE: ghcr.io/nexxrt/hypercord
-          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
-          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
-          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::Invalid scanned image digest.'; exit 1; }
-          release_tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
-          release_sha="${RELEASE_SHA:-$GITHUB_SHA}"
-          tags=("$release_tag" "sha-$release_sha")
-          declare -A tag_state=()
-
-          # Preflight every target before writing any tag. This prevents a
-          # partially promoted release if the second tag is already immutable.
-          for tag in "${tags[@]}"; do
-            safe_tag="${tag//[^A-Za-z0-9_.-]/_}"
-            manifest_file="$RUNNER_TEMP/hypercord-existing-$safe_tag.json"
-            inspect_error="$RUNNER_TEMP/hypercord-existing-$safe_tag.err"
-            if docker buildx imagetools inspect --raw "$IMAGE:$tag" > "$manifest_file" 2> "$inspect_error"; then
-              existing_digest="$(sha256sum "$manifest_file" | awk '{print "sha256:" $1}')"
-              if [[ "$existing_digest" != "$IMAGE_DIGEST" ]]; then
-                echo "::error::Refusing to overwrite immutable tag $tag: it already resolves to $existing_digest, not $IMAGE_DIGEST."
-                exit 1
-              fi
-              tag_state["$tag"]=present
-              echo "Tag $tag already points to the verified digest."
-            else
-              if ! grep -Eiq 'manifest unknown|no such manifest|not found|404' "$inspect_error"; then
-                cat "$inspect_error" >&2
-                echo "::error::Could not safely determine whether immutable tag $tag already exists."
-                exit 1
-              fi
-              tag_state["$tag"]=absent
-            fi
-          done
-
-          for tag in "${tags[@]}"; do
-            if [[ "${tag_state[$tag]}" == absent ]]; then
-              docker buildx imagetools create --tag "$IMAGE:$tag" "$IMAGE@$IMAGE_DIGEST"
-            fi
-            promoted_digest="$(docker buildx imagetools inspect --raw "$IMAGE:$tag" | sha256sum | awk '{print "sha256:" $1}')"
-            if [[ "$promoted_digest" != "$IMAGE_DIGEST" ]]; then
-              echo "::error::Promoted tag $tag resolves to $promoted_digest, not the scanned digest $IMAGE_DIGEST."
-              exit 1
-            fi
-          done
 
       - name: Remove temporary GitHub Container Registry credentials
         if: ${{ always() }}
@@ -828,104 +815,87 @@ jobs:
           docker logout ghcr.io || true
           rm -rf "$DOCKER_CONFIG"
 
-  production-ssh-smoke:
-    name: Production / Restricted SSH smoke test
-    if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}
-    needs: [validate-tag, ci, security]
+  candidate-runtime:
+    name: Container / Test the exact published release candidate
+    needs: [validate-tag, ci, security, container-publish]
     runs-on: ubuntu-latest
-    environment:
-      name: production
-    timeout-minutes: 3
+    timeout-minutes: 20
     permissions:
       contents: read
+      packages: read
+      attestations: read
     steps:
-      - name: Checkout release commit
+      - name: Checkout tested release source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
 
-      - name: Run no-deployment SSH probe
-        uses: ./.github/actions/production-ssh-smoke
-        with:
-          production-host: ${{ secrets.PRODUCTION_HOST }}
-          production-user: ${{ secrets.PRODUCTION_USER }}
-          ssh-private-key: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
-          ssh-known-hosts: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
-
-  deploy-production:
-    name: Production / Deploy immutable image
-    if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}
-    # Do not couple server rollout to Android/Windows artifact publication.
-    # A signed-client release can be repaired independently without blocking
-    # a validated server image from reaching production.
-    needs: [validate-tag, ci, security, container-publish, production-ssh-smoke]
-    runs-on: ubuntu-latest
-    environment:
-      name: production
-    timeout-minutes: 15
-    concurrency:
-      group: hypercord-production-deploy
-      cancel-in-progress: false
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - name: Validate production deployment secrets
+      - name: Verify trusted provenance and pull exact candidate without build or tag resolution
+        id: candidate
         env:
-          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
-          PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
-          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
-          PRODUCTION_SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
-        shell: bash
-        run: |
-          for name in PRODUCTION_HOST PRODUCTION_USER PRODUCTION_SSH_PRIVATE_KEY PRODUCTION_SSH_KNOWN_HOSTS; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::Missing production Environment secret: $name"
-              exit 1
-            fi
-          done
-          [[ "$PRODUCTION_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo '::error::PRODUCTION_HOST must be a DNS name or IPv4 address without a port.'; exit 1; }
-          [[ "$PRODUCTION_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { echo '::error::Invalid PRODUCTION_USER.'; exit 1; }
-
-      - name: Install dedicated SSH identity and pinned host keys
-        env:
-          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
-          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
-          PRODUCTION_SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
-        shell: bash
-        run: |
-          install -d -m 700 "$RUNNER_TEMP/hypercord-ssh"
-          printf '%s\n' "$PRODUCTION_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/hypercord-ssh/id_ed25519"
-          printf '%s\n' "$PRODUCTION_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/hypercord-ssh/known_hosts"
-          chmod 600 "$RUNNER_TEMP/hypercord-ssh/id_ed25519" "$RUNNER_TEMP/hypercord-ssh/known_hosts"
-          ssh-keygen -y -f "$RUNNER_TEMP/hypercord-ssh/id_ed25519" > /dev/null
-          ssh-keygen -F "$PRODUCTION_HOST" -f "$RUNNER_TEMP/hypercord-ssh/known_hosts" > /dev/null
-
-      - name: Deploy release digest through the restricted SSH command
-        env:
-          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
-          PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
           GHCR_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           IMAGE_DIGEST: ${{ needs.container-publish.outputs.digest }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          AMD64_IMAGE: ${{ needs.container-publish.outputs.amd64_image }}
         shell: bash
         run: |
-          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::Invalid image digest output.'; exit 1; }
-          printf '%s\n' "$GHCR_TOKEN" | ssh \
-            -i "$RUNNER_TEMP/hypercord-ssh/id_ed25519" \
-            -o IdentitiesOnly=yes \
-            -o BatchMode=yes \
-            -o PasswordAuthentication=no \
-            -o KbdInteractiveAuthentication=no \
-            -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$RUNNER_TEMP/hypercord-ssh/known_hosts" \
-            -o GlobalKnownHostsFile=/dev/null \
-            -o ConnectTimeout=15 \
-            -o ServerAliveInterval=15 \
-            -o ServerAliveCountMax=3 \
-            "$PRODUCTION_USER@$PRODUCTION_HOST" \
-            "deploy $GITHUB_ACTOR $IMAGE_DIGEST"
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$RELEASE_SHA" == "$(git rev-parse HEAD)" ]]
+          image="ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d)"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash deploy/nonproduction/verify-release-provenance.sh "oci://$image" "$RELEASE_SHA"
+          docker pull --platform linux/amd64 "$image"
+          [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" == "$RELEASE_SHA" ]]
+          [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")" == "${RELEASE_TAG#v}" ]]
+          image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ && "$image_id" == "$AMD64_IMAGE" ]]
+          printf 'image_id=%s\n' "$image_id" >> "$GITHUB_OUTPUT"
 
-      - name: Remove temporary SSH identity
-        if: ${{ always() }}
-        run: rm -rf "$RUNNER_TEMP/hypercord-ssh"
+      - name: Pull pinned acceptance lab dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          caddy_image="$(sed -n 's/^    image: \(caddy:.*\)$/\1/p' deploy/docker-compose.yml)"
+          turn_image="$(sed -n 's/^    image: \(coturn\/coturn:.*\)$/\1/p' deploy/docker-compose.yml)"
+          [[ "$caddy_image" =~ ^caddy:[^@]+@sha256:[a-f0-9]{64}$ ]]
+          [[ "$turn_image" =~ ^coturn/coturn:[^@]+@sha256:[a-f0-9]{64}$ ]]
+          docker pull "$caddy_image"
+          docker pull "$turn_image"
+
+      - name: Run disposable same-host, HTTPS and media acceptance on candidate
+        env:
+          IMAGE_ID: ${{ steps.candidate.outputs.image_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash deploy/nonproduction/vps-smoke.sh "$IMAGE_ID"
+          python3 deploy/nonproduction/tests/rollout-e2e.py "$IMAGE_ID"
+          python3 deploy/nonproduction/tests/production-rollout-e2e.py "$IMAGE_ID"
+          bash deploy/nonproduction/ingress-smoke.sh "$IMAGE_ID"
+          bash deploy/nonproduction/media-lab-smoke.sh "$IMAGE_ID"
+
+      - name: Record verified candidate evidence
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          INDEX_DIGEST: ${{ needs.container-publish.outputs.digest }}
+          AMD64_MANIFEST: ${{ needs.container-publish.outputs.amd64_manifest }}
+          AMD64_IMAGE: ${{ needs.container-publish.outputs.amd64_image }}
+          ARM64_MANIFEST: ${{ needs.container-publish.outputs.arm64_manifest }}
+          ARM64_IMAGE: ${{ needs.container-publish.outputs.arm64_image }}
+          TESTED_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        run: python3 deploy/nonproduction/candidate_evidence.py record "$RUNNER_TEMP/candidate.json"
+
+      - name: Upload immutable candidate evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate.json
+          if-no-files-found: error
+          retention-days: 30

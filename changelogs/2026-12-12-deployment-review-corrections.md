@@ -1,0 +1,115 @@
+# Deployment review corrections — 2026-12-12
+
+- Use the already-pulled immutable candidate during legacy startup; avoid a second registry request during downtime.
+- Clear a pre-start recovery marker only after successful recovery of the verified previous image; retain the fence if the restart, health, identity or marker verification fails. Do not restart the old binary after possible candidate execution.
+- Require trusted regular files for both backup dependencies of the production entry point and keep the documented installation list and isolated SSH test fixture aligned.
+- Verified failing-before/passing-after shell and Python regressions, 106 nonproduction tests, ShellCheck and disposable SSH E2E. No live deployment was performed.
+
+## Follow-up
+
+- Keep successful candidate execution distinct from pre-start recovery even on SIGTERM during completion bookkeeping.
+- Refuse a missing cached backup utility during production downtime instead of attempting a registry pull. Strengthen production free-space policy coverage.
+- Local shell and Python suites passed. The disposable Docker promotion and restore sections passed before the command timeout; complete exact-head CI remains required.
+
+## Durable history and publication refs
+
+- Sync exact-match history retries and fetch the observed main history before release ancestry verification; preserve immutable history and rolling-ref checks.
+- Extend runtime-candidate, legacy probe and root/non-root ownership regression coverage.
+- Document the exact selected-main Environment policy and the observed provisioning mismatch; live policy reconciliation remains pending.
+- 109 nonproduction tests and 19 root-container STAGE history tests passed; the two new functional regressions failed before correction.
+
+
+## Disposable lab cleanup
+
+- Preserve the original E2E failure and independently attempt all existing fixture cleanup actions; fail successful tests if cleanup fails.
+- Three isolated helper unit tests passed. Full Docker E2E and repository suite remain pending because the Linux tunnel became unavailable.
+
+
+## Lease replacement consistency
+
+- Defer archival until replacement validation succeeds, preserve archived expired records across a failed replacement save and revocation, and compute acquisition receipt digests under the target lock.
+- Four isolated contract tests passed with exact source extracts and real temporary files/flock; full repository integration and Docker E2E remain pending on hosted CI.
+
+
+## Periodic restore cleanup follow-up
+
+- Extend independent cleanup to periodic restore fixtures and explicitly close SQLite verification connections. The regression uses actual SQLite/archive bytes and synthetic Docker failures.
+- Full local infrastructure suite: 116 tests passed; root-container STAGE suite: 22 passed; four cleanup tests passed with ResourceWarning treated as an error. Real Docker E2E remains pending.
+
+
+## Incomplete upload retry
+
+- Recover known empty GitHub starter assets left by failed uploads, with fresh identity verification and unchanged stable asset integrity checks. Reject changed or malformed placeholders and incomplete already-published stable releases. Do not mutate release assets concurrently outside the serialized publisher.
+- 25 publication, 120 infrastructure and 21 release automation tests passed; the API tests use synthetic state and no actual release assets were modified.
+
+
+## Reusable candidate provenance gate
+
+- Keep fresh images under distinct run/attempt tags until trusted provenance verification; only then assign the permanent candidate tag. Recheck all permanent aliases and refuse conflicts, preserving prior attempts and the existing attestation policy.
+- Real local registry/Buildx E2E and 22 release automation tests passed. Local testing exercises the exact tag steps, not GitHub attestation authentication. No live registry or release changes.
+
+
+## Exact ingress baseline byte identities
+
+- Admit only the enumerated LF and exact CRLF equivalent of the reviewed live-baseline fixture. Remove test-time hash substitution; refuse mixed line endings and changed bytes.
+- All 120 infrastructure tests passed, including 10 ingress tests. Both CLI outputs matched byte-for-byte; pinned Caddy accepted the generated configuration in an isolated container. No live ingress changes or live routing acceptance claimed.
+
+
+## Consistent signed STAGE review snapshots
+
+- Parse, verify and hash the same bounded review bytes, use the same parsed evidence bytes for digest validation, and bind the STAGE policy digest to its parsed snapshot. Check private file metadata on the open descriptor and reject symlinks.
+- Genuine OpenSSH fixture signature and single-read regression passed, together with 24 STAGE tests in both local and disposable root environments and 122 infrastructure tests. Synthetic application state; no live deployment acceptance claimed.
+
+
+## Exact pre-start recovery
+
+- Resume the captured DEV/STAGE container without Compose recreation after a pre-start failure. Verify identity and health; retain recovery-required on policy drift. Preserve existing post-start failure fencing.
+- Real disposable Docker red/green regression and unchanged-policy recovery passed after correction; all 122 infrastructure tests passed. Cached application image and synthetic data only; full exact-head hosted E2E remains pending.
+
+
+## Backup container lifecycle
+
+- Explicitly create and run the pinned backup utility as an identified disposable container; verify the attempt identity before removal and confirm cleanup. Recheck exclusive PROD volume attachment before restarting the stopped writer.
+- Real timeout reproduction, cleanup and subsequent successful capture passed after correction, as did 124 infrastructure tests. Daemon outage and delayed create completion are not fully tested; overall transaction deadline and full exact-head E2E remain pending. No live data or service changed.
+
+
+## Production transaction deadline and recovery reserve
+
+- Bound production command execution and streamed evidence checks by a monotonic 40-minute work budget, preserve a distinct recovery window within the 50-minute host budget, and place the 55-minute SSH and 70-minute job deadlines outside it. Reserve time for backup cleanup. Persist recovery-required if recovery expires; no asynchronous interruption of state writes.
+- 127 infrastructure, 22 release automation, 24 root-container STAGE tests, actual isolated SSH boundary and disposable Docker shared-budget backup cleanup passed. The limits are provisional, not measured production RTO or a hard guarantee against stalled kernel/daemon operations. Full exact-head production E2E remains pending.
+
+
+## Final production approval freshness
+
+- Bind the production signature and digest to the same parsed bytes; recheck current approval identity and validity after signature verification and immediately before submitting candidate startup. Preserve existing pre-start recovery if authorization expires or changes.
+- Three timing/identity tests passed locally and in a root fixture, including genuine OpenSSH signature verification; all 130 infrastructure and 22 release automation tests passed. Controlled-clock orchestration uses synthetic Docker dependencies; full exact-head production E2E remains pending.
+
+
+## Preserved ingress isolation
+
+- Apply the same edge-network denial to the two preserved HTTPS sites before their existing handlers and reject site-name collisions. Retain original permitted-peer routing and exact baseline validation.
+- All 131 infrastructure tests, real isolated preserved-site Caddy regression and existing three-contour ingress smoke passed. Added the preserved-site test to CI. Synthetic upstreams and an earlier cached application image were used; no live ingress change or acceptance is claimed.
+
+
+## Bounded custody of accepted release evidence
+
+- Retain the authenticated candidate and verified successful client bundle in the exact promotion attempt before production mutation; require readback of identity and retention covering the publication receipt window. Bind the optional retained manifest to the independently signed host subject and receipt. Preserve server-only promotion after an unsuccessful client bundle build; a successful but unavailable bundle fails preflight.
+- Publication reads the retained copies, with original run/job and latest-attempt checks and existing manifest/provenance verification. No indefinite retention or recovery from deleted run metadata claimed.
+- 138 infrastructure and 23 release automation tests, isolated SSH boundary and the real Docker promotion/receipt-retry prefix passed. Hosted retention upload and full exact-head E2E remain pending. No live deployment or release changed.
+
+
+## Exact release dispatch correlation
+
+- Use the returned GitHub dispatch run ID and explicit reserved source SHA, verify the trusted workflow identity and successful initial attempt before accepting completion. Run reusable CI/Security only after tag admission.
+- 24 release automation, 138 infrastructure and 32 licensing tests and actionlint passed. Historical source selection remains incomplete; the existing source/signer equality contract continues to fail closed. No live release dispatch or deployment.
+
+
+## Upstream and live readiness reconciliation
+
+- Merged current upstream `main` into an isolated PR worktree and passed targeted WebSocket regressions, 138 deployment tests, 24 release automation tests, 32 licensing tests, 8 Terraform import tests and Actionlint. The full local WebSocket package exceeded its 10-minute test timeout during SQLite WAL fsync; no assertion failure was observed. Hosted CI on the merged SHA is still required.
+- Corrected the four GitHub deployment/publication Environment branch policies to Selected branches and tags with exactly `main`; preserved reviewers, no-self-review and no-admin-bypass. The code's live Environment verifier passed for all four.
+- Public DNS now resolves DEV/STAGE through two public resolvers and the VPS resolver. HTTPS is still broken for both new names (TLS internal alert); the live Caddyfile is unchanged and does not contain DEV/STAGE routes. Production and orchestration TLS remain healthy.
+- VPS unprivileged SSH confirms 1 vCPU, 1,967 MiB RAM, 7.2 GiB free; isolated backup verification remains failed and Docker/root logs are inaccessible because no sudo credential is currently stored in the local Secret Service helper. No host mutation, deployment or release activation.
+
+- Require literal lowercase release-management opt-in. Assign the new reusable candidate alias only after provenance and both platform scans; leave the legacy alias untouched. Local registry E2E confirms fresh retry bytes and immutable alias conflict rejection; hosted scan and attestation remain required.
+- Bind the STAGE acquisition receipt to the exact serialized, durably saved lease bytes rather than rereading the file after installation. 139 infrastructure, 25 release automation and 32 licensing tests passed.

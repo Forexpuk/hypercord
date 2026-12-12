@@ -1,0 +1,4 @@
+# Separate locked promotion account; exact fixed argv, no general Python or shell.
+Defaults:hypercord-prod-deploy env_reset, !setenv
+Defaults:hypercord-prod-deploy env_keep += "SSH_ORIGINAL_COMMAND"
+hypercord-prod-deploy ALL=(root) NOPASSWD: /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-production.py

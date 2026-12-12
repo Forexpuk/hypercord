@@ -7,14 +7,16 @@ on:
 
 permissions: {}
 
-# One release manager at a time. It waits for the complete publication workflow
-# before another main update is allowed to create the next version tag.
+# One release manager at a time. It waits for the candidate build only.
+# Long DEV/STAGE/PROD acceptance and final publication are independent.
 concurrency:
   group: hypercord-release-management
   cancel-in-progress: false
 
 jobs:
   manage-release:
+    # The workflow is intentionally inert until its scoped credential is provisioned.
+    if: ${{ vars.RELEASE_MANAGEMENT_ENABLED == 'true' }}
     name: Release / SemVer automation
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -32,6 +34,17 @@ jobs:
           ref: main
           persist-credentials: false
 
+      - name: Require exact lowercase release opt-in
+        env:
+          RELEASE_MANAGEMENT_ENABLED: ${{ vars.RELEASE_MANAGEMENT_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_MANAGEMENT_ENABLED" == "true" ]] || {
+            echo '::error::RELEASE_MANAGEMENT_ENABLED must be the exact lowercase string true.'
+            exit 1
+          }
+
       - name: Require the canonical main branch
         shell: bash
         run: |
@@ -42,11 +55,11 @@ jobs:
 
       - name: Require the Release Please credential
         env:
-          RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          RELEASE_MANAGEMENT_TOKEN: ${{ secrets.RELEASE_MANAGEMENT_TOKEN }}
         shell: bash
         run: |
-          if [[ -z "$RELEASE_PLEASE_TOKEN" ]]; then
-            echo '::error::Configure the RELEASE_PLEASE_TOKEN Actions secret so Release Please can create PRs whose workflows run automatically.'
+          if [[ -z "$RELEASE_MANAGEMENT_TOKEN" ]]; then
+            echo '::error::Configure the RELEASE_MANAGEMENT_TOKEN Actions secret so Release Please can create PRs whose workflows run automatically.'
             exit 1
           fi
 
@@ -54,12 +67,12 @@ jobs:
         id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          token: ${{ secrets.RELEASE_MANAGEMENT_TOKEN }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           target-branch: main
 
-      - name: Dispatch and verify the versioned release pipeline
+      - name: Dispatch and verify the candidate build pipeline
         if: ${{ steps.release.outputs.release_created == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,40 +97,56 @@ jobs:
             exit 1
           fi
 
-          tag_type="$(jq -r '.object.type' <<<"$tag_ref")"
-          tag_sha="$(jq -r '.object.sha' <<<"$tag_ref")"
+          tag_type="$(jq -er '.object.type' <<<"$tag_ref")"
+          tag_sha="$(jq -er '.object.sha' <<<"$tag_ref")"
           if [[ "$tag_type" == tag ]]; then
-            tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.object.sha')"
+            [[ "$tag_sha" =~ ^[0-9a-f]{40}$ ]]
+            annotated="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha")"
+            tag_type="$(jq -er '.object.type' <<<"$annotated")"
+            tag_sha="$(jq -er '.object.sha' <<<"$annotated")"
           fi
+          [[ "$tag_type" == commit ]] || { echo '::error::Release tag must resolve to a commit.'; exit 1; }
           if [[ ! "$tag_sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo '::error::Could not resolve the Release Please tag to a commit SHA.'
             exit 1
           fi
 
-          # Run the trusted workflow code from protected main. The exact immutable
-          # version tag is passed as input and validated before build/deploy.
-          baseline="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml --limit 100 \
-            --json databaseId | jq 'map(.databaseId) | max // 0')"
-          gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f release_tag="$RELEASE_TAG"
-
-          run_id=''
+          # Ask the versioned dispatch API for the exact run identity rather
+          # than discovering an unrelated concurrent run by time or main SHA.
+          response="$(jq -nc --arg tag "$RELEASE_TAG" --arg sha "$tag_sha" \
+            '{ref:"main",inputs:{release_tag:$tag,expected_source_sha:$sha}}' | \
+            gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches" --input -)"
+          run_id="$(jq -er '.workflow_run_id | select(type == "number" and . > 0 and floor == .)' <<<"$response")"
+          [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
+          run=''
           for _ in $(seq 1 60); do
-            run_id="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow release.yml \
-              --branch main --event workflow_dispatch --limit 100 --json databaseId,headSha | \
-              jq -r --arg sha "$GITHUB_SHA" --argjson baseline "$baseline" \
-                'map(select(.headSha == $sha and .databaseId > $baseline)) | first | .databaseId // empty')"
-            if [[ -n "$run_id" ]]; then
+            if run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" 2>/dev/null)" && [[ -n "$run" ]]; then
               break
             fi
             sleep 5
           done
-          if [[ -z "$run_id" ]]; then
-            echo "::error::The release workflow was dispatched for $RELEASE_TAG from main but no matching run appeared."
+          if [[ -z "$run" ]]; then
+            echo '::error::The exact returned release run could not be read.'
             exit 1
           fi
-
-          echo "Waiting for release workflow run $run_id ($RELEASE_TAG, main $GITHUB_SHA)."
+          # Keep the existing source==workflow identity policy. A historical
+          # draft that differs from the dispatch SHA must still fail closed.
+          verify_run_identity() {
+            jq -e --argjson id "$run_id" --arg repo "$GITHUB_REPOSITORY" --arg sha "$tag_sha" \
+              '.id == $id and .repository.full_name == $repo and .head_repository.full_name == $repo
+               and .head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch"
+               and .path == ".github/workflows/release.yml" and .run_attempt == 1' >/dev/null
+          }
+          verify_run_identity <<<"$run" || {
+            echo '::error::The returned release run does not match the reserved commit and trusted main workflow.'
+            exit 1
+          }
+          echo "Waiting for exact release workflow run $run_id ($RELEASE_TAG, source $tag_sha)."
           gh run watch "$run_id" --exit-status --interval 10
+          final_run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")"
+          verify_run_identity <<<"$final_run"
+          jq -e '.status == "completed" and .conclusion == "success"' <<<"$final_run" >/dev/null
 
       - name: Find and validate the pending Release PR
         if: ${{ steps.release.outputs.release_created != 'true' }}
@@ -156,7 +185,7 @@ jobs:
                 ( "$author" == 'app/github-actions' || "$author" == 'github-actions[bot]' ) ]]; then
             author_is_trusted=true
           elif [[ "${author,,}" == "${owner,,}" ]]; then
-            # RELEASE_PLEASE_TOKEN may be a repository owner's PAT, which
+            # RELEASE_MANAGEMENT_TOKEN may be a repository owner's PAT, which
             # makes GitHub attribute the automation PR to that owner.
             author_is_trusted=true
           fi

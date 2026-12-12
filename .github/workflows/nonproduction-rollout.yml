@@ -1,0 +1,150 @@
+name: Nonproduction rollout
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: Completed Release workflow run ID
+        required: true
+        type: string
+      candidate_run_attempt:
+        description: Latest Release workflow attempt
+        required: true
+        type: string
+      target:
+        description: DEV only, or DEV then STAGE
+        required: true
+        type: choice
+        options: [dev, stage]
+
+permissions:
+  contents: read
+
+# Do not hold the release-management lock while awaiting environment approval.
+concurrency:
+  group: nonproduction-rollout-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  verify-candidate:
+    name: Verify completed release candidate and environment policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      candidate: ${{ steps.candidate.outputs.candidate }}
+    steps:
+      - name: Require authorized main dispatch and explicit activation
+        env:
+          ENABLED: ${{ vars.NONPRODUCTION_DEPLOY_ENABLED }}
+          LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_REF" == refs/heads/main ]]
+          [[ "$ENABLED" == true ]] || { echo '::error::Nonproduction deployment is not enabled.'; exit 1; }
+          [[ "$LEGACY_PROD" != true ]] || { echo '::error::Legacy direct production deployment is enabled; cutover is not authorized.'; exit 1; }
+
+      - name: Checkout trusted deployment workflow source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve authenticated candidate evidence
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ATTEMPT: ${{ inputs.candidate_run_attempt }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          python3 deploy/nonproduction/candidate_evidence.py verify "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" "$TARGET" "$RUNNER_TEMP/candidate.json"
+          printf 'candidate=%s\n' "$(jq -c . "$RUNNER_TEMP/candidate.json")" >> "$GITHUB_OUTPUT"
+
+  deploy-development:
+    name: Development / Deploy exact verified candidate
+    if: ${{ github.ref == 'refs/heads/main' }}
+    needs: [verify-candidate]
+    environment:
+      name: development
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Recheck environment policy and candidate attempt after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ATTEMPT: ${{ inputs.candidate_run_attempt }}
+          VERIFIED_CANDIDATE: ${{ needs.verify-candidate.outputs.candidate }}
+          ENABLED: ${{ vars.NONPRODUCTION_DEPLOY_ENABLED }}
+          LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}
+        run: |
+          set -euo pipefail
+          [[ "$ENABLED" == true && "$LEGACY_PROD" != true ]]
+          python3 deploy/nonproduction/candidate_evidence.py verify "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" dev "$RUNNER_TEMP/candidate.json"
+          [[ "$(jq -c . "$RUNNER_TEMP/candidate.json")" == "$VERIFIED_CANDIDATE" ]]
+          bash deploy/nonproduction/verify-candidate-oci.sh "$RUNNER_TEMP/candidate.json"
+
+      - name: Deploy exact approved candidate to DEV
+        env:
+          CANDIDATE_RECORD: ${{ needs.verify-candidate.outputs.candidate }}
+          APPROVAL_ID: ${{ vars.NONPROD_APPROVAL_ID }}
+          EXPECTED_PREVIOUS: ${{ vars.NONPROD_EXPECTED_PREVIOUS }}
+          NONPROD_SSH_HOST: ${{ secrets.NONPROD_SSH_HOST }}
+          NONPROD_SSH_PRIVATE_KEY: ${{ secrets.NONPROD_SSH_PRIVATE_KEY }}
+          NONPROD_SSH_KNOWN_HOSTS: ${{ secrets.NONPROD_SSH_KNOWN_HOSTS }}
+        run: python3 deploy/nonproduction/deploy_candidate.py dev
+
+  deploy-staging:
+    name: Staging / Deploy the same verified candidate
+    if: ${{ github.ref == 'refs/heads/main' && inputs.target == 'stage' }}
+    needs: [verify-candidate, deploy-development]
+    environment:
+      name: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Recheck environment policy and candidate attempt after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ATTEMPT: ${{ inputs.candidate_run_attempt }}
+          VERIFIED_CANDIDATE: ${{ needs.verify-candidate.outputs.candidate }}
+          ENABLED: ${{ vars.NONPRODUCTION_DEPLOY_ENABLED }}
+          LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}
+        run: |
+          set -euo pipefail
+          [[ "$ENABLED" == true && "$LEGACY_PROD" != true ]]
+          python3 deploy/nonproduction/candidate_evidence.py verify "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" stage "$RUNNER_TEMP/candidate.json"
+          [[ "$(jq -c . "$RUNNER_TEMP/candidate.json")" == "$VERIFIED_CANDIDATE" ]]
+          bash deploy/nonproduction/verify-candidate-oci.sh "$RUNNER_TEMP/candidate.json"
+
+      - name: Deploy exact approved candidate to STAGE
+        env:
+          CANDIDATE_RECORD: ${{ needs.verify-candidate.outputs.candidate }}
+          APPROVAL_ID: ${{ vars.NONPROD_APPROVAL_ID }}
+          EXPECTED_PREVIOUS: ${{ vars.NONPROD_EXPECTED_PREVIOUS }}
+          NONPROD_SSH_HOST: ${{ secrets.NONPROD_SSH_HOST }}
+          NONPROD_SSH_PRIVATE_KEY: ${{ secrets.NONPROD_SSH_PRIVATE_KEY }}
+          NONPROD_SSH_KNOWN_HOSTS: ${{ secrets.NONPROD_SSH_KNOWN_HOSTS }}
+        run: python3 deploy/nonproduction/deploy_candidate.py stage

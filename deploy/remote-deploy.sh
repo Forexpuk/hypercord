@@ -24,7 +24,6 @@ fi
 
 APP_DIR="${HYPERCORD_DEPLOY_DIR:-/opt/hypercord}"
 COMPOSE_PROJECT="${HYPERCORD_COMPOSE_PROJECT:-deploy}"
-BACKUP_RETENTION_DAYS="${HYPERCORD_BACKUP_RETENTION_DAYS:-14}"
 BACKUP_IMAGE="${HYPERCORD_BACKUP_IMAGE:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}"
 APP_ENV="$APP_DIR/.env"
 IMAGE_ENV="$APP_DIR/deploy/image.env"
@@ -47,7 +46,6 @@ case "$host_arch" in
 esac
 [[ "$APP_DIR" == /* ]] || die 'Deployment directory must be an absolute path.'
 [[ "$COMPOSE_PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die 'Invalid Compose project name.'
-[[ "$BACKUP_RETENTION_DAYS" =~ ^[0-9]+$ ]] || die 'Invalid backup retention value.'
 [[ "$BACKUP_IMAGE" =~ ^[A-Za-z0-9._/-]+:[A-Za-z0-9._-]+@sha256:[a-f0-9]{64}$ ]] || die 'Backup utility image must be pinned by immutable SHA-256 digest.'
 [[ -f "$APP_ENV" ]] || die "Missing application environment file: $APP_ENV"
 [[ -f "$COMPOSE_FILE" ]] || die "Missing Compose file: $COMPOSE_FILE"
@@ -65,6 +63,12 @@ mkdir -p "$(dirname "$IMAGE_ENV")"
 command -v flock >/dev/null 2>&1 || die 'flock is required to prevent overlapping production deployments.'
 exec 9>"$APP_DIR/deploy/.deploy.lock"
 flock -n 9 || die 'Another production deployment is already in progress.'
+# At authorized cutover the new gated transaction and legacy command
+# share this lock; the marker fences the legacy mutation path.
+[[ ! -e "$APP_DIR/deploy/promotion-only" && ! -L "$APP_DIR/deploy/promotion-only" ]] ||
+  die 'Legacy direct deployment disabled by STAGE-gated cutover.'
+RECOVERY_FENCE="$APP_DIR/deploy/recovery-required"
+[[ ! -e "$RECOVERY_FENCE" && ! -L "$RECOVERY_FENCE" ]] || die 'Unresolved deployment; operator recovery required.'
 
 previous_image=''
 if [[ -e "$IMAGE_ENV" ]]; then
@@ -115,16 +119,40 @@ cleanup() {
 }
 image_env_changed=0
 server_stopped=0
+candidate_started=0
+candidate_healthy=0
+fence_identity=''
+expected_image_id=''
+clear_prestart_fence() {
+  # The deployment lock is still held. Only remove the exact marker installed
+  # by this attempt, and only after verified previous-image recovery.
+  [[ -n "$fence_identity" && -f "$RECOVERY_FENCE" && ! -L "$RECOVERY_FENCE" ]] || return 1
+  [[ "$(stat -c '%d:%i' "$RECOVERY_FENCE")" == "$fence_identity" ]] || return 1
+  rm -f -- "$RECOVERY_FENCE" && sync -f "$APP_DIR/deploy"
+}
 rollback() {
   local status=$?
   trap - EXIT
   set +e
   unset COMPOSE_IMAGE_ENV
   if (( status != 0 )); then
-    log 'Deployment failed; attempting application rollback.'
+    if (( candidate_healthy )); then
+      log 'Candidate passed health; no automatic previous-binary restart. Reconcile completion if required.'
+      cleanup
+      exit "$status"
+    fi
+    if (( candidate_started )); then
+      log 'Candidate may have migrated data; stopping candidate and retaining recovery evidence.'
+      COMPOSE_IMAGE_ENV="$PENDING_IMAGE_ENV"
+      compose stop server || log 'Could not stop candidate; immediate operator recovery required.'
+      log 'Recovery required; no automatic previous-binary restart.'
+      cleanup
+      exit "$status"
+    fi
+    log 'Deployment failed before candidate execution; attempting to recover previous application.'
     if [[ -n "$previous_image" ]]; then
       rollback_image_restored=1
-      if (( image_env_changed )) && ! write_image_env "$previous_image"; then
+      if { (( image_env_changed )) || { (( server_stopped )) && [[ ! -e "$IMAGE_ENV" ]]; }; } && ! write_image_env "$previous_image"; then
         log 'Could not restore the previous image reference; automatic restart is unsafe.'
         rollback_image_restored=0
       fi
@@ -136,8 +164,20 @@ rollback() {
           else
             log 'Using the retained local bootstrap image for rollback.'
           fi
-          compose up -d --no-deps --pull never server || log 'Could not restart previous image from the local cache.'
-          wait_for_healthy || log 'Previous image did not become healthy; inspect logs and restore the data backup if required.'
+          if compose up -d --no-deps --pull never server && wait_for_healthy; then
+            if recovered_id="$(compose ps -q server)" &&
+               [[ -n "$expected_image_id" && -n "$recovered_id" && "$recovered_id" != *$'\n'* ]] &&
+               recovered_image_id="$("$DOCKER_BIN" inspect --format '{{.Image}}' "$recovered_id")" &&
+               [[ "$recovered_image_id" == "$expected_image_id" ]]; then
+              if [[ -e "$RECOVERY_FENCE" || -L "$RECOVERY_FENCE" ]]; then
+                clear_prestart_fence || log 'Could not clear the verified pre-start recovery fence; reconcile operator state.'
+              fi
+            else
+              log 'Previous image identity could not be verified; retaining recovery evidence.'
+            fi
+          else
+            log 'Previous image did not restart or become healthy; inspect logs and restore the data backup if required.'
+          fi
         else
           log 'Previous service remains stopped because its image reference could not be restored.'
         fi
@@ -237,10 +277,16 @@ else
   if [[ -n "$volume_list" ]]; then
     mapfile -t app_data_volumes <<< "$volume_list"
   fi
-  if (( ${#app_data_volumes[@]} > 1 )); then
-    die 'Multiple app_data volumes exist; set the correct Compose project and resolve the data volume manually.'
-  elif (( ${#app_data_volumes[@]} == 1 )); then
-    [[ "${app_data_volumes[0]}" == "$volume_name" ]] || die "Existing app_data volume ${app_data_volumes[0]} does not match expected $volume_name; refusing to create a new empty volume."
+  # DEV/STAGE may have their own app_data volumes on this host. Recover
+  # only the exact configured project volume; never guess another project.
+  if (( ${#app_data_volumes[@]} > 0 )); then
+    expected_volume_found=false
+    for existing_volume in "${app_data_volumes[@]}"; do
+      if [[ "$existing_volume" == "$volume_name" ]]; then
+        expected_volume_found=true
+      fi
+    done
+    [[ "$expected_volume_found" == true ]] || die "Existing app_data volumes do not include expected $volume_name; refusing to create a new empty volume."
   fi
 fi
 
@@ -268,6 +314,15 @@ if [[ "$volume_exists" == true ]]; then
   tar -tzf "$BACKUP_DIR/$backup_name" >/dev/null || die 'Data backup archive is corrupt.'
 fi
 
+# Before candidate execution, record both image identities and backup.
+# Sync the file and containing filesystem before any possible schema mutation.
+fence_tmp="$(mktemp "$APP_DIR/deploy/.recovery-required.XXXXXX")"
+printf 'previous_image=%s\ncandidate_image=%s\nbackup=%s\n' \
+  "$previous_image" "$new_image" "${backup_name:-none}" > "$fence_tmp"
+sync -f "$fence_tmp"
+fence_identity="$(stat -c '%d:%i' "$fence_tmp")"
+mv -T "$fence_tmp" "$RECOVERY_FENCE"
+sync -f "$APP_DIR/deploy"
 # Keep the previous image.env intact until the data backup is complete.
 # The pending file remains available to stop a partially created first container.
 image_env_changed=1
@@ -278,16 +333,18 @@ log "Starting $new_image."
 # Mark the service as potentially changed before invoking Compose: a failed `up` can
 # still have created or partially replaced a container and must trigger rollback.
 server_stopped=1
-compose up -d --no-deps server
+candidate_started=1
+compose up -d --no-deps --pull never server
 if ! wait_for_healthy; then
   die 'New container failed its health check or did not become healthy within 180 seconds.'
 fi
 
-server_stopped=0
-image_env_changed=0
+# The candidate has passed health. Do not stop a healthy candidate if
+# removing/syncing the completed transaction fence itself fails.
+# Commit this single state before touching completion bookkeeping. A signal
+# can arrive between shell commands, so never re-arm pre-start recovery.
+candidate_healthy=1
 unset COMPOSE_IMAGE_ENV
-# Retain backups throughout the rollout and rollback window; prune only after health passes.
-if ! find "$BACKUP_DIR" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' -mtime "+$BACKUP_RETENTION_DAYS" -delete; then
-  log 'Deployment is healthy, but expired backup pruning failed; manual cleanup may be needed.'
-fi
+rm -f -- "$RECOVERY_FENCE"
+sync -f "$APP_DIR/deploy"
 log 'Deployment successful; new container is healthy.'
