@@ -1,6 +1,6 @@
 # HyperCord project governance
 
-**DRAFT — not adopted.** This policy accompanies the proposed HCL and FOUNDERS_AGREEMENT.md. It does not change repository ownership or platform permissions.
+**DRAFT — not adopted.** This policy accompanies the proposed HCL and FOUNDERS_AGREEMENT.md. It does not change repository ownership or platform permissions. Adoption of the public HCL is independent of adoption of this policy and does not put this policy or the separate founder grants into effect.
 
 ## Official project and repository administration
 

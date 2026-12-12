@@ -50,3 +50,7 @@ Owner scope decision: defer existing-IP inventory, separate deployment, and lega
 | Unsigned agreement or uncleared material | No special permission under this draft. |
 
 The intended result is a stable draft pending current-revision CI/Security, not a finding of legal enforceability or completed rights clearance. No live upstream admission or deployment was performed. The owner has deferred existing-IP inventory, separate deployment and execution. Preserve the agreed scope and do not request new reviews from nexxrt or change infrastructure solely for this draft.
+
+## Independent public licence adoption (2026-12-12)
+
+Owner approved separating public HCL adoption from execution of the Founders Agreement and adoption of Governance. The public licence must still have fresh express approvals of the exact revised terms from both founders, additional rights-holder permissions, an immutable cleared public scope record, applicable third-party compliance and coordinated publication. Schedule A, legal identities, governing law, signatures and governance approval remain mandatory for the separate reciprocal grants, not for ordinary HCL adoption. No grant is activated by this edit. Existing rights, commercial restrictions, attribution, MIT scope and Section 16 remain unchanged. The prior review of PR #157 is not renewed approval of these amendments. Next: review the changed terms with both authors, confirm public rights and exclusions, and publish the cleared scope under Section 14; separate founder execution may proceed independently.

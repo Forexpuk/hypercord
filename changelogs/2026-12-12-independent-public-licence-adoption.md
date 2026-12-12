@@ -1,0 +1,5 @@
+# Independent public licence adoption
+
+Separate the public HCL adoption conditions in Section 14 from execution of the Founders Agreement and adoption of Governance. Retain both authors' fresh approval, rights-holder clearance, an immutable public rights record, exclusions and lawful distribution. Preserve public restrictions, all separate founder grant conditions, prior valid grants and MIT scope. Align contribution and notice documentation; ordinary upstream contributions before execution do not automatically enter the reciprocal pool. No licence is activated; no signatures, clearance or legal advice are asserted. No runtime or deployment changes.
+
+Verification: changed adoption-contract regression failed on the previous terms; 32/32 licensing tests and 162/162 repository script tests passed after the change. Verified exact preservation of HCL outside Section 14, byte-identical HCL copies, unchanged MIT, and unchanged operative Founders Agreement and Governance text. Hosted CI and Security remain required.

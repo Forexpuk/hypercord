@@ -1,6 +1,6 @@
 # HyperCord notices
 
-**Status: draft.** The proposed HyperCord Community License and plugin MIT notice are not effective until the approval conditions stated in their respective files are met. Do not treat these drafts as effective grants of rights.
+**Status: draft.** The proposed HyperCord Community License and plugin MIT notice are not effective until the approval conditions stated in their respective files are met. Do not treat these drafts as effective grants of rights. HCL adoption requires a cleared public-licence rights record, not execution of the separate Founders Agreement or adoption of Governance. Public adoption does not activate separate founder permissions.
 
 Official production upstream: https://github.com/nexxrt/safkjkgfasgfkdjalkaffa
 
