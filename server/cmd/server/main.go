@@ -172,10 +172,13 @@ func reconcilePendingBlobDeletions(st *store.Store, log *slog.Logger) {
 		for _, id := range removed {
 			if err := st.CompletePendingBlobDeletion(id); err != nil {
 				log.Warn("complete pending blob deletion failed", "blob_id", id, "err", err)
+				// Do not spin forever on a persistent database error. The durable
+				// queue row remains and will be retried on the next cleanup pass.
+				return
 			}
 		}
-		// Avoid spinning forever when remaining entries failed unlink (e.g. directory/locked file).
-		if len(removed) == 0 || len(removed) < len(pending) {
+		// Avoid spinning forever when any filesystem unlink failed (e.g. locked file).
+		if len(removed) != len(pending) {
 			return
 		}
 	}

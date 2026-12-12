@@ -3231,7 +3231,18 @@ func (s *Store) CreateBlobWithinLimits(b Blob, quota int64, maxBlobsPerUser, max
 		return ErrUploadLimitReached
 	}
 	now := time.Now().Unix()
-	res, err := s.DB.Exec(
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	// Reusing an identifier must atomically cancel its pending disk deletion.
+	// Never report a successful reservation while a stale queue row can still
+	// remove the newly-created blob's files.
+	if _, err := tx.Exec(`DELETE FROM blob_deletion_queue WHERE blob_id = ?`, b.BlobID); err != nil {
+		return err
+	}
+	res, err := tx.Exec(
 		`INSERT INTO blobs (blob_id, uploader_user_id, size, status, chunk_count, created_at, expires_at)
 		 SELECT ?, ?, ?, ?, ?, ?, ?
 		 WHERE COALESCE((SELECT SUM(size) FROM blobs WHERE expires_at IS NULL OR expires_at >= ?), 0)
@@ -3253,8 +3264,10 @@ func (s *Store) CreateBlobWithinLimits(b Blob, quota int64, maxBlobsPerUser, max
 		return err
 	}
 	if n == 1 {
-		_, _ = s.DB.Exec(`DELETE FROM blob_deletion_queue WHERE blob_id = ?`, b.BlobID)
-		return nil
+		return tx.Commit()
+	}
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		return err
 	}
 	var totalForUser, activeForUser, activeGlobal int
 	if err := s.DB.QueryRow(`SELECT COUNT(*) FROM blobs WHERE uploader_user_id = ? AND (expires_at IS NULL OR expires_at >= ?)`, b.UploaderUserID, now).Scan(&totalForUser); err != nil {
