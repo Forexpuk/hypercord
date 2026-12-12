@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"testing"
@@ -26,6 +27,9 @@ func buildWebAuthnAuthData(rpID string, flags byte, signCount uint32) []byte {
 }
 
 func buildWebAuthnRegistrationAuthData(rpID string, flags byte, signCount uint32, credentialID, coseKey []byte) []byte {
+	if len(credentialID) > maxWebAuthnCredentialIDBytes {
+		panic("test credential ID exceeds the WebAuthn limit")
+	}
 	authData := make([]byte, 55+len(credentialID)+len(coseKey))
 	rpHash := sha256.Sum256([]byte(rpID))
 	copy(authData[:32], rpHash[:])
@@ -59,10 +63,12 @@ func buildWebAuthnEd25519COSEKey(t *testing.T, publicKey ed25519.PublicKey) []by
 
 func buildWebAuthnES256COSEKey(t *testing.T, publicKey *ecdsa.PublicKey) []byte {
 	t.Helper()
-	x := make([]byte, 32)
-	y := make([]byte, 32)
-	publicKey.X.FillBytes(x)
-	publicKey.Y.FillBytes(y)
+	point, err := publicKey.Bytes()
+	if err != nil || len(point) != 65 || point[0] != 0x04 {
+		t.Fatalf("encode ES256 public key: %v", err)
+	}
+	x := point[1:33]
+	y := point[33:65]
 	encoded, err := cbor.Marshal(map[int64]any{
 		1: int64(2), 3: int64(-7), -1: int64(1), -2: x, -3: y,
 	})
@@ -278,6 +284,71 @@ func TestWebAuthnComprehensiveSecurityGuards(t *testing.T) {
 	if _, err := ParseWebAuthnAttestationObject(nonEmptyAttestation); err == nil {
 		t.Fatal("none attestation with a non-empty statement must fail closed")
 	}
+	nullStatementAttestation, err := cbor.Marshal(map[string]any{
+		"fmt": "none", "attStmt": nil, "authData": edRegistrationData,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseWebAuthnAttestationObject(nullStatementAttestation); err == nil {
+		t.Fatal("none attestation with a null statement must fail closed")
+	}
+	undefinedStatementAttestation, err := cbor.Marshal(map[string]any{
+		"fmt": "none", "attStmt": cbor.SimpleValue(23), "authData": edRegistrationData,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseWebAuthnAttestationObject(undefinedStatementAttestation); err == nil {
+		t.Fatal("none attestation with an undefined statement must fail closed")
+	}
+
+	// Packed self-attestation is accepted only when its signature verifies with the
+	// credential key embedded in authenticatorData. Device certificate chains are not trusted.
+	packedClientData := []byte(`{"type":"webauthn.create","challenge":"packed-self-test","origin":"https://hc.nexxrt.com"}`)
+	packedClientHash := sha256.Sum256(packedClientData)
+	packedSignedData := append(append([]byte{}, edRegistrationData...), packedClientHash[:]...)
+	packedEdSignature := ed25519.Sign(edPriv, packedSignedData)
+	packedEdObject, err := cbor.Marshal(map[string]any{
+		"fmt":      "packed",
+		"attStmt":  map[string]any{"alg": int64(-8), "sig": packedEdSignature},
+		"authData": edRegistrationData,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	packedSPKI, packedAlg, packedCount, err := VerifyWebAuthnAttestationObject(packedEdObject, packedClientData, "hc.nexxrt.com", edCredentialID)
+	if err != nil || packedAlg != -8 || packedCount != 7 || !bytes.Equal(packedSPKI, edSPKI) {
+		t.Fatalf("valid packed Ed25519 self-attestation failed: alg=%d count=%d err=%v", packedAlg, packedCount, err)
+	}
+	badPackedEdSignature := append([]byte(nil), packedEdSignature...)
+	badPackedEdSignature[0] ^= 0x80
+	badPackedEdObject, _ := cbor.Marshal(map[string]any{
+		"fmt": "packed", "attStmt": map[string]any{"alg": int64(-8), "sig": badPackedEdSignature}, "authData": edRegistrationData,
+	})
+	if _, _, _, err := VerifyWebAuthnAttestationObject(badPackedEdObject, packedClientData, "hc.nexxrt.com", edCredentialID); err == nil {
+		t.Fatal("invalid packed self-attestation signature must fail closed")
+	}
+	wrongPackedAlgorithm, _ := cbor.Marshal(map[string]any{
+		"fmt": "packed", "attStmt": map[string]any{"alg": int64(-7), "sig": packedEdSignature}, "authData": edRegistrationData,
+	})
+	if _, _, _, err := VerifyWebAuthnAttestationObject(wrongPackedAlgorithm, packedClientData, "hc.nexxrt.com", edCredentialID); err == nil {
+		t.Fatal("packed self-attestation algorithm mismatch must fail closed")
+	}
+	if _, _, _, err := VerifyWebAuthnAttestationObject(packedEdObject, nil, "hc.nexxrt.com", edCredentialID); err == nil {
+		t.Fatal("packed self-attestation without clientDataJSON must fail closed")
+	}
+	packedWithCertificate, _ := cbor.Marshal(map[string]any{
+		"fmt":      "packed",
+		"attStmt":  map[string]any{"alg": int64(-8), "sig": packedEdSignature, "x5c": []any{[]byte("untrusted-device-certificate")}},
+		"authData": edRegistrationData,
+	})
+	if _, _, _, err := VerifyWebAuthnAttestationObject(packedWithCertificate, packedClientData, "hc.nexxrt.com", edCredentialID); err == nil {
+		t.Fatal("packed attestation with an x5c device certificate chain must fail closed")
+	}
+	if _, _, _, err := VerifyWebAuthnAttestationObject(packedEdObject, packedClientData, "hc.nexxrt.com", []byte("wrong-credential")); err == nil {
+		t.Fatal("packed attestation with a mismatched credential ID must fail closed")
+	}
 	if _, err := ParseWebAuthnAttestationObject(make([]byte, 16*1024+1)); err == nil {
 		t.Fatal("oversized attestation object must fail closed")
 	}
@@ -294,12 +365,79 @@ func TestWebAuthnComprehensiveSecurityGuards(t *testing.T) {
 	if count, err := VerifyWebAuthnRegistrationCredential(ecRegistrationData, "hc.nexxrt.com", ecCredentialID, mustMarshalSPKI(t, &ecPriv.PublicKey), -7); err != nil || count != 3 {
 		t.Fatalf("valid ES256 registration failed: count=%d err=%v", count, err)
 	}
+	ecPackedSignedData := append(append([]byte{}, ecRegistrationData...), packedClientHash[:]...)
+	ecPackedDigest := sha256.Sum256(ecPackedSignedData)
+	ecPackedSignature, err := ecdsa.SignASN1(rand.Reader, ecPriv, ecPackedDigest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecPackedObject, err := cbor.Marshal(map[string]any{
+		"fmt": "packed", "attStmt": map[string]any{"alg": int64(-7), "sig": ecPackedSignature}, "authData": ecRegistrationData,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecPackedSPKI, ecPackedAlg, ecPackedCount, err := VerifyWebAuthnAttestationObject(ecPackedObject, packedClientData, "hc.nexxrt.com", ecCredentialID)
+	if err != nil || ecPackedAlg != -7 || ecPackedCount != 3 || !bytes.Equal(ecPackedSPKI, mustMarshalSPKI(t, &ecPriv.PublicKey)) {
+		t.Fatalf("valid packed ES256 self-attestation failed: alg=%d count=%d err=%v", ecPackedAlg, ecPackedCount, err)
+	}
+
+	// Account-key step-up is bound to the exact device and one-time WebAuthn challenge.
+	stepUpManager := NewManager()
+	stepUpChallenge, err := stepUpManager.NewWebAuthnRegistrationChallenge("u-step-up", "device-a", "https://hc.nexxrt.com", "hc.nexxrt.com")
+	if err != nil || stepUpChallenge.DeviceID != "device-a" {
+		t.Fatalf("registration challenge was not bound to its device: %+v err=%v", stepUpChallenge, err)
+	}
+	stepUpPub, stepUpPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stepUpCredentialID := []byte("credential-id")
+	stepUpClientData := []byte("client-data-json")
+	stepUpRegistrationPayload := []byte("attestation-object")
+	stepUpMessage := WebAuthnRegistrationProofMessage("u-step-up", "device-a", stepUpChallenge.Challenge, stepUpCredentialID, stepUpClientData, stepUpRegistrationPayload)
+	stepUpCredentialHash := sha256.Sum256(stepUpCredentialID)
+	stepUpClientHash := sha256.Sum256(stepUpClientData)
+	stepUpPayloadHash := sha256.Sum256(stepUpRegistrationPayload)
+	wantStepUpMessage := "hypercord:passkey-registration-step-up:v2\x00u-step-up\x00device-a\x00" + stepUpChallenge.Challenge + "\x00" +
+		base64.RawURLEncoding.EncodeToString(stepUpCredentialHash[:]) + "\x00" +
+		base64.RawURLEncoding.EncodeToString(stepUpClientHash[:]) + "\x00" +
+		base64.RawURLEncoding.EncodeToString(stepUpPayloadHash[:])
+	if string(stepUpMessage) != wantStepUpMessage {
+		t.Fatalf("registration proof transcript mismatch: got %q want %q", stepUpMessage, wantStepUpMessage)
+	}
+	stepUpSignature := base64.RawURLEncoding.EncodeToString(ed25519.Sign(stepUpPriv, stepUpMessage))
+	if !VerifyEd25519(stepUpPub, stepUpMessage, stepUpSignature) {
+		t.Fatal("valid account authentication-key proof was rejected")
+	}
+	wrongDeviceMessage := WebAuthnRegistrationProofMessage("u-step-up", "device-b", stepUpChallenge.Challenge, stepUpCredentialID, stepUpClientData, stepUpRegistrationPayload)
+	if VerifyEd25519(stepUpPub, wrongDeviceMessage, stepUpSignature) {
+		t.Fatal("account authentication-key proof must be bound to the originating device")
+	}
+	wrongCredentialMessage := WebAuthnRegistrationProofMessage("u-step-up", "device-a", stepUpChallenge.Challenge, []byte("attacker-credential"), stepUpClientData, stepUpRegistrationPayload)
+	if VerifyEd25519(stepUpPub, wrongCredentialMessage, stepUpSignature) {
+		t.Fatal("account authentication-key proof must be bound to the exact credential ID")
+	}
+	wrongPayloadMessage := WebAuthnRegistrationProofMessage("u-step-up", "device-a", stepUpChallenge.Challenge, stepUpCredentialID, stepUpClientData, []byte("substituted-attestation"))
+	if VerifyEd25519(stepUpPub, wrongPayloadMessage, stepUpSignature) {
+		t.Fatal("account authentication-key proof must be bound to the exact registration payload")
+	}
+	consumedStepUp, err := stepUpManager.ConsumeWebAuthnChallenge(stepUpChallenge.Challenge, "register")
+	if err != nil || consumedStepUp.DeviceID != "device-a" {
+		t.Fatalf("step-up challenge could not be consumed with its device binding: %+v err=%v", consumedStepUp, err)
+	}
+	if _, err := stepUpManager.ConsumeWebAuthnChallenge(stepUpChallenge.Challenge, "register"); err == nil {
+		t.Fatal("registration step-up challenge replay must fail")
+	}
 
 	// 4. Challenge purpose mismatch & pruning in pruneLocked.
 	am := NewManager()
-	ch, err := am.NewWebAuthnChallenge("u-1", "register", "https://hc.nexxrt.com", "hc.nexxrt.com")
+	ch, err := am.NewWebAuthnRegistrationChallenge("u-1", "device-a", "https://hc.nexxrt.com", "hc.nexxrt.com")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := am.NewWebAuthnChallenge("u-1", "register", "https://hc.nexxrt.com", "hc.nexxrt.com"); err == nil {
+		t.Fatal("generic challenge constructor must not issue an unbound registration challenge")
 	}
 	if _, err := am.ConsumeWebAuthnChallenge(ch.Challenge, "login"); err == nil {
 		t.Fatal("challenge purpose mismatch must fail")
@@ -315,4 +453,30 @@ func TestWebAuthnComprehensiveSecurityGuards(t *testing.T) {
 	if stillPresent {
 		t.Fatal("pruneLocked failed to evict expired WebAuthn challenges")
 	}
+}
+
+// FuzzParseWebAuthnAttestationObject exercises the bounded CBOR parser with arbitrary input.
+// Malformed or oversized objects must return an error rather than panic or allocate without bound.
+func FuzzParseWebAuthnAttestationObject(f *testing.F) {
+	validNone, err := cbor.Marshal(map[string]any{
+		"fmt": "none", "attStmt": map[string]any{}, "authData": make([]byte, 37),
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(validNone)
+	f.Add([]byte{})
+	f.Add([]byte{0xa3, 0x63, 'f', 'm', 't', 0x64, 'n', 'o', 'n', 'e'})
+	f.Add(bytes.Repeat([]byte{0xff}, 16*1024+1))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 16*1024 {
+			t.Skip()
+		}
+		_, _, _, _ = VerifyWebAuthnAttestationObject(
+			data,
+			[]byte(`{"type":"webauthn.create","challenge":"fuzz","origin":"https://hc.nexxrt.com"}`),
+			"hc.nexxrt.com",
+			[]byte("fuzz-credential"),
+		)
+	})
 }

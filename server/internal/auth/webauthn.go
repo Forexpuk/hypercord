@@ -48,14 +48,50 @@ var webAuthnCOSEDecMode, webAuthnCOSEDecModeErr = (cbor.DecOptions{
 type WebAuthnChallenge struct {
 	Challenge string
 	UserID    string
+	DeviceID  string // Bound for registration step-up; empty for unauthenticated login ceremonies.
 	Purpose   string // "register" or "login"
 	Origin    string
 	RPID      string
 	ExpiresAt time.Time
 }
 
+// WebAuthnRegistrationProofMessage binds passkey enrollment to the account's existing
+// Ed25519 authentication key, the active device session, the single-use ceremony and the
+// exact credential response. Hashing the binary inputs keeps the signed transcript compact
+// while preventing a captured proof from being substituted onto another credential.
+func WebAuthnRegistrationProofMessage(userID, deviceID, challenge string, credentialID, clientDataJSON, registrationPayload []byte) []byte {
+	credentialHash := sha256.Sum256(credentialID)
+	clientDataHash := sha256.Sum256(clientDataJSON)
+	payloadHash := sha256.Sum256(registrationPayload)
+	return []byte("hypercord:passkey-registration-step-up:v2\x00" + userID + "\x00" + deviceID + "\x00" + challenge + "\x00" +
+		base64.RawURLEncoding.EncodeToString(credentialHash[:]) + "\x00" +
+		base64.RawURLEncoding.EncodeToString(clientDataHash[:]) + "\x00" +
+		base64.RawURLEncoding.EncodeToString(payloadHash[:]))
+}
+
 // NewWebAuthnChallenge issues a single-use random 32-byte base64url WebAuthn challenge.
 func (m *Manager) NewWebAuthnChallenge(userID, purpose, origin, rpID string) (WebAuthnChallenge, error) {
+	if purpose != "login" {
+		return WebAuthnChallenge{}, errors.New("registration challenges must be bound to an authenticated device")
+	}
+	return m.newWebAuthnChallenge(userID, "", purpose, origin, rpID)
+}
+
+// NewWebAuthnRegistrationChallenge issues a registration challenge bound to the exact
+// authenticated device. The client must additionally sign WebAuthnRegistrationProofMessage
+// with the account authentication key before the credential can be stored.
+func (m *Manager) NewWebAuthnRegistrationChallenge(userID, deviceID, origin, rpID string) (WebAuthnChallenge, error) {
+	if strings.TrimSpace(userID) == "" || strings.TrimSpace(deviceID) == "" {
+		return WebAuthnChallenge{}, errors.New("registration challenge requires user and device")
+	}
+	return m.newWebAuthnChallenge(userID, deviceID, "register", origin, rpID)
+}
+
+func (m *Manager) newWebAuthnChallenge(userID, deviceID, purpose, origin, rpID string) (WebAuthnChallenge, error) {
+	if strings.TrimSpace(userID) == "" || (purpose != "register" && purpose != "login") ||
+		(purpose == "register" && strings.TrimSpace(deviceID) == "") || (purpose == "login" && deviceID != "") {
+		return WebAuthnChallenge{}, errors.New("invalid WebAuthn challenge context")
+	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		return WebAuthnChallenge{}, err
@@ -63,6 +99,7 @@ func (m *Manager) NewWebAuthnChallenge(userID, purpose, origin, rpID string) (We
 	ch := WebAuthnChallenge{
 		Challenge: base64.RawURLEncoding.EncodeToString(b),
 		UserID:    userID,
+		DeviceID:  deviceID,
 		Purpose:   purpose,
 		Origin:    strings.TrimRight(strings.TrimSpace(origin), "/"),
 		RPID:      strings.ToLower(strings.TrimSpace(rpID)),
@@ -203,32 +240,114 @@ func verifyWebAuthnExtensionData(extensionData []byte) error {
 	return nil
 }
 
-// ParseWebAuthnAttestationObject extracts the authenticator data from a privacy-preserving
-// "none" attestation object. HyperCord deliberately does not collect device attestation.
-func ParseWebAuthnAttestationObject(attestationObject []byte) ([]byte, error) {
+// decodeWebAuthnAttestationObject strictly decodes the top-level WebAuthn CBOR map.
+func decodeWebAuthnAttestationObject(attestationObject []byte) (string, map[string]cbor.RawMessage, []byte, error) {
 	if len(attestationObject) == 0 || len(attestationObject) > 16*1024 {
-		return nil, errors.New("invalid attestation object size")
+		return "", nil, nil, errors.New("invalid attestation object size")
 	}
 	if webAuthnCOSEDecModeErr != nil {
-		return nil, errors.New("CBOR decoder unavailable")
+		return "", nil, nil, errors.New("CBOR decoder unavailable")
 	}
 	var object map[string]cbor.RawMessage
 	if err := webAuthnCOSEDecMode.Unmarshal(attestationObject, &object); err != nil || len(object) != 3 {
-		return nil, errors.New("invalid WebAuthn attestation object")
+		return "", nil, nil, errors.New("invalid WebAuthn attestation object")
 	}
 	var format string
-	if raw, ok := object["fmt"]; !ok || webAuthnCOSEDecMode.Unmarshal(raw, &format) != nil || format != "none" {
-		return nil, errors.New("unsupported WebAuthn attestation format")
+	if raw, ok := object["fmt"]; !ok || webAuthnCOSEDecMode.Unmarshal(raw, &format) != nil || format == "" {
+		return "", nil, nil, errors.New("invalid WebAuthn attestation format")
 	}
 	var statement map[string]cbor.RawMessage
-	if raw, ok := object["attStmt"]; !ok || webAuthnCOSEDecMode.Unmarshal(raw, &statement) != nil || len(statement) != 0 {
-		return nil, errors.New("none attestation statement must be empty")
+	if raw, ok := object["attStmt"]; !ok || webAuthnCOSEDecMode.Unmarshal(raw, &statement) != nil || statement == nil {
+		return "", nil, nil, errors.New("attestation statement must be a CBOR map")
 	}
 	var authData []byte
 	if raw, ok := object["authData"]; !ok || webAuthnCOSEDecMode.Unmarshal(raw, &authData) != nil || len(authData) == 0 {
-		return nil, errors.New("attestation object is missing authenticator data")
+		return "", nil, nil, errors.New("attestation object is missing authenticator data")
+	}
+	return format, statement, authData, nil
+}
+
+// ParseWebAuthnAttestationObject extracts authenticator data only from a privacy-preserving
+// "none" attestation object. Other formats require VerifyWebAuthnAttestationObject so that
+// their statement is cryptographically validated before a credential can be persisted.
+func ParseWebAuthnAttestationObject(attestationObject []byte) ([]byte, error) {
+	format, statement, authData, err := decodeWebAuthnAttestationObject(attestationObject)
+	if err != nil {
+		return nil, err
+	}
+	if format != "none" {
+		return nil, errors.New("unsupported WebAuthn attestation format")
+	}
+	if len(statement) != 0 {
+		return nil, errors.New("none attestation statement must be an empty CBOR map")
 	}
 	return authData, nil
+}
+
+// VerifyWebAuthnAttestationObject validates "none" attestation and packed self-attestation.
+// Packed attestation with x5c/device certificates is intentionally rejected: HyperCord does not
+// collect or trust device attestation. The stored key is always derived from authenticatorData.
+func VerifyWebAuthnAttestationObject(
+	attestationObject, clientDataJSON []byte,
+	expectedRPID string,
+	expectedCredentialID []byte,
+) ([]byte, int, uint32, error) {
+	if len(clientDataJSON) == 0 || len(clientDataJSON) > 8*1024 {
+		return nil, 0, 0, errors.New("invalid WebAuthn client data size")
+	}
+	format, statement, authData, err := decodeWebAuthnAttestationObject(attestationObject)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	publicKeySPKI, credentialAlg, signCount, err := ParseWebAuthnRegistrationCredential(authData, expectedRPID, expectedCredentialID)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+
+	switch format {
+	case "none":
+		if len(statement) != 0 {
+			return nil, 0, 0, errors.New("none attestation statement must be an empty CBOR map")
+		}
+	case "packed":
+		// Self-attestation has exactly alg and sig. x5c and every unknown field are rejected.
+		if len(statement) != 2 {
+			return nil, 0, 0, errors.New("packed device attestation is not accepted; self-attestation required")
+		}
+		var attestationAlg int64
+		if raw, ok := statement["alg"]; !ok || webAuthnCOSEDecMode.Unmarshal(raw, &attestationAlg) != nil || attestationAlg != int64(credentialAlg) {
+			return nil, 0, 0, errors.New("packed self-attestation algorithm does not match credential key")
+		}
+		var signature []byte
+		if raw, ok := statement["sig"]; !ok || webAuthnCOSEDecMode.Unmarshal(raw, &signature) != nil || len(signature) == 0 || len(signature) > 1024 {
+			return nil, 0, 0, errors.New("invalid packed self-attestation signature")
+		}
+		clientDataHash := sha256.Sum256(clientDataJSON)
+		signedData := make([]byte, 0, len(authData)+len(clientDataHash))
+		signedData = append(signedData, authData...)
+		signedData = append(signedData, clientDataHash[:]...)
+		switch credentialAlg {
+		case -7:
+			publicKey, keyErr := parseP256PublicKey(publicKeySPKI)
+			if keyErr != nil {
+				return nil, 0, 0, errors.New("invalid packed self-attestation credential key")
+			}
+			digest := sha256.Sum256(signedData)
+			if !ecdsa.VerifyASN1(publicKey, digest[:], signature) {
+				return nil, 0, 0, errors.New("invalid packed ES256 self-attestation signature")
+			}
+		case -8:
+			publicKey, keyErr := parseEd25519PublicKey(publicKeySPKI)
+			if keyErr != nil || !ed25519.Verify(publicKey, signedData, signature) {
+				return nil, 0, 0, errors.New("invalid packed Ed25519 self-attestation signature")
+			}
+		default:
+			return nil, 0, 0, errors.New("unsupported packed self-attestation algorithm")
+		}
+	default:
+		return nil, 0, 0, errors.New("unsupported WebAuthn attestation format")
+	}
+	return publicKeySPKI, credentialAlg, signCount, nil
 }
 
 // ParseWebAuthnRegistrationCredential validates the registration ceremony data and derives the
@@ -445,12 +564,11 @@ func parseP256PublicKey(raw []byte) (*ecdsa.PublicKey, error) {
 			return ecPub, nil
 		}
 	}
-	// Fallback: uncompressed SEC1 point 0x04 || X(32) || Y(32)
+	// Fallback: uncompressed SEC1 point 0x04 || X(32) || Y(32).
+	// The standard parser validates the point without using deprecated Curve.IsOnCurve APIs.
 	if len(raw) == 65 && raw[0] == 0x04 {
-		x := new(big.Int).SetBytes(raw[1:33])
-		y := new(big.Int).SetBytes(raw[33:65])
-		if elliptic.P256().IsOnCurve(x, y) {
-			return &ecdsa.PublicKey{Curve: elliptic.P256(), X: x, Y: y}, nil
+		if publicKey, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), raw); err == nil {
+			return publicKey, nil
 		}
 	}
 	return nil, errors.New("invalid P-256 public key")

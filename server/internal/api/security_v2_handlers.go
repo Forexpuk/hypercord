@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -25,6 +26,37 @@ const (
 	recoveryCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	recoveryCodeCount    = 8
 )
+
+// findWebAuthnCredentialByRawID resolves stored credential IDs by their decoded bytes.
+// Older servers accepted both raw base64url and padded standard base64, including non-canonical
+// trailing bits. New browser assertions always return the canonical rawId encoding, so comparing
+// the stored string directly would lock those existing authenticators out after an upgrade.
+// Ambiguous legacy encodings fail closed instead of selecting an arbitrary credential.
+func findWebAuthnCredentialByRawID(credentials []store.WebAuthnCredential, rawID []byte) (store.WebAuthnCredential, error) {
+	if len(rawID) == 0 || len(rawID) > 1023 {
+		return store.WebAuthnCredential{}, store.ErrNotFound
+	}
+	var match *store.WebAuthnCredential
+	for _, credential := range credentials {
+		encodedID := strings.TrimSpace(credential.CredID)
+		if len(encodedID) > 1364 {
+			continue
+		}
+		storedID, err := decodeB64(encodedID)
+		if err != nil || len(storedID) == 0 || len(storedID) > 1023 || !bytes.Equal(storedID, rawID) {
+			continue
+		}
+		if match != nil {
+			return store.WebAuthnCredential{}, errors.New("ambiguous legacy passkey credential ID")
+		}
+		candidate := credential
+		match = &candidate
+	}
+	if match == nil {
+		return store.WebAuthnCredential{}, store.ErrNotFound
+	}
+	return *match, nil
+}
 
 func (s *Server) auditLog(r *http.Request, actorUserID, actorRole, action, target, outcome, detail string) {
 	if s.store == nil {
@@ -302,10 +334,16 @@ func requestOriginAndRPID(r *http.Request) (origin, rpID string) {
 }
 
 func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
+	ip := auth.ClientIP(r)
+	if !s.auth.CheckRateLimit(ip) || !s.auth.AllowChallenge(ip) {
+		writeAuthFailureRateLimit(w)
+		return
+	}
 	userID, _ := r.Context().Value(ctxUserID).(string)
+	deviceID, _ := r.Context().Value(ctxDeviceID).(string)
 	u, err := s.store.GetUserByID(userID)
-	if err != nil || u.Disabled || u.IsBot {
-		writeErr(w, http.StatusForbidden, "passkeys unavailable for this account")
+	if err != nil || u.Disabled || u.IsBot || len(u.AuthPubkey) != 32 || strings.TrimSpace(deviceID) == "" {
+		writeErr(w, http.StatusForbidden, "passkeys unavailable for this account or device")
 		return
 	}
 	origin, rpID := requestOriginAndRPID(r)
@@ -314,14 +352,16 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusInternalServerError, "passkey lookup failed")
 		return
 	}
-	ch, err := s.auth.NewWebAuthnChallenge(userID, "register", origin, rpID)
+	ch, err := s.auth.NewWebAuthnRegistrationChallenge(userID, deviceID, origin, rpID)
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, "challenge capacity reached")
 		return
 	}
 	excludeCredentials := make([]map[string]string, 0, len(existing))
+	excludeCredentialIDs := make([]string, 0, len(existing))
 	for _, c := range existing {
 		excludeCredentials = append(excludeCredentials, map[string]string{"type": "public-key", "id": c.CredID})
+		excludeCredentialIDs = append(excludeCredentialIDs, c.CredID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"challenge":          ch.Challenge,
@@ -329,20 +369,25 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		"user":               map[string]string{"id": base64.RawURLEncoding.EncodeToString([]byte(u.UserID)), "name": u.Username, "displayName": u.DisplayName},
 		"pubKeyCredParams":   []map[string]any{{"type": "public-key", "alg": -7}, {"type": "public-key", "alg": -8}},
 		"excludeCredentials": excludeCredentials,
+		// Retain the previous response shape for cached clients during rolling deploys.
+		"exclude_credentials": excludeCredentialIDs,
 		"authenticatorSelection": map[string]string{
 			"userVerification": "required",
 			"residentKey":      "preferred",
 		},
-		"attestation": "none",
-		"timeout":     120000,
+		"attestation":                 "none",
+		"registration_proof_required": true,
+		"timeout":                     120000,
 	})
 }
 
 func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
+	deviceID, _ := r.Context().Value(ctxDeviceID).(string)
 	role, _ := r.Context().Value(ctxRole).(string)
 	var req struct {
 		Challenge         string `json:"challenge"`
+		AuthSignature     string `json:"auth_signature"`
 		CredID            string `json:"cred_id"`
 		Name              string `json:"name"`
 		PubKeySPKIB64     string `json:"pubkey_spki"`
@@ -356,17 +401,18 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ch, err := s.auth.ConsumeWebAuthnChallenge(strings.TrimSpace(req.Challenge), "register")
-	if err != nil || ch.UserID != userID {
-		writeErr(w, http.StatusBadRequest, "invalid or expired passkey challenge")
+	if err != nil || ch.UserID != userID || ch.DeviceID == "" || ch.DeviceID != deviceID {
+		writeErr(w, http.StatusUnauthorized, "invalid or expired passkey challenge")
 		return
 	}
-	clientDataBytes, err := decodeB64(req.ClientDataJSON)
-	if err != nil {
+	u, err := s.store.GetUserByID(userID)
+	if err != nil || u.Disabled || u.IsBot {
+		writeErr(w, http.StatusForbidden, "passkeys unavailable for this account")
+		return
+	}
+	clientDataBytes, err := decodeB64(strings.TrimSpace(req.ClientDataJSON))
+	if err != nil || len(clientDataBytes) == 0 || len(clientDataBytes) > 8*1024 {
 		writeErr(w, http.StatusBadRequest, "invalid client_data_json")
-		return
-	}
-	if err := auth.VerifyWebAuthnClientData(clientDataBytes, "webauthn.create", ch.Challenge, ch.Origin); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	credID := strings.TrimSpace(req.CredID)
@@ -380,25 +426,40 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	var pubSPKI []byte
-	var alg int
-	var signCount uint32
+	var attestationObjectBytes []byte
+	var registrationPayloadBytes []byte
 	if strings.TrimSpace(req.AttestationObject) != "" {
 		if strings.TrimSpace(req.AuthenticatorData) != "" || strings.TrimSpace(req.PubKeySPKIB64) != "" || req.Alg != 0 {
 			writeErr(w, http.StatusBadRequest, "ambiguous passkey registration data")
 			return
 		}
-		attestationObject, decErr := decodeB64(strings.TrimSpace(req.AttestationObject))
-		if decErr != nil {
+		attestationObjectBytes, err = decodeB64(strings.TrimSpace(req.AttestationObject))
+		if err != nil {
 			writeErr(w, http.StatusBadRequest, "invalid attestation_object")
 			return
 		}
-		authDataBytes, parseErr := auth.ParseWebAuthnAttestationObject(attestationObject)
-		if parseErr != nil {
-			writeErr(w, http.StatusBadRequest, parseErr.Error())
-			return
-		}
-		pubSPKI, alg, signCount, err = auth.ParseWebAuthnRegistrationCredential(authDataBytes, ch.RPID, credentialIDBytes)
+		registrationPayloadBytes = attestationObjectBytes
+	} else {
+		// Bind the constrained legacy request shape to the proof as well; do not allow
+		// the client-supplied SPKI or authenticator data to be swapped after approval.
+		registrationPayloadBytes = []byte("legacy\x00" + strings.TrimSpace(req.PubKeySPKIB64) + "\x00" + strconv.Itoa(req.Alg) + "\x00" + strings.TrimSpace(req.AuthenticatorData))
+	}
+	proofMessage := auth.WebAuthnRegistrationProofMessage(userID, deviceID, ch.Challenge, credentialIDBytes, clientDataBytes, registrationPayloadBytes)
+	if len(req.AuthSignature) != 86 || !auth.VerifyEd25519(u.AuthPubkey, proofMessage, req.AuthSignature) {
+		s.auditLog(r, userID, role, "passkey.registration_step_up", deviceID, "failed", "invalid_account_auth_signature")
+		writeErr(w, http.StatusUnauthorized, "recent account-key proof required for this passkey registration")
+		return
+	}
+	if err := auth.VerifyWebAuthnClientData(clientDataBytes, "webauthn.create", ch.Challenge, ch.Origin); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var pubSPKI []byte
+	var alg int
+	var signCount uint32
+	if len(attestationObjectBytes) > 0 {
+		pubSPKI, alg, signCount, err = auth.VerifyWebAuthnAttestationObject(attestationObjectBytes, clientDataBytes, ch.RPID, credentialIDBytes)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -432,6 +493,16 @@ func (s *Server) handlePasskeyRegisterFinish(w http.ResponseWriter, r *http.Requ
 	if len([]rune(name)) > 64 {
 		name = string([]rune(name)[:64])
 	}
+	existingCredentials, err := s.store.ListWebAuthnCredentials(userID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "passkey lookup failed")
+		return
+	}
+	if _, matchErr := findWebAuthnCredentialByRawID(existingCredentials, credentialIDBytes); matchErr == nil || !errors.Is(matchErr, store.ErrNotFound) {
+		writeErr(w, http.StatusConflict, "passkey already registered or credential ID is ambiguous")
+		return
+	}
+
 	cred := store.WebAuthnCredential{
 		CredID:     credID,
 		UserID:     userID,
@@ -516,15 +587,20 @@ func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	allowCredentials := make([]map[string]string, 0, len(creds))
+	allowCredentialIDs := make([]string, 0, len(creds))
 	for _, c := range creds {
 		allowCredentials = append(allowCredentials, map[string]string{"type": "public-key", "id": c.CredID})
+		allowCredentialIDs = append(allowCredentialIDs, c.CredID)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"challenge":        ch.Challenge,
 		"rpId":             rpID,
 		"allowCredentials": allowCredentials,
-		"userVerification": "required",
-		"timeout":          120000,
+		// Keep the previous snake_case response available to already-loaded clients.
+		"rp_id":             rpID,
+		"allow_credentials": allowCredentialIDs,
+		"userVerification":  "required",
+		"timeout":           120000,
 	})
 }
 
@@ -562,8 +638,25 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 	if !s.allowAuthAttempt(w, ip, u.Username) {
 		return
 	}
-	cred, err := s.store.GetWebAuthnCredentialByID(strings.TrimSpace(req.CredID))
-	if err != nil || cred.UserID != ch.UserID {
+	encodedCredentialID := strings.TrimSpace(req.CredID)
+	if len(encodedCredentialID) > 1364 {
+		s.auth.RecordFailure(ip, u.Username)
+		writeErr(w, http.StatusUnauthorized, "unknown passkey")
+		return
+	}
+	credentialIDBytes, err := decodeB64(encodedCredentialID)
+	if err != nil || len(credentialIDBytes) == 0 || len(credentialIDBytes) > 1023 {
+		s.auth.RecordFailure(ip, u.Username)
+		writeErr(w, http.StatusUnauthorized, "unknown passkey")
+		return
+	}
+	credentials, err := s.store.ListWebAuthnCredentials(ch.UserID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "passkey lookup failed")
+		return
+	}
+	cred, err := findWebAuthnCredentialByRawID(credentials, credentialIDBytes)
+	if err != nil {
 		s.auth.RecordFailure(ip, u.Username)
 		writeErr(w, http.StatusUnauthorized, "unknown passkey")
 		return
