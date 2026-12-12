@@ -170,3 +170,7 @@
 ## Explicit source/workflow identity custody
 - Schema 3 carries the selected source SHA, acceptance workflow SHA and original OCI build workflow SHA separately. Require explicit identities at provenance verification and preserve them through signed acceptance and publication. Historical admission remains closed; legacy schema records are historical evidence only.
 - 168 infrastructure and 27 release automation tests passed; actual DEV/STAGE/PROD, stop-uncertainty, SSH/sudo and registry E2E passed. Real hosted split-SHA online verification passed for a synthetic nonrelease file. Real release and live VPS acceptance remain pending.
+
+## Explicit checkout roles
+- Admit and propagate distinct source/workflow commit and tree fields; bind each reusable CI/Security and release job to its intended checkout role. Runtime acceptance and workflow/SARIF policy checks use trusted workflow identity. Historical source admission remains closed until mixed source/policy and credential-bearing builds are isolated.
+- 168 infrastructure, 28 release automation, actionlint and real nonrelease reusable/direct hosted Linux/Windows checkout fixtures passed. Actual release and historical build/scan execution remain unverified.

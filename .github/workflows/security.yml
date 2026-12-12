@@ -17,6 +17,12 @@ on:
       release_tree:
         required: true
         type: string
+      workflow_sha:
+        required: true
+        type: string
+      workflow_tree:
+        required: true
+        type: string
 
 permissions:
   actions: read
@@ -35,19 +41,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.workflow_sha || '' }}
           persist-credentials: false
 
       - name: Verify admitted release source
-        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
         shell: bash
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
         run: |
           set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
-          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
-          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
           checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
           [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
@@ -106,20 +122,30 @@ jobs:
       - name: Checkout full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_sha || '' }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Verify admitted release source
-        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
         shell: bash
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
         run: |
           set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
-          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
-          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
           checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
           [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
@@ -171,19 +197,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_sha || '' }}
           persist-credentials: false
 
       - name: Verify admitted release source
-        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
         shell: bash
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
         run: |
           set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
-          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
-          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
           checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
           [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
@@ -257,19 +293,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_sha || '' }}
           persist-credentials: false
 
       - name: Verify admitted release source
-        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
         shell: bash
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
         run: |
           set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
-          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
-          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
           checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
           [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
@@ -373,19 +419,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_sha || '' }}
           persist-credentials: false
 
       - name: Verify admitted release source
-        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
         shell: bash
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
         run: |
           set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
-          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
-          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
           checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
           [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
@@ -410,19 +466,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_sha || '' }}
           persist-credentials: false
 
       - name: Verify admitted release source
-        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
         shell: bash
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
         run: |
           set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
-          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
-          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
           checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
           [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
@@ -486,19 +552,29 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_sha || '' }}
           persist-credentials: false
 
       - name: Verify admitted release source
-        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
         shell: bash
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
         run: |
           set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
-          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
-          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
           checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
           [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
@@ -550,19 +626,29 @@ jobs:
       - name: Checkout SARIF gate script and tests
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.workflow_sha || '' }}
           persist-credentials: false
 
       - name: Verify admitted release source
-        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
         shell: bash
         env:
           RELEASE_SHA: ${{ inputs.release_sha }}
           RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
         run: |
           set -euo pipefail
-          [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == "$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
-          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TREE" =~ ^[0-9a-f]{40}$ && "$RELEASE_SHA" == "$GITHUB_SHA" ]] || { echo '::error::Invalid admitted release source identity.'; exit 1; }
-          [[ "$(git rev-parse --verify HEAD)" == "$RELEASE_SHA" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$RELEASE_TREE" ]] || { echo '::error::Required checks did not receive the admitted release source.'; exit 1; }
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
           checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
           [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 

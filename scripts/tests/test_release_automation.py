@@ -32,7 +32,9 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'later main')
             later_sha = git('rev-parse', 'HEAD')
             output = repo / 'output'
-            env = dict(os.environ, GITHUB_REF='refs/heads/main', REQUESTED_TAG='v1.2.3', GITHUB_OUTPUT=str(output))
+            env = dict(os.environ, GITHUB_REPOSITORY='Forexpuk/hypercord', GITHUB_EVENT_NAME='workflow_dispatch',
+                       GITHUB_REF='refs/heads/main', GITHUB_WORKFLOW_REF='Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main',
+                       GITHUB_WORKFLOW_SHA=release_sha, REQUESTED_TAG='v1.2.3', GITHUB_OUTPUT=str(output))
             mismatch = subprocess.run(['bash', '-c', script], cwd=repo,
                 env=dict(env, GITHUB_SHA=release_sha), capture_output=True, text=True)
             self.assertNotEqual(mismatch.returncode, 0, 'Checkout does not match the trusted dispatch SHA')
@@ -42,6 +44,8 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             self.assertEqual(good.returncode, 0, good.stderr + good.stdout)
             self.assertIn(f'release_sha={release_sha}', output.read_text())
             self.assertIn(f'release_tree={git("rev-parse", "HEAD^{tree}")}', output.read_text())
+            self.assertIn(f'workflow_sha={release_sha}', output.read_text())
+            self.assertIn(f'workflow_tree={git("rev-parse", "HEAD^{tree}")}', output.read_text())
             output.unlink()
             unexpected = repo / 'unexpected-source.txt'
             unexpected.write_text('unexpected source input\n')
@@ -50,9 +54,21 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             self.assertNotEqual(dirty.returncode, 0, dirty.stdout)
             self.assertFalse(output.exists(), 'A dirty admission checkout must not authorize source outputs')
             unexpected.unlink()
-            bad = subprocess.run(['bash', '-c', script], cwd=repo, env=dict(env, GITHUB_SHA=later_sha), capture_output=True, text=True)
+            git('checkout', '--detach', later_sha)
+            bad = subprocess.run(['bash', '-c', script], cwd=repo,
+                                 env=dict(env, GITHUB_SHA=later_sha, GITHUB_WORKFLOW_SHA=later_sha),
+                                 capture_output=True, text=True)
             self.assertNotEqual(bad.returncode, 0, bad.stdout)
             self.assertFalse(output.exists(), 'A mismatched tag must not produce authorized release outputs')
+            self.assertIn('Historical release source is not yet admitted', bad.stdout + bad.stderr)
+            git('checkout', '--detach', release_sha)
+            for field, value in (('GITHUB_WORKFLOW_SHA', later_sha), ('GITHUB_WORKFLOW_REF', 'other'),
+                                 ('GITHUB_REPOSITORY', 'Other/hypercord'), ('GITHUB_EVENT_NAME', 'push')):
+                with self.subTest(field=field):
+                    refused = subprocess.run(['bash', '-c', script], cwd=repo,
+                        env=dict(env, **{'GITHUB_SHA': release_sha, field:value}), capture_output=True, text=True)
+                    self.assertNotEqual(refused.returncode, 0)
+                    self.assertFalse(output.exists())
             for expected in (later_sha, 'invalid'):
                 refused = subprocess.run(['bash', '-c', script], cwd=repo,
                     env=dict(env, GITHUB_SHA=release_sha, EXPECTED_SOURCE_SHA=expected), capture_output=True, text=True)
@@ -76,15 +92,23 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                                workflow.split('jobs:\n', 1)[1], re.M | re.S))
         selected = {name for name, body in jobs.items()
                     if 'ref: ${{ needs.validate-tag.outputs.release_sha }}' in body}
-        self.assertEqual(selected, expected_jobs)
+        self.assertEqual(selected, expected_jobs - {'candidate-runtime'})
+        policy = {name for name, body in jobs.items()
+                  if 'ref: ${{ needs.validate-tag.outputs.workflow_sha }}' in body}
+        self.assertEqual(policy, {'candidate-runtime'})
         self.assertIn('release_tree: ${{ steps.resolve.outputs.release_tree }}', jobs['validate-tag'])
         scripts = set()
         for name in sorted(expected_jobs):
             with self.subTest(job=name):
                 steps = re.split(r'^      - name: ', jobs[name], flags=re.M)[1:]
+                field = 'workflow_sha' if name == 'candidate-runtime' else 'release_sha'
+                role = 'workflow' if name == 'candidate-runtime' else 'source'
                 checkout = next(i for i, step in enumerate(steps)
-                                if 'ref: ${{ needs.validate-tag.outputs.release_sha }}' in step)
+                                if f'ref: ${{{{ needs.validate-tag.outputs.{field} }}}}' in step)
                 guard = steps[checkout + 1]
+                self.assertIn(f'CHECKOUT_ROLE: {role}', guard)
+                self.assertIn('WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}', guard)
+                self.assertIn('WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}', guard)
                 self.assertTrue(guard.startswith('Verify exact release checkout\n'), guard)
                 self.assertIn('RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}', guard)
                 self.assertIn('RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}', guard)
@@ -108,18 +132,27 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             git('add', 'source.txt')
             git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'later')
             later, later_tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
-            def check(expected_sha=sha, expected_tree=tree, *, accepted=False):
+            base = dict(os.environ, GITHUB_REPOSITORY='Forexpuk/hypercord', GITHUB_EVENT_NAME='workflow_dispatch',
+                        GITHUB_REF='refs/heads/main', GITHUB_WORKFLOW_REF='Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main',
+                        GITHUB_SHA=sha, GITHUB_WORKFLOW_SHA=sha, WORKFLOW_SHA=sha, WORKFLOW_TREE=tree, CHECKOUT_ROLE='source')
+            def check(expected_sha=sha, expected_tree=tree, *, accepted=False, **changes):
                 result = subprocess.run(['bash', '-c', script], cwd=repo,
-                                        env=dict(os.environ, RELEASE_SHA=expected_sha, RELEASE_TREE=expected_tree),
+                                        env=dict(base, RELEASE_SHA=expected_sha, RELEASE_TREE=expected_tree, **changes),
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
             check()
             git('checkout', '--detach', sha)
             check(accepted=True)
+            check(accepted=True, CHECKOUT_ROLE='workflow')
+            check(CHECKOUT_ROLE='wrong')
             check(later, tree)
             check(sha, later_tree)
             check('', tree)
             check(sha, 'not-a-tree')
+            for changes in ({'WORKFLOW_SHA':later}, {'WORKFLOW_TREE':later_tree},
+                            {'GITHUB_WORKFLOW_SHA':later}, {'GITHUB_REPOSITORY':'Other/hypercord'},
+                            {'GITHUB_EVENT_NAME':'push'}, {'GITHUB_WORKFLOW_REF':'other'}):
+                check(**changes)
             source.write_text('modified\n')
             check()
             git('add', 'source.txt')
@@ -156,7 +189,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                     self.assertRegex(body, r'uses: actions/checkout@[^\n]+\n        with:\n'
                                      r'(?:          [^\n]+\n)+\n      - name: Verify admitted release source\n')
                     guard = body.split('      - name: Verify admitted release source\n', 1)[1].split('\n\n', 1)[0]
-                    self.assertIn("if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}", guard)
+                    self.assertIn("if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}", guard)
                     self.assertIn('RELEASE_SHA: ${{ inputs.release_sha }}', guard)
                     self.assertIn('RELEASE_TREE: ${{ inputs.release_tree }}', guard)
                     self.assertIn('shell: bash', guard)
@@ -179,14 +212,18 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'release')
             sha, tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
             env = dict(os.environ, GITHUB_REPOSITORY='Forexpuk/hypercord', GITHUB_REF='refs/heads/main',
-                       GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA=sha, RELEASE_SHA=sha, RELEASE_TREE=tree,
+                       GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_SHA=sha, GITHUB_WORKFLOW_SHA=sha,
+                       RELEASE_SHA=sha, RELEASE_TREE=tree, WORKFLOW_SHA=sha, WORKFLOW_TREE=tree, CHECKOUT_ROLE='source',
                        GITHUB_WORKFLOW_REF='Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main')
             def check(accepted=False, **changes):
                 result = subprocess.run(['bash', '-c', script], cwd=repo, env=dict(env, **changes),
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
             check(accepted=True)
-            for changes in ({'RELEASE_SHA': ''}, {'RELEASE_TREE': ''}, {'RELEASE_SHA': 'a' * 40},
+            check(accepted=True, CHECKOUT_ROLE='workflow')
+            for changes in ({'CHECKOUT_ROLE':'wrong'}, {'WORKFLOW_SHA':''}, {'WORKFLOW_TREE':''},
+                            {'WORKFLOW_SHA':'a'*40}, {'WORKFLOW_TREE':'a'*40}, {'GITHUB_WORKFLOW_SHA':'a'*40},
+                            {'GITHUB_REPOSITORY':'Other/hypercord'}, {'RELEASE_SHA': ''}, {'RELEASE_TREE': ''}, {'RELEASE_SHA': 'a' * 40},
                             {'RELEASE_TREE': 'a' * 40}, {'GITHUB_SHA': 'a' * 40},
                             {'GITHUB_REF': 'refs/heads/feature'}, {'GITHUB_EVENT_NAME': 'push'},
                             {'GITHUB_WORKFLOW_REF': 'Forexpuk/hypercord/.github/workflows/ci.yml@refs/heads/main'}):
@@ -199,9 +236,40 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             check()
             (repo / 'unexpected.txt').unlink()
             git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'later')
+            later = git('rev-parse', 'HEAD')
             check()
+            for role in ('source', 'workflow'):
+                # Even an otherwise valid workflow context cannot currently admit historical source.
+                check(CHECKOUT_ROLE=role, WORKFLOW_SHA=later, GITHUB_SHA=later, GITHUB_WORKFLOW_SHA=later)
             git('checkout', '--detach', sha)
             check(accepted=True)
+
+    def test_release_explicitly_selects_workflow_policy_and_source_checkouts(self):
+        release = (ROOT / '.github/workflows/release.yml').read_text()
+        for field in ('workflow_sha', 'workflow_tree'):
+            self.assertIn(f'{field}: ${{{{ steps.resolve.outputs.{field} }}}}', release)
+        for name in ('ci', 'security'):
+            caller = release.split(f'    uses: ./.github/workflows/{name}.yml\n', 1)[1].split('\n\n', 1)[0]
+            for field in ('workflow_sha', 'workflow_tree'):
+                self.assertIn(f'{field}: ${{{{ needs.validate-tag.outputs.{field} }}}}', caller)
+            workflow = (ROOT / f'.github/workflows/{name}.yml').read_text()
+            jobs = dict(re.findall(r'^  ([a-z][a-z0-9-]+):\n(.*?)(?=^  [a-z][a-z0-9-]+:\n|\Z)',
+                                   workflow.split('jobs:\n', 1)[1], re.M | re.S))
+            for job, body in jobs.items():
+                if 'Verify admitted release source' not in body:
+                    continue
+                with self.subTest(workflow=name, job=job):
+                    policy = job in ('workflow-audit', 'codeql-gate')
+                    role = 'workflow' if policy else 'source'
+                    field = 'workflow_sha' if policy else 'release_sha'
+                    self.assertIn(f"ref: ${{{{ inputs.{field} || '' }}}}", body)
+                    self.assertIn(f'CHECKOUT_ROLE: {role}', body)
+                    self.assertIn('WORKFLOW_SHA: ${{ inputs.workflow_sha }}', body)
+                    self.assertIn('WORKFLOW_TREE: ${{ inputs.workflow_tree }}', body)
+        # Release-only inputs must not alter ordinary PR-title checkout.
+        ci = (ROOT / '.github/workflows/ci.yml').read_text()
+        title = ci.split('  pull-request-title:\n', 1)[1].split('  server:\n', 1)[0]
+        self.assertNotIn('ref: ${{ inputs.', title)
 
     def test_manager_tracks_only_returned_dispatch_run(self):
         workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
@@ -471,7 +539,7 @@ else:
         self.assertNotIn('secrets.', job)
         self.assertNotIn('docker build', job)
         self.assertIn('IMAGE_DIGEST: ${{ needs.container-publish.outputs.digest }}', job)
-        self.assertIn('ref: ${{ needs.validate-tag.outputs.release_sha }}', job)
+        self.assertIn('ref: ${{ needs.validate-tag.outputs.workflow_sha }}', job)
         self.assertIn('docker pull --platform linux/amd64 "$image"', job)
         self.assertIn('ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST', job)
         for script in ('vps-smoke.sh', 'ingress-smoke.sh', 'media-lab-smoke.sh'):
@@ -525,7 +593,7 @@ else:
         aliases = (ROOT / 'deploy/nonproduction/publish-image-aliases.sh').read_text(encoding='utf-8')
         self.assertIn('workflow_dispatch:', workflow)
         self.assertIn('release_tag:', workflow)
-        self.assertIn('Release workflows must be dispatched from main', workflow)
+        self.assertIn('Release workflows must be dispatched from canonical main', workflow)
         self.assertIn('environment: release-candidate', workflow)
         build = workflow.index('candidate-$release_sha')
         scan = workflow.index('Scan both published image platforms by immutable digest')

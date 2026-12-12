@@ -709,16 +709,23 @@ a candidate dispatch. The returned run ID is recorded for diagnosis even
 if subsequent admission fails. The preflight is not atomic with dispatch,
 so the exact run identity checks remain mandatory. The release validates
 its actual checkout, canonical tag and optional expected source before
-running reusable CI/Security jobs. Admission supplies the exact commit and
-Git tree identities to both reusable workflows and every release source job.
-The eight source-consuming jobs in each reusable workflow verify the release
-caller, event SHA, checked-out commit and tree, and clean tracked/nonignored
-worktree before executing their existing checks. Seven release build,
-bundle and runtime jobs verify the admitted commit/tree and checkout
-cleanliness immediately after checkout. Normal CI/Security events retain
-their original checkout and checks; the additional release-only step is
-skipped for them. The current provenance contract still requires release
-source SHA to equal the main workflow dispatch SHA.
+running reusable CI/Security jobs. Admission supplies the selected source
+commit/tree and trusted workflow commit/tree separately. All 16 reusable
+jobs explicitly select their assigned identity: the static workflow audit
+and SARIF severity gate check out the workflow commit; the other 14 jobs
+check out the source commit. The release runtime acceptance job checks out
+the workflow commit and verifies the actual image against the selected
+source; the six remaining release build/bundle jobs check out the source.
+Every such job checks the canonical release context, workflow/event SHA,
+assigned commit/tree and clean tracked/nonignored worktree immediately after
+checkout. Normal CI/Security events retain their original checkout (empty
+release-only ref inputs) and skip the additional release guard. Hosted
+nonrelease reusable and ordinary-push fixtures on Linux and Windows
+verified these checkout semantics (runs 49013989309 and 49013989376).
+The current admission and all job guards still require the selected source
+and workflow identities, including trees, to be equal. Mixed jobs (notably
+publication bundle/SBOM, source scans and credential-bearing build/signing)
+are not yet isolated for historical sources; do not remove that refusal.
 If main advances beyond the reserved tag, the release fails closed. Historical
 source support remains a separate protocol migration; never move the immutable
 version tag or weaken the source/signer identity checks to retry it.
