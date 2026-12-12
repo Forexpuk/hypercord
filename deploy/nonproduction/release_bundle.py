@@ -12,12 +12,17 @@ import sys
 from candidate_evidence import DIGEST, SHA, REPO, Invalid, number, object_json, require
 
 PAYLOADS = (
-    "HyperCord-android.apk", "HyperCord-win-x64.exe", "HyperCord-linux-x86_64.tar.gz",
-    "hypercord-mcp-linux-amd64", "hypercord-mcp-linux-arm64", "hypercord-mcp-windows-amd64.exe",
-    "hypercord-mcp-darwin-arm64", "hypercord-monitor-migrate-linux-amd64",
-    "hypercord-monitor-migrate-linux-arm64", "hypercord-sbom.cdx.json",
+    "HyperCord-android.apk", "HyperCord-win-x64.exe", "HyperCord-windows-notices.zip",
+    "HyperCord-linux-x86_64.tar.gz", "hypercord-mcp-linux-amd64", "hypercord-mcp-linux-arm64",
+    "hypercord-mcp-windows-amd64.exe", "hypercord-mcp-darwin-arm64",
+    "hypercord-monitor-migrate-linux-amd64", "hypercord-monitor-migrate-linux-arm64",
+    "hypercord-go-LICENSE.txt", "hypercord-go-PATENTS.txt", "hypercord-go-THIRD_PARTY_NOTICES.txt",
+    "hypercord-sbom.cdx.json",
 )
-CHECKSUMS = tuple(name + ".sha256" for name in (*PAYLOADS[:3], PAYLOADS[-1]))
+CHECKSUMS = tuple(name + ".sha256" for name in (
+    "HyperCord-android.apk", "HyperCord-win-x64.exe", "HyperCord-windows-notices.zip",
+    "HyperCord-linux-x86_64.tar.gz", "hypercord-sbom.cdx.json",
+))
 FILES = frozenset((*PAYLOADS, *CHECKSUMS, "SHA256SUMS", "RELEASE_NOTES.md"))
 MANIFEST = "release-manifest.json"
 MAX_FILE = 2 * 1024**3

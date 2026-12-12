@@ -10,7 +10,7 @@ HyperCord — приватный E2EE-мессенджер для небольш
 
 1. `SPEC.md` — требования, модель данных, API и криптографические инварианты.
 2. `README.md` — структура и запуск проекта.
-3. `docs/CI_CD.md` и `docs/CI_CD_REMEDIATION_PLAN.md` — реальные CI/CD-проверки, release flow и текущие ограничения.
+3. `.github/workflows/ci.yml`, `.github/workflows/security.yml` и `.github/workflows/release.yml` — реальные CI/CD-проверки и release flow.
 4. `AGENTS.md` в затрагиваемых подкаталогах, если такие файлы появятся.
 5. Реализацию и тесты непосредственно затрагиваемого компонента. Не делай выводы только по именам файлов, комментариям или документации.
 
@@ -46,7 +46,7 @@ HyperCord — приватный E2EE-мессенджер для небольш
 
 ### Базовые локальные проверки
 
-Команды ниже — минимальный ориентир; для полного актуального набора смотри `docs/CI_CD.md`.
+Команды ниже — минимальный ориентир; для полного актуального набора смотри `.github/workflows/ci.yml` и `.github/workflows/security.yml`.
 
 ```bash
 # Go backend
@@ -79,7 +79,7 @@ dotnet test windows/HyperCord.Tests/HyperCord.Tests.csproj --configuration Relea
 
 ### Обязательная непрерывность многошаговой работы
 
-- Для каждой многошаговой задачи веди устойчивый task ledger в существующем плане (`docs/CI_CD_REMEDIATION_PLAN.md`) или в отдельном `docs/PLAN-<topic>.md`: исходная формулировка владельца, критерии приёмки, scope, out-of-scope, завершённые шаги, незавершённые шаги, blockers и следующий конкретный шаг.
+- Для каждой многошаговой задачи веди устойчивый task ledger в авторизованном task ledger или в отдельном `docs/PLAN-<topic>.md`: исходная формулировка владельца, критерии приёмки, scope, out-of-scope, завершённые шаги, незавершённые шаги, blockers и следующий конкретный шаг.
 - При каждом продолжении сначала восстанови состояние из task ledger, последних коммитов, changelog и `git status`. Продолжай с первого незавершённого критерия; не начинай задачу заново и не заменяй её новой инициативой.
 - Не позволяй вторичным findings вытеснять исходную задачу. Записывай их в отдельный backlog с доказательствами и возвращайся к активному критерию.
 - Если работа передаётся другому агенту или чату, обнови ledger так, чтобы следующий исполнитель мог продолжить без догадок и повторного исследования уже проверенных фактов.
@@ -103,7 +103,7 @@ dotnet test windows/HyperCord.Tests/HyperCord.Tests.csproj --configuration Relea
 - Перед крупными, потенциально разрушительными или труднообратимыми изменениями создай резервную копию и проверь её контрольные суммы.
 - Разделяй коммиты по смыслу: CI, тесты, исправления приложения, документация и deployment не должны маскировать друг друга одним непрозрачным коммитом.
 - Не сливай feature-ветки в `main`, не меняй историю `main` и не обходи branch protection без прямого разрешения владельца.
-- Если server-side branch protection для `main` отсутствует или недоступна на текущем тарифе/уровне доступа, явно считай ветку незащищённой: local hooks — только best-effort guard, не эквивалент защиты GitHub. Зафиксируй проверенное состояние и конкретный blocker в `docs/GITHUB_FREE_GOVERNANCE.md`; не меняй тариф и не меняй публичность репозитория без разрешения владельца.
+- Если server-side branch protection для `main` отсутствует или недоступна на текущем тарифе/уровне доступа, явно считай ветку незащищённой: local hooks — только best-effort guard, не эквивалент защиты GitHub. Зафиксируй проверенное состояние и конкретный blocker в task ledger или описании PR; не меняй тариф и не меняй публичность репозитория без разрешения владельца.
 - Не сливай PR с failed/skipped/missing required checks только ради сокращения backlog. Если владелец отдельно разрешит исключение на основании локальных gates, зафиксируй точный HEAD SHA, фактические тесты и причину отсутствия remote checks.
 - Не указывай ИИ, агента или автоматизацию автором изменений. Не подделывай авторство: используй настроенную Git identity владельца репозитория.
 
@@ -169,7 +169,7 @@ dotnet test windows/HyperCord.Tests/HyperCord.Tests.csproj --configuration Relea
 - Для Windows используй locked NuGet restore, тесты и self-contained publish.
 - Для shell-скриптов выполняй ShellCheck и `bash -n`; для deployment tooling дополнительно тестируй rollback/error paths с mock Docker.
 - Для Docker проверяй Compose interpolation, сборку, запуск контейнера, health endpoint и Trivy image scan.
-- Используй команды и версии из `docs/CI_CD.md`; не подменяй locked restore обычным restore.
+- Используй команды и версии из `.github/workflows/ci.yml` и `.github/workflows/security.yml`; не подменяй locked restore обычным restore.
 - Не утверждай, что тест пройден, если команда фактически не запускалась или её результат не проверен. Указывай количество тестов, failures, skipped и существенные warnings.
 
 ## 7. CI/CD и GitHub Actions
@@ -197,7 +197,7 @@ dotnet test windows/HyperCord.Tests/HyperCord.Tests.csproj --configuration Relea
 ## 9. Документация и changelog
 
 - Существенные изменения фиксируй в `changelogs/YYYY-MM-DD-<topic>.md`, кратко отражай в `CHANGELOG.md` и при необходимости в `log.md`.
-- Обновляй `README.md`, `docs/CI_CD.md` и runbooks при изменении команд, зависимостей, настроек GitHub, deployment или recovery procedure.
+- Обновляй `README.md`, workflow-файлы в `.github/workflows/` и runbooks при изменении команд, зависимостей, настроек GitHub, deployment или recovery procedure.
 - Changelog должен содержать: причину, затронутые файлы/компоненты, поведение до/после, security impact, тесты с фактическими результатами, ограничения и ручные действия.
 - Не записывай в документацию неподтверждённые результаты, секреты, приватные URL/токены или персональные данные.
 

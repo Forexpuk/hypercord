@@ -19,6 +19,14 @@ CHANNELS = {
 }
 
 
+def channel_files(alias):
+    filename = CHANNELS[alias][1]
+    files = (filename, filename + ".sha256")
+    if alias == "windows-latest":
+        files += ("HyperCord-windows-notices.zip", "HyperCord-windows-notices.zip.sha256")
+    return files
+
+
 def version(tag):
     match = VERSION.fullmatch(tag)
     require(match is not None, "Invalid stable release version")
@@ -210,7 +218,7 @@ def publish(api, refs, directory, evidence):
             require(item["immutable"] is False and item["prerelease"] is False,
                     "Rolling release is immutable or incompatible")
             assets_by_name(api.assets(item["id"]), {name: expected[name] for name in
-                           (filename, filename + ".sha256")}, rolling=True)
+                           channel_files(alias)}, rolling=True)
     if stable["draft"]:
         for name in sorted(set(expected) - set(assets)):
             # No --clobber on the reserved version. A conflicting retry fails.
@@ -229,8 +237,10 @@ def publish(api, refs, directory, evidence):
     # Move only the known rolling tags using an atomic, exact-OID Git push.
     refs.move_channels(candidate, snapshot)
     for alias, (title, filename) in CHANNELS.items():
-        allowed = {name: expected[name] for name in (filename, filename + ".sha256")}
+        allowed = {name: expected[name] for name in channel_files(alias)}
         body = f"Rolling alias for {tag}. Verify {filename}.sha256 before use."
+        if alias == "windows-latest":
+            body += " Third-party notices: HyperCord-windows-notices.zip (verify its checksum)."
         current = releases_by_tag(api.releases(), candidate).get(alias)
         if current is None:
             current = api.create({"tag_name": alias, "target_commitish": candidate["source_sha"],

@@ -78,6 +78,24 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(self.verify()["index_digest"], self.subject["index_digest"])
         self.assertEqual(set(self.verify()["files"]), rb.FILES)
 
+    def test_required_notice_files_are_bound_to_approved_manifest(self):
+        notices = ("HyperCord-windows-notices.zip", "hypercord-go-LICENSE.txt",
+                   "hypercord-go-PATENTS.txt", "hypercord-go-THIRD_PARTY_NOTICES.txt")
+        manifest = self.verify()
+        for filename in notices:
+            with self.subTest(filename=filename):
+                path = self.directory / filename
+                original = path.read_bytes()
+                self.assertIn(filename, manifest["files"])
+                path.unlink()
+                with self.assertRaises(ce.Invalid):
+                    self.verify()
+                path.write_bytes(original + b"changed")
+                with self.assertRaises(ce.Invalid):
+                    self.verify()
+                path.write_bytes(original)
+                self.verify()
+
     def test_wrong_approval_or_attempt(self):
         for subject in (dict(self.subject, run_attempt=3), dict(self.subject, source_sha="0"*40),
                         dict(self.subject, index_digest=digest("9"))):
@@ -421,6 +439,21 @@ class PublicationTests(unittest.TestCase):
         self.assertTrue(all(i > stable_publish and updates[i][1] == alias for i in replacements))
         self.assertEqual(self.api.latest_id, 1)
         self.assertEqual(set(self.api.files[2]), {filename, filename + ".sha256"})
+
+    def test_windows_rolling_alias_preserves_required_notices(self):
+        alias = "windows-latest"
+        files = {"HyperCord-win-x64.exe", "HyperCord-win-x64.exe.sha256",
+                 "HyperCord-windows-notices.zip", "HyperCord-windows-notices.zip.sha256"}
+        self.api.items[2] = {"id": 2, "tag_name": alias, "draft": False,
+                             "prerelease": False, "immutable": False,
+                             "name": "Older Windows", "body": "Older release"}
+        self.api.files[2] = {name: {"name": name, "state": "uploaded", "size": 1,
+                                    "digest": digest("0")} for name in files}
+        self.publish()
+        self.assertEqual(set(self.api.files[2]), files)
+        for name in files:
+            self.assertEqual(self.api.files[2][name]["digest"], rb.file_identity(self.directory / name)["sha256"])
+        self.assertEqual(self.api.latest_id, 1)
 
     def test_immutable_or_unexpected_rolling_assets_fail_before_mutation(self):
         alias = "android-latest"
