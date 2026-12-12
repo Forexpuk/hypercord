@@ -89,3 +89,10 @@
 
 - Apply the same edge-network denial to the two preserved HTTPS sites before their existing handlers and reject site-name collisions. Retain original permitted-peer routing and exact baseline validation.
 - All 131 infrastructure tests, real isolated preserved-site Caddy regression and existing three-contour ingress smoke passed. Added the preserved-site test to CI. Synthetic upstreams and an earlier cached application image were used; no live ingress change or acceptance is claimed.
+
+
+## Bounded custody of accepted release evidence
+
+- Retain the authenticated candidate and verified successful client bundle in the exact promotion attempt before production mutation; require readback of identity and retention covering the publication receipt window. Bind the optional retained manifest to the independently signed host subject and receipt. Preserve server-only promotion after an unsuccessful client bundle build; a successful but unavailable bundle fails preflight.
+- Publication reads the retained copies, with original run/job and latest-attempt checks and existing manifest/provenance verification. No indefinite retention or recovery from deleted run metadata claimed.
+- 138 infrastructure and 23 release automation tests, isolated SSH boundary and the real Docker promotion/receipt-retry prefix passed. Hosted retention upload and full exact-head E2E remain pending. No live deployment or release changed.

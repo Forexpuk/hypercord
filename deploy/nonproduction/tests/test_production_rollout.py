@@ -163,6 +163,31 @@ class PromotionBudgetTests(unittest.TestCase):
             self.assertEqual(rollout.bounded_timeout(120), 120)
 
 
+class PromotionRetainedManifestTests(unittest.TestCase):
+    def test_manifest_mismatch_precedes_any_mutation(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        candidate = {"fixture": True}
+        predecessor = "sha256:" + "a" * 64
+        subject = {"production": {}, "client_artifacts_digest": "sha256:" + "b" * 64}
+        request = {"candidate": candidate, "lease_id": "fixture", "expected_previous": predecessor,
+                   "approval_sha256": "approved", "retained_manifest": "sha256:" + "c" * 64}
+        with tempfile.TemporaryDirectory() as directory:
+            prod = Mock()
+            prod.deploy_dir = Path(directory)
+            prod.state_path = prod.deploy_dir / "promotion.json"
+            with patch.object(transaction, "target_lock", side_effect=lambda _: nullcontext()), \
+                    patch.object(transaction, "full_subject", return_value=subject), \
+                    patch.object(transaction, "signed_approval", return_value="approved"), \
+                    patch.object(transaction, "stage_lease", return_value={"candidate": candidate}), \
+                    patch.object(transaction, "docker") as docker:
+                with self.assertRaisesRegex(Refusal, "Retained client manifest differs"):
+                    transaction.promote(Mock(), prod, "fixture", predecessor, expected_request=request)
+                docker.assert_not_called()
+            prod.compose.assert_not_called()
+            self.assertFalse(prod.state_path.exists())
+
+
 class PromotionApprovalTimingTests(unittest.TestCase):
     def test_expiry_during_signature_verification_is_refused(self):
         from datetime import datetime, timedelta, timezone

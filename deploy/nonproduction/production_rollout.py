@@ -394,6 +394,12 @@ def prepare(stage, prod, lease_id, predecessor):
         return subject
 
 
+def require_retained_manifest(subject, request):
+    if "retained_manifest" in request:
+        require(request["retained_manifest"] == subject["client_artifacts_digest"],
+                "Retained client manifest differs from the approved production subject")
+
+
 def retry_ready_receipt(stage, prod, lease_id, predecessor, request):
     """Return a receipt only for the exact still-running completed transaction.
 
@@ -421,6 +427,7 @@ def retry_ready_receipt(stage, prod, lease_id, predecessor, request):
             "STAGE acceptance changed since production promotion")
     require(signed_approval(stage, prod, subject) == record["approval_sha256"],
             "Production approval changed")
+    require_retained_manifest(subject, request)
     observed = prod.observe(subject["candidate_digest"], healthy=True,
                             expected_image=subject["candidate_image"])
     require(observed == record["observed"], "Production instance changed since promotion")
@@ -455,6 +462,7 @@ def _promote(stage, prod, lease_id, predecessor, *, wait, expected_request, reco
                     and expected_request["expected_previous"] == predecessor
                     and expected_request["approval_sha256"] == approval_digest,
                     "Requested release candidate or production approval differs")
+            require_retained_manifest(subject, expected_request)
         candidate = subject["candidate_digest"]
         reference = prod.reference(candidate)
         if not prod.lab:

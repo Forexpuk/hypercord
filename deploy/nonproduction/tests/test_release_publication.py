@@ -171,6 +171,12 @@ class PublicationEvidenceTests(unittest.TestCase):
         ]
         self.promotion_jobs = [self.job(self.promotion, pe.PROMOTION_JOB, (
             "Reverify candidate and policy after Environment approval",
+            "Resolve exact release bundle for retention",
+            "Download original client bundle for retention",
+            "Verify retained client manifest and provenance",
+            "Retain authenticated candidate record",
+            "Retain exact client bundle",
+            "Confirm retained evidence before production mutation",
             "Promote exact candidate through host-side signed acceptance gate",
             "Upload public build-only promotion evidence"))]
         self.release_artifact, self.release_bytes = self.archive(
@@ -179,6 +185,10 @@ class PublicationEvidenceTests(unittest.TestCase):
             self.promotion, 102, "release-promotion", "publication.json", self.record)
         self.bundle_artifact = dict(self.release_artifact, id=103,
                                     name=f"release-bundle-{RUN}-{ATTEMPT}", size_in_bytes=1000000)
+        self.retained_candidate, self.retained_bytes = self.archive(
+            self.promotion, 104, "retained-candidate", "candidate.json", self.candidate)
+        self.retained_bundle = dict(self.retained_candidate, id=105,
+                                    name=f"retained-bundle-{self.promotion_id}-1", size_in_bytes=1000000)
 
     @staticmethod
     def job(run, name, steps):
@@ -202,7 +212,7 @@ class PublicationEvidenceTests(unittest.TestCase):
             return {"workflow_runs": copy.deepcopy(self.listing)}
         for run, jobs, artifacts in (
             (self.release, self.release_jobs, [self.release_artifact, self.bundle_artifact]),
-            (self.promotion, self.promotion_jobs, [self.promotion_artifact]),
+            (self.promotion, self.promotion_jobs, [self.promotion_artifact, self.retained_candidate, self.retained_bundle]),
         ):
             prefix = f"actions/runs/{run['id']}"
             if path == prefix:
@@ -215,14 +225,79 @@ class PublicationEvidenceTests(unittest.TestCase):
 
     def download(self, path):
         return {"actions/artifacts/101/zip": self.release_bytes,
-                "actions/artifacts/102/zip": self.promotion_bytes}[path]
+                "actions/artifacts/102/zip": self.promotion_bytes,
+                "actions/artifacts/104/zip": self.retained_bytes}[path]
 
     def resolve(self):
         return pe.resolve_publication(self.promotion_id, 1, api=self.api, download=self.download)
 
     def test_exact_promotion_and_bundle(self):
         self.assertEqual(self.resolve(), self.record)
-        self.assertEqual(pe.resolve_bundle(self.record, api=self.api)["id"], 103)
+        self.assertEqual(pe.resolve_bundle(self.record, api=self.api)["id"], 105)
+
+    def test_expired_original_artifacts_do_not_block_retained_publication(self):
+        self.release_artifact["expired"] = True
+        self.bundle_artifact["expired"] = True
+        self.assertEqual(self.resolve(), self.record)
+        self.assertEqual(pe.resolve_bundle(self.record, api=self.api)["id"], 105)
+        self.retained_candidate["expired"] = True
+        with self.assertRaises(ce.Invalid):
+            self.resolve()
+
+    def test_retention_readback_requires_exact_ids_and_minimum_window(self):
+        from datetime import datetime, timedelta, timezone
+        now = datetime.now(timezone.utc)
+        self.promotion["status"] = "in_progress"
+        for item in (self.retained_candidate, self.retained_bundle):
+            item["expires_at"] = (now + timedelta(days=31)).isoformat()
+        env = {"GITHUB_RUN_ID": str(self.promotion_id), "GITHUB_RUN_ATTEMPT": "1",
+               "GITHUB_SHA": self.promotion["head_sha"]}
+        def api(path):
+            if path == "actions/artifacts/104":
+                return copy.deepcopy(self.retained_candidate)
+            if path == "actions/artifacts/105":
+                return copy.deepcopy(self.retained_bundle)
+            return self.api(path)
+        pe.confirm_custody("104", "105", env=env, api=api, now=now)
+        pe.confirm_custody("104", "", env=env, api=api, now=now)
+        self.retained_bundle["expires_at"] = (now + timedelta(days=31, seconds=-1)).isoformat()
+        with self.assertRaisesRegex(ce.Invalid, "retry window"):
+            pe.confirm_custody("104", "105", env=env, api=api, now=now)
+        self.retained_bundle["expires_at"] = (now + timedelta(days=90)).isoformat()
+        self.retained_bundle["workflow_run"] = dict(self.retained_bundle["workflow_run"], id=999)
+        with self.assertRaises(ce.Invalid):
+            pe.confirm_custody("104", "105", env=env, api=api, now=now)
+        with self.assertRaises(ce.Invalid):
+            pe.confirm_custody("105", "", env=env, api=api, now=now)
+
+    def test_retained_record_cannot_revive_superseded_source_attempt(self):
+        self.release["run_attempt"] += 1
+        with self.assertRaises(ce.Invalid):
+            self.resolve()
+        with self.assertRaises(ce.Invalid):
+            pe.resolve_bundle(self.record, api=self.api)
+
+    def test_retained_candidate_identity_and_required_steps(self):
+        self.retained_bytes += b"changed"
+        with self.assertRaises(ce.Invalid):
+            self.resolve()
+        self.retained_candidate, self.retained_bytes = self.archive(
+            self.promotion, 104, "retained-candidate", "candidate.json", self.candidate)
+        self.promotion_jobs[0]["steps"][4]["conclusion"] = "skipped"
+        with self.assertRaises(ce.Invalid):
+            self.resolve()
+
+    def test_custody_preflight_requires_original_exact_candidate_and_bundle(self):
+        self.assertEqual(pe.prepare_custody(self.candidate, api=self.api, download=self.download)["id"], 103)
+        self.bundle_artifact["expired"] = True
+        with self.assertRaises(ce.Invalid):
+            pe.prepare_custody(self.candidate, api=self.api, download=self.download)
+        self.release["conclusion"] = "failure"
+        self.release_jobs[1]["conclusion"] = "failure"
+        self.assertIsNone(pe.prepare_custody(self.candidate, api=self.api, download=self.download))
+        self.release_artifact["expired"] = True
+        with self.assertRaises(ce.Invalid):
+            pe.prepare_custody(self.candidate, api=self.api, download=self.download)
 
     def test_server_can_pass_without_client_bundle(self):
         self.release["conclusion"] = "failure"
@@ -256,11 +331,11 @@ class PublicationEvidenceTests(unittest.TestCase):
             self.resolve()
 
     def test_expired_or_wrong_attempt_bundle_denied(self):
-        self.bundle_artifact["expired"] = True
+        self.retained_bundle["expired"] = True
         with self.assertRaises(ce.Invalid):
             pe.resolve_bundle(self.record, api=self.api)
-        self.bundle_artifact["expired"] = False
-        self.bundle_artifact["name"] = f"release-bundle-{RUN}-1"
+        self.retained_bundle["expired"] = False
+        self.retained_bundle["name"] = f"retained-bundle-{self.promotion_id}-2"
         with self.assertRaises(ce.Invalid):
             pe.resolve_bundle(self.record, api=self.api)
 

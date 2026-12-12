@@ -166,7 +166,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('needs: [verify-candidate]', workflow)
         self.assertIn('name: production-promotion', workflow)
         self.assertIn('Reverify candidate and policy after Environment approval', workflow)
-        self.assertEqual(workflow.count('candidate_evidence.py verify'), 2)
+        self.assertEqual(workflow.count('candidate_evidence.py verify'), 3)
         self.assertIn('CANDIDATE_RECORD: ${{ needs.verify-candidate.outputs.candidate }}', workflow)
         self.assertIn('PROD_APPROVAL_SHA256: ${{ secrets.PROD_APPROVAL_SHA256 }}', workflow)
         self.assertNotIn('self-hosted', workflow)
@@ -313,6 +313,24 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertNotIn('PROD_PROMOTION_SSH_KEY', publication)
         self.assertIn('release-promotion-${{ github.run_id }}-${{ github.run_attempt }}', promotion)
         self.assertIn('Upload public build-only promotion evidence', promotion)
+
+    def test_promotion_retains_verified_evidence_before_host_mutation(self):
+        workflow = (ROOT / '.github/workflows/production-promotion.yml').read_text(encoding='utf-8')
+        ordered = ('Resolve exact release bundle for retention', 'Download original client bundle for retention',
+                   'Verify retained client manifest and provenance', 'Retain authenticated candidate record',
+                   'Retain exact client bundle', 'Confirm retained evidence before production mutation',
+                   'Promote exact candidate through host-side signed acceptance gate',
+                   'Upload public build-only promotion evidence')
+        positions = [workflow.index('      - name: ' + step) for step in ordered]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(workflow.count('retention-days: 90'), 2)
+        self.assertIn('retention-days: 30', workflow)
+        self.assertIn('digest-mismatch: error', workflow)
+        self.assertIn('RETAINED_MANIFEST_DIGEST: ${{ steps.retained-manifest.outputs.digest }}', workflow)
+        self.assertNotIn('PROD_PROMOTION_SSH_KEY', workflow[:positions[-2]])
+        publication = (ROOT / '.github/workflows/release-publication.yml').read_text(encoding='utf-8')
+        self.assertIn(".publication.promotion_run_id", publication)
+        self.assertNotIn(".publication.candidate.run_id", publication)
 
     def test_monitor_migration_artifacts_are_built_attested_and_published(self):
         release = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')

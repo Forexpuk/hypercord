@@ -490,7 +490,11 @@ backup container creation/capture reserves three minutes of the work
 budget for identity-checked cleanup. Recovery polling stops when its
 reserve is exhausted and the recovery fence is persisted. The runner SSH
 exchange has a 55-minute timeout, and the protected promotion job has a
-70-minute timeout (including its runner preflight and receipt upload).
+130-minute timeout (including bounded preflight, retention copies,
+the 55-minute SSH exchange and final receipt upload). The individual
+preflight step ceilings total 60 minutes; the host step and receipt
+upload are bounded to 57 and five minutes respectively, leaving eight
+minutes of job-level margin.
 These limits are a provisional engineering budget, not measured VPS RTO.
 Blocking filesystem I/O, daemon operations continuing after client exit,
 network loss or runner termination can still defeat a wall-clock deadline;
@@ -698,9 +702,30 @@ manifest and client acceptance. Its manifest-file SHA-256 (with sha256:
 prefix) is the private stage-policy `client_artifacts_digest`. The signed
 PROD subject binds that digest and the successful host receipt returns it.
 
+Before contacting PROD, the protected promotion job verifies the original
+release attempt, retains its authenticated `candidate.json` and, when the
+original client bundle job succeeded, downloads and verifies the exact
+bundle, including its manifest provenance and all file digests. It uploads
+`retained-candidate-<promotion-run-id>-<attempt>` and, when applicable,
+`retained-bundle-<promotion-run-id>-<attempt>` with 90-day retention.
+The GitHub API readback must confirm exact attempt/artifact identities and
+at least 31 days remaining for each retained copy; otherwise no host request
+is sent. A successful original bundle job with an expired or unavailable
+bundle fails preflight rather than silently discarding the accepted files.
+An unsuccessful client-bundle job still permits the independent server-only
+path. The retained manifest digest, when present, is included in the host
+request and must match the independently signed PROD subject before mutation
+and on receipt retry. Update the installed gateway and rollout implementation
+together with the workflow before activation; older gateways reject the new
+optional request field. The runner verifies the returned digest as well.
+
 The successful production-promotion runner uploads a small build-only
-`release-promotion-<run-id>-<attempt>` record with candidate and accepted
-manifest identities, not host, lease, approval or container identifiers.
+`release-promotion-<run-id>-<attempt>` record with 30-day retention, candidate
+and accepted manifest identities, not host, lease, approval or container
+identifiers. The retained copies cover that bounded retry window; this is
+not an indefinite or off-host backup. Original authenticated run/job metadata,
+latest-attempt checks, and retained files must still be available. Do not delete
+those run records or their retained copies while publication is pending.
 If the response or artifact upload is lost, the exact approved request can
 reissue its ready receipt without rebuilding, restarting or backing up,
 only while the original signed acceptance/approval remain valid and the
@@ -710,7 +735,10 @@ changed custody or another deployment requires operator reconciliation.
 A separate main-only `release-publication.yml` workflow takes the completed
 production promotion run/attempt, not a caller-provided digest. It verifies
 authenticated latest successful promotion job and steps, exact small ZIP
-checksum, original release candidate and required Environment policies.
+checksum, retained candidate copy, original release run and runtime job
+identity, and required Environment policies. Expiration of the original
+candidate ZIP alone no longer blocks publication; superseded attempts or
+missing original run/job metadata still fail closed.
 It shares the production workflow concurrency group and refuses historical
 evidence when a newer main promotion run exists, even if it failed.
 This is evidence of a completed promotion, not continuous live monitoring
@@ -721,9 +749,10 @@ Server aliases and client publication are independently gated jobs. The
 server job reverifies the signed OCI provenance and reserved Git tag, then
 writes the immutable version and commit aliases without a rebuild. A missing
 client bundle does not prevent server alias publication. The client job
-selects the exact successful prepare-publication job and artifact ID from
-the same release attempt; the pinned download action fails on archive
-digest mismatch. It verifies the complete signed manifest and its provenance
+selects the exact successful original prepare-publication job and the
+retained bundle from the same authenticated promotion attempt; the pinned
+download action fails on archive digest mismatch. Expiration of the original
+bundle ZIP alone no longer blocks publication. It verifies the complete signed manifest and its provenance
 before publication. The final publisher refuses a newer published stable
 version or conflicting/stale rolling refs, uploads only missing exact draft
 assets without overwriting existing stable files, verifies their hashes and

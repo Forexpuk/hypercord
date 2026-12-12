@@ -142,7 +142,7 @@ jobs:
           python3 deploy/nonproduction/publication_evidence.py "$PROMOTION_RUN" "$PROMOTION_ATTEMPT" "$RUNNER_TEMP/bundle.json" --bundle
           [[ "$(jq -c '{publication}' "$RUNNER_TEMP/bundle.json")" == "$VERIFIED_EVIDENCE" ]]
           printf 'artifact_id=%s\n' "$(jq -er '.bundle_id' "$RUNNER_TEMP/bundle.json")" >> "$GITHUB_OUTPUT"
-          printf 'release_run=%s\n' "$(jq -er '.publication.candidate.run_id' "$RUNNER_TEMP/bundle.json")" >> "$GITHUB_OUTPUT"
+          printf 'release_run=%s\n' "$(jq -er '.publication.promotion_run_id' "$RUNNER_TEMP/bundle.json")" >> "$GITHUB_OUTPUT"
 
       - name: Download exact prepared client bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

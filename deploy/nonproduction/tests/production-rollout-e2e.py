@@ -255,10 +255,14 @@ def main():
             original = prod.observe(image, healthy=True)
             sign_approval(prod, subject, prod_key)
             request = make_request(private_record(stage.directory / "candidate.json"), lease_id, image,
-                                   sha256_file(control / "approval.json"))
+                                   sha256_file(control / "approval.json"),
+                                   retained_manifest=subject["client_artifacts_digest"])
             rejected(lambda: promote(stage, prod, lease_id, image,
                                      expected_request=dict(request, approval_sha256=digest("9"))),
                      "Requested release candidate or production approval differs")
+            rejected(lambda: promote(stage, prod, lease_id, image,
+                                     expected_request=dict(request, retained_manifest=digest("9"))),
+                     "Retained client manifest differs")
             with target_lock(SimpleNamespace(directory=prod.deploy_dir)):
                 rejected(lambda: promote(stage, prod, lease_id, image), "holds the target lock")
             with target_lock(stage):
@@ -328,12 +332,16 @@ def main():
             subject = prepare(stage, prod, lease_id, image)
             sign_approval(prod, subject, prod_key)
             request = make_request(private_record(stage.directory / "candidate.json"), lease_id, image,
-                                   sha256_file(control / "approval.json"))
+                                   sha256_file(control / "approval.json"),
+                                   retained_manifest=subject["client_artifacts_digest"])
             record = promote(stage, prod, lease_id, image, expected_request=request)
             assert record["phase"] == "ready" and record["observed"]["image_id"] == good
             # Lost runner response/failed artifact upload is recoverable without
             # running the candidate twice, provided the exact approvals remain valid.
             before_retry = prod.state_path.read_bytes()
+            rejected(lambda: promote(stage, prod, lease_id, image,
+                                     expected_request=dict(request, retained_manifest=digest("9"))),
+                     "Retained client manifest differs")
             assert promote(stage, prod, lease_id, image, expected_request=request) == record
             assert prod.state_path.read_bytes() == before_retry
             assert prod.observe(good, healthy=True) == record["observed"]
@@ -344,6 +352,7 @@ def main():
             assert docker("exec", record["observed"]["container_id"], "cat", "/data/promotion-marker") == "prod"
             assert dev.container(image)["Id"] == dev_id and stage.container(good)["Id"] == stage_id
             assert docker("exec", stage_id, "cat", "/data/promotion-marker") == "stage"
+            print("PASS: retained manifest must match signed production subject before promotion and receipt retry")
 
             # The observer reads the actual deployment and backup, not a
             # synthetic Docker response. The lab has no external acceptance.

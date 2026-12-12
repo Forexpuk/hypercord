@@ -48,7 +48,10 @@ def read_request(stream):
         signal.signal(signal.SIGALRM, old)
     require(0 < len(data) <= LIMIT, "Invalid promotion request length")
     request = object_json(data)
-    require(set(request) == {"candidate", "lease_id", "expected_previous", "approval_sha256"}
+    fields = {"candidate", "lease_id", "expected_previous", "approval_sha256"}
+    require(set(request) in (fields, fields | {"retained_manifest"})
+            and ("retained_manifest" not in request or
+                 (isinstance(request["retained_manifest"], str) and DIGEST.fullmatch(request["retained_manifest"])))
             and isinstance(request["lease_id"], str)
             and re.fullmatch(r"[0-9a-f]{32}", request["lease_id"])
             and all(isinstance(request[key], str) and DIGEST.fullmatch(request[key])

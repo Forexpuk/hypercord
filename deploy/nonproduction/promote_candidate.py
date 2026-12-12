@@ -18,13 +18,18 @@ FIELDS = {"phase", "promotion_id", "digest", "image_id", "source_sha",
           "lease_id", "approval_sha256", "client_artifacts_digest"}
 
 
-def make_request(candidate, lease_id, predecessor, approval_sha256):
+def make_request(candidate, lease_id, predecessor, approval_sha256, *, retained_manifest=None):
     validate_record(candidate, candidate["run_id"], candidate["run_attempt"], candidate["source_sha"])
     require(re.fullmatch(r"[0-9a-f]{32}", lease_id)
             and DIGEST.fullmatch(predecessor) and DIGEST.fullmatch(approval_sha256)
             and predecessor != candidate["index_digest"], "Invalid production approval subject")
-    return {"candidate": candidate, "lease_id": lease_id, "expected_previous": predecessor,
-            "approval_sha256": approval_sha256}
+    request = {"candidate": candidate, "lease_id": lease_id, "expected_previous": predecessor,
+               "approval_sha256": approval_sha256}
+    if retained_manifest is not None:
+        require(isinstance(retained_manifest, str) and DIGEST.fullmatch(retained_manifest),
+                "Invalid retained client manifest digest")
+        request["retained_manifest"] = retained_manifest
+    return request
 
 
 def verify_receipt(receipt, request):
@@ -37,7 +42,9 @@ def verify_receipt(receipt, request):
             and receipt["image_id"] in {value["image"] for value in candidate["platforms"].values()}
             and receipt["lease_id"] == request["lease_id"]
             and receipt["approval_sha256"] == request["approval_sha256"]
-            and DIGEST.fullmatch(receipt["client_artifacts_digest"]),
+            and DIGEST.fullmatch(receipt["client_artifacts_digest"])
+            and ("retained_manifest" not in request or
+                 receipt["client_artifacts_digest"] == request["retained_manifest"]),
             "Production receipt subject mismatch")
 
 
@@ -56,7 +63,8 @@ def main():
     env = os.environ
     candidate = object_json(env["CANDIDATE_RECORD"])
     request = make_request(candidate, env["PROD_LEASE_ID"], env["PROD_EXPECTED_PREVIOUS"],
-                           env["PROD_APPROVAL_SHA256"])
+                           env["PROD_APPROVAL_SHA256"],
+                           retained_manifest=env.get("RETAINED_MANIFEST_DIGEST") or None)
     receipt = ssh_exchange("prod", request, env["PROD_PROMOTION_HOST"],
                            env["PROD_PROMOTION_SSH_KEY"], env["PROD_PROMOTION_KNOWN_HOSTS"],
                            timeout=PROMOTION_SSH_TIMEOUT)

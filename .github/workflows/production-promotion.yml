@@ -65,8 +65,9 @@ jobs:
     environment:
       name: production-promotion
     runs-on: ubuntu-latest
-    # Includes runner preflight, 55-minute SSH budget and evidence upload.
-    timeout-minutes: 70
+    # Reserve time for copying/verifying up to the bounded client bundle,
+    # in addition to the 55-minute SSH budget and final receipt upload.
+    timeout-minutes: 130
     permissions:
       contents: read
       actions: read
@@ -74,10 +75,12 @@ jobs:
       attestations: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           persist-credentials: false
 
       - name: Reverify candidate and policy after Environment approval
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
           CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
@@ -92,9 +95,94 @@ jobs:
           [[ "$(jq -c . "$RUNNER_TEMP/candidate.json")" == "$VERIFIED_CANDIDATE" ]]
           bash deploy/nonproduction/verify-candidate-oci.sh "$RUNNER_TEMP/candidate.json"
 
+      - name: Resolve exact release bundle for retention
+        id: custody
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ATTEMPT: ${{ inputs.candidate_run_attempt }}
+        run: |
+          set -euo pipefail
+          python3 deploy/nonproduction/publication_evidence.py "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" "$RUNNER_TEMP/custody.json" --prepare-custody "$RUNNER_TEMP/candidate.json"
+          printf 'bundle_id=%s\n' "$(jq -r '.bundle_id // empty' "$RUNNER_TEMP/custody.json")" >> "$GITHUB_OUTPUT"
+
+      - name: Download original client bundle for retention
+        if: ${{ steps.custody.outputs.bundle_id != '' }}
+        timeout-minutes: 10
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ steps.custody.outputs.bundle_id }}
+          github-token: ${{ github.token }}
+          repository: Forexpuk/hypercord
+          run-id: ${{ inputs.candidate_run_id }}
+          path: ${{ runner.temp }}/retained-bundle
+          merge-multiple: true
+          digest-mismatch: error
+
+      - name: Verify retained client manifest and provenance
+        if: ${{ steps.custody.outputs.bundle_id != '' }}
+        id: retained-manifest
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          manifest="$RUNNER_TEMP/retained-bundle/release-manifest.json"
+          [[ -f "$manifest" && ! -L "$manifest" && $(stat -c %s "$manifest") -le 65536 ]]
+          digest="sha256:$(sha256sum "$manifest" | cut -d ' ' -f1)"
+          python3 deploy/nonproduction/release_bundle.py verify "$RUNNER_TEMP/retained-bundle" "$RUNNER_TEMP/candidate.json" "$digest"
+          bash deploy/nonproduction/verify-release-provenance.sh "$manifest" "$(jq -er '.source_sha' "$RUNNER_TEMP/candidate.json")"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Retain authenticated candidate record
+        id: retained-candidate
+        timeout-minutes: 5
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retained-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate.json
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Retain exact client bundle
+        if: ${{ steps.custody.outputs.bundle_id != '' }}
+        id: retained-bundle
+        timeout-minutes: 10
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: retained-bundle-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/retained-bundle/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Confirm retained evidence before production mutation
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORIGINAL_BUNDLE: ${{ steps.custody.outputs.bundle_id }}
+          RETAINED_CANDIDATE: ${{ steps.retained-candidate.outputs.artifact-id }}
+          RETAINED_BUNDLE: ${{ steps.retained-bundle.outputs.artifact-id }}
+          RETAINED_MANIFEST: ${{ steps.retained-manifest.outputs.digest }}
+          CANDIDATE_RUN: ${{ inputs.candidate_run_id }}
+          CANDIDATE_ATTEMPT: ${{ inputs.candidate_run_attempt }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$ORIGINAL_BUNDLE" ]]; then
+            [[ -n "$RETAINED_BUNDLE" && "$RETAINED_MANIFEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          else
+            [[ -z "$RETAINED_BUNDLE" && -z "$RETAINED_MANIFEST" ]]
+          fi
+          python3 deploy/nonproduction/publication_evidence.py "$RETAINED_CANDIDATE" "$RETAINED_BUNDLE" "$RUNNER_TEMP/retention-confirmed.json" --confirm-custody
+          # Refuse a source attempt superseded during the copy.
+          python3 deploy/nonproduction/candidate_evidence.py verify "$CANDIDATE_RUN" "$CANDIDATE_ATTEMPT" prod "$RUNNER_TEMP/candidate-recheck.json"
+          cmp "$RUNNER_TEMP/candidate.json" "$RUNNER_TEMP/candidate-recheck.json"
+
       - name: Promote exact candidate through host-side signed acceptance gate
+        timeout-minutes: 57
         env:
           CANDIDATE_RECORD: ${{ needs.verify-candidate.outputs.candidate }}
+          RETAINED_MANIFEST_DIGEST: ${{ steps.retained-manifest.outputs.digest }}
           PROD_LEASE_ID: ${{ secrets.PROD_LEASE_ID }}
           PROD_EXPECTED_PREVIOUS: ${{ secrets.PROD_EXPECTED_PREVIOUS }}
           PROD_APPROVAL_SHA256: ${{ secrets.PROD_APPROVAL_SHA256 }}
@@ -104,6 +192,7 @@ jobs:
         run: python3 deploy/nonproduction/promote_candidate.py
 
       - name: Upload public build-only promotion evidence
+        timeout-minutes: 5
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-promotion-${{ github.run_id }}-${{ github.run_attempt }}

@@ -52,6 +52,17 @@ class PromotionRequestTests(unittest.TestCase):
         self.assertEqual(gateway.read_request(io.BytesIO(json.dumps(self.request).encode())), self.request)
         verify_receipt(self.receipt, self.request)
 
+    def test_retained_manifest_is_bound_to_request_and_receipt(self):
+        request = make_request(self.candidate, "a"*32, digest("1"), digest("2"),
+                               retained_manifest=self.receipt["client_artifacts_digest"])
+        self.assertEqual(gateway.read_request(io.BytesIO(json.dumps(request).encode())), request)
+        verify_receipt(self.receipt, request)
+        with self.assertRaises(Invalid):
+            verify_receipt(dict(self.receipt, client_artifacts_digest=digest("0")), request)
+        for value in ("", "latest", True, None):
+            with self.subTest(value=value), self.assertRaises((Invalid, gateway.Denied)):
+                gateway.read_request(io.BytesIO(json.dumps(dict(request, retained_manifest=value)).encode()))
+
     def test_invalid_requests(self):
         for changes in ({"lease_id": "bad"}, {"expected_previous": "latest"},
                         {"approval_sha256": "bad"}, {"command": "shell"},
