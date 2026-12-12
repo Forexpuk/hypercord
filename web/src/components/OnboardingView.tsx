@@ -130,7 +130,10 @@ export function OnboardingView({
   const [passkeySupported, setPasskeySupported] = useState<boolean | null>(null);
 
   useEffect(() => {
-    setPasskeySupported(isWebAuthnAvailable());
+    const refreshSupport = () => setPasskeySupported(isWebAuthnAvailable());
+    refreshSupport();
+    window.addEventListener("hc-webauthn-support-changed", refreshSupport);
+    return () => window.removeEventListener("hc-webauthn-support-changed", refreshSupport);
   }, []);
 
   const copySecret = async () => {
@@ -395,7 +398,7 @@ export function OnboardingView({
                   <button
                     type="button"
                     data-testid="passkey-login-btn"
-                    disabled={busy || !username.trim() || !password || passkeySupported === false}
+                    disabled={busy || !username.trim() || !password || passkeySupported !== true}
                     title={
                       passkeySupported === false
                         ? "Passkey требует HTTPS (или localhost) и браузер с поддержкой WebAuthn"
@@ -426,7 +429,7 @@ export function OnboardingView({
                   </button>
                   {passkeySupported === false && (
                     <p className="hc-auth-info">
-                      Passkey недоступен в этом контексте (требуется HTTPS и WebAuthn). Используйте код TOTP или код восстановления.
+                      Passkey недоступен: требуется HTTPS, поддержка WebAuthn и, в Android-приложении, подтверждённая Digital Asset Links ассоциация. Используйте TOTP или код восстановления.
                     </p>
                   )}
                   {passkeySupported !== false && !username.trim() && (

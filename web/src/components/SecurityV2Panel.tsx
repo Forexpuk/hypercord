@@ -10,7 +10,7 @@ import { formatCoreDateTime, formatCoreMessage, type CoreMessageLookup } from "@
 import { isWebAuthnAvailable, parsePasskeyCreationOptions } from "@/lib/webauthn";
 
 type HttpMessageKey = "settings.securityV2.recovery.http" | "settings.securityV2.passkey.http" | "settings.securityV2.passkey.deleteHttp" | "settings.securityV2.pqc.http";
-type PlainMessageKey = "settings.securityV2.recovery.error" | "settings.securityV2.passkey.unsupported" | "settings.securityV2.passkey.cancelled" | "settings.securityV2.passkey.noAttestationObject" | "settings.securityV2.passkey.added" | "settings.securityV2.passkey.error" | "settings.securityV2.pqc.saved" | "settings.securityV2.pqc.registered" | "settings.securityV2.pqc.error";
+type PlainMessageKey = "settings.securityV2.recovery.error" | "settings.securityV2.passkey.unsupported" | "settings.securityV2.passkey.cancelled" | "settings.securityV2.passkey.noAttestationObject" | "settings.securityV2.passkey.serverUpdateRequired" | "settings.securityV2.passkey.proofUnavailable" | "settings.securityV2.passkey.added" | "settings.securityV2.passkey.error" | "settings.securityV2.pqc.saved" | "settings.securityV2.pqc.registered" | "settings.securityV2.pqc.error";
 type OperationMessage = {key: PlainMessageKey} | {key: HttpMessageKey; status: number};
 function renderOperationMessage(t: CoreMessageLookup, message: OperationMessage): string {
   return "status" in message ? formatCoreMessage(t, message.key, {status: message.status}) : t(message.key);
@@ -42,11 +42,18 @@ export function SecurityV2Panel({
   role,
   pqcSeed,
   onRegisterPqcKey,
+  onSignPasskeyRegistrationChallenge,
 }: {
   token?: string;
   role: string;
   pqcSeed?: string;
   onRegisterPqcKey?: (seed64: Uint8Array, publicKey: Uint8Array) => Promise<void>;
+  onSignPasskeyRegistrationChallenge?: (
+    challenge: string,
+    credentialId: Uint8Array,
+    clientDataJSON: Uint8Array,
+    registrationPayload: Uint8Array,
+  ) => string;
 }) {
   const t = useCoreMessages();
   // TOTP recovery codes
@@ -59,6 +66,7 @@ export function SecurityV2Panel({
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [passkeyName, setPasskeyName] = useState("");
   const [passkeyMsg, setPasskeyMsg] = useState<OperationMessage | null>(null);
+  const [passkeySupported, setPasskeySupported] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
 
   // PQC ML-KEM-1024
@@ -94,6 +102,13 @@ export function SecurityV2Panel({
   useEffect(() => {
     void loadStatus();
   }, [loadStatus]);
+
+  useEffect(() => {
+    const refreshSupport = () => setPasskeySupported(isWebAuthnAvailable());
+    refreshSupport();
+    window.addEventListener("hc-webauthn-support-changed", refreshSupport);
+    return () => window.removeEventListener("hc-webauthn-support-changed", refreshSupport);
+  }, []);
 
   const handleGenerateRecoveryCodes = async () => {
     if (!token || busy) return;
@@ -178,6 +193,14 @@ export function SecurityV2Panel({
         return;
       }
       const beginData = await beginRes.json();
+      if (beginData.registration_proof_required !== true) {
+        setPasskeyMsg({key: "settings.securityV2.passkey.serverUpdateRequired"});
+        return;
+      }
+      if (!onSignPasskeyRegistrationChallenge) {
+        setPasskeyMsg({key: "settings.securityV2.passkey.proofUnavailable"});
+        return;
+      }
       const opts = parsePasskeyCreationOptions(beginData);
       const cred = (await navigator.credentials.create({ publicKey: opts })) as PublicKeyCredential | null;
       if (!cred) {
@@ -191,15 +214,25 @@ export function SecurityV2Panel({
         return;
       }
 
+      const credentialId = new Uint8Array(cred.rawId);
+      const clientDataJSON = new Uint8Array(att.clientDataJSON);
+      const attestationObject = new Uint8Array(att.attestationObject);
+      const authSignature = onSignPasskeyRegistrationChallenge(
+        beginData.challenge,
+        credentialId,
+        clientDataJSON,
+        attestationObject,
+      );
       const finishRes = await fetch("/api/auth/passkeys/register/finish", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           challenge: beginData.challenge,
-          cred_id: b64uEncode(new Uint8Array(cred.rawId)),
+          auth_signature: authSignature,
+          cred_id: b64uEncode(credentialId),
           name: passkeyName.trim() || "Устройство Passkey",
-          client_data_json: b64uEncode(new Uint8Array(att.clientDataJSON)),
-          attestation_object: b64uEncode(new Uint8Array(att.attestationObject)),
+          client_data_json: b64uEncode(clientDataJSON),
+          attestation_object: b64uEncode(attestationObject),
         }),
       });
       if (!finishRes.ok) {
@@ -317,7 +350,8 @@ export function SecurityV2Panel({
           />
           <button
             type="button"
-            disabled={busy}
+            data-testid="register-passkey-btn"
+            disabled={busy || passkeySupported !== true || !onSignPasskeyRegistrationChallenge}
             onClick={() => void handleRegisterPasskey()}
             className="rounded-lg bg-[#6986a8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#7b97b8] disabled:opacity-50"
           >
@@ -325,6 +359,7 @@ export function SecurityV2Panel({
           </button>
         </div>
         {passkeyMsg && <div className="text-xs text-[#a4c3e8]">{renderOperationMessage(t, passkeyMsg)}</div>}
+        {passkeySupported === false && <div className="text-xs text-zinc-500">{t("settings.securityV2.passkey.unsupported")}</div>}
         {passkeys.length > 0 && (
           <div className="space-y-1.5">
             {passkeys.map((pk) => (

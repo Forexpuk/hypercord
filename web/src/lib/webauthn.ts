@@ -35,6 +35,32 @@ function decodeBase64Url(value: unknown, field: string, minBytes: number, maxByt
   return decoded;
 }
 
+// Credential IDs already stored by older server versions may use padded standard base64 or
+// non-canonical base64url trailing bits. Decode those legacy database values to bytes, then use
+// canonical bytes for duplicate detection and WebAuthn. Challenges, user IDs and other protocol
+// fields continue to require canonical base64url through decodeBase64Url.
+function decodeCredentialDescriptorId(value: unknown, field: string): Uint8Array {
+  const encoded = requiredString(value, field);
+  if (encoded.length > 1364 || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(encoded) || (/[+/]/.test(encoded) && /[-_]/.test(encoded))) {
+    throw new Error(`Некорректное кодирование идентификатора Passkey: ${field}.`);
+  }
+  const unpadded = encoded.replace(/=+$/, "");
+  const padding = encoded.length - unpadded.length;
+  if (padding > 0 && (encoded.length % 4 !== 0 || padding !== (4 - (unpadded.length % 4)) % 4)) {
+    throw new Error(`Некорректное дополнение идентификатора Passkey: ${field}.`);
+  }
+  let decoded: Uint8Array;
+  try {
+    decoded = b64uDecode(unpadded);
+  } catch {
+    throw new Error(`Некорректное кодирование идентификатора Passkey: ${field}.`);
+  }
+  if (decoded.length < 1 || decoded.length > MAX_CREDENTIAL_ID_BYTES) {
+    throw new Error(`Некорректная длина идентификатора Passkey: ${field}.`);
+  }
+  return decoded;
+}
+
 function validateRPID(value: unknown, expectedRPID?: string): string {
   const rpId = requiredString(value, "rpId").toLowerCase();
   const currentHost = expectedRPID ?? (typeof window !== "undefined" ? window.location.hostname : undefined);
@@ -49,21 +75,24 @@ function parseCredentialDescriptors(
   field: string,
   allowEmpty: boolean,
 ): PublicKeyCredentialDescriptor[] {
-  if (!Array.isArray(value) || (!allowEmpty && value.length === 0) || value.length > 128) {
+  if (!Array.isArray(value) || (!allowEmpty && value.length === 0)) {
     throw new Error(`Сервер не вернул корректный список Passkey: ${field}.`);
   }
   const seen = new Set<string>();
   return value.map((item, index) => {
-    const descriptor = asRecord(item, `${field}[${index}]`);
+    const descriptor: Record<string, unknown> = typeof item === "string"
+      ? {type: "public-key", id: item}
+      : asRecord(item, `${field}[${index}]`);
     if (descriptor.type !== "public-key") {
       throw new Error(`Некорректный тип Passkey: ${field}[${index}].`);
     }
     const encodedId = requiredString(descriptor.id, `${field}[${index}].id`);
-    const id = decodeBase64Url(encodedId, `${field}[${index}].id`, 1, MAX_CREDENTIAL_ID_BYTES);
-    if (seen.has(encodedId)) {
+    const id = decodeCredentialDescriptorId(encodedId, `${field}[${index}].id`);
+    const canonicalId = b64uEncode(id);
+    if (seen.has(canonicalId)) {
       throw new Error(`Сервер вернул повторяющийся Passkey: ${field}[${index}].`);
     }
-    seen.add(encodedId);
+    seen.add(canonicalId);
 
     const result: PublicKeyCredentialDescriptor = {
       type: "public-key",
@@ -144,7 +173,11 @@ export function parsePasskeyCreationOptions(
       displayName,
     },
     pubKeyCredParams,
-    excludeCredentials: parseCredentialDescriptors(options.excludeCredentials, "excludeCredentials", true),
+    excludeCredentials: parseCredentialDescriptors(
+      options.excludeCredentials ?? options.exclude_credentials,
+      "excludeCredentials",
+      true,
+    ),
     authenticatorSelection: {
       userVerification: "required",
       residentKey: "preferred",
@@ -159,13 +192,17 @@ export function parsePasskeyRequestOptions(
   expectedRPID?: string,
 ): PublicKeyCredentialRequestOptions {
   const options = asRecord(value, "authentication options");
-  const rpId = validateRPID(options.rpId, expectedRPID);
+  const rpId = validateRPID(options.rpId ?? options.rp_id, expectedRPID);
   const challenge = decodeBase64Url(options.challenge, "challenge", MIN_CHALLENGE_BYTES, MAX_CHALLENGE_BYTES);
 
   return {
     challenge: challenge as unknown as BufferSource,
     rpId,
-    allowCredentials: parseCredentialDescriptors(options.allowCredentials, "allowCredentials", false),
+    allowCredentials: parseCredentialDescriptors(
+      options.allowCredentials ?? options.allow_credentials,
+      "allowCredentials",
+      false,
+    ),
     userVerification: "required",
     timeout: parseTimeout(options.timeout),
   };

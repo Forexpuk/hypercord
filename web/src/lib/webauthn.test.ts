@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { b64uEncode } from "@/lib/crypto";
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { authPublicKey, b64uDecode, b64uEncode, generateBundle, signPasskeyRegistrationProof } from "@/lib/crypto";
 import { parsePasskeyCreationOptions, parsePasskeyRequestOptions } from "./webauthn";
 
 const challenge = b64uEncode(new Uint8Array(32).fill(7));
@@ -66,11 +68,103 @@ describe("WebAuthn server option contract", () => {
     expect(options.userVerification).toBe("required");
   });
 
+  it("accepts the previous server's snake_case passkey option fields during rolling upgrades", () => {
+    const creation = parsePasskeyCreationOptions(
+      creationOptions({
+        excludeCredentials: undefined,
+        exclude_credentials: [credentialId],
+      }),
+      "hc.nexxrt.com",
+    );
+    expect(creation.excludeCredentials).toHaveLength(1);
+    expect(creation.excludeCredentials?.[0].id).toBeInstanceOf(Uint8Array);
+
+    const request = parsePasskeyRequestOptions(
+      { challenge, rp_id: "hc.nexxrt.com", allow_credentials: [credentialId] },
+      "hc.nexxrt.com",
+    );
+    expect(request.rpId).toBe("hc.nexxrt.com");
+    expect(request.allowCredentials).toHaveLength(1);
+    expect(request.allowCredentials?.[0].id).toBeInstanceOf(Uint8Array);
+  });
+
+  it("normalizes legacy padded and non-canonical credential IDs without allowing byte aliases", () => {
+    const legacyNonCanonical = parsePasskeyRequestOptions(
+      { challenge, rpId: "hc.nexxrt.com", allowCredentials: ["AB"] },
+      "hc.nexxrt.com",
+    );
+    expect(Array.from(legacyNonCanonical.allowCredentials?.[0].id as Uint8Array)).toEqual([0]);
+
+    const legacyPadded = parsePasskeyRequestOptions(
+      { challenge, rpId: "hc.nexxrt.com", allowCredentials: ["AA=="] },
+      "hc.nexxrt.com",
+    );
+    expect(Array.from(legacyPadded.allowCredentials?.[0].id as Uint8Array)).toEqual([0]);
+
+    const legacyStandardBase64 = parsePasskeyRequestOptions(
+      { challenge, rpId: "hc.nexxrt.com", allowCredentials: ["+/8="] },
+      "hc.nexxrt.com",
+    );
+    expect(Array.from(legacyStandardBase64.allowCredentials?.[0].id as Uint8Array)).toEqual([251, 255]);
+
+    expect(() => parsePasskeyRequestOptions(
+      { challenge, rpId: "hc.nexxrt.com", allowCredentials: ["AA", "AB"] },
+      "hc.nexxrt.com",
+    )).toThrow(/повторяющийся Passkey/);
+  });
+
+  it("signs passkey enrollment with a device-bound, domain-separated account-key proof", () => {
+    const bundle = generateBundle();
+    const credentialId = new Uint8Array([1, 2, 3, 4]);
+    const clientDataJSON = new TextEncoder().encode('{"type":"webauthn.create"}');
+    const registrationPayload = new Uint8Array([0xa1, 0x01, 0x02]);
+    const signature = b64uDecode(signPasskeyRegistrationProof(
+      bundle, "user-1", "device-a", challenge, credentialId, clientDataJSON, registrationPayload,
+    ));
+    const credentialHash = b64uEncode(sha256(credentialId));
+    const clientDataHash = b64uEncode(sha256(clientDataJSON));
+    const payloadHash = b64uEncode(sha256(registrationPayload));
+    const messageText =
+      `hypercord:passkey-registration-step-up:v2\u0000user-1\u0000device-a\u0000${challenge}\u0000${credentialHash}\u0000${clientDataHash}\u0000${payloadHash}`;
+    expect(messageText).toBe(
+      "hypercord:passkey-registration-step-up:v2\u0000user-1\u0000device-a\u0000BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc\u0000n2SnR-G5fxMfq7a0Rylsm28CAeefs8U1bmx36JtqgGo\u00001dFvW2SW2PTc6-fNdKkTYevWE_MtD4M3C-_5RAZeo1w\u00006LEarzy5abiYf8sQ_bRzpvCWnHsLK_FmtHmI8TXNK04",
+    );
+    const message = new TextEncoder().encode(messageText);
+    expect(ed25519.verify(signature, message, authPublicKey(bundle))).toBe(true);
+    const wrongDeviceMessage = new TextEncoder().encode(
+      `hypercord:passkey-registration-step-up:v2\u0000user-1\u0000device-b\u0000${challenge}\u0000${credentialHash}\u0000${clientDataHash}\u0000${payloadHash}`,
+    );
+    expect(ed25519.verify(signature, wrongDeviceMessage, authPublicKey(bundle))).toBe(false);
+    const wrongCredentialHash = b64uEncode(sha256(new Uint8Array([9])));
+    const substitutedCredentialMessage = new TextEncoder().encode(
+      `hypercord:passkey-registration-step-up:v2\u0000user-1\u0000device-a\u0000${challenge}\u0000${wrongCredentialHash}\u0000${clientDataHash}\u0000${payloadHash}`,
+    );
+    expect(ed25519.verify(signature, substitutedCredentialMessage, authPublicKey(bundle))).toBe(false);
+    const wrongPayloadHash = b64uEncode(sha256(new Uint8Array([0xff])));
+    const substitutedPayloadMessage = new TextEncoder().encode(
+      `hypercord:passkey-registration-step-up:v2\u0000user-1\u0000device-a\u0000${challenge}\u0000${credentialHash}\u0000${clientDataHash}\u0000${wrongPayloadHash}`,
+    );
+    expect(ed25519.verify(signature, substitutedPayloadMessage, authPublicKey(bundle))).toBe(false);
+  });
+
+  it("accepts every server-stored credential descriptor beyond the old arbitrary 128-key cap", () => {
+    const allowCredentials = Array.from({ length: 129 }, (_, index) => ({
+      type: "public-key",
+      id: b64uEncode(new Uint8Array([index + 1])),
+    }));
+    const options = parsePasskeyRequestOptions(
+      { challenge, rpId: "hc.nexxrt.com", allowCredentials },
+      "hc.nexxrt.com",
+    );
+    expect(options.allowCredentials).toHaveLength(129);
+  });
+
   it("fails closed on a mismatched RP ID, missing allow list, invalid credential ID or unsupported algorithm", () => {
     expect(() => parsePasskeyRequestOptions({ challenge, rpId: "evil.example", allowCredentials: [{ type: "public-key", id: credentialId }] }, "hc.nexxrt.com")).toThrow(/RP ID/);
     expect(() => parsePasskeyRequestOptions({ challenge, rpId: "hc.nexxrt.com", allowCredentials: [] }, "hc.nexxrt.com")).toThrow(/allowCredentials/);
     expect(() => parsePasskeyRequestOptions({ challenge, rpId: "hc.nexxrt.com", allowCredentials: [{ type: "public-key", id: "%%%" }] }, "hc.nexxrt.com")).toThrow(/кодирование/);
-    expect(() => parsePasskeyRequestOptions({ challenge, rpId: "hc.nexxrt.com", allowCredentials: [{ type: "public-key", id: `${credentialId}=` }] }, "hc.nexxrt.com")).toThrow(/кодирование/);
+    expect(() => parsePasskeyRequestOptions({ challenge, rpId: "hc.nexxrt.com", allowCredentials: [{ type: "public-key", id: `${credentialId}=` }] }, "hc.nexxrt.com")).toThrow(/дополнение/);
+    expect(() => parsePasskeyRequestOptions({ challenge, rpId: "hc.nexxrt.com", allowCredentials: [{ type: "public-key", id: "A".repeat(1365) }] }, "hc.nexxrt.com")).toThrow(/кодирование/);
     expect(() => parsePasskeyCreationOptions(creationOptions({ rp: { id: "evil.example", name: "Evil" } }), "hc.nexxrt.com")).toThrow(/RP ID/);
     expect(() => parsePasskeyCreationOptions(creationOptions({ pubKeyCredParams: [{ type: "public-key", alg: -257 }] }), "hc.nexxrt.com")).toThrow(/неподдерживаемый алгоритм/);
   });
