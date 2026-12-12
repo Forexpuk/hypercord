@@ -466,6 +466,8 @@ describe("PR 2 Voice Audio, E2EE Consistency & Chat UX Regressions", () => {
     // Joined room starts collapsed until expanded -> chevron aria-expanded="false" and +1 overflow shown!
     expect(html).toContain('data-joined="true"');
     expect(html).toContain('class="icon voice-expand" aria-expanded="false"');
-    expect(html).toContain('class="voice-more">+1</button>');
+    expect(html).toContain('class="voice-more" aria-label="В комнате: 6">+1</button>');
+    expect(html).toContain('aria-controls="voice-people-voice-general"');
+    expect(html).toContain('id="voice-people-voice-general" class="voice-detail-list" hidden="" role="list"');
   });
 });

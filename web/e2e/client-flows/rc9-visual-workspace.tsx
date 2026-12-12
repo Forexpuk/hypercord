@@ -6,7 +6,7 @@ import { CoreMessageProvider } from "../../src/lib/localization/core-message-con
 import { createCoreMessageLookup, LEGACY_RUSSIAN } from "../../src/lib/localization/core-messages";
 import { useTypingIndicator } from "../../src/hooks/useTypingIndicator";
 import type { ChatMessage, Member } from "../../src/lib/chat-types";
-import type { Channel } from "../../src/lib/app-types";
+import type { Channel, VoiceParticipant } from "../../src/lib/app-types";
 
 export async function mountRC9VisualWorkspace() {
   const host = document.createElement("section"), style = document.createElement("style");
@@ -35,22 +35,33 @@ export async function mountRC9VisualWorkspace() {
     text:sample[i%sample.length],delivery_status:"sent" as const,
   }));
   const dmMessages: ChatMessage[] = [0,1].map(i=>({...messages[0],message_id:"visual-dm-"+i,channel_id:"dm-"+i,sender_user_id:"visual-"+(i+1),text:i===0?"Чек-лист.txt":"Отчёт прогона.txt"}));
+  const voicePeople: VoiceParticipant[] = [members[1],members[2],members[0],...members.slice(3,8)].map((m,i)=>({
+    user_id:m.user_id,device_id:"visual-device-"+i,muted:i===1,deafened:i===1,speaking:i===0,
+    cam_on:false,screen_on:i===1,joined_at:i,
+  }));
   const props = makeWorkspaceProps({session:{...ADMIN_SESSION,username:"forex"},members,channels,cachedMessages:[...messages,...dmMessages],soundpadEnabled:true});
   const root = createRoot(host);
   let dispatchTyping: (channel: string, user: string, active: boolean) => void = () => {};
   let select: (channel: string) => void = () => {};
+  let setVoiceCount: (count: number) => void = () => {};
+  const actions: string[] = [];
   function Fixture() {
     const [active,setActive]=useState("general");
     const typing = useTypingIndicator();
+    const [voiceCount, updateVoiceCount] = useState(8);
+    setVoiceCount = updateVoiceCount;
     dispatchTyping = typing.handleIncomingTyping;
     select = setActive;
     return <CoreMessageProvider value={createCoreMessageLookup("ru",{ru:LEGACY_RUSSIAN})}>
       <TemplateWorkspace {...props} activeChannelId={active} messages={active==="general"?messages:dmMessages.filter(m=>m.channel_id===active)}
         typingUserIds={typing.getActiveTypingUserIds(active,ADMIN_SESSION.userId)}
-        onSelectChannel={setActive} onOpenOrCreateDM={async id=>setActive("dm-"+(id==="visual-1"?0:1))}/>
+        voiceRooms={{"voice-0":voicePeople.slice(0,voiceCount)}}
+        onJoinVoiceChannel={id=>actions.push("join:"+id)}
+        onSelectChannel={id=>{actions.push("select:"+id);setActive(id);}}
+        onOpenOrCreateDM={async id=>{actions.push("create:"+id);}}/>
     </CoreMessageProvider>;
   }
   root.render(<Fixture/>);
   return { typing: (channel: string, user: string, active: boolean) => dispatchTyping(channel,user,active),
-    select: (channel: string) => select(channel) };
+    select: (channel: string) => select(channel), voiceCount: (count:number)=>setVoiceCount(count), actions };
 }

@@ -94,6 +94,87 @@ try:
                     page.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))")
                     page.screenshot(path=str(output / f"{kind}-{width}-nav.png"), animations="disabled")
                     snapshots[kind + "-nav"] = page.evaluate(measure)
+                # Compare the populated voice room and DM avatar geometry
+                # using matching names and occupancy, not the mock data model.
+                room = page.locator(".voice-room").first
+                join = room.locator("[data-voice-join]")
+                expand = room.locator(".voice-expand")
+                stack = room.locator(".voice-stack")
+                voice_metrics = """el=>{
+                  const box=e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}};
+                  const h=el.querySelector('.voice-room-head'),s=el.querySelector('.voice-stack');
+                  return {head:box(h),join:box(h.querySelector('[data-voice-join]')),expand:box(h.querySelector('.voice-expand')),
+                    stack:s?box(s):null,row:el.querySelector('.voice-detail-item')?box(el.querySelector('.voice-detail-item')):null,
+                    avatar:box(document.querySelector('#direct-list .member-avatar')),color:getComputedStyle(h.querySelector('[data-voice-join]>svg')).color};
+                }"""
+                room.scroll_into_view_if_needed()
+                collapsed = room.evaluate(voice_metrics)
+                assert join.get_attribute("data-occupied") == "true"
+                assert stack.locator(".voice-avatar").count() == 5
+                if kind == "product":
+                    # Stack is within the row and avatar pointer interaction
+                    # must not join/select the room.
+                    assert collapsed["stack"]["y"] + collapsed["stack"]["h"] <= collapsed["head"]["y"] + collapsed["head"]["h"] + 1
+                    target = stack.locator(".voice-context-avatar").first
+                    target.click(button="right")
+                    page.wait_for_function("!!document.querySelector('#ctx-menu:not([hidden])')")
+                    page.keyboard.press("Escape")
+                    page.wait_for_function("!document.querySelector('#ctx-menu:not([hidden])')")
+                    assert page.evaluate("window.rc9VisualControls.actions.length") == 0
+                expand.click()
+                page.wait_for_function("document.querySelector('.voice-room .voice-expand').getAttribute('aria-expanded')==='true'")
+                assert room.locator(".voice-detail-item").count() == 8
+                expanded = room.evaluate(voice_metrics)
+                page.screenshot(path=str(output / f"{kind}-{width}-voice-expanded.png"), animations="disabled")
+                if kind == "product":
+                    assert room.locator(".voice-detail-status").nth(1).locator("span").count() == 3
+                    assert room.locator(".voice-detail-name").nth(1).evaluate("el=>el.scrollWidth>=el.clientWidth")
+                    assert expand.get_attribute("aria-controls") == room.locator(".voice-detail-list").get_attribute("id")
+                    assert page.evaluate("window.rc9VisualControls.actions.length") == 0
+                expand.click()
+                page.wait_for_function("document.querySelector('.voice-room .voice-expand').getAttribute('aria-expanded')==='false'")
+                snapshots[kind+"-voice"] = {"collapsed":collapsed,"expanded":expanded}
+                if kind == "product":
+                    page.evaluate("window.rc9VisualControls.voiceCount(8)")
+                    page.wait_for_function("document.querySelector('.voice-more')?.textContent==='+3'")
+                    more_people = room.locator(".voice-more")
+                    more_people.click()
+                    page.wait_for_function("document.querySelector('#voice-dialog').open")
+                    assert page.locator("#voice-dialog-list li").count() == 8
+                    page.locator("#voice-dialog button.x").click()
+                    page.wait_for_function("!document.querySelector('#voice-dialog').open")
+                    assert page.evaluate("window.rc9VisualControls.actions.length") == 0
+                    if width == 1366:
+                        nav_grip = page.locator(".grip-nav")
+                        nav_grip.focus()
+                        for _ in range(10):
+                            nav_grip.press("ArrowLeft")
+                        page.wait_for_function("document.querySelector('.sidebar').offsetWidth<=182")
+                        # Actual overflow control must remain independently
+                        # hittable when all five avatars are displayed.
+                        assert more_people.evaluate("el=>{const r=el.getBoundingClientRect(),b=el.closest('.voice-room').querySelector('.voice-expand').getBoundingClientRect();return r.right<=b.left+1&&el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))}")
+                        nav_grip.press("Home")
+                        page.wait_for_function("document.querySelector('.sidebar').offsetWidth===238")
+                    page.evaluate("window.rc9VisualControls.voiceCount(3)")
+                    page.wait_for_function("!document.querySelector('.voice-more')")
+                    dm = page.locator('#direct-list [data-view="dm:visual-1"]')
+                    assert dm.locator(".nav-subtitle-text").text_content() == "Чек-лист.txt"
+                    assert page.locator("#direct-list .nav-item").count() == 14
+                    # Distinguish an existing DM from contact discovery.
+                    dm.click()
+                    page.wait_for_function("window.rc9VisualControls.actions.includes('select:dm-0')")
+                    page.wait_for_function("document.querySelector('#peer').textContent==='nexxrt'")
+                    if width <= 760:
+                        page.locator(".open-nav").click()
+                        page.wait_for_function("document.querySelector('.shell').classList.contains('nav-open')")
+                    page.locator('#direct-list [data-view="dm:visual-3"]').click()
+                    assert page.evaluate("window.rc9VisualControls.actions.includes('create:visual-3')")
+                    page.evaluate("window.rc9VisualControls.select('general')")
+                    page.wait_for_function("document.querySelector('#peer').textContent==='общий'")
+                    if width <= 760:
+                        page.locator(".open-nav").click()
+                        page.wait_for_function("document.querySelector('.shell').classList.contains('nav-open')")
+                if width <= 760:
                     page.locator(".overlay").click(position={"x": width - 15, "y": height / 2})
                     page.wait_for_function("!document.querySelector('.shell').classList.contains('nav-open')")
                 if kind == "product":
@@ -233,6 +314,15 @@ try:
             for selector in ("#channels .nav-item", "#direct-list .nav-item"):
                 assert abs(nav_a[selector]["h"] - nav_b[selector]["h"]) <= 1, (width, selector, nav_a[selector], nav_b[selector])
                 assert nav_a[selector]["size"] == nav_b[selector]["size"]
+            for state in ("collapsed","expanded"):
+                va=snapshots["reference-voice"][state]
+                vb=snapshots["product-voice"][state]
+                for part in ("head","join","expand","avatar"):
+                    for axis in ("w","h"):
+                        assert abs(va[part][axis]-vb[part][axis])<=1,(width,state,part,axis,va[part],vb[part])
+                assert va["color"]==vb["color"]
+                if state=="expanded":
+                    assert abs(va["row"]["h"]-vb["row"]["h"])<=1,(width,va["row"],vb["row"])
             metrics[str(width)] = snapshots
             print(f"{width}x{height}: shared shell/chrome geometry, nav rows, typing and actions match", flush=True)
         browser.close()

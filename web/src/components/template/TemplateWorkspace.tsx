@@ -2459,6 +2459,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                           className="nav-item"
                           data-voice-join={room.channel_id}
                           data-joined={String(isJoined)}
+                          data-occupied={String(participants.length > 0)}
                           aria-current={isJoined ? "true" : undefined}
                           title={isJoined ? t("workspace.nav.voiceOpen") : formatCoreMessage(t, "workspace.nav.voiceJoin", {name: room.name})}
                           onClick={() => {
@@ -2483,14 +2484,15 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                           }}
                           {...touchHandlers}
                         >
-                          <TIcon id="phone" />
-                          <span>{room.name}</span>
+                          <TIcon id="voice-room-speaker" />
+                          <span className="voice-room-name">{room.name}</span>
                           {isJoined && <span className="voice-joined-dot" />}
                         </button>
                         <button
                           type="button"
                           className="icon voice-expand"
                           aria-expanded={isExpanded}
+                          aria-controls={`voice-people-${room.channel_id}`}
                           aria-label={formatCoreMessage(t, isExpanded ? "workspace.nav.voiceCollapse" : "workspace.nav.voiceExpand", {name: room.name})}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -2520,6 +2522,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                             <button
                               type="button"
                               className="voice-more"
+                              aria-label={formatCoreMessage(t, "workspace.nav.voiceCount", {count: participants.length})}
                               onClick={() => setVoiceDialogRoom(room)}
                             >
                               +{participants.length - 5}
@@ -2528,7 +2531,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                         </div>
                       )}
 
-                      <div className="voice-detail-list" hidden={!isExpanded} role="list">
+                      <div id={`voice-people-${room.channel_id}`} className="voice-detail-list" hidden={!isExpanded} role="list" aria-label={room.name}>
                         {participants.length === 0 ? (
                           <div className="voice-detail-empty" role="listitem">
                             {t("dialogs.voiceRoom.empty")}
@@ -2538,13 +2541,15 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                             const mem = members.find((m) => m.user_id === p.user_id);
                             return (
                               <div key={p.device_id} className="voice-detail-item" role="listitem" {...participantContextProps(p.user_id)}>
-                                <TemplateAvatar member={mem} className="voice-avatar" speaking={p.speaking} />
-                                <span>
+                                <span className="voice-detail-avatar">
+                                  <TemplateAvatar member={mem} className="voice-avatar" speaking={p.speaking} />
+                                </span>
+                                <span className="voice-detail-name" title={memberDisplayName(mem, p.user_id.slice(0, 8))}>
                                   {p.user_id === session.userId
                                     ? formatCoreMessage(t, "dialogs.voiceRoom.self", {name: memberDisplayName(mem, p.user_id.slice(0, 8))})
                                     : memberDisplayName(mem, p.user_id.slice(0, 8))}
                                 </span>
-                                <span style={{ marginLeft: "auto", fontSize: "10px", opacity: 0.72, display: "flex", gap: "3px" }}>
+                                <span className="voice-detail-status">
                                   {p.muted && <span title={t("workspace.nav.microphoneOff")}>🔇</span>}
                                   {p.deafened && <span title={t("workspace.nav.soundOff")}>🔕</span>}
                                   {p.screen_on && <span title={t("workspace.nav.screenSharing")}>🖥️</span>}

@@ -2110,3 +2110,48 @@ html:root .shell .stage .top .peer-name{display:block;min-width:0;max-width:100%
 html[data-season="winter"] .foot>.winter-flakes{bottom:calc(100% - 27px)}
 @media(prefers-reduced-motion:reduce){#hc-typing-strip{transition:none;transform:none}#hc-typing-strip .typing-dots i{animation:none!important;opacity:.8}}
 @media(forced-colors:active){#hc-typing-strip .typing-dots i{background:CanvasText;forced-color-adjust:none}}
+
+/* RC9 populated voice directory. Keep the join and expand controls
+   independent; the overlapping avatars remain their own context targets. */
+html:root .shell>.sidebar .voice-room{min-width:0;margin-bottom:0}
+html:root .shell>.sidebar .voice-room-head{display:grid;grid-template-columns:minmax(0,1fr) 26px;gap:0;align-items:stretch;border-radius:9px;min-width:0}
+html:root .shell>.sidebar .voice-room-head:has(>[data-joined=true]){background:#29282d}
+html:root .shell>.sidebar .voice-room-head>.nav-item:not([hidden]){display:grid;grid-template-columns:16px minmax(0,1fr);align-items:center;position:relative;min-width:0;border-radius:9px 0 0 9px;padding-block:0}
+html:root .shell>.sidebar .voice-room-head>.nav-item[data-joined=true]{background:transparent}
+html:root .shell>.sidebar .voice-room-head>.nav-item:hover{background:#ffffff08}
+html:root .shell>.sidebar .voice-room-name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html:root .shell>.sidebar .voice-room-head .nav-item[data-occupied=true]>svg{color:#65b5a4}
+html:root .shell>.sidebar .voice-room-head .nav-item[data-occupied=false]>svg{color:#8c8d92}
+html:root .shell>.sidebar .voice-room-head>.voice-expand{margin:0;border-radius:0 9px 9px 0;align-self:stretch;height:auto;min-height:26px;color:#aaaab1}
+html:root .shell>.sidebar .voice-room-head>.voice-expand[aria-expanded=true]{background:transparent}
+html:root .shell>.sidebar .voice-room-head>.voice-expand:hover{background:#ffffff08}
+html:root .shell>.sidebar .voice-joined-dot{position:absolute;top:7px;right:4px;margin:0}
+html:root .shell>.sidebar .voice-room-head>[data-joined=true] .voice-room-name{padding-right:7px}
+html:root .shell>.sidebar .voice-room:has(>.voice-stack){display:grid;grid-template-columns:minmax(0,1fr)}
+html:root .shell>.sidebar .voice-room:has(>.voice-stack)>.voice-room-head{grid-area:1/1}
+html:root .shell>.sidebar .voice-room:has(>.voice-stack) .voice-room-head>.nav-item:not([hidden]){height:52px;min-height:52px}
+html:root .shell>.sidebar .voice-room:has(>.voice-stack) .voice-room-name{align-self:start;margin-top:3px}
+html:root .shell>.sidebar .voice-room:has(>.voice-stack)>.voice-stack{grid-area:1/1;align-self:end;justify-self:start;margin-left:32px;padding:0 0 3px;max-width:calc(100% - 58px);z-index:1;pointer-events:none}
+html:root .shell>.sidebar .voice-stack .voice-more{pointer-events:auto}
+html:root .shell>.sidebar .voice-detail-list{margin:3px 0 6px 9px;padding:0;gap:2px}
+html:root .shell>.sidebar .voice-detail-list[hidden]{display:none}
+html:root .shell>.sidebar .voice-detail-item{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:9px;height:34px;min-height:34px;padding:0 7px;border-radius:7px;font-size:13px}
+html:root .shell>.sidebar .voice-detail-avatar{width:24px;height:24px;display:grid;place-items:center;flex:none}
+html:root .shell>.sidebar .voice-detail-item :is(.voice-avatar,img){width:24px;height:24px}
+html:root .shell>.sidebar .voice-detail-name{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html:root .shell>.sidebar .voice-detail-status{display:flex;gap:3px;font-size:10px;opacity:.72}
+html:root .shell>.sidebar #direct-list .nav-item:not([hidden]){display:grid;grid-template-columns:24px minmax(0,1fr) 12px;gap:9px}
+html:root .shell>.sidebar #direct-list .nav-item>.avatar-wrap{width:24px;height:24px;justify-self:center;align-self:center}
+html:root .shell>.sidebar #direct-list .member-avatar{width:24px;height:24px;font-size:10px}
+@media(max-width:760px){
+ html:root .shell>.sidebar .voice-room-head{grid-template-columns:minmax(0,1fr) 44px}
+ html:root .shell>.sidebar .voice-room-head>.voice-expand{width:44px;min-height:44px}
+ html:root .shell>.sidebar .voice-room:has(>.voice-stack) .voice-room-head>.nav-item:not([hidden]){height:53px;min-height:53px}
+ html:root .shell>.sidebar .voice-room:has(>.voice-stack)>.voice-stack{max-width:calc(100% - 76px)}
+ html:root .shell>.sidebar .voice-detail-item{height:40px;min-height:40px}
+}
+/* A manually narrowed desktop sidebar can be below the 131px stack's
+   normal width. Increase overlap, not the avatar/overflow hit target size. */
+html:root .shell>.sidebar .voice-context-avatar + :is(.voice-context-avatar,.voice-more){
+ margin-left:clamp(-12px,calc((100% - 156px) / 5),-5px)
+}

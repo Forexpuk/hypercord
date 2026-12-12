@@ -23,6 +23,7 @@ export function TemplateSvgDefs() {
         <symbol id="pane" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></symbol>
         <symbol id="edit" viewBox="0 0 24 24"><path d="M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7m1-8 2 2-10 10-3 1 1-3z" /></symbol>
         <symbol id="dots" viewBox="0 0 24 24"><path d="M5 12h.2m6.8 0h.2m6.8 0h.2" strokeWidth="2.6" /></symbol>
+        <symbol id="voice-room-speaker" viewBox="0 0 24 24"><path d="M3 9v6h4l5 4V5L7 9H3zM15 9a4 4 0 0 1 0 6M18 5a9 9 0 0 1 0 14" /></symbol>
         <symbol id="phone" viewBox="0 0 24 24"><path d="M4 4 8 3l3 5-3 3a12 12 0 0 0 5 5l3-3 5 3-1 4c-9 3-19-7-16-16Z" /></symbol>
         <symbol id="clock" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 1 3 7m-3-7V6m0 6h6m3-5v5l3 2" /></symbol>
         <symbol id="tune" viewBox="0 0 24 24"><path d="M3 7h9m4 0h5M3 17h4m4 0h10" /><circle cx="14" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></symbol>

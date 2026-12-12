@@ -1,0 +1,4 @@
+# RC9 populated voice directory and DM geometry
+
+- Match occupied and expanded voice directory rows, independent join/expand controls, compact overlapping avatar stack and DM avatar/row columns. Preserve real status indicators, overflow and participant context actions, and existing contact discovery.
+- Verification: TypeScript, 680 Vitest tests, 57 Node security tests, production build, Firefox 219 client-flow checks with real Go/browser exchange. Chromium paired reference/product geometry at three sizes, actual context/expansion/overflow interactions and minimum navigation width, DM selection and creation callbacks, peer/DM/RTC and history regressions pass. Previous CSS fails the compact stack assertion. Fresh npm audit was blocked by registry HTTP 400; dependencies unchanged. Live server and native/full visual acceptance remain open. See [integration ledger](../docs/PLAN-DESIGN-SYSTEM-RC9.md).

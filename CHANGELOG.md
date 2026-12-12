@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 populated voice directory and DM geometry](changelogs/2026-12-12-design-system-rc9-voice-directory.md).
+
 UI: [RC9 header actions and typing strip](changelogs/2026-12-12-design-system-rc9-header-typing.md).
 
 UI: [RC9 rendered workspace shell fidelity](changelogs/2026-12-12-design-system-rc9-visual-workspace.md).
