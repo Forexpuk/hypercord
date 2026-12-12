@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { ModuleEventBus } from "./event-bus";
+import { ModuleEventBus, snapshotEventPayload } from "./event-bus";
 
 it("preserves collection and typed array values in EventBus delivery", () => {
   const errors: unknown[] = [];
@@ -66,3 +66,79 @@ it.each(typedArrays.map((value) => [value.constructor.name, value] as const))(
     expect((received[0] as typeof value).buffer).not.toBe((received[1] as typeof value).buffer);
   },
 );
+
+
+it("preserves ordinary buffer views and their shared backing within each copy", () => {
+  const bus = new ModuleEventBus();
+  const buffer = new ArrayBuffer(8);
+  const values = new Int16Array(buffer, 2, 2);
+  values.set([12, 34]);
+  const view = new DataView(buffer, 2, 4);
+  const date = new Date(42);
+  const received: Record<string, unknown>[] = [];
+  bus.subscribe("one", "demo.*", ({ payload }) => received.push(payload));
+  bus.subscribe("two", "demo.*", ({ payload }) => received.push(payload));
+  bus.publish({ topic: "demo.values", sourceModule: "core", timestamp: 1,
+    payload: { buffer, values, view, date, sameDate: date, sameValues: values } });
+  expect(received).toHaveLength(2);
+  for (const payload of received) {
+    expect(payload.buffer).toBeInstanceOf(ArrayBuffer);
+    expect(payload.values).toBeInstanceOf(Int16Array);
+    expect(payload.view).toBeInstanceOf(DataView);
+    expect(payload.buffer).not.toBe(buffer);
+    expect((payload.values as Int16Array).buffer).toBe(payload.buffer);
+    expect((payload.values as Int16Array).byteOffset).toBe(2);
+    expect((payload.view as DataView).buffer).toBe(payload.buffer);
+    expect((payload.view as DataView).byteLength).toBe(4);
+    expect(payload.values).toEqual(values);
+    expect(payload.sameDate).toBe(payload.date);
+    expect(payload.sameValues).toBe(payload.values);
+  }
+  expect(received[0].buffer).not.toBe(received[1].buffer);
+});
+
+
+it("preserves ordinary regular expression state", () => {
+  const bus = new ModuleEventBus();
+  const pattern = /hello/gi;
+  pattern.lastIndex = 2;
+  const received: RegExp[] = [];
+  bus.subscribe("one", "demo.*", ({ payload }) => received.push(payload.pattern as RegExp));
+  bus.subscribe("two", "demo.*", ({ payload }) => received.push(payload.pattern as RegExp));
+  bus.publish({ topic: "demo.values", sourceModule: "core", timestamp: 1, payload: { pattern } });
+  expect(received).toHaveLength(2);
+  for (const copy of received) {
+    expect(copy).toBeInstanceOf(RegExp);
+    expect(copy.source).toBe(pattern.source);
+    expect(copy.flags).toBe(pattern.flags);
+    expect(copy.lastIndex).toBe(2);
+    expect(copy).not.toBe(pattern);
+  }
+  expect(received[0]).not.toBe(received[1]);
+});
+
+it("rejects unsupported application objects before local delivery", () => {
+  class Draft {
+    title = "Notes";
+  }
+  const bus = new ModuleEventBus();
+  const received: unknown[] = [];
+  bus.subscribe("one", "demo.*", ({ payload }) => received.push(payload));
+  expect(() => bus.publish({ topic: "demo.values", sourceModule: "core", timestamp: 1,
+    payload: { draft: new Draft() } })).toThrow(TypeError);
+  expect(received).toHaveLength(0);
+  bus.publish({ topic: "demo.values", sourceModule: "core", timestamp: 1, payload: { title: "Notes" } });
+  expect(received).toEqual([{ title: "Notes" }]);
+});
+
+
+it("validates the supported record nesting boundary", () => {
+  const nested = (levels: number): Record<string, unknown> => {
+    let value: Record<string, unknown> = { title: "Notes" };
+    for (let i = 1; i < levels; i++) value = { section: value };
+    return value;
+  };
+  const ordinary = nested(32);
+  expect(snapshotEventPayload(ordinary)).toEqual(ordinary);
+  expect(() => snapshotEventPayload(nested(33))).toThrow(RangeError);
+});

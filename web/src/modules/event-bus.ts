@@ -17,33 +17,58 @@ function matchTopicPattern(pattern: string, topic: string): boolean {
 
 const MAX_EVENT_CLONE_DEPTH = 32;
 
+const EVENT_TYPED_ARRAY_TYPES = [
+  Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array,
+  Int32Array, Uint32Array, Float32Array, Float64Array, BigInt64Array, BigUint64Array,
+] as const;
+
 function cloneEventValue(
   value: unknown,
   seen = new WeakMap<object, unknown>(),
   depth = 0,
 ): unknown {
-  if (value === null || typeof value !== "object" || depth >= MAX_EVENT_CLONE_DEPTH) {
-    return value;
+  if (typeof value === "function" || typeof value === "symbol") {
+    throw new TypeError("Unsupported module event value");
   }
-  if (seen.has(value)) {
-    return seen.get(value);
+  if (value === null || typeof value !== "object") return value;
+  if (seen.has(value)) return seen.get(value);
+  if (depth >= MAX_EVENT_CLONE_DEPTH) {
+    throw new RangeError("Module event payload exceeds supported nesting depth");
   }
-  if (value instanceof Date) {
-    return new Date(value.getTime());
+  const prototype = Object.getPrototypeOf(value);
+  if (value instanceof Date && prototype === Date.prototype) {
+    const out = new Date(value.getTime());
+    seen.set(value, out);
+    return out;
   }
-  if (value instanceof Uint8Array) {
-    return new Uint8Array(value);
+  if (value instanceof ArrayBuffer && prototype === ArrayBuffer.prototype) {
+    const out = value.slice(0);
+    seen.set(value, out);
+    return out;
   }
-  if (
-    value instanceof Int8Array || value instanceof Uint8ClampedArray ||
-    value instanceof Int16Array || value instanceof Uint16Array ||
-    value instanceof Int32Array || value instanceof Uint32Array ||
-    value instanceof Float32Array || value instanceof Float64Array ||
-    value instanceof BigInt64Array || value instanceof BigUint64Array
-  ) {
-    return value.slice();
+  if (ArrayBuffer.isView(value)) {
+    const type = EVENT_TYPED_ARRAY_TYPES.find((candidate) => prototype === candidate.prototype);
+    const isDataView = prototype === DataView.prototype;
+    if ((!type && !isDataView) || !(value.buffer instanceof ArrayBuffer)) {
+      throw new TypeError("Unsupported module event buffer view");
+    }
+    const buffer = cloneEventValue(value.buffer, seen, depth) as ArrayBuffer;
+    const out = type
+      ? new type(buffer, value.byteOffset, value.byteLength / type.BYTES_PER_ELEMENT)
+      : new DataView(buffer, value.byteOffset, value.byteLength);
+    seen.set(value, out);
+    return out;
   }
-  if (value instanceof Map) {
+  if (value instanceof RegExp && prototype === RegExp.prototype) {
+    if (typeof value.lastIndex !== "number") {
+      throw new TypeError("Unsupported module event regular expression state");
+    }
+    const out = new RegExp(value.source, value.flags);
+    out.lastIndex = value.lastIndex;
+    seen.set(value, out);
+    return out;
+  }
+  if (value instanceof Map && prototype === Map.prototype) {
     const out = new Map<unknown, unknown>();
     seen.set(value, out);
     for (const [key, entry] of value) {
@@ -51,7 +76,7 @@ function cloneEventValue(
     }
     return out;
   }
-  if (value instanceof Set) {
+  if (value instanceof Set && prototype === Set.prototype) {
     const out = new Set<unknown>();
     seen.set(value, out);
     for (const entry of value) {
@@ -59,7 +84,7 @@ function cloneEventValue(
     }
     return out;
   }
-  if (Array.isArray(value)) {
+  if (Array.isArray(value) && prototype === Array.prototype) {
     const out: unknown[] = [];
     seen.set(value, out);
     for (let i = 0; i < value.length; i++) {
@@ -67,7 +92,10 @@ function cloneEventValue(
     }
     return out;
   }
-  const out: Record<string, unknown> = {};
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError("Unsupported module event object");
+  }
+  const out: Record<string, unknown> = Object.create(prototype);
   seen.set(value, out);
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     Object.defineProperty(out, k, {
@@ -80,11 +108,20 @@ function cloneEventValue(
   return out;
 }
 
+/** Snapshot plain event data; unsupported values are rejected before delivery. */
+export function snapshotEventPayload(payload: Record<string, unknown>): Record<string, unknown> {
+  if (payload === null || typeof payload !== "object") {
+    throw new TypeError("Module event payload must be a plain record");
+  }
+  const prototype = Object.getPrototypeOf(payload);
+  if (prototype !== Object.prototype && prototype !== null) {
+    throw new TypeError("Module event payload must be a plain record");
+  }
+  return cloneEventValue(payload) as Record<string, unknown>;
+}
+
 function cloneModuleEvent(event: ModuleEvent): ModuleEvent {
-  return {
-    ...event,
-    payload: (cloneEventValue(event.payload ?? {}) as Record<string, unknown>) || {},
-  };
+  return { ...event, payload: snapshotEventPayload(event.payload ?? {}) };
 }
 
 /**
