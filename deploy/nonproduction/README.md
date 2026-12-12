@@ -482,6 +482,17 @@ digest without rebuild or Compose pull. It checks observed image, same
 volume and runtime shape, actual health endpoint, and fresh signed
 acceptance/approval before recording success.
 
+Before production downtime, verify the canonical numeric `major.minor.patch`
+OCI version labels of the exact observed predecessor image and accepted
+candidate image. The candidate version must match its authenticated release
+tag and must not be lower than the predecessor. Equal versions are allowed
+only through the existing independent approval and exact digest checks; this
+gate does not replace immutable alias checks. Missing, malformed or
+nonrelease version labels require operator reconciliation before promotion.
+This check is not a substitute for confirming the installed runtime version
+and its database migration compatibility; it does not apply to pre-start
+recovery of the exact prior container or authorize a downgrade rollback.
+
 Production promotion uses a 40-minute monotonic work budget, followed by
 at most 10 minutes for recovery within the 50-minute total host budget.
 Docker and signature subprocess timeouts are capped by the remaining

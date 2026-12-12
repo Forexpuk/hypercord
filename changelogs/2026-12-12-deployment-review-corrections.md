@@ -113,3 +113,8 @@
 
 - Require literal lowercase release-management opt-in. Assign the new reusable candidate alias only after provenance and both platform scans; leave the legacy alias untouched. Local registry E2E confirms fresh retry bytes and immutable alias conflict rejection; hosted scan and attestation remain required.
 - Bind the STAGE acquisition receipt to the exact serialized, durably saved lease bytes rather than rereading the file after installation. 139 infrastructure, 25 release automation and 32 licensing tests passed.
+
+## Production forward-version admission
+
+- Refuse a lower or unidentifiable image version before production mutation; require candidate version to match its authenticated release tag and retain existing independent approval and immutable digest constraints. Equal versions remain permitted under existing gates. Existing exact predecessor recovery is unaffected.
+- 141 infrastructure tests, real isolated Docker version metadata comparison and the signed promotion/receipt-retry prefix passed. Synthetic labels and cached app image were used; no live image identity or migration compatibility acceptance claimed.

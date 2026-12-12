@@ -394,6 +394,27 @@ def prepare(stage, prod, lease_id, predecessor):
         return subject
 
 
+def image_version(image):
+    value = (image.get("Config", {}).get("Labels") or {}).get("org.opencontainers.image.version")
+    require(isinstance(value, str) and re.fullmatch(r"(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})", value),
+            "Missing or invalid production image version")
+    return value, tuple(map(int, value.split(".")))
+
+
+def require_forward_version(stage, previous, image):
+    # Use immutable image identities observed under the target locks, not
+    # an untrusted public health response. Recovery of the old instance does
+    # not pass through this new-promotion admission gate.
+    old_image = inspect("image", previous["image_id"])
+    require(old_image["Id"] == previous["image_id"], "Production predecessor image identity changed")
+    _, old_version = image_version(old_image)
+    new_label, new_version = image_version(image)
+    lease = stage_lease(stage)
+    require(lease is not None and lease["candidate"]["release_tag"] == "v" + new_label,
+            "Production candidate image version differs from release tag")
+    require(new_version >= old_version, "Production version downgrade refused")
+
+
 def require_retained_manifest(subject, request):
     if "retained_manifest" in request:
         require(request["retained_manifest"] == subject["client_artifacts_digest"],
@@ -473,6 +494,7 @@ def _promote(stage, prod, lease_id, predecessor, *, wait, expected_request, reco
         if not prod.lab:
             require((image["Config"].get("Labels") or {}).get("org.opencontainers.image.revision")
                     == subject["source_sha"], "Production candidate source mismatch")
+        require_forward_version(stage, previous, image)
 
         def fresh(*, healthy):
             prod.validate()

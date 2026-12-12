@@ -151,6 +151,7 @@ class PromotionBudgetTests(unittest.TestCase):
                     patch.object(transaction, "full_subject", return_value=subject), \
                     patch.object(transaction, "signed_approval", return_value="approved"), \
                     patch.object(transaction, "preflight_backup"), \
+                    patch.object(transaction, "require_forward_version"), \
                     patch.object(transaction, "inspect", return_value={"Id": subject["candidate_image"]}), \
                     patch.object(transaction, "docker", side_effect=docker) as start, \
                     patch.object(transaction.time, "sleep") as sleep:
@@ -161,6 +162,63 @@ class PromotionBudgetTests(unittest.TestCase):
             self.assertEqual(rollout.private_record(prod.state_path)["phase"],
                              "recovery-required" if expire_recovery else "aborted")
             self.assertEqual(rollout.bounded_timeout(120), 120)
+
+
+class PromotionVersionTests(unittest.TestCase):
+    @staticmethod
+    def image(identity, version):
+        return {"Id": identity, "Config": {"Labels": {"org.opencontainers.image.version": version}}}
+
+    def test_version_gate_precedes_stop_and_pending_record(self):
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        predecessor = "sha256:" + "a" * 64
+        candidate = "sha256:" + "b" * 64
+        subject = {"production": {"image_id": predecessor}, "candidate_digest": candidate,
+                   "candidate_image": candidate}
+        with tempfile.TemporaryDirectory() as directory:
+            prod = Mock()
+            prod.lab = True
+            prod.control = prod.deploy_dir = Path(directory)
+            prod.state_path = prod.control / "promotion.json"
+            prod.reference.return_value = candidate
+            images = {candidate: self.image(candidate, "2.3.0"),
+                      predecessor: self.image(predecessor, "2.4.0")}
+            with patch.object(transaction, "target_lock", side_effect=lambda _: nullcontext()), \
+                    patch.object(transaction, "full_subject", return_value=subject), \
+                    patch.object(transaction, "signed_approval", return_value="approved"), \
+                    patch.object(transaction, "stage_lease", return_value={"candidate": {"release_tag": "v2.3.0"}}), \
+                    patch.object(transaction, "inspect", side_effect=lambda kind, ref: images[ref]), \
+                    patch.object(transaction, "preflight_backup") as backup, \
+                    patch.object(transaction, "docker") as docker:
+                with self.assertRaisesRegex(Refusal, "downgrade"):
+                    transaction.promote(Mock(), prod, "fixture", predecessor)
+                backup.assert_not_called()
+                docker.assert_not_called()
+            prod.compose.assert_not_called()
+            self.assertFalse(prod.state_path.exists())
+
+    def test_version_comparison_and_exact_tag(self):
+        previous_id = "sha256:" + "a" * 64
+        candidate_id = "sha256:" + "b" * 64
+        for old, new, tag, allowed in (("2.9.9", "2.10.0", "v2.10.0", True),
+                ("2.4.0", "2.4.0", "v2.4.0", True),
+                ("2.4.0", "2.3.9", "v2.3.9", False),
+                ("2.4.0", "2.5.0", "v2.6.0", False),
+                (None, "2.5.0", "v2.5.0", False),
+                ("dev", "2.5.0", "v2.5.0", False),
+                ("2.4.0", "2.5.0-rc1", "v2.5.0", False),
+                ("2.4.0", "02.5.0", "v02.5.0", False),
+                ("2.4.0", "2.5.0", None, False)):
+            with self.subTest(old=old, new=new, tag=tag), \
+                    patch.object(transaction, "stage_lease", return_value={"candidate": {"release_tag": tag}}), \
+                    patch.object(transaction, "inspect", return_value=self.image(previous_id, old)):
+                args = (object(), {"image_id": previous_id}, self.image(candidate_id, new))
+                if allowed:
+                    transaction.require_forward_version(*args)
+                else:
+                    with self.assertRaises(Refusal):
+                        transaction.require_forward_version(*args)
 
 
 class PromotionRetainedManifestTests(unittest.TestCase):
@@ -310,6 +368,7 @@ class PromotionApprovalTimingTests(unittest.TestCase):
                     patch.object(transaction, "accepted_subject", return_value={k: v for k, v in subject.items() if k != "production"}), \
                     patch.object(transaction, "preflight_backup"), \
                     patch.object(transaction, "backup", return_value={"fixture": True}), \
+                    patch.object(transaction, "require_forward_version"), \
                     patch.object(transaction, "inspect", return_value={"Id": candidate}), \
                     patch.object(transaction, "write_image_env", side_effect=write_then_expire), \
                     patch.object(transaction, "docker") as docker:

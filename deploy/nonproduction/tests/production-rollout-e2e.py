@@ -53,7 +53,8 @@ def stage_accept(stage, image, source, predecessor, signer):
     state = private_record(stage.directory / "deployment.json")
     save(stage.directory / "candidate.json", {
         "schema": 1, "repository": "Forexpuk/hypercord", "run_id": 1, "run_attempt": 1,
-        "source_sha": source, "release_tag": "v1.0.0", "index_digest": image,
+        "source_sha": source, "release_tag": "v" + transaction.image_version(inspect("image", image))[0],
+        "index_digest": image,
         "runtime_tested_platform": "amd64",
         "platforms": {"amd64": {"manifest": digest("a"), "image": image},
                       "arm64": {"manifest": digest("b"), "image": digest("c")}},
