@@ -1815,6 +1815,7 @@ func (r *Registry) InvokeAction(ctx context.Context, moduleID, action string, pa
 			var err error
 			secrets, err = r.store.GetModuleSecrets(moduleID)
 			if err != nil {
+				r.mu.RUnlock()
 				return nil, fmt.Errorf("load module secrets: %w", err)
 			}
 		}
