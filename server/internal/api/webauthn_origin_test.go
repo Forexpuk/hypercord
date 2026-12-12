@@ -245,3 +245,22 @@ func TestWebAuthnOriginCanonicalPorts(t *testing.T) {
 		})
 	}
 }
+
+func FuzzParseCanonicalOrigin(f *testing.F) {
+	for _, seed := range []string{"https://example.test", "https://example.test:443", "http://localhost:80", "http://localhost:8080", "https://[::1]:443", "https://example.test/path", "https://", "", "not an origin"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, raw string) {
+		origin, rpID, ok := parseCanonicalOrigin(raw)
+		if !ok {
+			return
+		}
+		if origin == "" || rpID == "" {
+			t.Fatal("accepted empty canonical origin or RP ID")
+		}
+		again, againRPID, valid := parseCanonicalOrigin(origin)
+		if !valid || again != origin || againRPID != rpID {
+			t.Fatal("canonicalization is not idempotent")
+		}
+	})
+}
