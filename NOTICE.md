@@ -1,5 +1,7 @@
 # HyperCord notices
 
+All rights reserved in first-party HyperCord material by the respective copyright holders, except to the extent rights are available under applicable law, existing valid licences or other authorisations from the relevant rights holders, or the GitHub Terms of Service. While the proposed public licences remain ineffective, public access does not itself grant permission to copy, modify, redistribute, relicense, or commercially exploit protected first-party material outside those permissions. Third-party material remains governed by its own terms. This notice does not claim ownership of material belonging to others, revoke existing rights, or alter the proposed HCL or MIT terms.
+
 **Status: draft.** The proposed HyperCord Community License and plugin MIT notice are not effective until the approval conditions stated in their respective files are met. Do not treat these drafts as effective grants of rights.
 
 Official production upstream: https://github.com/nexxrt/safkjkgfasgfkdjalkaffa
