@@ -1,0 +1,192 @@
+import { describe, expect, it, vi } from "vitest";
+import { chooseDirectPreview, createDirectPreviewLoader, decodeDirectPreviewResponse, directPreviewChannelIds, previewMessage, type DirectPreview } from "./direct-message-previews";
+import type { ChatMessage } from "./chat-types";
+import type { Channel } from "./app-types";
+
+const dm = (id: string, a = "self", b = "peer"): Channel => ({ channel_id: id, name: "DM", kind: "dm", allowed_users: [a, b] });
+const message = (channel = "a", seq = 5, patch: Partial<ChatMessage> = {}): ChatMessage => ({
+  message_id: "m-" + channel + "-" + seq, channel_id: channel, seq, sender_user_id: "peer",
+  sender_device_id: "dev", key_epoch: 1, text: "hello", created_at: seq, ...patch,
+});
+const ready = (channel: string, seq = 5): DirectPreview => ({ status: "ready", message: previewMessage(message(channel, seq)) });
+const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
+describe("direct preview authority and projection", () => {
+  it("only requests exact self-member DM pairs", () => {
+    expect(directPreviewChannelIds([dm("a"), dm("b", "other", "peer"),
+      { ...dm("c"), kind: "text" }, { ...dm("d"), dm_peer_key: "self:other" }, dm("a")], "self")).toEqual(["a"]);
+  });
+  it("requires a single matching response and never retains file encryption keys", () => {
+    const m = message("a", 5, { file_key: "fixture-not-for-preview", file_name: "test.txt" });
+    const decode = vi.fn(() => m);
+    expect(decodeDirectPreviewResponse({ messages: [m] }, "a", decode)).toEqual({ status: "ready", message: previewMessage(m) });
+    expect(previewMessage(m)).not.toHaveProperty("file_key");
+    expect(decodeDirectPreviewResponse({ messages: [] }, "a", decode)).toEqual({ status: "empty" });
+    expect(decodeDirectPreviewResponse({ messages: [m] }, "b", decode)).toEqual({ status: "unavailable" });
+    expect(decodeDirectPreviewResponse({ messages: [m, m] }, "a", decode)).toEqual({ status: "unavailable" });
+    expect(decodeDirectPreviewResponse({}, "a", decode)).toEqual({ status: "unavailable" });
+    expect(decodeDirectPreviewResponse({ messages: [m] }, "a", () => null)).toEqual({ status: "unavailable" });
+    expect(decode).toHaveBeenCalledTimes(1);
+  });
+  it("prefers authoritative empty/latest data to stale confirmed cache and never displays denied content", () => {
+    const stale = message("a", 99);
+    const pending = message("a", 0, { sender_user_id: "self", created_at: 100, delivery_status: "sending" });
+    expect(chooseDirectPreview(stale, ready("a"), "self")).toEqual(ready("a"));
+    expect(chooseDirectPreview(stale, { status: "empty" }, "self")).toEqual({ status: "empty" });
+    expect(chooseDirectPreview(pending, { status: "empty" }, "self")).toEqual({ status: "ready", message: previewMessage(pending) });
+    expect(chooseDirectPreview(stale, { status: "denied" }, "self")).toEqual({ status: "denied" });
+    expect(chooseDirectPreview(stale, undefined, "self")).toEqual({ status: "ready", message: previewMessage(stale) });
+  });
+});
+describe("bounded session preview loader", () => {
+  it("limits concurrency, deduplicates, ignores stale edited/deleted snapshots and cancels outstanding requests", async () => {
+    const calls: { id: string; signal: AbortSignal; resolve: (value: DirectPreview) => void }[] = [];
+    let visible: ReadonlyMap<string, DirectPreview> = new Map();
+    const publish = vi.fn((next: ReadonlyMap<string, DirectPreview>) => { visible = next; });
+    const loader = createDirectPreviewLoader({
+      channelIds: ["a", "b", "c", "d", "a"],
+      load: (id, signal) => new Promise(resolve => calls.push({ id, signal, resolve })),
+      onChange: publish,
+    });
+    loader.start();
+    await flush();
+    expect(calls.map(c => c.id)).toEqual(["a", "b", "c"]);
+    loader.invalidate({ channelId: "not-authorized" });
+    loader.invalidate({ channelId: "a" });
+    loader.invalidate({ channelId: "a" });
+    calls[0].resolve(ready("a", 9));
+    await flush();
+    expect(visible.has("a")).toBe(false);
+    expect(calls.map(c => c.id)).toEqual(["a", "b", "c", "d"]);
+    calls[1].resolve(ready("b", 7));
+    await flush();
+    expect(calls[4].id).toBe("a");
+    expect(visible.get("b")).toEqual(ready("b", 7));
+    // An edit/delete event only carries a message ID. Known snapshots and
+    // unknown in-flight snapshots must be invalidated before completion.
+    loader.invalidate({ messageId: "m-b-7" });
+    expect(visible.has("b")).toBe(false);
+    calls[2].resolve(ready("c"));
+    calls[3].resolve(ready("d"));
+    calls[4].resolve(ready("a", 10));
+    await flush();
+    expect(visible.size).toBe(0);
+    expect(calls.slice(5).map(c => c.id)).toEqual(["c", "d", "a"]);
+    const beforeClose = publish.mock.calls.length;
+    loader.close();
+    expect(calls.slice(5).every(c => c.signal.aborted)).toBe(true);
+    for (const call of calls.slice(5)) call.resolve(ready(call.id));
+    await flush();
+    expect(publish.mock.calls.length).toBe(beforeClose);
+    expect(calls.length).toBe(8);
+  });
+  it("keeps a previous denial through unsuccessful revalidation", async () => {
+    let visible: ReadonlyMap<string, DirectPreview> = new Map();
+    const load = vi.fn(async () => ({ status: "unavailable" } as const));
+    const loader = createDirectPreviewLoader({ channelIds: ["a"], initialSnapshots: new Map([["a", {status: "denied"}], ["removed", {status: "denied"}]]),
+      load, onChange: values => { visible = values; } });
+    loader.start(); await flush();
+    expect(visible.get("a")).toEqual({ status: "denied" });
+    expect(visible.has("removed")).toBe(false);
+    loader.invalidate({ channelId: "a" }); await flush();
+    expect(visible.get("a")).toEqual({ status: "denied" });
+    loader.close();
+  });
+
+  it("retains settled same-session snapshots through unsuccessful refresh, replaces them on denial", async () => {
+    let visible: ReadonlyMap<string, DirectPreview> = new Map();
+    const load = vi.fn(async (_id: string): Promise<DirectPreview> => ({ status: "unavailable" }));
+    const loader = createDirectPreviewLoader({ channelIds: ["a", "b"], initialSnapshots: new Map([
+      ["a", ready("a")], ["b", {status: "empty"}], ["removed", ready("removed")],
+    ]), load, onChange: values => { visible = values; } });
+    loader.start(); await flush();
+    expect(visible.get("a")).toEqual(ready("a"));
+    expect(visible.get("b")).toEqual({status: "empty"});
+    expect(visible.has("removed")).toBe(false);
+    load.mockResolvedValueOnce({status: "denied"});
+    loader.invalidate({channelId: "a"}); await flush();
+    expect(visible.get("a")).toEqual({status: "denied"});
+    loader.close();
+  });
+  it("advances only settled authorized snapshots with newer confirmed events, without history reads", async () => {
+    let visible: ReadonlyMap<string, DirectPreview> = new Map();
+    const load = vi.fn(async (id: string): Promise<DirectPreview> => id === "b" ? {status: "denied"} : ready(id, 5));
+    const loader = createDirectPreviewLoader({channelIds: ["a", "b"], load, onChange: values => { visible = values; }});
+    loader.start(); await flush();
+    loader.invalidate({message: message("a", 9)});
+    expect(visible.get("a")).toEqual(ready("a", 9));
+    loader.invalidate({message: message("a", 7)});
+    loader.invalidate({message: message("outside", 99)});
+    expect(visible.get("a")).toEqual(ready("a", 9));
+    expect(visible.has("outside")).toBe(false);
+    expect(load).toHaveBeenCalledTimes(2);
+    loader.invalidate({message: message("b", 12)}); await flush();
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(visible.get("b")).toEqual({status: "denied"});
+    loader.close();
+  });
+  it("does not bypass pending authorization with a live event", async () => {
+    const calls: ((value: DirectPreview) => void)[] = [];
+    let visible: ReadonlyMap<string, DirectPreview> = new Map();
+    const loader = createDirectPreviewLoader({
+      channelIds: ["a"], load: () => new Promise(resolve => calls.push(resolve)),
+      onChange: values => { visible = values; },
+    });
+    loader.start(); await flush();
+    loader.invalidate({message: message("a", 9)});
+    expect(visible.has("a")).toBe(false);
+    calls[0](ready("a", 8)); await flush();
+    expect(visible.has("a")).toBe(false);
+    expect(calls).toHaveLength(2);
+    calls[1]({status: "denied"}); await flush();
+    expect(visible.get("a")).toEqual({status: "denied"});
+    loader.close();
+  });
+  it("accepts authoritative newest HTTP history without an extra read and handles an empty page", async () => {
+    let visible: ReadonlyMap<string, DirectPreview> = new Map();
+    const load = vi.fn(async (id:string):Promise<DirectPreview> => ready(id,5));
+    const loader=createDirectPreviewLoader({channelIds:["a"],load,onChange:values=>{visible=values;}});
+    loader.start();await flush();
+    loader.beginHistory("a")(ready("a",6));
+    expect(visible.get("a")).toEqual(ready("a",6));
+    loader.beginHistory("a")({status:"empty"});
+    expect(visible.get("a")).toEqual({status:"empty"});
+    loader.beginHistory("unauthorized")(ready("unauthorized"));
+    expect(visible.has("unauthorized")).toBe(false);
+    expect(load).toHaveBeenCalledTimes(1);
+    loader.close();
+  });
+  it("reconciles instead of overwriting newer live events or resurrecting deleted snapshots",async()=>{
+    let visible:ReadonlyMap<string,DirectPreview>=new Map();
+    const load=vi.fn(async(id:string):Promise<DirectPreview>=>ready(id,5));
+    const loader=createDirectPreviewLoader({channelIds:["a"],load,onChange:values=>{visible=values;}});
+    loader.start();await flush();
+    const old=loader.beginHistory("a");
+    loader.invalidate({message:message("a",9)});
+    load.mockResolvedValueOnce(ready("a",9));
+    old(ready("a",6));
+    expect(visible.get("a")).toEqual(ready("a",9));
+    await flush();
+    expect(visible.get("a")).toEqual(ready("a",9));
+    expect(load).toHaveBeenCalledTimes(2);
+    const deleted=loader.beginHistory("a");
+    load.mockResolvedValue({status:"empty"});
+    loader.invalidate({messageId:"m-a-9"});
+    deleted(ready("a",9));
+    expect(visible.get("a")).toBeUndefined();
+    await flush();
+    expect(load.mock.calls.length).toBe(4);
+    expect(visible.get("a")).toEqual({status:"empty"});
+    loader.close();
+  });
+  it("refreshes only a matching authorized conversation after a settled message event", async () => {
+    const load = vi.fn(async (id: string) => ready(id, 1));
+    const loader = createDirectPreviewLoader({ channelIds: ["a", "b"], load, onChange: vi.fn() });
+    loader.start(); await flush();
+    loader.invalidate({ messageId: "unrelated" }); await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    loader.invalidate({ messageId: "m-a-1" }); await flush();
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(load.mock.calls[2][0]).toBe("a");
+    loader.close();
+  });
+});

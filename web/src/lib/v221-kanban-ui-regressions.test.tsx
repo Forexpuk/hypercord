@@ -325,6 +325,8 @@ describe("v2.2.1 Kanban UI regressions", () => {
     // Minimized bar CSS must be outside @scope (.studio-window) and positioned below channel header
     expect(templateCss).not.toContain(":scope .call-hidden-bar");
     expect(templateCss).toContain(".call-hidden-bar{\n position:absolute;top:54px;");
+    expect(templateCss).toContain(".call-hidden-bar[data-island-positioned=true]{left:var(--island-x);top:var(--island-y);translate:none}");
+    expect(templateCss).toContain("width:clamp(236px,42vw,308px)");
     expect(templateCss).toContain(":scope .call-group-member.has-video{grid-column:1 / -1;order:-1;");
     expect(templateCss).toContain(":scope#demo-call-dialog .modal-heading{min-width:0;flex:1 1 0;");
 

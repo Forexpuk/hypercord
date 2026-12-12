@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TemplateWorkspace } from "../../src/components/template/TemplateWorkspace";
 import { BASE_MEMBERS, makeWorkspaceProps } from "../../src/components/template/__tests__/workspace-fixture";
@@ -13,14 +13,17 @@ export async function runWorkspaceRosterLocalizationFlow(): Promise<string[]> {
   const props=makeWorkspaceProps({activeChannelId:"general",members,onOpenOrCreateDM:async id=>{dms.push(id);},onStartP2PCall:(id,video)=>calls.push([id,video])});
   const catalogs={ru:LEGACY_RUSSIAN,ja:{"workspace.roster.title":"{count} 人のメンバー","workspace.roster.group":"{count} · {status}","workspace.roster.search":"メンバーを検索","workspace.roster.call":"通話: {name}","dialogs.voiceRoom.self":"{name} (自分)","workspace.presence.online":"オンライン"}};
   let choose:(locale:string)=>void=()=>{};
-  function Fixture(){const [locale,setLocale]=useState("en");choose=setLocale;return <CoreMessageProvider value={createCoreMessageLookup(locale,catalogs)}><TemplateWorkspace {...props}/></CoreMessageProvider>;}
+  function Fixture(){const [locale,setLocale]=useState("en");choose=setLocale;
+    // Model the earliest available roster action, before passive mount effects.
+    useLayoutEffect(()=>{const button=host.querySelector<HTMLButtonElement>("#members-toggle")!;button.focus();button.click();},[]);
+    return <CoreMessageProvider value={createCoreMessageLookup(locale,catalogs)}><TemplateWorkspace {...props}/></CoreMessageProvider>;}
   const wait=async(condition:()=>boolean,label:string)=>{const deadline=performance.now()+5000;while(performance.now()<deadline){if(condition())return;await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));}throw new Error("Workspace roster fixture: "+label);};
   const toggle=()=>host.querySelector<HTMLButtonElement>("#members-toggle")!;const dlg=()=>host.querySelector<HTMLDialogElement>("#members-dialog")!;
   const search=()=>dlg().querySelector<HTMLInputElement>('input[type="search"]')!;const rows=()=>Array.from(dlg().querySelectorAll<HTMLButtonElement>(".roster-member"));const groups=()=>Array.from(dlg().querySelectorAll(".roster-list h3")).map(x=>x.textContent);
   const call=()=>rows().find(x=>x.textContent?.includes("Боб"))?.parentElement?.querySelector<HTMLButtonElement>('button.icon');
   const change=(value:string)=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")!.set!.call(search(),value);search().dispatchEvent(new Event("input",{bubbles:true}));};
   const open=async()=>{toggle().focus();toggle().click();await wait(()=>dlg().open&&!!search(),"drawer opened");};
-  try {root.render(<Fixture/>);await wait(()=>!!toggle(),"mounted");await open();
+  try {root.render(<Fixture/>);await wait(()=>!!toggle()&&dlg().open&&!!search(),"early drawer opened");
     if(dlg().querySelector("#roster-title")?.textContent!=="MEMBERS (4)"||search().placeholder!=="Find a member"||groups().join("|")!=="Online · 3|Offline · 1"||dlg().querySelector("#members-dialog-count")?.textContent!=="Total: 4")throw new Error("English roster missing");
     if(rows().length!==4||!rows()[0].textContent?.includes("Алиса {name} (You)")||rows()[3].textContent?.includes("BOT")||!rows().find(x=>x.textContent?.includes("Bot {name}"))?.querySelector(".bot-label")||rows().find(x=>x.textContent?.includes("Bot {name}"))?.parentElement?.querySelector("button.icon"))throw new Error("Roster identity or bot actions changed");
     const original=rows();const originalSearch=search();originalSearch.focus();choose("ja");await wait(()=>search().placeholder==="メンバーを検索"&&groups().join("|")==="3 · オンライン|1 · Offline","Japanese groups");

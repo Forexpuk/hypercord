@@ -206,6 +206,7 @@ export default function HyperCordPage() {
   const myPresenceStatusRef = useRef<"online" | "idle" | "dnd">("online");
 
   const call = useCallManager({
+    accountId: auth.session?.userId ?? null,
     sessionRef: auth.sessionRef,
     wsRef,
     currentRoomKey: auth.currentRoomKey,
@@ -238,6 +239,7 @@ export default function HyperCordPage() {
     typing.resetTyping();
     outbox.clearOutbox();
     chat.setMessages([]);
+    chat.setHasNewerByChannel({});
     chat.setChannels([]);
     chat.setMembers([]);
     call.cleanupCall(false);
@@ -267,7 +269,8 @@ export default function HyperCordPage() {
     refreshMembers: chat.refreshMembers,
     refreshChannels: chat.refreshChannels,
     decodeWireMessage: chat.decodeWireMessage,
-    loadChannelMessages: chat.loadChannelMessages,
+    invalidateDirectPreview: chat.invalidateDirectPreview,
+    loadChannelMessages: async (...args) => { await chat.loadChannelMessages(...args); },
     sendChannelRead: chat.sendChannelRead,
     syncVisibleReadReceipts: chat.syncVisibleReadReceipts,
     restoreOutboxForUser: outbox.restoreOutboxForUser,
@@ -610,10 +613,16 @@ export default function HyperCordPage() {
         members={chat.members}
         unreadByChannel={chat.unreadByChannel}
         messages={chat.channelMsgs}
+        cachedMessages={chat.messages}
+        directMessagePreviews={chat.directMessagePreviews}
+        hasNewerByChannel={chat.hasNewerByChannel}
         feedRef={chat.feedRef}
         feedContentRef={chat.feedContentRef}
         msgRefs={chat.msgRefs}
         onFeedScroll={chat.handleFeedScroll}
+        unreadBelow={chat.unreadBelow}
+        onLoadLatest={signal => chat.loadChannelMessages(activeChannelId, 0, undefined, "older", true, signal)}
+        onLatestReached={chat.completeLatestNavigation}
         hasMore={Boolean(chat.hasMoreByChannel[activeChannelId])}
         loadingOlder={chat.loadingOlder}
         onLoadOlder={() => {
@@ -671,6 +680,9 @@ export default function HyperCordPage() {
         remoteStreams={call.remoteStreams}
         remoteStreamMeta={call.remoteStreamMeta}
         streamAudioPrefs={call.streamAudioPrefs}
+        peerAudioPrefs={call.peerAudioPrefs}
+        setPeerAudioPreference={call.setPeerAudioPreference}
+        audioStreamOwners={call.audioStreamOwners}
         setStreamAudioPrefs={call.setStreamAudioPrefs}
         streamStats={call.streamStats}
         packetLossPct={call.packetLossPct}

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { StreamAudioPreference } from "@/lib/workspace-peer-controls";
 import type { Member } from "@/lib/chat-types";
 import type { Channel, VoiceParticipant } from "@/lib/app-types";
 import type {
@@ -19,6 +20,10 @@ import { useCoreMessages } from "@/lib/localization/core-message-context";
 import { formatCoreMessage, formatNumberedDeviceLabel } from "@/lib/localization/core-messages";
 import { TemplateAvatar, memberDisplayName } from "./TemplateAvatar";
 import { TIcon } from "./TemplateIcons";
+import { TemplateCallIsland } from "./TemplateCallIsland";
+import { TemplateIncomingCall } from "./TemplateIncomingCall";
+import { CallActivityMeter } from "./CallActivityMeter";
+import { loadFloatingPlacement, saveFloatingPlacement, type IslandPosition } from "@/lib/call-island-placement";
 
 function StreamVideo({
   stream,
@@ -90,12 +95,20 @@ function RemoteAudioElement({
     el.setSinkId(sinkId).catch(() => {});
   }, [audioOutputId]);
 
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const replacing = el.srcObject !== stream;
+    if (muted || replacing) el.muted = true;
+    el.volume = Math.max(0, Math.min(1, volume));
+    // Keep a previous source silent until the replacement is attached.
+    if (replacing) el.srcObject = stream;
+    if (!muted) el.muted = false;
+  }, [stream, muted, volume]);
+
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (el.srcObject !== stream) el.srcObject = stream;
-    el.muted = muted;
-    el.volume = Math.max(0, Math.min(1, volume));
     const onPlaying = () => onPlaybackState(streamId, "playing");
     const onPause = () => {
       if (!muted) onPlaybackState(streamId, "paused");
@@ -154,6 +167,7 @@ function RemoteAudioElement({
 }
 
 export interface TemplateCallSurfaceProps {
+  placementAccountId?: string;
   callStatus: "idle" | "calling" | "ringing" | "connected";
   callTopology: "p2p-mesh" | "sfu";
   activeVoiceChannelId: string | null;
@@ -175,7 +189,10 @@ export interface TemplateCallSurfaceProps {
   screenStream: MediaStream | null;
   remoteStreams: { id: string; stream: MediaStream }[];
   remoteStreamMeta: Record<string, { userId: string; deviceId: string; kind?: string }>;
+  participantContextProps?: (userId: string) => React.HTMLAttributes<HTMLElement>;
   streamAudioPrefs: Record<string, { volume: number; muted: boolean }>;
+  audioStreamOwners?: ReadonlyMap<string, string>;
+  peerAudioPrefs?: ReadonlyMap<string, StreamAudioPreference>;
   setStreamAudioPrefs?: React.Dispatch<React.SetStateAction<Record<string, { volume: number; muted: boolean }>>>;
   streamStats: StreamStatsState;
   packetLossPct: number;
@@ -229,6 +246,7 @@ export interface TemplateCallSurfaceProps {
 }
 
 export function TemplateCallSurface({
+  placementAccountId,
   callStatus,
   callTopology,
   activeVoiceChannelId,
@@ -250,7 +268,10 @@ export function TemplateCallSurface({
   screenStream,
   remoteStreams,
   remoteStreamMeta,
+  participantContextProps,
   streamAudioPrefs,
+  audioStreamOwners,
+  peerAudioPrefs,
   setStreamAudioPrefs,
   streamStats,
   packetLossPct,
@@ -353,7 +374,11 @@ export function TemplateCallSurface({
   const pipDialogRef = useRef<HTMLDialogElement | null>(null);
   const transferDialogRef = useRef<HTMLDialogElement | null>(null);
   const transferInputRef = useRef<HTMLInputElement | null>(null);
-  const pipPosRef = useRef<{ x: number; y: number; edgeX: "left" | "right" | null; edgeY: "top" | "bottom" | null } | null>(null);
+  const [placements] = useState(() => ({
+    pip: {current: loadFloatingPlacement(placementAccountId, "pip")},
+    island: {current: loadFloatingPlacement(placementAccountId, "island")},
+  }));
+  const pipPosRef = placements.pip;
   const pipDragRef = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean; leftNow: number; topNow: number } | null>(null);
 
   const isActive = callStatus === "calling" || callStatus === "connected";
@@ -362,6 +387,13 @@ export function TemplateCallSurface({
   const wouldFloat = isActive && (!inlineDock || detached);
   const showFloating = wouldFloat && !pipHidden;
   const showHiddenBar = wouldFloat && pipHidden;
+  const islandPlacement = placements.island;
+  const micMeterSources = useMemo(() => localStream ? [{ stream: localStream, gain: 1 }] : [], [localStream]);
+  const peerMeterSources = useMemo(() => remoteStreams.flatMap(({ id, stream }) => {
+    const pref = Object.hasOwn(streamAudioPrefs, id) ? streamAudioPrefs[id] : undefined;
+    return pref?.muted || (audioStreamOwners && !audioStreamOwners.has(id)) ? [] : [{ stream, gain: pref?.volume ?? 1 }];
+  }), [remoteStreams, streamAudioPrefs, audioStreamOwners]);
+
   const settingsPopoverOpen = setShowStreamSettings ? showStreamSettings : localSettingsOpen;
   const toggleSettingsPopover = () => {
     if (setShowStreamSettings) setShowStreamSettings((prev) => !prev);
@@ -428,6 +460,8 @@ export function TemplateCallSurface({
     dlg.style.setProperty("--pip-x", `${x}px`);
     dlg.style.setProperty("--pip-y", `${y}px`);
     dlg.dataset.pipPlaced = "true";
+    const b = pipBounds();
+    dlg.dataset.pipCorner = (Math.abs(y-b.bottom)<7 ? "n" : "s") + (Math.abs(x-b.right)<7 ? "w" : "e");
   };
 
   const handlePipPointerDown = (e: React.PointerEvent<HTMLElement>) => {
@@ -480,41 +514,69 @@ export function TemplateCallSurface({
       const endY = nextEdgeY ? b[nextEdgeY] : y;
       pipPosRef.current = { x: endX, y: endY, edgeX: nextEdgeX, edgeY: nextEdgeY };
       placePip(endX, endY);
+      saveFloatingPlacement(placementAccountId, "pip", pipPosRef.current);
     },
-    [],
+    [placementAccountId, pipPosRef],
   );
 
   // HC-11: keep floating PiP clamped inside visualViewport on resize/scroll/orientation change
   useEffect(() => {
     if (!showFloating) return;
+    const dlg = pipDialogRef.current;
+    if (!dlg) return;
     const restore = () => {
-      const dlg = pipDialogRef.current;
       const p = pipPosRef.current;
-      if (!dlg?.open || !p || pipDragRef.current || dlg.hasAttribute("data-layout-resizing")) return;
+      if (!dlg.open || pipDragRef.current || dlg.hasAttribute("data-layout-resizing")) return;
+      const viewport = window.visualViewport;
+      dlg.style.setProperty("--pip-viewport-width", (viewport?.width ?? window.innerWidth) + "px");
+      dlg.style.setProperty("--pip-viewport-height", (viewport?.height ?? window.innerHeight) + "px");
       const b = pipBounds();
+      if (!p) {
+        const mobile = window.matchMedia("(max-width:760px)").matches;
+        placePip(Math.max(b.left,b.right-(mobile?0:4)),Math.max(b.top,b.bottom-(mobile?61:64)));
+        return;
+      }
       placePip(
         p.edgeX ? b[p.edgeX] : Math.max(b.left, Math.min(b.right, p.x)),
         p.edgeY ? b[p.edgeY] : Math.max(b.top, Math.min(b.bottom, p.y)),
       );
     };
+    const resized = () => {
+      const r = dlg.getBoundingClientRect();
+      const b = pipBounds();
+      settlePip(r.left,r.top,Math.abs(r.left-b.left)<1?"left":Math.abs(r.left-b.right)<1?"right":null,
+        Math.abs(r.top-b.top)<1?"top":Math.abs(r.top-b.bottom)<1?"bottom":null);
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(restore);
+    observer?.observe(dlg);
+    dlg.addEventListener("hc-pip-resize-commit", resized);
     restore();
     window.addEventListener("resize", restore, { passive: true });
     window.visualViewport?.addEventListener("resize", restore, { passive: true });
     window.visualViewport?.addEventListener("scroll", restore, { passive: true });
     return () => {
+      observer?.disconnect();
+      dlg.removeEventListener("hc-pip-resize-commit", resized);
+      pipDragRef.current = null;
+      delete dlg.dataset.pipDragging;
       window.removeEventListener("resize", restore);
       window.visualViewport?.removeEventListener("resize", restore);
       window.visualViewport?.removeEventListener("scroll", restore);
     };
-  }, [showFloating]);
+  }, [showFloating, pipPosRef, settlePip]);
 
-  const handlePipPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+  const handlePipPointerUp = (e: React.PointerEvent<HTMLElement>, cancelled = false) => {
     const drag = pipDragRef.current;
     const dlg = pipDialogRef.current;
     if (!drag || !dlg || e.pointerId !== drag.id) return;
     pipDragRef.current = null;
     delete dlg.dataset.pipDragging;
     if (e.currentTarget.hasPointerCapture(drag.id)) e.currentTarget.releasePointerCapture(drag.id);
+    if (cancelled) {
+      const b = pipBounds();
+      placePip(Math.max(b.left,Math.min(b.right,drag.left)),Math.max(b.top,Math.min(b.bottom,drag.top)));
+      return;
+    }
     if (!drag.moved) return;
     settlePip(drag.leftNow, drag.topNow, null, null, true);
   };
@@ -532,9 +594,10 @@ export function TemplateCallSurface({
     if (e.key === "Home") {
       e.preventDefault();
       pipPosRef.current = null;
-      delete dlg.dataset.pipPlaced;
-      dlg.style.removeProperty("--pip-x");
-      dlg.style.removeProperty("--pip-y");
+      saveFloatingPlacement(placementAccountId, "pip", null);
+      const b = pipBounds();
+      const mobile = window.matchMedia("(max-width:760px)").matches;
+      placePip(Math.max(b.left,b.right-(mobile?0:4)),Math.max(b.top,b.bottom-(mobile?61:64)));
       return;
     }
     const move = moveMap[e.key];
@@ -552,9 +615,9 @@ export function TemplateCallSurface({
   const hasRemoteVideo = remoteVideoStreams.length > 0;
   const hasAnyVideo = camOn || screenOn || hasRemoteVideo;
   const showTelemetryHud = callStatus === "connected" && (telemetryOpen || hasAnyVideo);
-  const anySpeaking = isVoiceRoom
-    ? localSpeaking || voiceParticipants.some((p) => p.speaking)
-    : localSpeaking || remoteSpeaking;
+  const remoteActivity = isVoiceRoom
+    ? voiceParticipants.some(p => p.user_id !== selfMember?.user_id && p.speaking)
+    : remoteSpeaking;
 
   const formatRate = (mbpsStr: string) => {
     const val = Number(mbpsStr);
@@ -663,7 +726,9 @@ export function TemplateCallSurface({
         className="modal-head"
         onPointerDown={handlePipPointerDown}
         onPointerMove={handlePipPointerMove}
-        onPointerUp={handlePipPointerUp}
+        onPointerUp={e => handlePipPointerUp(e)}
+        onPointerCancel={e => handlePipPointerUp(e,true)}
+        onLostPointerCapture={e => handlePipPointerUp(e,true)}
       >
         <div className="modal-heading">
           <span className="item-icon" id="call-heading-icon">
@@ -801,6 +866,7 @@ export function TemplateCallSurface({
                 key={`p2p-vid-${rs.id}`}
                 className={`call-tile${idx === 0 ? " call-screen-tile" : ""}${remoteSpeaking ? " is-speaking" : ""}`}
                 id={idx === 0 ? "call-person-tile" : undefined}
+                {...(peerMember && participantContextProps?.(peerMember.user_id))}
               >
                 <div className="call-video-frame">
                   <StreamVideo stream={rs.stream} onClick={() => onFullscreenStream(rs.stream)} />
@@ -813,7 +879,7 @@ export function TemplateCallSurface({
               </div>
             ))}
           {!isVoiceRoom && remoteVideoStreams.length === 0 && (
-            <div className={`call-tile${remoteSpeaking ? " is-speaking" : ""}`} id="call-person-tile">
+            <div className={`call-tile${remoteSpeaking ? " is-speaking" : ""}`} id="call-person-tile" {...(peerMember && participantContextProps?.(peerMember.user_id))}>
               <div className="call-portrait" id="demo-call-avatar">
                 <TemplateAvatar member={peerMember} className="dm-avatar" speaking={remoteSpeaking} />
               </div>
@@ -857,6 +923,7 @@ export function TemplateCallSurface({
                 return (
                   <div
                     key={p.device_id}
+                    {...participantContextProps?.(p.user_id)}
                     className={`call-group-member${matchingVideo ? " has-video" : ""}`}
                     style={
                       participantSpeaking
@@ -1171,6 +1238,7 @@ export function TemplateCallSurface({
                         type="range"
                         min={0}
                         max={100}
+                        disabled={audioStreamOwners !== undefined && (!audioStreamOwners.has(rs.id) || peerAudioPrefs?.get(audioStreamOwners.get(rs.id)!)?.muted === true)}
                         value={Math.round((pref.muted ? 0 : pref.volume) * 100)}
                         onChange={(e) => {
                           const v = Number(e.target.value) / 100;
@@ -1203,6 +1271,7 @@ export function TemplateCallSurface({
             onClick={onToggleMic}
           >
             <span className="call-key">
+              <CallActivityMeter mode="level" sources={micMeterSources} enabled={callStatus === "connected" && micOn && !deafened}/>
               <svg aria-hidden="true" viewBox="0 0 24 24">
                 <use href="#mic" />
                 <path className="call-mute-mark" d="M4.5 4.5l15 15" />
@@ -1389,86 +1458,11 @@ export function TemplateCallSurface({
         {showFloating ? surfaceContent : null}
       </dialog>
 
-      {/* Incoming Direct P2P Call notification (rings WITHOUT dropping an active voice room or P2P call!) */}
-      {incomingCall && (
-        <div
-          className="studio-window studio-compact"
-          data-theme="graphite"
-          style={{
-            position: "fixed",
-            right: "18px",
-            bottom: "18px",
-            zIndex: 90,
-            width: "min(410px, calc(100vw - 24px))",
-            maxWidth: "calc(100vw - 24px)",
-          }}
-        >
-          <section className="modal" style={{ width: "100%", maxWidth: "100%", minWidth: 0 }}>
-            <header className="modal-head">
-              <div className="modal-heading">
-                <span className="item-icon">
-                  <TIcon id={incomingCall.video ? "video" : "phone"} />
-                </span>
-                <div>
-                  <h3>{incomingCall.replacesActiveCall ? t("call.incoming.titleReplace") : t("call.incoming.title")}</h3>
-                  <p>
-                    {memberDisplayName(
-                      members.find((m) => m.user_id === incomingCall.fromUserId),
-                      t("call.incoming.participantFallback"),
-                    )}
-                    {isVoiceRoom
-                      ? ` · ${t("call.incoming.inVoiceRoom")}`
-                      : incomingCall.replacesActiveCall
-                        ? ` · ${t("call.incoming.inCall")}`
-                        : ""}
-                  </p>
-                </div>
-              </div>
-            </header>
-            <div className="modal-body" style={{ fontSize: "12px", color: "var(--sub)", display: "grid", gap: "6px" }}>
-              {incomingCall.requiresE2EEEnable && (
-                <div style={{ color: "var(--ink)" }}>
-                  {t("call.incoming.e2eeAuto")}
-                </div>
-              )}
-              <div>
-                {isVoiceRoom
-                  ? t("call.incoming.switchFromVoice")
-                  : incomingCall.replacesActiveCall
-                    ? t("call.incoming.switchFromCall")
-                    : incomingCall.mediaE2EE
-                      ? t("call.incoming.protectedE2ee")
-                      : t("call.incoming.protectedP2p")}
-              </div>
-            </div>
-            <footer className="modal-foot">
-              <p>{incomingCall.video ? t("call.incoming.videoCall") : t("call.incoming.audioCall")}</p>
-              <div className="actions">
-                <button type="button" className="secondary" onClick={onRejectIncoming}>
-                  {t("call.common.decline")}
-                </button>
-                <button
-                  type="button"
-                  className="primary"
-                  onClick={() => onAcceptIncoming(false, Boolean(incomingCall.requiresE2EEEnable))}
-                >
-                  {incomingCall.requiresE2EEEnable ? t("call.incoming.acceptE2ee") : t("call.incoming.answer")}
-                </button>
-                {incomingCall.video && (
-                  <button
-                    type="button"
-                    className="primary"
-                    onClick={() => onAcceptIncoming(true, Boolean(incomingCall.requiresE2EEEnable))}
-                  >
-                    {incomingCall.requiresE2EEEnable ? t("call.incoming.withVideoE2ee") : t("call.incoming.withVideo")}
-                  </button>
-                )}
-              </div>
-            </footer>
-          </section>
-        </div>
-      )}
-
+      {/* The existing call stays alive while another participant rings. */}
+      {incomingCall && <TemplateIncomingCall key={incomingCall.callId} call={incomingCall} placementAccountId={placementAccountId}
+        member={members.find(m => m.user_id === incomingCall.fromUserId)}
+        inVoiceRoom={isVoiceRoom} active={isActive}
+        onAccept={onAcceptIncoming} onDecline={onRejectIncoming}/>}
       {/* Unexpected P2P disconnect recovery banner with one-click reconnect */}
       {!isActive && !incomingCall && disconnectedCallPeer && onReconnectCall && (
         <div
@@ -1720,57 +1714,22 @@ export function TemplateCallSurface({
           );
         })}
 
-      {/* Compact persistent top status bar when active call PiP is hidden */}
+      {/* Compact call island when the active conversation is not inline and PiP was not requested. */}
       {showHiddenBar && (
-        <div className="call-hidden-bar" id="call-hidden-bar" data-testid="call-hidden-bar" role="region" aria-label={t("call.hiddenBar.region")}>
-          <button
-            type="button"
-            className="call-hidden-bar-main"
-            id="call-hidden-bar-jump"
-            title={t("call.hiddenBar.jump")}
-            onClick={onReturnFromHiddenBar || onReturnToChat}
-          >
-            <span className={`call-hidden-dot${anySpeaking ? " is-speaking" : ""}`} />
-            <span className="call-hidden-title">
-              {isVoiceRoom ? voiceChannel?.name || t("call.title.voiceChannel") : memberDisplayName(peerMember, callTitle)}
-            </span>
-            <span className="call-hidden-meta">
-              {callStatus === "connected" ? formatClock(elapsedSec) : stageLabel}
-              {mediaE2eeActive ? " · E2EE v4" : ""}
-              {streamStats.rttMs !== null ? ` · ${formatCoreMessage(t, "call.units.ms", { value: streamStats.rttMs })}` : ""}
-            </span>
-          </button>
-          <div className="call-hidden-actions">
-            <button
-              type="button"
-              className={`call-hidden-btn${!micOn ? " is-muted" : ""}`}
-              aria-label={micOn ? t("call.controls.muteMic") : t("call.controls.unmuteMic")}
-              onClick={onToggleMic}
-            >
-              {micOn ? t("call.hiddenBar.micShort") : t("call.hiddenBar.mutedShort")}
-            </button>
-            {onShowPip && (
-              <button
-                type="button"
-                className="call-hidden-btn"
-                id="call-hidden-bar-expand"
-                aria-label={t("call.hiddenBar.showPip")}
-                title={t("call.hiddenBar.showPip")}
-                onClick={onShowPip}
-              >
-                PIP
-              </button>
-            )}
-            <button
-              type="button"
-              className="call-hidden-btn is-danger"
-              aria-label={isVoiceRoom ? t("call.hiddenBar.leaveChannel") : t("call.hiddenBar.endCall")}
-              onClick={onFinish}
-            >
-              {isVoiceRoom ? t("call.controls.leave") : t("call.controls.end")}
-            </button>
-          </div>
-        </div>
+        <TemplateCallIsland placement={islandPlacement}
+          onPlacementCommit={position => saveFloatingPlacement(placementAccountId,"island",position)}
+          title={isVoiceRoom ? voiceChannel?.name || t("call.title.voiceChannel") : memberDisplayName(peerMember, callTitle)}
+          clock={callStatus === "connected" ? formatClock(elapsedSec) : stageLabel}
+          details={(mediaE2eeActive ? " · E2EE v4" : "") + (streamStats.rttMs !== null ? ` · ${formatCoreMessage(t, "call.units.ms", { value: streamStats.rttMs })}` : "")}
+          connected={callStatus === "connected"} remoteActivity={remoteActivity} micOn={micOn}
+          micSources={micMeterSources} peerSources={peerMeterSources} deafened={deafened}
+          label={t("call.hiddenBar.region")} jumpLabel={t("call.hiddenBar.jump")} moveLabel={t("call.hiddenBar.move")}
+          micLabel={micOn ? t("call.controls.muteMic") : t("call.controls.unmuteMic")}
+          micStateLabel={micOn ? t("call.hiddenBar.micShort") : t("call.hiddenBar.mutedShort")}
+          expandLabel={t("call.hiddenBar.showPip")} endLabel={isVoiceRoom ? t("call.hiddenBar.leaveChannel") : t("call.hiddenBar.endCall")}
+          endShortLabel={isVoiceRoom ? t("call.controls.leave") : t("call.controls.end")}
+          onReturn={onReturnFromHiddenBar || onReturnToChat} onToggleMic={onToggleMic}
+          onExpand={onShowPip} onFinish={onFinish}/>
       )}
 
       {/* Inline docked call surface (rendered inside stage when showInline) */}

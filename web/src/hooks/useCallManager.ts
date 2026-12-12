@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useParticipantAudioPreferences } from "@/hooks/useParticipantAudioPreferences";
 import {
   b64uDecode,
   b64uEncode,
@@ -131,6 +132,7 @@ export const EMPTY_AUDIO_DIAGNOSTICS: CallAudioDiagnostics = {
 };
 
 export interface UseCallManagerParams {
+  accountId: string | null;
   sessionRef: React.MutableRefObject<SessionData | null>;
   wsRef: React.MutableRefObject<WebSocket | null>;
   currentRoomKey: { epoch: number; key: Uint8Array } | null;
@@ -150,6 +152,7 @@ export interface UseCallManagerParams {
  * media E2EE v4 transforms with dynamic key rotation, screen share, device switching, and call stats.
  */
 export function useCallManager({
+  accountId,
   sessionRef,
   wsRef,
   currentRoomKey,
@@ -169,20 +172,6 @@ export function useCallManager({
   const [showStreamSettings, setShowStreamSettings] = useState(false);
   const [callInputDevices, setCallInputDevices] = useState<MediaDeviceInfo[]>([]);
   const [callDeviceError, setCallDeviceError] = useState<string | null>(null);
-  const [streamAudioPrefs, setStreamAudioPrefs] = useState<Record<string, { volume: number; muted: boolean }>>(() => {
-    if (typeof window === "undefined") return {};
-    try {
-      const raw = localStorage.getItem("hc_stream_audio_prefs");
-      if (raw) return JSON.parse(raw);
-    } catch {}
-    return {};
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem("hc_stream_audio_prefs", JSON.stringify(streamAudioPrefs));
-    } catch {}
-  }, [streamAudioPrefs]);
-
   const [streamStats, setStreamStats] = useState<StreamStatsState>({
     outFps: 0,
     inFps: 0,
@@ -4001,6 +3990,15 @@ export function useCallManager({
     ],
   );
 
+  const participantAudio = useParticipantAudioPreferences({
+    accountId,
+    callScope: JSON.stringify([callGenRef.current, sessionRef.current?.deviceId, sessionRef.current?.token]),
+    active: callStatus === "calling" || callStatus === "connected",
+    directPeer: callTopology === "p2p-mesh" && !activeVoiceChannelId ? peerUserIdRef.current : null,
+    streams: remoteStreams,
+    metadata: remoteStreamMeta,
+  });
+
   return {
     callStatus,
     callTopology,
@@ -4021,8 +4019,7 @@ export function useCallManager({
     setShowStreamSettings,
     callInputDevices,
     callDeviceError,
-    streamAudioPrefs,
-    setStreamAudioPrefs,
+    ...participantAudio,
     streamStats,
     packetLossPct,
     audioDiagnostics,

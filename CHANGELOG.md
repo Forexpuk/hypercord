@@ -1,5 +1,33 @@
 # Changelog
 
+UI: [RC9 independent incoming notification placement](changelogs/2026-12-12-design-system-rc9-incoming-placement.md).
+
+UI: [RC9 semantic active-island magnets](changelogs/2026-12-12-design-system-rc9-semantic-magnets.md).
+
+UI: [RC9 diagonal window resizing and backdrop gestures](changelogs/2026-12-12-design-system-rc9-diagonal-resize.md).
+
+UI: [RC9 fixed Studio dialog chrome](changelogs/2026-12-12-design-system-rc9-studio-layout.md).
+
+UI: [RC9 automatic composer sizing and global resize cues](changelogs/2026-12-12-design-system-rc9-composer-layout.md).
+
+UI: [RC9 durable call placement and PiP resize integration](changelogs/2026-12-12-design-system-rc9-floating-placement.md).
+
+UI: [RC9 history, preview and roster review follow-ups](changelogs/2026-12-12-design-system-rc9-review-followups.md).
+
+UI: [RC9 incoming call island and playback ordering](changelogs/2026-12-12-design-system-rc9-incoming-call.md).
+
+UI: [RC9 active call island and measured audio activity](changelogs/2026-12-12-design-system-rc9-call-island.md).
+
+UI: [RC9 durable participant audio preferences](changelogs/2026-12-12-design-system-rc9-participant-audio.md).
+
+UI: [RC9 cold-start direct-message previews](changelogs/2026-12-12-design-system-rc9-cold-previews.md).
+
+UI: [RC9 newest history navigation and boundary scrolling](changelogs/2026-12-12-design-system-rc9-latest-history.md).
+
+UI: [RC9 participant context and cached DM previews](changelogs/2026-12-12-design-system-rc9-peer-context.md).
+
+UI: [RC9 scrollbar geometry and scroll preferences](changelogs/2026-12-12-design-system-rc9-scrollbars.md).
+
 Storage maintenance: [Upload lifecycle barriers for chunk commit, completion, and deletion](changelogs/2026-12-12-upload-lifecycle-barriers.md) (no product release).
 
 Security maintenance: [WebSocket live client access](changelogs/2026-12-12-ws-live-client-access.md) (no product release).

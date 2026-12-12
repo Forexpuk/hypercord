@@ -85,6 +85,7 @@ export interface UseWebSocketConnectionParams {
   refreshMembers: (tok?: string) => Promise<void>;
   refreshChannels: (tok?: string) => Promise<void>;
   decodeWireMessage: (raw: Record<string, unknown>, bundle: UserKeyBundle) => ChatMessage | null;
+  invalidateDirectPreview?: (event: import("@/lib/direct-message-previews").PreviewInvalidation) => void;
   loadChannelMessages: (
     channelId: string,
     cursorSeq?: number,
@@ -95,7 +96,7 @@ export interface UseWebSocketConnectionParams {
   syncVisibleReadReceipts: () => void;
   restoreOutboxForUser: (userId: string, deviceId?: string) => void;
   flushOutbox: (ws: WebSocket | null) => void;
-  markMessageDelivered: (msgId: string, seq?: number) => void;
+  markMessageDelivered: (msgId: string, seq?: number, channelId?: string) => void;
   reconcileDeliveredMessages?: (persisted: Array<{ message_id: string; seq?: number }>) => void;
   markMessageFailed: (msgId: string) => void;
   handleIncomingTyping: (channelId: string, userId: string, active: boolean) => void;
@@ -107,10 +108,10 @@ export interface UseWebSocketConnectionParams {
   onWsReconnected?: () => void;
   handleModuleWsEvent?: (eventType: string, payload: Record<string, unknown>) => void;
   isSoundpadEnabledRef?: React.MutableRefObject<boolean>;
-  setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
+  setMessages: (update: React.SetStateAction<ChatMessage[]>, channelId?: string) => void;
   setMembers: React.Dispatch<React.SetStateAction<Member[]>>;
   setHasMoreByChannel: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
-  setHasNewerByChannel: React.Dispatch<React.SetStateAction<Record<string, boolean>>>;
+  setHasNewerByChannel: (update: React.SetStateAction<Record<string, boolean>>, channelId?: string) => void;
   setUnreadBelow: React.Dispatch<React.SetStateAction<number>>;
   setUnreadByChannel: React.Dispatch<React.SetStateAction<Record<string, number>>>;
   setReadUpToByChannelPeer: React.Dispatch<React.SetStateAction<Record<string, Record<string, number>>>>;
@@ -152,6 +153,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     refreshMembers,
     refreshChannels,
     decodeWireMessage,
+    invalidateDirectPreview,
     loadChannelMessages,
     sendChannelRead,
     syncVisibleReadReceipts,
@@ -385,6 +387,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     handleIncomingVoiceEvent,
     onWsReconnected,
     handleModuleWsEvent,
+    invalidateDirectPreview,
     loadChannelMessages,
     markMessageDelivered,
     markMessageFailed,
@@ -409,6 +412,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     handleIncomingVoiceEvent,
     onWsReconnected,
     handleModuleWsEvent,
+    invalidateDirectPreview,
     loadChannelMessages,
     markMessageDelivered,
     markMessageFailed,
@@ -531,13 +535,22 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                 .map((r) => wsHandlersRef.current.decodeWireMessage(r, sess.bundle))
                 .filter(Boolean) as ChatMessage[];
               setMessages(decoded);
+              for (const channelId of new Set(decoded.map(message => message.channel_id))) {
+                wsHandlersRef.current.invalidateDirectPreview?.({ channelId });
+              }
               wsHandlersRef.current.reconcileDeliveredMessages?.(decoded);
               break;
             }
             case "msg.new": {
               const m = wsHandlersRef.current.decodeWireMessage(p, sess.bundle);
               if (m) {
-                wsHandlersRef.current.markMessageDelivered(m.message_id, m.seq);
+                // Only a live event from this session's current socket may
+                // directly advance a previously authorized sidebar snapshot.
+                if (!closed && wsRef.current === ws && sess.token === session.token &&
+                    sess.userId === session.userId && sess.deviceId === session.deviceId) {
+                  wsHandlersRef.current.invalidateDirectPreview?.({ message: m });
+                }
+                wsHandlersRef.current.markMessageDelivered(m.message_id, m.seq, m.channel_id);
                 if (m.sender_user_id !== sess.userId) {
                   wsHandlersRef.current.clearPeerTyping(m.channel_id, m.sender_user_id);
                 }
@@ -551,7 +564,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                   cachedChannelMessages.length >= MAX_CHAT_MESSAGES_PER_CHANNEL &&
                   m.seq > (cachedChannelMessages[cachedChannelMessages.length - 1]?.seq || 0);
                 if (deferOffscreenMessage) {
-                  setHasNewerByChannel((prev) => ({ ...prev, [m.channel_id]: true }));
+                  setHasNewerByChannel((prev) => ({ ...prev, [m.channel_id]: true }), m.channel_id);
                 } else {
                   if (
                     cachedChannelMessages.length >= MAX_CHAT_MESSAGES_PER_CHANNEL &&
@@ -564,6 +577,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
                       ...m,
                       delivery_status: "sent",
                     }),
+                    m.channel_id,
                   );
                 }
                 if (sess.kekB64) {
@@ -732,6 +746,10 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
               break;
             case "msg.edit": {
               const id = String(p.message_id || "");
+              if (id) {
+                const channelId = messagesRef.current.find(message => message.message_id === id)?.channel_id;
+                wsHandlersRef.current.invalidateDirectPreview?.(channelId ? { channelId } : { messageId: id });
+              }
               setMessages((prev) =>
                 prev.map((m) => {
                   if (m.message_id !== id) return m;
@@ -769,6 +787,9 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
             }
             case "msg.delete":
               if (p.message_id) {
+                const messageId = String(p.message_id);
+                const channelId = messagesRef.current.find(message => message.message_id === messageId)?.channel_id;
+                wsHandlersRef.current.invalidateDirectPreview?.(channelId ? { channelId } : { messageId });
                 void deleteEncryptedSearchEntry(String(p.message_id)).catch(() => {});
               }
               setMessages((prev) => prev.filter((m) => m.message_id !== p.message_id));
@@ -795,6 +816,10 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
             }
             case "msg.todo.toggle": {
               const mid = String(p.message_id || "");
+              if (mid) {
+                const channelId = messagesRef.current.find(message => message.message_id === mid)?.channel_id;
+                wsHandlersRef.current.invalidateDirectPreview?.(channelId ? { channelId } : { messageId: mid });
+              }
               const itemIdx = Number(p.item_idx ?? -1);
               const done = Boolean(p.done);
               setMessages((prev) =>

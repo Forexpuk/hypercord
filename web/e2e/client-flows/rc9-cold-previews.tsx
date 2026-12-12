@@ -1,0 +1,198 @@
+import React, { useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { TemplateWorkspace } from "../../src/components/template/TemplateWorkspace";
+import { ADMIN_SESSION, BASE_MEMBERS, makeWorkspaceProps } from "../../src/components/template/__tests__/workspace-fixture";
+import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
+import { createCoreMessageLookup } from "../../src/lib/localization/core-messages";
+import { useAuthSession } from "../../src/hooks/useAuthSession";
+import { useChatMessages } from "../../src/hooks/useChatMessages";
+import { encryptMessage, b64uDecode } from "../../src/lib/crypto";
+import type { Channel, SessionData } from "../../src/lib/app-types";
+import type { ChatMessage } from "../../src/lib/chat-types";
+
+const noop = () => {};
+const sessionA: SessionData = { ...ADMIN_SESSION, token: "fixture-preview-session-a", kekB64: "" };
+const sessionB: SessionData = { ...sessionA, token: "fixture-preview-session-b", userId: "new-owner", deviceId: "new-device" };
+const peer = (id: string) => ({ ...BASE_MEMBERS[1], user_id: id, username: id, display_name: id });
+const dm = (id: string, owner: string, other: string): Channel => ({ channel_id: id, kind: "dm", name: id, allowed_users: [owner, other] });
+const publicRoom: Channel = { channel_id: "general", name: "General", kind: "text" };
+const channelsA = [publicRoom, dm("cold-bob", sessionA.userId, "u-bob"), dm("cold-empty", sessionA.userId, "empty-peer"),
+  dm("cold-denied", sessionA.userId, "denied-peer"), dm("not-ours", "someone-else", "u-bob")];
+const channelsB = [publicRoom, dm("new-bob", sessionB.userId, "u-bob")];
+const roomKey = b64uDecode(sessionA.bundle.room_keys["1"]);
+function wire(channel: string, seq: number, sender: string, text: string) {
+  const message_id = channel + "-" + seq;
+  return { message_id, channel_id: channel, seq, sender_user_id: sender, sender_device_id: "fixture-device",
+    key_epoch: 1, created_at: 1700000000 + seq, ...encryptMessage(roomKey, message_id, "fixture-device", 1, { text }) };
+}
+const storageSnapshot = (storage: Storage) => Array.from({ length: storage.length }, (_, i) => storage.key(i)!)
+  .map(key => [key, storage.getItem(key)!] as const);
+
+export async function runRC9ColdPreviewFlow(): Promise<string[]> {
+  const host = document.createElement("section");
+  const style = document.createElement("style");
+  const savedLocal = storageSnapshot(localStorage);
+  const savedSession = storageSnapshot(sessionStorage);
+  const attrs = ["data-layout", "data-compact", "data-smooth-scroll", "data-scroll-level", "data-season"];
+  const savedAttrs = attrs.map(name => document.documentElement.getAttribute(name));
+  const originalFetch = window.fetch;
+  const root = createRoot(host);
+  const requests: { path: string; token: string; signal?: AbortSignal | null; resolve: (value: Response) => void; done: boolean }[] = [];
+  let auth!: ReturnType<typeof useAuthSession>;
+  let chat!: ReturnType<typeof useChatMessages>;
+  let setConnected: (connected: boolean) => void = noop;
+  let cleanupCalls = 0;
+  const members = [...BASE_MEMBERS, peer("empty-peer"), peer("denied-peer"), peer("new-owner")];
+  const fixture = makeWorkspaceProps({ members, activeChannelId: "general" });
+  function Fixture() {
+    const [active, setActive] = useState("general");
+    const [connected, updateConnected] = useState(false);
+    setConnected = updateConnected;
+    auth = useAuthSession({
+      onChannelFromBroadcast: noop, onInitialChannelRestored: noop,
+      onLogoutCleanup: () => { cleanupCalls++; chat?.setMessages([]); chat?.setChannels([]); },
+    });
+    const activeRef = useRef(active);
+    activeRef.current = active;
+    const wsRef = useRef<WebSocket | null>(null);
+    const reconnect = useRef<(() => void) | null>(null);
+    chat = useChatMessages({
+      session: auth.session, sessionRef: auth.sessionRef, wsRef, forceReconnectRef: reconnect,
+      wsConnected: connected, activeChannelId: active, setActiveChannelId: setActive, activeChannelRef: activeRef,
+      currentRoomKey: auth.currentRoomKey, currentRoomKeyRef: auth.currentRoomKeyRef, apiFetch: auth.apiFetch,
+      setCallError: noop, silentSend: false, setShowMediaPlayer: noop, setShowSoundpad: noop,
+      setShowBoard: noop, setShowKanban: noop, setShowFilesDrawer: noop, setCipherEmojis: noop, onClearComposer: noop,
+    });
+    if (!auth.session) return <div data-testid="rc9-logged-out">Logged out</div>;
+    return <CoreMessageProvider value={createCoreMessageLookup("en", {})}>
+      <TemplateWorkspace {...fixture} session={auth.session} apiFetch={auth.apiFetch}
+        channels={chat.channels} activeChannelId={active} onSelectChannel={setActive}
+        messages={chat.channelMsgs} cachedMessages={chat.messages} hasNewerByChannel={chat.hasNewerByChannel}
+        directMessagePreviews={chat.directMessagePreviews} feedRef={chat.feedRef}
+        feedContentRef={chat.feedContentRef} msgRefs={chat.msgRefs} />
+    </CoreMessageProvider>;
+  }
+  const query = <T extends HTMLElement>(selector: string) => host.querySelector<T>(selector)!;
+  const subtitle = (id: string) => query<HTMLElement>('[data-view="dm:' + id + '"] .nav-subtitle-text');
+  const nextFrame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+  const wait = async (condition: () => boolean, label: string) => {
+    const deadline = performance.now() + 5000;
+    while (performance.now() < deadline) { if (condition()) return; await nextFrame(); }
+    throw new Error("RC9 cold preview: " + label);
+  };
+  const pending = (id: string, token = sessionA.token) => requests.find(r => !r.done && r.token === token && r.path.includes("channel_id=" + id + "&"));
+  const answer = (request: NonNullable<ReturnType<typeof pending>>, data: Record<string, unknown>, status = 200) => {
+    request.done = true;
+    request.resolve(new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } }));
+  };
+  try {
+    const css = await originalFetch("/signed-widget-test-theme.css");
+    if (!css.ok) throw new Error("Missing actual stylesheet");
+    style.textContent = await css.text(); document.head.appendChild(style); document.body.appendChild(host);
+    localStorage.removeItem("hc_web_session");
+    window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path.startsWith("/api/messages?") || path === "/api/rc9-fixture-401") {
+        const token = new Headers(init?.headers).get("Authorization")?.replace(/^Bearer /, "") ?? "";
+        return new Promise<Response>(resolve => requests.push({ path, token, signal: init?.signal, resolve, done: false }));
+      }
+      return originalFetch(input, init);
+    }) as typeof fetch;
+    root.render(<Fixture/>);
+    await wait(() => !!auth && !!query('[data-testid="rc9-logged-out"]'), "logged-out mount");
+    if (requests.length) throw new Error("Preview requests issued without session");
+    auth.persistSession(sessionA); chat.setChannels(channelsA);
+    await wait(() => !!pending("cold-bob") && !!pending("cold-empty") && !!pending("cold-denied"), "cold authorized requests");
+    if (requests.length !== 3 || requests.some(r => !r.path.endsWith("&before_seq=0&limit=1") || r.token !== sessionA.token)) throw new Error("Preview request scope incorrect");
+    const oldRequest = pending("cold-bob")!;
+    // An event with only a message ID may affect a still-unknown in-flight preview.
+    chat.invalidateDirectPreview({ messageId: "cold-bob-9" });
+    answer(oldRequest, { messages: [wire("cold-bob", 9, "u-bob", "STALE_PREVIEW_NEVER_RENDER")] });
+    await wait(() => !!pending("cold-bob") && pending("cold-bob") !== oldRequest, "stale snapshot requeued");
+    if (host.textContent?.includes("STALE_PREVIEW_NEVER_RENDER")) throw new Error("Invalidated message appeared");
+    // All three initial requests were in flight when an unknown message changed.
+    answer(pending("cold-empty")!, { messages: [] });
+    answer(pending("cold-denied")!, { error: "channel not found" }, 404);
+    await wait(() => requests.length === 6 && !!pending("cold-empty") && !!pending("cold-denied"), "other in-flight requests requeued");
+    answer(pending("cold-bob")!, { messages: [wire("cold-bob", 10, sessionA.userId, "COLD_AUTHENTICATED_TEXT")] });
+    answer(pending("cold-empty")!, { messages: [] });
+    answer(pending("cold-denied")!, { error: "channel not found" }, 404);
+    await wait(() => subtitle("u-bob")?.textContent === "You: COLD_AUTHENTICATED_TEXT" &&
+      subtitle("empty-peer")?.textContent === "No messages" &&
+      chat.directMessagePreviews.get("cold-denied")?.status === "denied", "cold preview, authoritative empty and denial");
+    if (!subtitle("u-bob").querySelector("strong.dm-preview-prefix") || chat.messages.length || chat.channelMsgs.length ||
+        chat.hasMoreByChannel["cold-bob"] || chat.readUpToByChannelPeer["cold-bob"]) throw new Error("Preview changed main history/read receipts");
+    const cached: ChatMessage = { message_id: "cached-denied", channel_id: "cold-denied", sender_user_id: "denied-peer",
+      sender_device_id: "fixture-device", key_epoch: 1, seq: 100, created_at: 1700000100, text: "DENIED_CACHED_TEXT" };
+    chat.setMessages([cached]);
+    await wait(() => chat.messages.length === 1, "cache fixture");
+    if (host.textContent?.includes("DENIED_CACHED_TEXT")) throw new Error("Denied cache shown");
+    await nextFrame();
+    const beforeLive = requests.length;
+    const live = chat.decodeWireMessage(wire("cold-bob", 11, "u-bob", "LIVE_PREVIEW_WITHOUT_HTTP"), sessionA.bundle)!;
+    chat.invalidateDirectPreview({ message: live });
+    await wait(() => subtitle("u-bob")?.textContent === "LIVE_PREVIEW_WITHOUT_HTTP", "live event advances settled preview");
+    chat.invalidateDirectPreview({ message: chat.decodeWireMessage(wire("cold-bob", 9, "u-bob", "STALE_PREVIEW_NEVER_RENDER"), sessionA.bundle)! });
+    await nextFrame();
+    if (requests.length !== beforeLive || subtitle("u-bob")?.textContent !== "LIVE_PREVIEW_WITHOUT_HTTP") {
+      throw new Error("Live preview issued redundant history read or regressed");
+    }
+    const beforeHistory = requests.length;
+    const historyLoad = chat.loadChannelMessages("cold-bob");
+    await wait(() => !!pending("cold-bob") && pending("cold-bob")!.path.endsWith("limit=50"), "full HTTP history read");
+    answer(pending("cold-bob")!, { messages: [wire("cold-bob", 13, "u-bob", "HTTP_NEWEST_PREVIEW")], has_more:false });
+    if(!await historyLoad) throw Error("Full history load failed");
+    await wait(() => subtitle("u-bob")?.textContent === "HTTP_NEWEST_PREVIEW", "HTTP newest page advances preview");
+    if(requests.length!==beforeHistory+1) throw Error("HTTP page generated redundant preview request");
+    chat.setMessages(prev => prev.filter(m => m.message_id !== "cold-bob-13"));
+    chat.invalidateDirectPreview({ messageId: "cold-bob-13" });
+    await wait(() => !!pending("cold-bob"), "deleted preview reloaded");
+    if (subtitle("u-bob")?.textContent === "HTTP_NEWEST_PREVIEW") throw new Error("Deleted snapshot remained visible");
+    answer(pending("cold-bob")!, { messages: [] });
+    await wait(() => subtitle("u-bob")?.textContent === "No messages", "delete refresh shows authoritative empty");
+    await nextFrame();
+    chat.invalidateDirectPreview({ message: chat.decodeWireMessage(wire("cold-bob", 12, "u-bob", "RETAIN_DURING_REFRESH"), sessionA.bundle)! });
+    await wait(() => subtitle("u-bob")?.textContent === "RETAIN_DURING_REFRESH", "empty preview advances from live event");
+    setConnected(true);
+    await wait(() => !!pending("cold-bob") && !!pending("cold-empty") && !!pending("cold-denied"), "reconnect refresh");
+    if (subtitle("u-bob")?.textContent !== "RETAIN_DURING_REFRESH" || subtitle("empty-peer")?.textContent !== "No messages" ||
+        host.textContent?.includes("DENIED_CACHED_TEXT")) throw new Error("Same-session reconnect lost settled preview authority");
+    answer(pending("cold-bob")!, { error: "temporarily unavailable" }, 503);
+    await nextFrame(); await nextFrame();
+    if (subtitle("u-bob")?.textContent !== "RETAIN_DURING_REFRESH") throw new Error("Transient refresh lost settled preview");
+    const previous = requests.filter(r => !r.done && r.token === sessionA.token);
+    // Start another old-token API response independently; 401 after replacement must not log out B.
+    const stale401 = auth.apiFetch("/api/rc9-fixture-401").catch(() => undefined);
+    await wait(() => requests.some(r => r.path === "/api/rc9-fixture-401" && !r.done), "old token request");
+    auth.persistSession(sessionB);
+    chat.setMessages([]); chat.setChannels(channelsB);
+    await wait(() => !!pending("new-bob", sessionB.token) && auth.session?.token === sessionB.token, "new account request");
+    if (previous.some(r => !r.signal?.aborted)) throw new Error("Previous session requests not aborted");
+    for (const r of previous) {
+      const id = new URL(r.path, location.href).searchParams.get("channel_id")!;
+      answer(r, { messages: [wire(id, 99, sessionA.userId, "OLD_ACCOUNT_MUST_NOT_RENDER")] });
+    }
+    const old401 = requests.find(r => r.path === "/api/rc9-fixture-401" && !r.done)!;
+    answer(old401, { error: "expired" }, 401);
+    await stale401;
+    answer(pending("new-bob", sessionB.token)!, { messages: [wire("new-bob", 1, "u-bob", "NEW_ACCOUNT_PREVIEW")] });
+    await wait(() => subtitle("u-bob")?.textContent === "NEW_ACCOUNT_PREVIEW", "new account isolated preview");
+    if (auth.session?.token !== sessionB.token || cleanupCalls !== 0 || host.textContent?.includes("OLD_ACCOUNT_MUST_NOT_RENDER") ||
+        [...storageSnapshot(localStorage), ...storageSnapshot(sessionStorage)].some(([, value]) => /COLD_AUTHENTICATED_TEXT|NEW_ACCOUNT_PREVIEW|OLD_ACCOUNT_MUST_NOT_RENDER|LIVE_PREVIEW_WITHOUT_HTTP|RETAIN_DURING_REFRESH/.test(value))) {
+      throw new Error("Stale session response or plaintext storage regression");
+    }
+    // A real 401 for the active token must retain the existing logout contract.
+    const current401 = auth.apiFetch("/api/rc9-fixture-401").catch(() => undefined);
+    await wait(() => requests.some(r => r.path === "/api/rc9-fixture-401" && !r.done), "current token request");
+    answer(requests.find(r => r.path === "/api/rc9-fixture-401" && !r.done)!, { error: "expired" }, 401);
+    await current401;
+    await wait(() => !!query('[data-testid="rc9-logged-out"]') && auth.sessionRef.current === null && chat.directMessagePreviews.size === 0, "active 401 clears previews");
+    if (Number(cleanupCalls) !== 1) throw new Error("Logout cleanup contract changed");
+    return ["rc9-cold-dm-authorized-decryption-and-empty", "rc9-cold-dm-inflight-invalidation-and-denied-cache", "rc9-cold-dm-reconnect-and-account-switch", "rc9-preview-stale-and-current-401-authority", "rc9-preview-retention-and-live-event-deduplication"];
+  } finally {
+    root.unmount(); host.remove(); style.remove(); window.fetch = originalFetch;
+    localStorage.clear(); for (const [k,v] of savedLocal) localStorage.setItem(k,v);
+    sessionStorage.clear(); for (const [k,v] of savedSession) sessionStorage.setItem(k,v);
+    attrs.forEach((name, i) => savedAttrs[i] === null ? document.documentElement.removeAttribute(name) : document.documentElement.setAttribute(name, savedAttrs[i]!));
+  }
+}

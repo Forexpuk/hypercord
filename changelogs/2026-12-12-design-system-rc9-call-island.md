@@ -1,0 +1,9 @@
+# RC9 active call island and measured audio activity
+
+Reason: match the supplied RC9 background-call behavior and visual language without adopting its simulated audio.
+
+- Before: changing away from an active call could automatically open PiP; the collapsed bar was a wide static text row without measured audio activity; mobile focus layout could overflow the stage.
+- After: compact translucent 236–308px island (42px high), explicit PiP, stage/composer/viewport-constrained magnetic movement and keyboard placement, actual mic level and 20-band remote spectrum respecting mute/deafen and volume. Existing call callbacks, telemetry access and partial locale labels survive. A squeezer-safe default grid column prevents mobile feed/composer overflow. Position is kept within the current call; durable placement and incoming island are future slices.
+- Components: TemplateCallIsland, CallActivityMeter, placement helper, TemplateCallSurface, TemplateWorkspace, stylesheet and Core localization. Analysis of already acquired streams only; no new capture permission, recording, storage, output connection, transport, dependency or backend change. Suspended or unsupported WebAudio remains quiet. No migration needed.
+- Verification: TypeScript, 88 files/640 Vitest tests, 57 Node security tests, production build, npm audit (0 findings), Firefox 201 client-flow checks, Chromium island at 1366×900, 1024×768 and 390×844, real pointer movement/capture loss and resize snapping, scroll/history and peer/DM/audio regressions. Real browser-generated audio used for activity checks; no physical microphone/native wrapper or server-mediated call acceptance. Inspected product rendering with local fonts; full side-by-side RC9 parity remains open.
+- See [integration ledger](../docs/PLAN-DESIGN-SYSTEM-RC9.md). Fresh remote CI and review required.

@@ -1,5 +1,6 @@
 "use client";
 
+import { createPortal } from "react-dom";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ChatMessage, Member } from "@/lib/chat-types";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
@@ -15,7 +16,8 @@ import {
   type SessionData,
   type VoiceRoomsMap,
 } from "@/lib/app-types";
-import { attachSmoothWheelScroll } from "@/lib/smooth-wheel";
+import { resolveScrollLevel, scrollPreferencePatch } from "@/lib/scroll-preferences";
+import { attachSmoothWheelScroll, glideToLatest } from "@/lib/smooth-wheel";
 import type { ClientSettings } from "@/components/SettingsModal";
 import type { TelemetryPoint } from "@/components/ServerMonitorModal";
 import type { ServerMetricsState } from "@/hooks/useWebSocketConnection";
@@ -44,6 +46,10 @@ import {
 } from "@/modules/contracts";
 import { isExternalFileDrag } from "@/lib/drag-drop-guard";
 import { computeGroupReceiptSeq, isMessageGroupedWithPrev } from "@/lib/message-receipts";
+import { chooseDirectPreview, type DirectPreview } from "@/lib/direct-message-previews";
+import { DEFAULT_AUDIO_PREF, type AudioChange, type StreamOwners } from "@/lib/participant-audio-preferences";
+import type { StreamAudioPreference } from "@/lib/workspace-peer-controls";
+import { findDirectChannel, latestCachedDirectMessages, peerAudioStreamIds, audioPreference, updatePeerAudio } from "@/lib/workspace-peer-controls";
 import { formatMessagePreview, getChatMessageContent, resolveCallPeerDisplayName } from "@/lib/chat-message-content";
 import {
   EMPTY_CHANNEL_COMPOSER_STATE,
@@ -98,6 +104,7 @@ const DEFAULT_UI_PREFS: TemplateUIPrefs = {
   compact: false,
   seasonal: false,
   smoothScroll: true,
+  scrollLevel: "medium",
   enterToSend: true,
   quietByDefault: false,
   sounds: true,
@@ -123,7 +130,9 @@ function loadUiPrefs(): TemplateUIPrefs {
   try {
     const raw = localStorage.getItem(UI_PREFS_STORAGE_KEY);
     if (!raw) return DEFAULT_UI_PREFS;
-    return { ...DEFAULT_UI_PREFS, ...(JSON.parse(raw) as Partial<TemplateUIPrefs>) };
+    const stored = JSON.parse(raw) as Partial<TemplateUIPrefs>;
+    if (!stored || typeof stored !== "object" || Array.isArray(stored)) return DEFAULT_UI_PREFS;
+    return { ...DEFAULT_UI_PREFS, ...stored, ...scrollPreferencePatch(resolveScrollLevel(stored)) };
   } catch {
     return DEFAULT_UI_PREFS;
   }
@@ -161,10 +170,16 @@ export interface TemplateWorkspaceProps {
   unreadByChannel: Record<string, number>;
   // Messages & Files
   messages: ChatMessage[];
+  cachedMessages?: readonly ChatMessage[];
+  directMessagePreviews?: ReadonlyMap<string, DirectPreview>;
+  hasNewerByChannel?: Readonly<Record<string, boolean>>;
   feedRef: React.MutableRefObject<HTMLDivElement | null>;
   feedContentRef?: React.MutableRefObject<HTMLDivElement | null>;
   msgRefs?: React.MutableRefObject<Record<string, HTMLDivElement | null>>;
   onFeedScroll?: () => void;
+  unreadBelow?: number;
+  onLoadLatest?: (signal: AbortSignal) => Promise<boolean>;
+  onLatestReached?: () => void;
   hasMore: boolean;
   loadingOlder: boolean;
   onLoadOlder: () => void;
@@ -212,6 +227,9 @@ export interface TemplateWorkspaceProps {
   remoteStreams: { id: string; stream: MediaStream }[];
   remoteStreamMeta: Record<string, { userId: string; deviceId: string; kind?: string }>;
   streamAudioPrefs: Record<string, { volume: number; muted: boolean }>;
+  peerAudioPrefs?: ReadonlyMap<string, StreamAudioPreference>;
+  setPeerAudioPreference?: (peerId: string, change: AudioChange) => void;
+  audioStreamOwners?: StreamOwners;
   setStreamAudioPrefs?: React.Dispatch<React.SetStateAction<Record<string, { volume: number; muted: boolean }>>>;
   streamStats: StreamStatsState;
   packetLossPct: number;
@@ -338,10 +356,16 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     members,
     unreadByChannel,
     messages,
+    cachedMessages,
+    directMessagePreviews,
+    hasNewerByChannel,
     feedRef,
     feedContentRef,
     msgRefs,
     onFeedScroll,
+    unreadBelow = 0,
+    onLoadLatest,
+    onLatestReached,
     hasMore,
     loadingOlder,
     onLoadOlder,
@@ -389,6 +413,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     remoteStreamMeta,
     streamAudioPrefs,
     setStreamAudioPrefs,
+    peerAudioPrefs,
+    setPeerAudioPreference,
+    audioStreamOwners,
     streamStats,
     packetLossPct,
     audioDiagnostics,
@@ -482,10 +509,22 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   type CtxMenuTarget =
     | { kind: "message"; msg: ChatMessage; x: number; y: number; trigger?: HTMLElement | null }
     | { kind: "channel"; channel: Channel; x: number; y: number; trigger?: HTMLElement | null }
+    | { kind: "user"; peer: Member; x: number; y: number; trigger?: HTMLElement | null }
     | { kind: "dm"; peer: Member; channel?: Channel; x: number; y: number; trigger?: HTMLElement | null }
     | { kind: "voice"; room: Channel; x: number; y: number; trigger?: HTMLElement | null };
 
   const [uiPrefs, setUiPrefs] = useState<TemplateUIPrefs>(loadUiPrefs);
+  const scrollLevel = resolveScrollLevel(uiPrefs);
+  const [showLatest, setShowLatest] = useState(false);
+  const latestCancelRef = useRef<() => void>(() => {});
+  const latestRequestRef = useRef(0);
+  const latestPendingRef = useRef<AbortController | null>(null);
+  const latestPendingCleanupRef = useRef<() => void>(() => {});
+  const [latestLoading, setLatestLoading] = useState(false);
+  const [latestError, setLatestError] = useState(false);
+  const [latestReady, setLatestReady] = useState<number | null>(null);
+  const latestMissing = Boolean(hasNewerByChannel?.[activeChannelId]);
+
   const [pinnedModules, setPinnedModules] = useState<string[] | null>(loadPinnedModules);
   const [navClosed, setNavClosed] = useState(false);
   const [navOpenMobile, setNavOpenMobile] = useState(false);
@@ -520,7 +559,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const [functionsPopupOpen, setFunctionsPopupOpen] = useState(false);
   const [emojiPopupOpen, setEmojiPopupOpen] = useState(false);
   const [callDetached, setCallDetached] = useState(false);
-  const [callPipHidden, setCallPipHidden] = useState(false);
+  const [callPipHidden, setCallPipHidden] = useState(true);
   const [noticeText, setNoticeText] = useState<WorkspaceNotice | null>(null);
   const [composerState, setComposerState] = useState<ChannelComposerState>(EMPTY_CHANNEL_COMPOSER_STATE);
   const [dragOverExternal, setDragOverExternal] = useState(false);
@@ -601,13 +640,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     } catch {}
   }, [rosterCollapsed]);
 
-  // Track wide desktop breakpoint (1120px) for accurate aria-expanded / aria-controls (HC-17)
-  useEffect(() => {
-    if (typeof window === "undefined") return;
+  // Focus mode needs the drawer even on wide screens. Only the wide team
+  // layout replaces it with a persistent pane. Synchronize before paint so
+  // a mount-time effect cannot undo the first genuine user interaction.
+  useLayoutEffect(() => {
     const mq = window.matchMedia("(min-width:1120px)");
     const update = () => {
       setIsWideDesktop(mq.matches);
-      if (mq.matches) {
+      if (mq.matches && uiPrefs.layout === "team") {
         setMembersDrawerOpen(false);
         setDmDrawerOpen(false);
       }
@@ -615,7 +655,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     update();
     mq.addEventListener("change", update);
     return () => mq.removeEventListener("change", update);
-  }, []);
+  }, [uiPrefs.layout]);
 
   const closeCtxMenu = useCallback((restoreFocus = false) => {
     setCtxMenuState((prev) => {
@@ -630,19 +670,57 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   // HC-09: Measure actual context menu bounding box and clamp to visualViewport
   useLayoutEffect(() => {
     if (!ctxMenuState || !ctxMenuRef.current) return;
-    const rect = ctxMenuRef.current.getBoundingClientRect();
-    const vv = window.visualViewport;
-    const vx = vv?.offsetLeft ?? 0;
-    const vy = vv?.offsetTop ?? 0;
-    const vw = vv?.width ?? window.innerWidth;
-    const vh = vv?.height ?? window.innerHeight;
-    const left = Math.max(vx + 8, Math.min(ctxMenuState.x, vx + vw - rect.width - 8));
-    const top = Math.max(vy + 8, Math.min(ctxMenuState.y, vy + vh - rect.height - 8));
-    setCtxMenuCoords({ left, top });
-    ctxMenuRef.current.querySelector<HTMLButtonElement>("button")?.focus({ preventScroll: true });
+    const menu = ctxMenuRef.current;
+    if (menu.hasAttribute("popover") && typeof menu.showPopover === "function" && !menu.matches(":popover-open")) {
+      menu.showPopover();
+    }
+    const clamp = () => {
+      const rect = menu.getBoundingClientRect();
+      const vv = window.visualViewport;
+      const vx = vv?.offsetLeft ?? 0;
+      const vy = vv?.offsetTop ?? 0;
+      const vw = vv?.width ?? window.innerWidth;
+      const vh = vv?.height ?? window.innerHeight;
+      const left = Math.max(vx + 8, Math.min(ctxMenuState.x, vx + vw - rect.width - 8));
+      const top = Math.max(vy + 8, Math.min(ctxMenuState.y, vy + vh - rect.height - 8));
+      setCtxMenuCoords(prev => prev?.left === left && prev?.top === top ? prev : { left, top });
+    };
+    clamp();
+    (menu.querySelector<HTMLElement>(".ctx-user-audio input") ?? menu.querySelector<HTMLButtonElement>("button"))?.focus({ preventScroll: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(clamp);
+    observer?.observe(menu);
+    window.addEventListener("resize", clamp);
+    window.visualViewport?.addEventListener("resize", clamp);
+    window.visualViewport?.addEventListener("scroll", clamp);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", clamp);
+      window.visualViewport?.removeEventListener("resize", clamp);
+      window.visualViewport?.removeEventListener("scroll", clamp);
+    };
   }, [ctxMenuState]);
 
   const draft = getChannelDraft(composerState, activeChannelId);
+  // Older WebViews lack CSS field-sizing. Measure on committed draft changes
+  // (including programmatic restore/edit), not only keyboard input.
+  useLayoutEffect(() => {
+    const el = draftRef.current;
+    if (!el || CSS.supports("field-sizing", "content")) return;
+    const fit = () => {
+      el.style.height = "auto";
+      el.style.height = Math.max(36, el.scrollHeight) + "px";
+    };
+    fit();
+    let lastWidth = el.offsetWidth;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+      const width = el.offsetWidth;
+      if (width !== lastWidth) { lastWidth = width; fit(); }
+    });
+    observer?.observe(el);
+    window.addEventListener("resize", fit);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", fit); };
+  }, [draft, activeChannelId]);
+
   const resolvedQuiet = resolveChannelQuiet(composerState, activeChannelId, uiPrefs.quietByDefault);
 
   // Staged file attachments (Kanban 519bb8a8: send attachment + caption in a single E2EE message)
@@ -732,11 +810,87 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [slashMenuOpen]);
 
-  // Real interruptible rAF smooth mouse-wheel scroll on chat feed (Kanban 6540f85e)
+  // RC9 scroll profiles apply to the real workspace, including nested dialogs.
+  useEffect(() => attachSmoothWheelScroll(document, scrollLevel), [scrollLevel, activeChannelId]);
+  useLayoutEffect(() => {
+    setLatestLoading(false); setLatestReady(null); setLatestError(false);
+    return () => {
+      latestRequestRef.current++;
+      latestPendingRef.current?.abort();
+      latestPendingRef.current = null;
+      latestPendingCleanupRef.current();
+      latestCancelRef.current();
+    };
+  }, [scrollLevel, activeChannelId, session.userId, session.deviceId, session.token]);
+  const startLatestGlide = () => {
+    const feed = feedRef.current;
+    if (!feed) return;
+    latestCancelRef.current();
+    feed.focus({ preventScroll: true });
+    latestCancelRef.current = glideToLatest(feed, scrollLevel, onLatestReached);
+  };
+  useLayoutEffect(() => {
+    if (latestReady === null || latestReady !== latestRequestRef.current) return;
+    latestPendingRef.current = null;
+    latestPendingCleanupRef.current();
+    setLatestReady(null);
+    setLatestLoading(false);
+    if (latestMissing) { setLatestError(true); return; }
+    startLatestGlide();
+  }, [latestReady, latestMissing, messages, scrollLevel, onLatestReached]);
+  const navigateLatest = async () => {
+    if (latestLoading || latestPendingRef.current) return;
+    setLatestError(false);
+    if (!latestMissing) { startLatestGlide(); return; }
+    if (!onLoadLatest) return;
+    const request = ++latestRequestRef.current;
+    latestCancelRef.current();
+    const controller = new AbortController();
+    latestPendingRef.current = controller;
+    const doc = feedRef.current?.ownerDocument ?? document;
+    const events = ["pointerdown", "touchstart", "keydown", "wheel"] as const;
+    const cleanup = () => {
+      for (const event of events) doc.removeEventListener(event, interrupt, true);
+    };
+    const interrupt = () => {
+      if (latestPendingRef.current !== controller) return;
+      latestRequestRef.current++;
+      controller.abort();
+      latestPendingRef.current = null;
+      cleanup();
+      setLatestReady(null);
+      setLatestLoading(false);
+      setLatestError(false);
+    };
+    latestPendingCleanupRef.current = cleanup;
+    for (const event of events) doc.addEventListener(event, interrupt, {capture: true, passive: true});
+    setLatestLoading(true);
+    const fail = () => {
+      if (request !== latestRequestRef.current) return;
+      latestPendingRef.current = null;
+      cleanup();
+      setLatestLoading(false);
+      setLatestError(true);
+    };
+    try {
+      const loaded = await onLoadLatest(controller.signal);
+      if (request !== latestRequestRef.current || controller.signal.aborted) return;
+      if (loaded) setLatestReady(request);
+      else fail();
+    } catch { fail(); }
+  };
   useEffect(() => {
-    if (!uiPrefs.smoothScroll) return;
-    return attachSmoothWheelScroll(feedRef.current);
-  }, [uiPrefs.smoothScroll, activeChannelId, feedRef]);
+    const feed = feedRef.current;
+    if (!feed) return;
+    const refresh = () => setShowLatest(feed.scrollHeight - feed.clientHeight - feed.scrollTop > 32);
+    refresh();
+    feed.addEventListener("scroll", refresh, { passive: true });
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(refresh);
+    observer?.observe(feed);
+    const content = feedContentRef?.current ?? feed.querySelector("#messages");
+    if (content) observer?.observe(content);
+    return () => { feed.removeEventListener("scroll", refresh); observer?.disconnect(); };
+  }, [feedRef, feedContentRef, activeChannelId]);
 
   const setDraft = useCallback(
     (next: string | ((prev: string) => string)) => {
@@ -781,12 +935,13 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     const root = document.documentElement;
     root.dataset.layout = uiPrefs.layout;
     root.dataset.compact = String(uiPrefs.compact);
-    root.dataset.smoothScroll = String(uiPrefs.smoothScroll);
+    root.dataset.smoothScroll = String(scrollLevel !== "off");
+    root.dataset.scrollLevel = scrollLevel;
     root.dataset.season = uiPrefs.seasonal ? "winter" : "off";
     try {
       localStorage.setItem(UI_PREFS_STORAGE_KEY, JSON.stringify(uiPrefs));
     } catch {}
-  }, [uiPrefs]);
+  }, [uiPrefs, scrollLevel]);
 
   useEffect(() => {
     if (pinnedModules == null) return;
@@ -812,7 +967,6 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       }
       setReplyingTo(null);
       setEditingMsg(null);
-      if (draftRef.current) draftRef.current.style.height = "auto";
     }
   }, [activeChannelId, setEditingMsg, setReplyingTo]);
 
@@ -941,6 +1095,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     () => channels.filter((c) => c.kind === "dm"),
     [channels],
   );
+  const directPreviews = useMemo(
+    () => latestCachedDirectMessages(dmChannels, cachedMessages ?? messages, session.userId, hasNewerByChannel ?? {}),
+    [dmChannels, cachedMessages, messages, session.userId, hasNewerByChannel],
+  );
   const activeChannel = useMemo(
     () => channels.find((c) => c.channel_id === activeChannelId) || textChannels[0] || null,
     [channels, activeChannelId, textChannels],
@@ -994,9 +1152,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   useEffect(() => {
     if (!isCallActive) {
       setCallDetached(false);
-      setCallPipHidden(false);
+      setCallPipHidden(true);
     }
   }, [isCallActive]);
+  // Returning inline restores the default compact background-call behavior.
+  // PiP only opens from an explicit detach/expand action.
+  useEffect(() => {
+    if (callInlineActive) setCallPipHidden(true);
+  }, [callInlineActive]);
 
   // HC-11: Auto-collapse DM card whenever a DM call starts; restore previous dmCardCollapsed when call ends
   const prevDmCallActiveRef = useRef(false);
@@ -1373,7 +1536,6 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     const queued = pendingFilesRef.current;
     if (!text && queued.length === 0) return;
     setSlashDismissed(false);
-    if (draftRef.current) draftRef.current.style.height = "auto";
     if (editingMsg) {
       if (!text) return;
       const target = editingMsg;
@@ -1539,6 +1701,64 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     [openCtxForTarget],
   );
 
+  const participantContextProps = (userId: string): React.HTMLAttributes<HTMLElement> => {
+    const peer = members.find(m => m.user_id === userId && !m.is_bot);
+    if (!peer || userId === session.userId) return {};
+    return {
+      tabIndex: 0,
+      "aria-haspopup": "dialog",
+      onContextMenu: e => {
+        e.preventDefault(); e.stopPropagation();
+        openCtxForTarget({ kind: "user", peer, x: e.clientX, y: e.clientY, trigger: e.currentTarget });
+      },
+      onKeyDown: e => {
+        if (e.key !== "ContextMenu" && !(e.shiftKey && e.key === "F10")) return;
+        e.preventDefault(); e.stopPropagation();
+        const r = e.currentTarget.getBoundingClientRect();
+        openCtxForTarget({ kind: "user", peer, x: r.left + 12, y: r.top + 16, trigger: e.currentTarget });
+      },
+      ...makeTouchLongPressHandlers((x, y, el) => ({ kind: "user", peer, x, y, trigger: el })),
+    };
+  };
+
+  const contextPeer = ctxMenuState?.kind === "user" || ctxMenuState?.kind === "dm"
+    ? members.find(m => m.user_id === ctxMenuState.peer.user_id && !m.is_bot && m.user_id !== session.userId)
+    : undefined;
+  const contextAudioIds = contextPeer ? peerAudioStreamIds(
+    contextPeer.user_id, session.userId, callStatus === "connected" || callStatus === "calling",
+    !activeVoiceChannelId && callTopology === "p2p-mesh" ? peerUserId : null,
+    remoteStreams, remoteStreamMeta,
+  ) : [];
+  const contextAudio = contextAudioIds.map(id => audioPreference(streamAudioPrefs, id));
+  const peerPref = contextPeer ? peerAudioPrefs?.get(contextPeer.user_id) ?? DEFAULT_AUDIO_PREF : DEFAULT_AUDIO_PREF;
+  const contextVolume = contextAudio.length ? Math.round(contextAudio.reduce((sum, p) => sum + p.volume, 0) / contextAudio.length * 100) : Math.round(peerPref.volume * 100);
+  const contextMuted = contextAudio.length ? contextAudio.every(p => p.muted) : peerPref.muted;
+  const contextIsUser = ctxMenuState?.kind === "user" || ctxMenuState?.kind === "dm";
+  const contextHasAudio = Boolean(contextPeer && (setPeerAudioPreference || (contextAudioIds.length > 0 && setStreamAudioPrefs)));
+  const changeContextAudio = (change: AudioChange) => {
+    if (!contextPeer) return;
+    if (setPeerAudioPreference) setPeerAudioPreference(contextPeer.user_id, change);
+    else setStreamAudioPrefs?.(prev => updatePeerAudio(prev, contextAudioIds, change));
+  };
+  const contextIsPanel = ctxMenuState?.kind === "user" || (ctxMenuState?.kind === "dm" && contextHasAudio);
+  const contextPortal = contextIsUser ? ctxMenuState?.trigger?.closest("dialog[open]") : null;
+
+  useEffect(() => {
+    if (!contextIsUser || !ctxMenuState) return;
+    if (!contextPeer || (ctxMenuState.trigger && !ctxMenuState.trigger.isConnected)) closeCtxMenu(false);
+  }, [contextIsUser, ctxMenuState, contextPeer, closeCtxMenu, activeChannelId]);
+  // Close the previous channel/account's context before paint, not in a
+  // passive mount effect that can erase the first genuine user interaction.
+  useLayoutEffect(() => {
+    closeCtxMenu(false);
+  }, [activeChannelId, session.userId, session.deviceId, session.token, closeCtxMenu]);
+  useEffect(() => {
+    if (!contextPortal) return;
+    const close = () => closeCtxMenu(false);
+    contextPortal.addEventListener("close", close);
+    return () => contextPortal.removeEventListener("close", close);
+  }, [contextPortal, closeCtxMenu]);
+
   const renderRosterContent = () => (
     <section className="nav-group" id="members">
       <div className="roster-head">
@@ -1576,6 +1796,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     <button
                       type="button"
                       className={`nav-item roster-member${isOnline ? "" : " offline"}`}
+                      {...participantContextProps(m.user_id)}
                       onClick={() => {
                         setMembersDrawerOpen(false);
                         if (isSelf) setProfileOpen(true);
@@ -2220,13 +2441,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                           {participants.slice(0, 5).map((p) => {
                             const mem = members.find((m) => m.user_id === p.user_id);
                             return (
-                              <TemplateAvatar
-                                key={p.device_id}
-                                member={mem}
-                                className="voice-avatar"
-                                title={memberDisplayName(mem, p.user_id.slice(0, 8))}
-                                speaking={p.speaking}
-                              />
+                              <span key={p.device_id} className="voice-context-avatar" aria-label={memberDisplayName(mem, p.user_id.slice(0, 8))} {...participantContextProps(p.user_id)}>
+                                <TemplateAvatar member={mem} className="voice-avatar" title={memberDisplayName(mem, p.user_id.slice(0, 8))} speaking={p.speaking} />
+                              </span>
                             );
                           })}
                           {participants.length > 5 && (
@@ -2250,7 +2467,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                           participants.map((p) => {
                             const mem = members.find((m) => m.user_id === p.user_id);
                             return (
-                              <div key={p.device_id} className="voice-detail-item" role="listitem">
+                              <div key={p.device_id} className="voice-detail-item" role="listitem" {...participantContextProps(p.user_id)}>
                                 <TemplateAvatar member={mem} className="voice-avatar" speaking={p.speaking} />
                                 <span>
                                   {p.user_id === session.userId
@@ -2278,11 +2495,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <h2 id="direct-heading">{t("workspace.nav.direct")}</h2>
               <div id="direct-list">
                 {filteredHumanPeers.map((peer) => {
-                  const existingDm = dmChannels.find(
-                    (c) =>
-                      (c.allowed_users || []).includes(peer.user_id) ||
-                      (c.dm_peer_key || "").includes(peer.user_id),
-                  );
+                  const existingDm = findDirectChannel(dmChannels, session.userId, peer.user_id);
+                  const projected = existingDm ? chooseDirectPreview(
+                    directPreviews.get(existingDm.channel_id), directMessagePreviews?.get(existingDm.channel_id), session.userId
+                  ) : { status: "empty" } as const;
+                  const last = projected.status === "ready" ? projected.message : undefined;
+                  const preview = last ? formatMessagePreview(last, members, t).replace(/\s+/g, " ").trim() : "";
+                  const ownPrefix = preview && last?.sender_user_id === session.userId ? t("workspace.dm.previewOwn") + " " : "";
+                  const subtitle = preview || t(projected.status === "empty" ? "workspace.dm.previewEmpty" : "workspace.dm.previewUnavailable");
                   const isCurrent = Boolean(existingDm && activeChannelId === existingDm.channel_id);
                   const unread = existingDm ? unreadByChannel[existingDm.channel_id] || 0 : 0;
                   const touchHandlers = makeTouchLongPressHandlers((x, y, el) => ({
@@ -2322,7 +2542,12 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       {...touchHandlers}
                     >
                       <TemplateAvatar member={peer} className="member-avatar" showStatus />
-                      <span>{memberDisplayName(peer)}</span>
+                      <span className="dm-nav-meta">
+                        <span className="dm-nav-name">{memberDisplayName(peer)}</span>
+                        <span className="nav-subtitle-text" title={ownPrefix + subtitle}>
+                          {ownPrefix && <strong className="dm-preview-prefix">{ownPrefix}</strong>}{subtitle}
+                        </span>
+                      </span>
                     </button>
                   );
                 })}
@@ -2538,6 +2763,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
           {/* Call Surface (inline when docked inside active room/DM, or magnetic draggable PiP) */}
           <TemplateCallSurface
+            key={session.userId}
+            placementAccountId={session.userId}
             callStatus={callStatus}
             callTopology={callTopology}
             activeVoiceChannelId={activeVoiceChannelId}
@@ -2559,7 +2786,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             screenStream={screenStream}
             remoteStreams={remoteStreams}
             remoteStreamMeta={remoteStreamMeta}
+            participantContextProps={participantContextProps}
             streamAudioPrefs={streamAudioPrefs}
+            audioStreamOwners={audioStreamOwners}
+            peerAudioPrefs={peerAudioPrefs}
             setStreamAudioPrefs={setStreamAudioPrefs}
             streamStats={streamStats}
             packetLossPct={packetLossPct}
@@ -2572,7 +2802,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             onShowPip={() => setCallPipHidden(false)}
             onReturnFromHiddenBar={() => {
               setCallDetached(false);
-              setCallPipHidden(false);
+              setCallPipHidden(true);
               if (activeVoiceChannelId) onSelectChannel(activeVoiceChannelId);
               else if (peerUserId) void onOpenOrCreateDM(peerUserId);
             }}
@@ -2590,7 +2820,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             }}
             onReturnToChat={() => {
               setCallDetached(false);
-              setCallPipHidden(false);
+              setCallPipHidden(true);
               if (activeVoiceChannelId) onSelectChannel(activeVoiceChannelId);
               else if (peerUserId) void onOpenOrCreateDM(peerUserId);
             }}
@@ -3030,6 +3260,15 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
           {/* COMPOSER FOOTER */}
           <footer className="foot">
+            {(latestMissing || latestLoading || showLatest && messages.length > 0) && (
+              <button type="button" id="hc-jump-latest" disabled={latestLoading} aria-busy={latestLoading}
+                title={latestError ? t("workspace.history.latestRetry") : undefined}
+                onClick={() => void navigateLatest()}>
+                <TIcon id="down" /><span>{latestLoading ? t("workspace.history.loading") : latestError
+                  ? t("workspace.history.latestRetry") : unreadBelow > 0
+                    ? formatCoreMessage(t, "workspace.history.newBelow", {count: unreadBelow}) : t("workspace.history.latest")}</span>
+              </button>
+            )}
             {activeUploadProgress && (
               <div
                 id="chat-upload-progress"
@@ -3277,9 +3516,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                   setSlashDismissed(false);
                   setDraft(e.target.value);
                   onComposerTyping();
-                  const el = e.currentTarget;
-                  el.style.height = "auto";
-                  el.style.height = `${Math.min(140, el.scrollHeight)}px`;
+
                 }}
                 onKeyDown={(e) => {
                   if (slashMenuOpen) {
@@ -3398,13 +3635,17 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       </div>
 
       {/* UNIFIED CONTEXT MENU (HC-09: messages, text channels, DMs, voice rooms) */}
-      {ctxMenuState && (
+      {ctxMenuState && ((menu: React.ReactElement) => contextPortal ? createPortal(menu, contextPortal) : menu)(
         <div
           ref={ctxMenuRef}
           id="ctx-menu"
           className="ctx-menu"
-          role="menu"
-          aria-label={t("workspace.context.actions")}
+          role={contextIsPanel ? "dialog" : "menu"}
+          popover={contextIsUser && typeof HTMLElement !== "undefined" && "showPopover" in HTMLElement.prototype ? "manual" : undefined}
+          aria-label={contextIsPanel && contextPeer ? memberDisplayName(contextPeer) : t("workspace.context.actions")}
+          onBlur={e => {
+            if (contextIsPanel && e.relatedTarget instanceof Node && !e.currentTarget.contains(e.relatedTarget)) closeCtxMenu(false);
+          }}
           style={{
             position: "fixed",
             left: `${ctxMenuCoords?.left ?? Math.max(8, ctxMenuState.x)}px`,
@@ -3420,6 +3661,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               closeCtxMenu(true);
               return;
             }
+            if (contextIsPanel) return;
             if (e.key === "Tab") {
               closeCtxMenu(false);
               return;
@@ -3440,6 +3682,31 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             }
           }}
         >
+          {contextIsUser && contextHasAudio && (
+            <div className="ctx-user-audio" role="group" aria-label={t("workspace.context.peerAudio")}>
+              <label className="ctx-volume-label">
+                <span>{t("workspace.context.peerVolume")}</span><span className="ctx-volume-value">{contextVolume}%</span>
+                <input type="range" min={0} max={100} step={1} value={contextVolume}
+                  aria-label={t("workspace.context.peerVolume")}
+                  style={{ "--ctx-volume": contextVolume + "%" } as React.CSSProperties}
+                  onChange={e => changeContextAudio({ volume: Number(e.target.value) / 100 })} />
+              </label>
+              <button type="button" className="ctx-peer-mute" aria-pressed={contextMuted}
+                title={t("workspace.context.localOnly")}
+                onClick={() => changeContextAudio({ muted: !contextMuted })}>
+                {t(contextMuted ? "workspace.context.peerUnmute" : "workspace.context.peerMute")}
+              </button>
+            </div>
+          )}
+          {ctxMenuState.kind === "user" && contextPeer && (
+            <>
+              <div className="ctx-menu-heading">{memberDisplayName(contextPeer)}</div>
+              <button type="button" onClick={() => {
+                closeCtxMenu(false); setMembersDrawerOpen(false); setVoiceDialogRoom(null); setNavOpenMobile(false);
+                void onOpenOrCreateDM(contextPeer.user_id);
+              }}>{t("workspace.context.directMessage")}</button>
+            </>
+          )}
           {ctxMenuState.kind === "message" && (
             <>
               <div className="ctx-emoji-row" role="group" aria-label={t("workspace.context.reactions")}>
@@ -3648,7 +3915,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <div className="ctx-menu-heading">{memberDisplayName(ctxMenuState.peer)}</div>
               <button
                 type="button"
-                role="menuitem"
+                role={contextIsPanel ? undefined : "menuitem"}
                 onClick={() => {
                   closeCtxMenu(false);
                   void onOpenOrCreateDM(ctxMenuState.peer.user_id);
@@ -3659,7 +3926,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               </button>
               <button
                 type="button"
-                role="menuitem"
+                role={contextIsPanel ? undefined : "menuitem"}
                 onClick={() => {
                   closeCtxMenu(false);
                   void onOpenOrCreateDM(ctxMenuState.peer.user_id).then(() => setSearchOpen(true));
@@ -3670,7 +3937,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               </button>
               <button
                 type="button"
-                role="menuitem"
+                role={contextIsPanel ? undefined : "menuitem"}
                 onClick={() => {
                   closeCtxMenu(false);
                   void onOpenOrCreateDM(ctxMenuState.peer.user_id).then(() => setPinsOpen(true));
@@ -3681,7 +3948,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               </button>
               <button
                 type="button"
-                role="menuitem"
+                role={contextIsPanel ? undefined : "menuitem"}
                 onClick={() => {
                   const key = ctxMenuState.channel?.channel_id || `dm:${ctxMenuState.peer.user_id}`;
                   const wasMuted = mutedChannels.has(key);
@@ -3697,7 +3964,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               </button>
               <button
                 type="button"
-                role="menuitem"
+                role={contextIsPanel ? undefined : "menuitem"}
                 onClick={() => {
                   const name = memberDisplayName(ctxMenuState.peer);
                   closeCtxMenu(false);
@@ -3943,6 +4210,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         participants={voiceDialogRoom ? voiceRooms[voiceDialogRoom.channel_id] || [] : []}
         members={members}
         selfUserId={session.userId}
+        participantContextProps={participantContextProps}
         onJoin={(cid) => {
           setCallDetached(false);
           onSelectChannel(cid);

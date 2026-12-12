@@ -35,6 +35,11 @@ import { runWorkspaceComposerLocalizationFlow } from "./workspace-composer-local
 import { runWorkspaceDmLocalizationFlow } from "./workspace-dm-localization";
 import { runWorkspaceSlashLocalizationFlow } from "./workspace-slash-localization";
 import { runWorkspaceRosterLocalizationFlow } from "./workspace-roster-localization";
+import { runRC9ParticipantAudioFlow } from "./rc9-participant-audio";
+import { runRC9PeerContextFlow } from "./rc9-peer-context";
+import { runRC9ColdPreviewFlow } from "./rc9-cold-previews";
+import { runRC9LatestHistoryFlow } from "./rc9-latest-history";
+import { runScrollPreferencesFlow, mountRC9WheelBoundaryFixture } from "./scroll-preferences";
 import { runWorkspaceHistoryLocalizationFlow } from "./workspace-history-localization";
 import { runWorkspaceReceiptLocalizationFlow } from "./workspace-receipt-localization";
 import { runWorkspaceReplyMediaLocalizationFlow } from "./workspace-reply-media-localization";
@@ -47,6 +52,10 @@ import { runNavigationLocalizationFlow } from "./navigation-localization";
 import { runHeaderLocalizationFlow } from "./header-localization";
 import { runRailLocalizationFlow } from "./rail-localization";
 import { runTransientLocalizationFlow } from "./transient-localization";
+import { runRC9StudioLayoutFlow, mountRC9StudioResizeFixture } from "./rc9-studio-layout";
+import { runRC9ComposerLayoutFlow } from "./rc9-composer-layout";
+import { runRC9IncomingCallFlow, mountRC9IncomingDragFixture } from "./rc9-incoming-call";
+import { runRC9CallIslandFlow, mountRC9IslandDragFixture } from "./rc9-call-island";
 import { runCallSurfaceLocalizationFlow } from "./call-surface-localization";
 
 import { TypingIndicatorBar } from "../../src/components/chat/TypingIndicatorBar";
@@ -65,6 +74,19 @@ import { clearSessionClientStorage } from "../../src/lib/session-cleanup";
 declare global {
   interface Window {
     runClientFlowsE2E?: () => Promise<{ ok: boolean; checks: string[]; cryptoWireResponse: WireFixture }>;
+    runRC9ScrollPreferencesE2E?: () => Promise<string[]>;
+    mountRC9WheelBoundaryFixture?: () => void;
+    runRC9LatestHistoryE2E?: () => Promise<string[]>;
+    runRC9ColdPreviewE2E?: () => Promise<string[]>;
+    runRC9PeerContextE2E?: () => Promise<string[]>;
+    runRC9ParticipantAudioE2E?: () => Promise<string[]>;
+    runRC9CallIslandE2E?: () => Promise<string[]>;
+    runRC9IncomingCallE2E?: () => Promise<string[]>;
+    mountRC9IncomingDragFixture?: (accountId?: string) => Promise<void>;
+    runRC9ComposerLayoutE2E?: (fallback?: boolean) => Promise<string[]>;
+    runRC9StudioLayoutE2E?: (savedHeight?: boolean) => Promise<string[]>;
+    mountRC9StudioResizeFixture?: () => Promise<void>;
+    mountRC9IslandDragFixture?: (accountId?: string, team?: boolean) => Promise<void>;
     unmountClientFlowsFixture?: () => void;
   }
 }
@@ -114,6 +136,19 @@ function App() {
       throw new Error(`Timed out waiting for ${label}`);
     };
 
+    window.runRC9ScrollPreferencesE2E = runScrollPreferencesFlow;
+    window.mountRC9WheelBoundaryFixture = mountRC9WheelBoundaryFixture;
+    window.runRC9LatestHistoryE2E = runRC9LatestHistoryFlow;
+    window.runRC9ColdPreviewE2E = runRC9ColdPreviewFlow;
+    window.runRC9PeerContextE2E = runRC9PeerContextFlow;
+    window.runRC9ParticipantAudioE2E = runRC9ParticipantAudioFlow;
+    window.runRC9CallIslandE2E = runRC9CallIslandFlow;
+    window.runRC9IncomingCallE2E = runRC9IncomingCallFlow;
+    window.mountRC9IncomingDragFixture = mountRC9IncomingDragFixture;
+    window.runRC9ComposerLayoutE2E = runRC9ComposerLayoutFlow;
+    window.runRC9StudioLayoutE2E = runRC9StudioLayoutFlow;
+    window.mountRC9StudioResizeFixture = mountRC9StudioResizeFixture;
+    window.mountRC9IslandDragFixture = mountRC9IslandDragFixture;
     window.runClientFlowsE2E = async () => {
       const { checks, response: cryptoWireResponse } = await runCryptoWireExchange();
       checks.push(...await runModuleContributionFlow());
@@ -151,6 +186,11 @@ function App() {
       checks.push(...await runWorkspaceSlashLocalizationFlow());
       checks.push(...await runWorkspaceRosterLocalizationFlow());
       checks.push(...await runWorkspaceHistoryLocalizationFlow());
+      checks.push(...await runScrollPreferencesFlow());
+      checks.push(...await runRC9LatestHistoryFlow());
+      checks.push(...await runRC9ColdPreviewFlow());
+      checks.push(...await runRC9PeerContextFlow());
+      checks.push(...await runRC9ParticipantAudioFlow());
       checks.push(...await runWorkspaceReceiptLocalizationFlow());
       checks.push(...await runWorkspaceReplyMediaLocalizationFlow());
       checks.push(...await runWorkspaceBodyLocalizationFlow());
@@ -163,6 +203,10 @@ function App() {
       checks.push(...await runRailLocalizationFlow());
       checks.push(...await runTransientLocalizationFlow());
       checks.push(...await runCallSurfaceLocalizationFlow());
+      checks.push(...await runRC9CallIslandFlow());
+      checks.push(...await runRC9IncomingCallFlow());
+      checks.push(...await runRC9ComposerLayoutFlow());
+      checks.push(...await runRC9StudioLayoutFlow());
 
       // 1. Typing indicator bar renders active typers and hides when cleared
       stateRef.current.setTypingNames(["alice"]);

@@ -25,14 +25,33 @@ import { SignedWidgetInstaller, type SignedWidgetInstall } from "./SignedWidgetI
 import { SignedWidgetActivation } from "./SignedWidgetActivation";
 import type { WidgetActivationConsent } from "@/modules/widget-activation";
 
+import { resolveScrollLevel, scrollPreferencePatch, isScrollLevel, SCROLL_PROFILES, type ScrollLevel } from "@/lib/scroll-preferences";
+
 export interface TemplateUIPrefs {
   layout: "team" | "focus" | "tabs";
   compact: boolean;
   seasonal: boolean;
   smoothScroll: boolean;
+  scrollLevel?: ScrollLevel;
   enterToSend: boolean;
   quietByDefault: boolean;
   sounds: boolean;
+}
+
+export function ScrollPreferenceSelect({ prefs, onChange }: {
+  prefs: Pick<TemplateUIPrefs, "smoothScroll" | "scrollLevel">;
+  onChange: (level: ScrollLevel) => void;
+}) {
+  const t = useCoreMessages();
+  return (
+    <select id="profile-smooth" aria-label={t("settings.appearance.smoothScroll")} value={resolveScrollLevel(prefs)} onChange={(e) => {
+      if (isScrollLevel(e.target.value)) onChange(e.target.value);
+    }}>
+      {(Object.keys(SCROLL_PROFILES) as ScrollLevel[]).map(level => (
+        <option key={level} value={level}>{t(`settings.appearance.scrollLevel.${level}`)}</option>
+      ))}
+    </select>
+  );
 }
 
 export function StudioDialog({
@@ -52,6 +71,12 @@ export function StudioDialog({
 }) {
   const ref = useRef<HTMLDialogElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
+  const backdropDownRef = useRef(false);
+  const outsideDialog = (e: React.MouseEvent<HTMLDialogElement> | React.PointerEvent<HTMLDialogElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return e.target === e.currentTarget &&
+      (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom);
+  };
 
   useEffect(() => {
     const dlg = ref.current;
@@ -66,6 +91,7 @@ export function StudioDialog({
         } catch {}
       }
     } else {
+      backdropDownRef.current = false;
       if (dlg.open) dlg.close();
       const prev = triggerRef.current;
       triggerRef.current = null;
@@ -87,8 +113,17 @@ export function StudioDialog({
         // Ignore its native event, including one queued before a reopen.
         if (open && !e.currentTarget.open) onClose();
       }}
-      onClick={(e) => {
-        if (e.target === ref.current) onClose();
+      onPointerDownCapture={e => {
+        if (e.isPrimary) backdropDownRef.current = e.button === 0 && outsideDialog(e);
+      }}
+      onPointerCancelCapture={e => { if (e.isPrimary) backdropDownRef.current = false; }}
+      onClick={e => {
+        // A resize or selection gesture may end outside the dialog after
+        // releasing capture. Only an actual backdrop press AND release
+        // dismisses the modal, not a retargeted click from inside it.
+        const dismiss = backdropDownRef.current && outsideDialog(e);
+        backdropDownRef.current = false;
+        if (dismiss) onClose();
       }}
     >
       {open ? children : null}
@@ -413,12 +448,7 @@ export function SettingsDialog({
                     <strong>Плавная прокрутка</strong>
                     <small>Прокрутка колёсиком и переходы без рывков.</small>
                   </span>
-                  <input
-                    id="profile-smooth"
-                    type="checkbox"
-                    checked={draft.smoothScroll}
-                    onChange={(e) => setDraft({ ...draft, smoothScroll: e.target.checked })}
-                  />
+                  <ScrollPreferenceSelect prefs={draft} onChange={(level) => setDraft({ ...draft, ...scrollPreferencePatch(level) })} />
                 </label>
               </section>
 
@@ -2079,6 +2109,7 @@ export function VoiceRoomDialog({
   participants,
   members,
   selfUserId,
+  participantContextProps,
   onJoin,
   onClose,
 }: {
@@ -2086,6 +2117,7 @@ export function VoiceRoomDialog({
   participants: VoiceParticipant[];
   members: Member[];
   selfUserId: string;
+  participantContextProps?: (userId: string) => React.HTMLAttributes<HTMLElement>;
   onJoin: (channelId: string) => void;
   onClose: () => void;
 }) {
@@ -2117,7 +2149,7 @@ export function VoiceRoomDialog({
                 const mem = members.find((m) => m.user_id === p.user_id);
                 const name = memberDisplayName(mem, p.user_id.slice(0, 8));
                 return (
-                  <li key={p.device_id}>
+                  <li key={p.device_id} {...participantContextProps?.(p.user_id)}>
                     <TemplateAvatar member={mem} className="voice-avatar" speaking={p.speaking} />
                     <span>
                       {p.user_id === selfUserId ? formatCoreMessage(t, "dialogs.voiceRoom.self", {name}) : name}

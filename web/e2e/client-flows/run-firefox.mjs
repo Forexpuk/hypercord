@@ -203,28 +203,55 @@ try {
     body: JSON.stringify({ url: `http://127.0.0.1:${staticPort}/` }),
   });
 
-  const execution = await fetchJson(`${driverUrl}/session/${sessionId}/execute/async`, {
-    signal: AbortSignal.timeout(90_000),
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      script: [
-        "const done = arguments[arguments.length - 1];",
-        "const wait = async () => {",
-        "  for (let attempt = 0; attempt < 100; attempt += 1) {",
-        "    if (window.runClientFlowsE2E) return await window.runClientFlowsE2E();",
-        "    await new Promise((resolve) => setTimeout(resolve, 50));",
-        "  }",
-        "  throw new Error(`E2E harness did not load: ${JSON.stringify({ body: document.body.innerText, errors: window.__clientFlowsErrors })}`);",
-        "};",
-        "wait().then(done).catch((error) => done({ error: `${error?.message || error}\\n${error?.stack || ''}` }));",
-      ].join("\n"),
-      args: [],
-    }),
+  // AudioContext requires an actual user activation in Firefox. Exercise a
+  // trusted WebDriver click rather than disabling the browser's autoplay policy.
+  const activation = await fetchJson(`${driverUrl}/session/${sessionId}/execute/sync`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ script: `
+      const button = document.createElement("button");
+      button.id = "client-flow-audio-activation";
+      button.textContent = "Start client-flow tests";
+      button.style.cssText = "position:fixed;top:8px;left:8px;z-index:2147483647";
+      button.addEventListener("click", () => button.remove(), {once:true});
+      document.body.appendChild(button);
+      return button;
+    `, args: [] }),
   });
-  const result = execution.value;
+  const activationId = activation.value?.["element-6066-11e4-a52e-4f735466cecf"];
+  if (!activationId) throw new Error("Missing browser activation element");
+  await fetchJson(`${driverUrl}/session/${sessionId}/element/${activationId}/click`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+  });
+  // Keep the WebDriver command channel available for a trusted gesture when
+  // the audio fixture requests it, rather than relying on a stale activation
+  // from the beginning of the suite. The overall deadline is unchanged.
+  const execute = async script => (await fetchJson(`${driverUrl}/session/${sessionId}/execute/sync`, {
+    method: "POST", headers: {"content-type": "application/json"},
+    body: JSON.stringify({script,args:[]}),
+  })).value;
+  const harnessDeadline = Date.now()+5000;
+  while (!await execute("return typeof window.runClientFlowsE2E === 'function'")) {
+    if (Date.now()>=harnessDeadline) throw new Error("E2E harness did not load");
+    await sleep(50);
+  }
+  await execute(`
+    window.runClientFlowsE2E().then(result => { window.__clientFlowsResult=result; },
+      error => { window.__clientFlowsResult={error:String(error?.message||error)+"\\n"+String(error?.stack||"")}; });
+  `);
+  const deadline=Date.now()+60_000;
+  let result;
+  while(Date.now()<deadline) {
+    const status=await execute("return {result:window.__clientFlowsResult??null,activation:document.getElementById('rc9-activate-audio')}");
+    if(status.result) { result=status.result; break; }
+    const id=status.activation?.["element-6066-11e4-a52e-4f735466cecf"];
+    if(id) await fetchJson(`${driverUrl}/session/${sessionId}/element/${id}/click`, {
+      method:"POST",headers:{"content-type":"application/json"},body:"{}",
+    });
+    await sleep(100);
+  }
+  if(!result) throw new Error("Client-flow suite exceeded 60 second deadline");
   if (!result || result.error || result.ok !== true) {
-    throw new Error(result?.error ?? `Unexpected browser result: ${JSON.stringify(execution)}`);
+    throw new Error(result?.error ?? `Unexpected browser result: ${JSON.stringify(result)}`);
   }
 
   await fetchJson(`${driverUrl}/session/${sessionId}/execute/sync`, {

@@ -13,8 +13,10 @@ import {
 } from "@/lib/crypto";
 import { getAndroidBridge } from "@/lib/sound";
 import type { ChatMessage, Member, PollData, PollVote, Reaction, TodoCheck } from "@/lib/chat-types";
+import { useDirectMessagePreviews } from "@/hooks/useDirectMessagePreviews";
+import { decodeDirectPreviewResponse } from "@/lib/direct-message-previews";
 import { useBoundedChatMessages } from "@/lib/use-bounded-chat-messages";
-import { mergeChatHistoryWindow, MAX_CHAT_MESSAGES_PER_CHANNEL } from "@/lib/chat-message-window";
+import { mergeChatHistoryWindow, replaceLatestChatHistoryWindow, MAX_CHAT_MESSAGES_PER_CHANNEL } from "@/lib/chat-message-window";
 import { captureChatScrollAnchor, restoreChatScrollAnchor } from "@/lib/chat-scroll-anchor";
 import {
   FILE_V2_PLAIN_CHUNK_BYTES,
@@ -206,13 +208,28 @@ export function useChatMessages({
   const membersRef = useRef<Member[]>(members);
   membersRef.current = members;
 
-  const { messages, messagesRef, setMessages, setRawMessages } = useBoundedChatMessages<ChatMessage>(activeChannelRef);
+  const { messages, messagesRef, setMessages: setBoundedMessages, setRawMessages } = useBoundedChatMessages<ChatMessage>(activeChannelRef);
+  // An explicit replacement must not overwrite live edits, deletes, or arrivals
+  // received while its snapshot was in flight (including deferred arrivals).
+  const historyMutationRef = useRef(0);
+  // Only callers with a known, strictly channel-local update may narrow
+  // invalidation. Unknown mutations remain conservative.
+  const setMessages = useCallback((update: React.SetStateAction<ChatMessage[]>, channelId?: string) => {
+    if (!channelId || channelId === activeChannelRef.current) historyMutationRef.current++;
+    setBoundedMessages(update);
+  }, [setBoundedMessages, activeChannelRef]);
 
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [editingMsg, setEditingMsg] = useState<ChatMessage | null>(null);
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [hasMoreByChannel, setHasMoreByChannel] = useState<Record<string, boolean>>({});
-  const [hasNewerByChannel, setHasNewerByChannel] = useState<Record<string, boolean>>({});
+  const [hasNewerByChannel, setHasNewerState] = useState<Record<string, boolean>>({});
+  const setHasNewerByChannel = useCallback((update: React.SetStateAction<Record<string, boolean>>, channelId?: string) => {
+    if (!channelId || channelId === activeChannelRef.current) historyMutationRef.current++;
+    setHasNewerState(update);
+  }, [activeChannelRef]);
+  const hasNewerRef = useRef(hasNewerByChannel);
+  hasNewerRef.current = hasNewerByChannel;
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [loadingNewer, setLoadingNewer] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -235,6 +252,16 @@ export function useChatMessages({
   const isAtBottomRef = useRef(true);
   const feedRef = useRef<HTMLDivElement | null>(null);
   const feedContentRef = useRef<HTMLDivElement | null>(null);
+  useIsomorphicLayoutEffect(() => {
+    historyMutationRef.current++;
+    setUnreadBelow(0);
+  }, [activeChannelId, session?.token, session?.userId, session?.deviceId]);
+  useIsomorphicLayoutEffect(() => {
+    if (hasNewerByChannel[activeChannelId]) {
+      isAtBottomRef.current = false;
+      setIsAtBottom(false);
+    }
+  }, [hasNewerByChannel, activeChannelId]);
   const virtualizedMessageListRef = useRef<VirtualizedMessageListHandle | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const msgRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -291,7 +318,7 @@ export function useChatMessages({
           const maxScroll = Math.max(0, feed.scrollHeight - feed.clientHeight);
           const clampedTop = Math.min(targetTop, maxScroll);
           scrollElementInstant(feed, clampedTop);
-          const nowAtBottom = maxScroll - clampedTop <= 48;
+          const nowAtBottom = maxScroll - clampedTop <= 48 && !hasNewerRef.current[channelId];
           isAtBottomRef.current = nowAtBottom;
           setIsAtBottom(nowAtBottom);
           if (nowAtBottom) setUnreadBelow(0);
@@ -300,9 +327,10 @@ export function useChatMessages({
         }
       }
       scrollElementInstant(feed, feed.scrollHeight);
-      isAtBottomRef.current = true;
-      setIsAtBottom(true);
-      setUnreadBelow(0);
+      const atLatest = !hasNewerRef.current[channelId];
+      isAtBottomRef.current = atLatest;
+      setIsAtBottom(atLatest);
+      if (atLatest) setUnreadBelow(0);
       releaseRestore();
     },
     [],
@@ -548,6 +576,10 @@ export function useChatMessages({
     };
   }, []);
 
+  const { directMessagePreviews, invalidateDirectPreview, beginDirectPreviewHistory } = useDirectMessagePreviews({
+    session, sessionRef, channels, wsConnected, apiFetch, decodeWireMessage,
+  });
+
   const toggleTodoItem = useCallback(
     (messageId: string, itemIndex: number, done: boolean) => {
       sendWsEvent(wsRef.current, "msg.todo.toggle", {
@@ -567,14 +599,16 @@ export function useChatMessages({
   );
 
   const loadChannelMessages = useCallback(
-    async (channelId: string, cursorSeq = 0, tok?: string, direction: "older" | "newer" = "older") => {
+    async (channelId: string, cursorSeq = 0, tok?: string, direction: "older" | "newer" = "older", explicitLatest = false, signal?: AbortSignal) => {
       const sess = sessionRef.current;
-      if (!sess) return;
+      if (!sess || signal?.aborted) return false;
       const requestDirection = direction === "newer" && cursorSeq > 0 ? "newer" : "older";
       const isPagination = cursorSeq > 0;
       const loadKey = `${channelId}:${requestDirection}`;
-      if (historyLoadsRef.current.has(loadKey)) return;
+      if (historyLoadsRef.current.has(loadKey) || (explicitLatest && historyLoadsRef.current.has(`${channelId}:newer`))) return false;
       historyLoadsRef.current.add(loadKey);
+      const startMutation = historyMutationRef.current;
+      const commitPreview = !isPagination ? beginDirectPreviewHistory(channelId) : null;
       if (isPagination) {
         if (requestDirection === "older") setLoadingOlder(true);
         else setLoadingNewer(true);
@@ -585,14 +619,38 @@ export function useChatMessages({
         const cursorParam = requestDirection === "newer" ? "after_seq" : "before_seq";
         const res = await apiFetch(
           `/api/messages?channel_id=${encodeURIComponent(channelId)}&${cursorParam}=${cursorSeq}&limit=50`,
-          {},
+          { signal },
           tok,
         );
         const current = sessionRef.current;
-        if (!current || current.token !== sess.token || current.userId !== sess.userId || current.deviceId !== sess.deviceId) return;
+        if (signal?.aborted || !current || current.token !== sess.token || current.userId !== sess.userId || current.deviceId !== sess.deviceId || (explicitLatest && (activeChannelRef.current !== channelId || historyMutationRef.current !== startMutation))) return false;
+        if (explicitLatest && (!Array.isArray(res.messages) || res.messages.some(raw =>
+          !raw || typeof raw !== "object" || raw.channel_id !== channelId ||
+          typeof raw.seq !== "number" || !Number.isSafeInteger(raw.seq) || raw.seq <= 0 ||
+          typeof raw.message_id !== "string" || !raw.message_id))) return false;
         const arr = (res.messages || []) as Record<string, unknown>[];
         // A key reconciliation can complete while the history request is in flight.
         const decoded = arr.map((r) => decodeWireMessage(r, current.bundle)).filter(Boolean) as ChatMessage[];
+        const mode = isPagination ? requestDirection : "latest";
+        const existingChannelMessages = messagesRef.current.filter((message) => message.channel_id === channelId);
+        const initialCacheDisjoint =
+          !isPagination &&
+          existingChannelMessages.length > 0 &&
+          decoded.length > 0 &&
+          !decoded.some((message) =>
+            existingChannelMessages.some((existing) => existing.message_id === message.message_id),
+          );
+        const mergeWindow = (previous: ChatMessage[], incoming: ChatMessage[]) =>
+          explicitLatest ? replaceLatestChatHistoryWindow(previous, incoming, channelId)
+            : mergeChatHistoryWindow(previous, incoming, channelId, mode);
+        const projectedWindow = mergeWindow(
+          messagesRef.current,
+          decoded.map((message) => ({ ...message, delivery_status: "sent" as const })),
+        );
+        if (explicitLatest && arr.length) {
+          const newest = arr.reduce((latest, item) => Number(item.seq) > Number(latest.seq) ? item : latest);
+          if (!projectedWindow.messages.some(m => m.channel_id === channelId && m.message_id === newest.message_id && m.seq === newest.seq)) return false;
+        }
         if (decoded.length > 0) {
           onMessagesLoaded?.(decoded);
         }
@@ -626,21 +684,6 @@ export function useChatMessages({
             }),
           );
         }
-        const mode = isPagination ? requestDirection : "latest";
-        const existingChannelMessages = messagesRef.current.filter((message) => message.channel_id === channelId);
-        const initialCacheDisjoint =
-          !isPagination &&
-          existingChannelMessages.length > 0 &&
-          decoded.length > 0 &&
-          !decoded.some((message) =>
-            existingChannelMessages.some((existing) => existing.message_id === message.message_id),
-          );
-        const projectedWindow = mergeChatHistoryWindow(
-          messagesRef.current,
-          decoded.map((message) => ({ ...message, delivery_status: "sent" as const })),
-          channelId,
-          mode,
-        );
         if (res.read_states && typeof res.read_states === "object") {
           setReadUpToByChannelPeer((prev) => {
             const cur = { ...(prev[channelId] || {}) };
@@ -652,20 +695,19 @@ export function useChatMessages({
           });
         }
         setRawMessages((prev) =>
-          mergeChatHistoryWindow(
-            prev,
-            decoded.map((message) => ({ ...message, delivery_status: "sent" as const })),
-            channelId,
-            mode,
-          ).messages,
+          mergeWindow(prev, decoded.map((message) => ({ ...message, delivery_status: "sent" as const }))).messages,
         );
         if (requestDirection === "older" && isPagination) {
           setHasMoreByChannel((prev) => ({ ...prev, [channelId]: Boolean(res.has_more) }));
           if (projectedWindow.trimmedNewer) {
+            if (activeChannelRef.current === channelId) {
+              isAtBottomRef.current = false;
+              setIsAtBottom(false);
+            }
             setHasNewerByChannel((prev) => ({ ...prev, [channelId]: true }));
           }
           requestAnimationFrame(() => {
-            restoreChatScrollAnchor(feedRef.current, scrollAnchor, (messageId) => msgRefs.current[messageId]);
+            if (activeChannelRef.current === channelId) restoreChatScrollAnchor(feedRef.current, scrollAnchor, (messageId) => msgRefs.current[messageId]);
           });
         } else if (requestDirection === "newer" && isPagination) {
           setHasNewerByChannel((prev) => ({ ...prev, [channelId]: Boolean(res.has_more) }));
@@ -686,22 +728,35 @@ export function useChatMessages({
           }));
           setHasNewerByChannel((prev) => ({
             ...prev,
-            [channelId]: initialCacheDisjoint,
+            [channelId]: explicitLatest ? false : initialCacheDisjoint,
           }));
-          requestAnimationFrame(() => {
+          if (!explicitLatest) requestAnimationFrame(() => {
             if (activeChannelRef.current === channelId) {
               restoreChannelScrollInstant(channelId);
             }
           });
         }
+        if (commitPreview) {
+          const valid = Array.isArray(res.messages) && arr.every(raw =>
+            raw && typeof raw === "object" && raw.channel_id === channelId &&
+            typeof raw.seq === "number" && Number.isSafeInteger(raw.seq) && raw.seq > 0 &&
+            typeof raw.message_id === "string" && raw.message_id);
+          const newest = valid ? arr.reduce<Record<string, unknown> | undefined>((latest, item) =>
+            !latest || Number(item.seq) > Number(latest.seq) ? item : latest, undefined) : undefined;
+          commitPreview(valid
+            ? decodeDirectPreviewResponse({ messages: newest ? [newest] : [] }, channelId,
+                raw => decoded.find(item => item.message_id === raw.message_id) ?? null)
+            : { status: "unavailable" });
+        }
+        return true;
       } finally {
         historyLoadsRef.current.delete(loadKey);
         if (isPagination && requestDirection === "older") setLoadingOlder(false);
         if (isPagination && requestDirection === "newer") setLoadingNewer(false);
-        setInitialLoading(false);
+        if (!explicitLatest) setInitialLoading(false);
       }
     },
-    [apiFetch, decodeWireMessage, messagesRef, sessionRef, setRawMessages],
+    [apiFetch, decodeWireMessage, messagesRef, sessionRef, setRawMessages, setHasNewerByChannel, activeChannelRef, restoreChannelScrollInstant, beginDirectPreviewHistory],
   );
 
   const sendTextMessage = useCallback(
@@ -1653,16 +1708,16 @@ export function useChatMessages({
   );
 
   const readSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const handleFeedScroll = useCallback(() => {
+  const commitFeedScroll = useCallback((explicit = false) => {
     const feed = feedRef.current;
     const chId = activeChannelRef.current;
     if (!feed || !chId) return;
     const now = typeof performance !== "undefined" ? performance.now() : Date.now();
-    if (restoringScrollRef.current || now < suppressScrollSaveUntilRef.current) {
+    if (!explicit && (restoringScrollRef.current || now < suppressScrollSaveUntilRef.current)) {
       return;
     }
     const distFromBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
-    const atBottom = distFromBottom <= 48;
+    const atBottom = distFromBottom <= 48 && !hasNewerRef.current[chId];
     isAtBottomRef.current = atBottom;
     setIsAtBottom(atBottom);
     if (atBottom) setUnreadBelow(0);
@@ -1695,6 +1750,8 @@ export function useChatMessages({
       }, 150);
     }
   }, [activeChannelRef, syncVisibleReadReceipts]);
+  const handleFeedScroll = useCallback(() => commitFeedScroll(), [commitFeedScroll]);
+  const completeLatestNavigation = useCallback(() => commitFeedScroll(true), [commitFeedScroll]);
 
   useEffect(() => {
     if (!session || initialLoading || !activeChannelId) return;
@@ -1715,6 +1772,8 @@ export function useChatMessages({
 
   return {
     channels,
+    directMessagePreviews,
+    invalidateDirectPreview,
     setChannels,
     members,
     setMembers,
@@ -1768,6 +1827,7 @@ export function useChatMessages({
     toggleTodoItem,
     toggleReaction,
     loadChannelMessages,
+    completeLatestNavigation,
     loadAllFileMessages,
     handleFeedScroll,
     sendChannelRead,

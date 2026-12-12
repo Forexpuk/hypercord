@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ru" className="dark" data-layout="team" data-compact="false" data-smooth-scroll="true" data-season="off">
+    <html lang="ru" className="dark" data-layout="team" data-compact="false" data-smooth-scroll="true" data-scroll-level="medium" data-season="off">
       <body className="antialiased selection:bg-indigo-500/40">
         {children}
       </body>

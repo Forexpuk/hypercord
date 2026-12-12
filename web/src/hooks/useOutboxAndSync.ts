@@ -44,7 +44,7 @@ function sanitizeOutboxItems(value: unknown): OutboxItem[] {
 export interface UseOutboxAndSyncParams {
   wsRef: React.MutableRefObject<WebSocket | null>;
   forceReconnectRef: React.MutableRefObject<(() => void) | null>;
-  setMessages: React.Dispatch<React.SetStateAction<ChatMessage[]>>;
+  setMessages: (update: React.SetStateAction<ChatMessage[]>, channelId?: string) => void;
   sessionRef: React.MutableRefObject<SessionData | null>;
 }
 
@@ -86,7 +86,7 @@ export function useOutboxAndSync({
   }, []);
 
   const markMessageDelivered = useCallback(
-    (msgId: string, seq?: number) => {
+    (msgId: string, seq?: number, channelId?: string) => {
       if (!msgId) return;
       deliveredIdsRef.current.add(msgId);
       if (deliveredIdsRef.current.size > 500) {
@@ -102,7 +102,7 @@ export function useOutboxAndSync({
         persistOutbox(nextOutbox);
       }
       setMessages((prev) => {
-        const message = prev.find((item) => item.message_id === msgId);
+        const message = prev.find((item) => item.message_id === msgId && (!channelId || item.channel_id === channelId));
         if (!message) return prev;
         const resolvedSeq = seq && seq > 0 ? seq : message.seq;
         if (resolvedSeq && resolvedSeq > 0) {
@@ -113,9 +113,9 @@ export function useOutboxAndSync({
           });
         }
         return prev.map((item) =>
-          item.message_id === msgId ? { ...item, delivery_status: "sent" } : item,
+          item.message_id === msgId && (!channelId || item.channel_id === channelId) ? { ...item, delivery_status: "sent" } : item,
         );
-      });
+      }, channelId);
     },
     [persistOutbox, setMessages],
   );

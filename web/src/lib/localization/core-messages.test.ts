@@ -4,7 +4,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(674);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(692);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
       "call.common.decline",
       "call.common.hide",
@@ -54,6 +54,7 @@ describe("Embedded Core settings catalog", () => {
       "call.hiddenBar.jump",
       "call.hiddenBar.leaveChannel",
       "call.hiddenBar.micShort",
+      "call.hiddenBar.move",
       "call.hiddenBar.mutedShort",
       "call.hiddenBar.region",
       "call.hiddenBar.showPip",
@@ -218,12 +219,18 @@ describe("Embedded Core settings catalog", () => {
       "workspace.context.copyName",
       "workspace.context.copyText",
       "workspace.context.delete",
+      "workspace.context.directMessage",
       "workspace.context.edit",
       "workspace.context.joinVoice",
       "workspace.context.leaveVoice",
+      "workspace.context.localOnly",
       "workspace.context.mute",
       "workspace.context.open",
       "workspace.context.participants",
+      "workspace.context.peerAudio",
+      "workspace.context.peerMute",
+      "workspace.context.peerUnmute",
+      "workspace.context.peerVolume",
       "workspace.context.pin",
       "workspace.context.pins",
       "workspace.context.reaction",
@@ -257,8 +264,11 @@ describe("Embedded Core settings catalog", () => {
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("workspace.history.")).sort()).toEqual([
       "workspace.history.empty",
       "workspace.history.label",
+      "workspace.history.latest",
+      "workspace.history.latestRetry",
       "workspace.history.load",
       "workspace.history.loading",
+      "workspace.history.newBelow",
       "workspace.history.scroll",
       "workspace.history.typing",
     ]);
@@ -311,6 +321,9 @@ describe("Embedded Core settings catalog", () => {
       "workspace.dm.noticeDisabled",
       "workspace.dm.noticeEnabled",
       "workspace.dm.pinned",
+      "workspace.dm.previewEmpty",
+      "workspace.dm.previewOwn",
+      "workspace.dm.previewUnavailable",
       "workspace.dm.show",
       "workspace.dm.title",
       "workspace.dm.unmute",
@@ -587,6 +600,7 @@ describe("Embedded Core settings catalog", () => {
       "layout.grip.settings",
       "layout.grip.tooltip",
       "layout.grip.window.bottom",
+      "layout.grip.window.corner",
       "layout.grip.window.east",
       "layout.grip.window.top",
       "layout.grip.window.west",
@@ -720,6 +734,10 @@ describe("Embedded Core settings catalog", () => {
       "settings.appearance.layout.reset",
       "settings.appearance.layout.restored",
       "settings.appearance.layout.title",
+      "settings.appearance.scrollLevel.high",
+      "settings.appearance.scrollLevel.low",
+      "settings.appearance.scrollLevel.medium",
+      "settings.appearance.scrollLevel.off",
       "settings.appearance.seasonal",
       "settings.appearance.seasonal.help",
       "settings.appearance.smoothScroll",

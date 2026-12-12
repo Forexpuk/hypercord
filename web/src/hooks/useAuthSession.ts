@@ -86,7 +86,6 @@ export function useAuthSession({
   onInitialChannelRestoredRef.current = onInitialChannelRestored;
 
   useEffect(() => {
-    sessionRef.current = session;
     const android = getAndroidBridge();
     if (session?.token) {
       android?.setSession?.(session.token, session.userId, window.location.origin);
@@ -135,6 +134,7 @@ export function useAuthSession({
         }
         clearDecryptedImageCache();
         clearSessionClientStorage(localStorage);
+        sessionRef.current = null;
         onLogoutCleanupRef.current();
         setSession(null);
       } else if (ev.data?.type === "channel") {
@@ -145,6 +145,8 @@ export function useAuthSession({
   }, []);
 
   const persistSession = useCallback((s: SessionData | null) => {
+    // Update authority before asynchronous HTTP completions can observe the old token.
+    sessionRef.current = s;
     setSession(s);
     if (s) {
       // Never persist bearer tokens, private key bundles, or KEKs in browser storage.
@@ -182,7 +184,7 @@ export function useAuthSession({
       if (token) headers["Authorization"] = `Bearer ${token}`;
       const res = await fetch(path, { ...opts, headers });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 401 && sessionRef.current) {
+      if (res.status === 401 && token && sessionRef.current?.token === token) {
         persistSession(null);
       }
       if (!res.ok) {
