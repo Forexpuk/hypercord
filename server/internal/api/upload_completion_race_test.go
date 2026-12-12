@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 func initTestChunkUpload(t *testing.T, handler http.Handler, token string, size int64) string {
@@ -160,5 +161,68 @@ func TestConcurrentCompleteUploadSingleWinner(t *testing.T) {
 	dl := doRaw(t, handler, http.MethodGet, "/api/files/"+uploadID, token, nil)
 	if dl.Code != http.StatusOK || !bytes.Equal(dl.Body.Bytes(), validData) {
 		t.Fatalf("downloaded blob mismatch after concurrent complete: status=%d", dl.Code)
+	}
+}
+
+func TestDeleteFileWaitsForInFlightChunkCommit(t *testing.T) {
+	srv, handler := newTestServer(t, 4)
+	token := createTestSession(t, srv, "chunk-delete-race-user", "member")
+	uploadID := initTestChunkUpload(t, handler, token, 64)
+
+	// Hold the same per-upload read barrier used by a chunk writer after it has
+	// passed validation. A delete must not remove its directory or DB row until
+	// that commit section has exited.
+	lock, release := srv.acquireUploadLock(uploadID)
+	lock.RLock()
+	deleteDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		deleteDone <- doJSON(t, handler, http.MethodDelete, "/api/files/"+uploadID, token, nil)
+	}()
+	select {
+	case res := <-deleteDone:
+		t.Fatalf("delete passed an in-flight chunk barrier: %d %s", res.Code, res.Body.String())
+	case <-time.After(50 * time.Millisecond):
+	}
+	lock.RUnlock()
+	release()
+
+	select {
+	case res := <-deleteDone:
+		if res.Code != http.StatusOK {
+			t.Fatalf("delete status=%d body=%s", res.Code, res.Body.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("delete did not complete after chunk barrier released")
+	}
+	if _, err := srv.store.GetBlob(uploadID); err == nil {
+		t.Fatal("deleted upload metadata remained in store")
+	}
+}
+
+func TestDeleteAllWaitsForInFlightUploadLifecycle(t *testing.T) {
+	srv, handler := newTestServer(t, 4)
+	token := createTestSession(t, srv, "delete-all-race-user", "admin")
+	if uploadID := initTestChunkUpload(t, handler, token, 64); uploadID == "" {
+		t.Fatal("upload initialization returned an empty id")
+	}
+
+	srv.uploadLifecycleMu.RLock()
+	deleteDone := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		deleteDone <- doJSON(t, handler, http.MethodDelete, "/api/files", token, nil)
+	}()
+	select {
+	case res := <-deleteDone:
+		t.Fatalf("delete-all passed an in-flight upload lifecycle barrier: %d %s", res.Code, res.Body.String())
+	case <-time.After(50 * time.Millisecond):
+	}
+	srv.uploadLifecycleMu.RUnlock()
+	select {
+	case res := <-deleteDone:
+		if res.Code != http.StatusOK {
+			t.Fatalf("delete-all status=%d body=%s", res.Code, res.Body.String())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("delete-all did not complete after lifecycle barrier released")
 	}
 }

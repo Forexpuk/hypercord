@@ -51,6 +51,7 @@ type Server struct {
 	captchaVerifyURL     string
 	sharedMediaUploadSem chan struct{}
 	sshCache             sshMetricsCache
+	uploadLifecycleMu    sync.RWMutex
 	uploadLocksMu        sync.Mutex
 	uploadLocks          map[string]*uploadLockEntry
 	versionOnce          sync.Once

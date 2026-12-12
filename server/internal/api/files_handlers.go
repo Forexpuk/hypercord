@@ -69,6 +69,8 @@ func validBlobID(value string) bool {
 }
 
 func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	if _, perms, ok := s.currentUserPermissions(r); !ok || !perms.CanUploadFiles {
 		writeErr(w, http.StatusForbidden, "permission denied: can_upload_files")
@@ -130,6 +132,8 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	uploadID := r.PathValue("upload_id")
 	if !validBlobID(uploadID) {
@@ -254,6 +258,8 @@ func (s *Server) handleUploadStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	uploadID := r.PathValue("upload_id")
 	if !validBlobID(uploadID) {
@@ -435,6 +441,10 @@ func (s *Server) handleDeleteAllFiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "admin only")
 		return
 	}
+	// Delete-all is a global lifecycle barrier: it must wait for all in-flight
+	// chunk commits/completions and prevent new uploads until disk cleanup ends.
+	s.uploadLifecycleMu.Lock()
+	defer s.uploadLifecycleMu.Unlock()
 	ids, err := s.store.DeleteAllBlobs()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db error")
@@ -448,11 +458,19 @@ func (s *Server) handleDeleteAllFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
 	blobID := r.PathValue("blob_id")
 	if !validBlobID(blobID) {
 		writeErr(w, http.StatusBadRequest, "invalid blob_id")
 		return
 	}
+	uploadLock, releaseUploadLock := s.acquireUploadLock(blobID)
+	uploadLock.Lock()
+	defer func() {
+		uploadLock.Unlock()
+		releaseUploadLock()
+	}()
 	b, err := s.store.GetBlob(blobID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "file not found")
