@@ -1459,7 +1459,7 @@ export function TemplateCallSurface({
       </dialog>
 
       {/* The existing call stays alive while another participant rings. */}
-      {incomingCall && <TemplateIncomingCall call={incomingCall}
+      {incomingCall && <TemplateIncomingCall key={incomingCall.callId} call={incomingCall} placementAccountId={placementAccountId}
         member={members.find(m => m.user_id === incomingCall.fromUserId)}
         inVoiceRoom={isVoiceRoom} active={isActive}
         onAccept={onAcceptIncoming} onDecline={onRejectIncoming}/>}

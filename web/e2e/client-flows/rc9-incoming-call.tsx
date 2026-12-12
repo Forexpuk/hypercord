@@ -14,6 +14,8 @@ export async function runRC9IncomingCallFlow(): Promise<string[]> {
   const key = "hc_template_ui_prefs_v2", saved = localStorage.getItem(key);
   const placementKey=floatingPlacementKey(ADMIN_SESSION.userId,"island"), savedPlacement=localStorage.getItem(placementKey);
   localStorage.removeItem(placementKey);
+  const incomingKey=floatingPlacementKey(ADMIN_SESSION.userId,"incoming"),savedIncoming=localStorage.getItem(incomingKey);
+  localStorage.removeItem(incomingKey);
   const attrs = ["data-layout","data-compact","data-smooth-scroll","data-scroll-level","data-season"];
   const values = attrs.map(a => document.documentElement.getAttribute(a));
   const offer: IncomingCallState = { callId:"rc9-incoming",fromUserId:"u-bob",fromDeviceId:"dev-bob",
@@ -71,6 +73,16 @@ export async function runRC9IncomingCallFlow(): Promise<string[]> {
       if(Math.abs(b.width-(desktop?36:44))>1||Math.abs(b.height-(desktop?36:44))>1)throw Error("Wrong incoming action geometry");
     }
     checkHitTargets();
+    const mover=q("#call-incoming-move");
+    mover.focus();
+    mover.dispatchEvent(new KeyboardEvent("keydown",{key:"Shift",bubbles:true}));
+    mover.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",shiftKey:true,bubbles:true,cancelable:true}));
+    await wait(()=>overlay().getBoundingClientRect().top>r.top+30 &&
+      JSON.parse(localStorage.getItem(incomingKey)??"null")?.edgeY==="bottom","incoming keyboard placement");
+    if(document.activeElement!==mover||actions.length||localStorage.getItem(placementKey)!==null)throw Error("Incoming positioning changed call or active placement");
+    mover.dispatchEvent(new KeyboardEvent("keydown",{key:"Home",bubbles:true,cancelable:true}));
+    await wait(()=>Math.abs(overlay().getBoundingClientRect().top-r.top)<2&&localStorage.getItem(incomingKey)===null,"incoming home resets");
+    checkHitTargets();
     action(".call-incoming-accept").click();action(".call-incoming-reject").click();
     if(actions.join(",")!=="accept:false:false,decline")throw Error("Ordinary audio callbacks changed");
     actions.length=0;
@@ -104,11 +116,42 @@ export async function runRC9IncomingCallFlow(): Promise<string[]> {
     if(actions.join(",")!=="decline")throw Error("Voice-room decline invoked unrelated action");
     changeMode("none");
     await wait(()=>!overlay(),"incoming notification removed");
-    return ["rc9-incoming-compact-geometry-and-actions","rc9-incoming-explicit-video-and-encryption-consent","rc9-incoming-active-call-coexistence-and-decline"];
+    return ["rc9-incoming-compact-geometry-and-actions","rc9-incoming-explicit-video-and-encryption-consent","rc9-incoming-active-call-coexistence-and-decline","rc9-incoming-independent-keyboard-placement"];
   } finally {
     root.unmount();host.remove();style.remove();
     if(saved===null)localStorage.removeItem(key);else localStorage.setItem(key,saved);
     if(savedPlacement===null)localStorage.removeItem(placementKey);else localStorage.setItem(placementKey,savedPlacement);
+    if(savedIncoming===null)localStorage.removeItem(incomingKey);else localStorage.setItem(incomingKey,savedIncoming);
     attrs.forEach((a,i)=>values[i]===null?document.documentElement.removeAttribute(a):document.documentElement.setAttribute(a,values[i]!));
   }
+}
+
+
+// Fresh page, real workspace and trusted pointer interaction. Callback
+// counters are fixture-only; accepting does not establish a second session.
+export async function mountRC9IncomingDragFixture(accountId=ADMIN_SESSION.userId) {
+  const host=document.createElement("section"),style=document.createElement("style");
+  host.id="rc9-incoming-drag-fixture";
+  host.style.cssText="position:fixed;inset:0;overflow:hidden";
+  const css=await fetch("/signed-widget-test-theme.css");
+  if(!css.ok)throw Error("Missing actual stylesheet");
+  style.textContent=await css.text();document.head.appendChild(style);document.body.appendChild(host);
+  localStorage.setItem("hc_template_ui_prefs_v2",JSON.stringify({layout:"focus"}));
+  const root=createRoot(host);
+  const props=makeWorkspaceProps({session:{...ADMIN_SESSION,userId:accountId},activeChannelId:"general"});
+  function Fixture(){
+    const [active,setActive]=useState(false),[offer,setOffer]=useState(1);
+    const call:IncomingCallState|null=offer===0?null:{callId:"incoming-"+offer,fromUserId:"u-bob",fromDeviceId:"dev-bob",
+      sdp:"",sdpType:"offer",video:false,mediaE2EE:true,mediaE2EEVersion:4,replacesActiveCall:active};
+    return <><button id="incoming-test-active" style={{position:"fixed",left:0,top:0,zIndex:100}} onClick={()=>setActive(v=>!v)}>Active</button>
+      <button id="incoming-test-replace" style={{position:"fixed",left:0,top:40,zIndex:100}} onClick={()=>setOffer(v=>v+1)}>New offer</button>
+      <CoreMessageProvider value={createCoreMessageLookup("en",{})}>
+      <TemplateWorkspace {...props} callStatus={active?"connected":"ringing"}
+        callConnectedAt={active?Date.now()-60000:null} callTopology="p2p-mesh" peerUserId={active?"u-bob":null}
+        incomingCall={call} onAcceptIncomingP2P={()=>{host.dataset.accepted="true";setOffer(0);}}
+        onRejectIncomingP2P={()=>{host.dataset.declined="true";setOffer(0);}}
+        onHangupCall={()=>{host.dataset.hangup="true";setActive(false);}}/>
+      </CoreMessageProvider></>;
+  }
+  root.render(<Fixture/>);
 }

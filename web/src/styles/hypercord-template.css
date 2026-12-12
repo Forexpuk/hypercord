@@ -1545,7 +1545,9 @@ html:root #call-mute .call-key>svg{position:relative;z-index:1}
  box-shadow:0 3px 9px #0003;
 }
 .call-incoming-surface{display:flex;align-items:center;gap:6px;min-height:52px;padding:4px 5px 4px 9px;box-sizing:border-box}
-.call-incoming-copy{display:flex;align-items:center;gap:7px;min-width:0;flex:1}
+.call-incoming-copy{display:flex;align-items:center;gap:7px;min-width:0;flex:1;cursor:grab;touch-action:none;user-select:none;border-radius:8px}
+.call-incoming-copy:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.call-incoming-overlay[data-island-dragging=true] .call-incoming-copy{cursor:grabbing}
 .call-incoming-avatar{display:grid;place-items:center;flex:0 0 34px;width:34px;height:34px;border-radius:50%;object-fit:cover;overflow:hidden;background:#27292b}
 .call-incoming-meta{display:grid;min-width:0;gap:2px;line-height:1.15}
 .call-incoming-label{margin:0;color:#a7a9ac;font-size:10px;font-weight:450;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

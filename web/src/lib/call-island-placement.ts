@@ -38,7 +38,7 @@ export function islandBounds(stage: DOMRect, panel: DOMRect, headerBottom: numbe
 }
 
 
-export const floatingPlacementKey = (accountId: string, surface: "island" | "pip") =>
+export const floatingPlacementKey = (accountId: string, surface: "island" | "pip" | "incoming") =>
   "hc_floating_placement_v1:" + encodeURIComponent(accountId) + ":" + surface;
 
 export function parseFloatingPlacement(raw: unknown): IslandPosition | null {
@@ -53,13 +53,13 @@ export function parseFloatingPlacement(raw: unknown): IslandPosition | null {
   return result;
 }
 
-export function loadFloatingPlacement(accountId: string | undefined, surface: "island" | "pip"): IslandPosition | null {
+export function loadFloatingPlacement(accountId: string | undefined, surface: "island" | "pip" | "incoming"): IslandPosition | null {
   if (!accountId || typeof window === "undefined") return null;
   try { return parseFloatingPlacement(JSON.parse(localStorage.getItem(floatingPlacementKey(accountId,surface)) ?? "null")); }
   catch { return null; }
 }
 
-export function saveFloatingPlacement(accountId: string | undefined, surface: "island" | "pip", position: IslandPosition | null) {
+export function saveFloatingPlacement(accountId: string | undefined, surface: "island" | "pip" | "incoming", position: IslandPosition | null) {
   if (!accountId || typeof window === "undefined") return;
   try {
     const key = floatingPlacementKey(accountId,surface);
@@ -84,9 +84,9 @@ export type IslandGeometry = {
 };
 
 export function createIslandGeometry(bounds: IslandBounds, primary: IslandBounds, width: number, height: number,
-  composer?: OccupiedRect, panel?: OccupiedRect): IslandGeometry {
+  composer?: OccupiedRect, panel?: OccupiedRect, additionalObstacles: readonly OccupiedRect[] = []): IslandGeometry {
   let regions = [bounds];
-  for (const obstacle of [composer,panel]) {
+  for (const obstacle of [composer,panel,...additionalObstacles]) {
     if (!obstacle || obstacle.right <= obstacle.left || obstacle.bottom <= obstacle.top) continue;
     const block = {left:obstacle.left-width-8,right:obstacle.right+8,top:obstacle.top-height-8,bottom:obstacle.bottom+8};
     regions = regions.flatMap(r => {
@@ -181,4 +181,16 @@ export function restoreIslandPosition(g:IslandGeometry,p:IslandPosition):IslandP
     sx==="composer-right"&&c?c.right+8:sx==="panel-left"&&g.panel?g.panel.left-g.width-8:baseX;
   const projected=project(g,x,y);
   return {...p,...projected};
+}
+
+/** Prefer the opposite edge for an unsolicited offer. Retain the exact
+ * requested position whenever possible; do not persist collision avoidance. */
+export function defaultIncomingPosition(g: IslandGeometry, active: boolean): IslandPosition {
+  const b = g.primary;
+  const x = (b.left + b.right) / 2;
+  const first = active ? b.bottom : b.top;
+  const second = active ? b.top : b.bottom;
+  const fits = (y: number) => g.regions.some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom);
+  const y = fits(first) ? first : fits(second) ? second : first;
+  return { ...project(g, x, y), edgeX: null, edgeY: null };
 }

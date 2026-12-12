@@ -54,7 +54,7 @@ import { runRailLocalizationFlow } from "./rail-localization";
 import { runTransientLocalizationFlow } from "./transient-localization";
 import { runRC9StudioLayoutFlow, mountRC9StudioResizeFixture } from "./rc9-studio-layout";
 import { runRC9ComposerLayoutFlow } from "./rc9-composer-layout";
-import { runRC9IncomingCallFlow } from "./rc9-incoming-call";
+import { runRC9IncomingCallFlow, mountRC9IncomingDragFixture } from "./rc9-incoming-call";
 import { runRC9CallIslandFlow, mountRC9IslandDragFixture } from "./rc9-call-island";
 import { runCallSurfaceLocalizationFlow } from "./call-surface-localization";
 
@@ -82,6 +82,7 @@ declare global {
     runRC9ParticipantAudioE2E?: () => Promise<string[]>;
     runRC9CallIslandE2E?: () => Promise<string[]>;
     runRC9IncomingCallE2E?: () => Promise<string[]>;
+    mountRC9IncomingDragFixture?: (accountId?: string) => Promise<void>;
     runRC9ComposerLayoutE2E?: (fallback?: boolean) => Promise<string[]>;
     runRC9StudioLayoutE2E?: (savedHeight?: boolean) => Promise<string[]>;
     mountRC9StudioResizeFixture?: () => Promise<void>;
@@ -143,6 +144,7 @@ function App() {
     window.runRC9ParticipantAudioE2E = runRC9ParticipantAudioFlow;
     window.runRC9CallIslandE2E = runRC9CallIslandFlow;
     window.runRC9IncomingCallE2E = runRC9IncomingCallFlow;
+    window.mountRC9IncomingDragFixture = mountRC9IncomingDragFixture;
     window.runRC9ComposerLayoutE2E = runRC9ComposerLayoutFlow;
     window.runRC9StudioLayoutE2E = runRC9StudioLayoutFlow;
     window.mountRC9StudioResizeFixture = mountRC9StudioResizeFixture;

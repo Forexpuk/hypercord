@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 independent incoming notification placement](changelogs/2026-12-12-design-system-rc9-incoming-placement.md).
+
 UI: [RC9 semantic active-island magnets](changelogs/2026-12-12-design-system-rc9-semantic-magnets.md).
 
 UI: [RC9 diagonal window resizing and backdrop gestures](changelogs/2026-12-12-design-system-rc9-diagonal-resize.md).
