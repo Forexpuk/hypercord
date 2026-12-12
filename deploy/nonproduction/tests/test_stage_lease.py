@@ -320,6 +320,37 @@ class StageLeaseHistoryTests(unittest.TestCase):
         self.assertTrue(history_path.exists())
         self.assertEqual(history_path.read_bytes(), original_bytes)
 
+    def test_history_directory_creation_retry_preserves_previous_lease(self):
+        expired_record = dict(self.base_record,
+                              issued_at=(self.now - timedelta(hours=2)).isoformat(),
+                              expires_at=(self.now - timedelta(hours=1)).isoformat())
+        self._setup_minimal_stage(expired_record)
+        target = self.target("stage")
+        lease_path = self.directory / "acceptance-lease.json"
+        history = self.directory / "acceptance-lease-history"
+        original = lease_path.read_bytes()
+        inode = lease_path.stat().st_ino
+        parent_inode = self.directory.stat().st_ino
+        real_fsync = os.fsync
+
+        def fail_parent(fd):
+            if os.fstat(fd).st_ino == parent_inode:
+                raise OSError("injected history parent sync failure")
+            return real_fsync(fd)
+
+        for _ in range(2):
+            with unittest.mock.patch.object(os, "fsync", side_effect=fail_parent):
+                with self.assertRaisesRegex(OSError, "history parent sync failure"):
+                    stage_acceptance.acquire(target, "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+            self.assertTrue(history.is_dir())
+            self.assertEqual(list(history.iterdir()), [])
+            self.assertEqual(lease_path.read_bytes(), original)
+            self.assertEqual(lease_path.stat().st_ino, inode)
+        new_lease = stage_acceptance.acquire(target, "d" * 32, "sha256:" + "e" * 64, 1, now=self.now)
+        self.assertNotEqual(new_lease["lease_id"], expired_record["lease_id"])
+        self.assertEqual((history / (expired_record["lease_id"] + ".json")).read_bytes(), original)
+        self.assertEqual(private_record(lease_path), new_lease)
+
     def test_exact_history_retry_syncs_directory(self):
         history = self.directory / "history"
         history.mkdir(mode=0o700)

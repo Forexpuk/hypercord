@@ -51,20 +51,17 @@ def _ensure_history_directory(target):
     except FileNotFoundError:
         history_dir.mkdir(mode=0o700)
         st = history_dir.lstat()
-        require(stat.S_ISDIR(st.st_mode), "History path is not a directory")
-        require(st.st_uid == os.geteuid(), "History directory owner mismatch")
-        require((st.st_mode & 0o777) == 0o700, "History directory mode must be 0700")
-        fd = os.open(target.directory, os.O_DIRECTORY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        owned(history_dir, directory=True)
-        return history_dir
     require(stat.S_ISDIR(st.st_mode), "History path is not a directory")
     require(st.st_uid == os.geteuid(), "History directory owner mismatch")
     require((st.st_mode & 0o777) == 0o700, "History directory mode must be 0700")
     owned(history_dir, directory=True)
+    # The directory may exist after a failed mkdir/parent sync. Re-establish
+    # durability before archiving or replacing the current lease on every retry.
+    fd = os.open(target.directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
     return history_dir
 
 

@@ -123,3 +123,5 @@
 
 - Preserve the prior deployment observation before periodic maintenance and link the private history record from snapshot and deployment state. Persist the history directory entry on each attempt and refuse downtime when history retention fails. Old promotion receipts remain historical evidence only.
 - 144 infrastructure tests and 25 release automation tests passed. Real isolated signed promotion and PROD maintenance confirmed retained evidence, same-container restart and old-receipt refusal; later full maintenance/restore E2E remains pending.
+
+- Sync the STAGE history parent directory on both initial creation and retry before replacing an expired or revoked lease. Regression confirms two successive injected sync failures preserve the previous lease and a subsequent successful retry retains exact old bytes. 145 infrastructure, 26 root-container STAGE and 25 release automation tests passed.
