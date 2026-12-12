@@ -868,7 +868,20 @@ and never consumed or overwritten. Keep failed attempt tags for diagnosis
 under the registry retention policy. When any verified-candidate, version
 or commit alias already exists, all existing aliases must agree. Reruns
 reverify provenance and rescan their exact digest, even after a failed scan;
-they do not rebuild or overwrite that digest. A persistent failure requires
+they do not rebuild or overwrite that digest. Reuse first discovers a unique
+original invocation among successfully verified canonical hosted-workflow
+SLSA responses, then reads that exact historical Actions attempt and its
+complete job list, not the latest attempt. Its original publisher must have
+completed source/platform identity checks, fresh source binding and both
+attestations, provenance verification, both platform scans and verified
+alias publication. The original run may have failed or been cancelled
+later, but every required custody step must have succeeded. The discovered
+workflow SHA comes from authenticated run metadata, and the final verifier
+pins both signed predicates to that SHA, selected source and exact original
+invocation. Discovery alone exports no accepted evidence. Until historical
+admission is migrated, the original workflow SHA must still equal the
+selected source. Missing original Actions metadata or ambiguity fails closed
+and requires reconciliation; a retry must not rebuild or overwrite aliases. A persistent failure requires
 operator reconciliation without changing immutable release aliases.
 Do not edit registry aliases concurrently with the serialized release/promotion
 workflows. The runtime lab and protected

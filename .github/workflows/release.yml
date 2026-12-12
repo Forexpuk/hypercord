@@ -1190,6 +1190,7 @@ jobs:
       DOCKER_CONFIG: ${{ github.workspace }}/../hypercord-docker-config
     permissions:
       contents: read
+      actions: read
       packages: write
       attestations: write
       id-token: write
@@ -1423,8 +1424,8 @@ jobs:
         run: |
           set -euo pipefail
           subject="oci://ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST"
-          # Historical source is still not admitted. For reuse, the only
-          # authorized original build workflow SHA is the selected source SHA.
+          # Historical source is still not admitted. Reuse discovers the
+          # original workflow identity independently, then pins both predicates.
           [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" && "$RELEASE_SHA" == "$GITHUB_SHA" && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
           build_workflow_sha="$RELEASE_SHA"
           case "$FRESH" in
@@ -1432,7 +1433,11 @@ jobs:
               bash deploy/nonproduction/verify-release-provenance.sh "$subject" "$RELEASE_SHA" "$build_workflow_sha" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
               invocation="https://github.com/Forexpuk/hypercord/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
               ;;
-            false) invocation="$(bash deploy/nonproduction/verify-release-provenance.sh "$subject" "$RELEASE_SHA" "$build_workflow_sha" --resolve-invocation)" ;;
+            false)
+              original="$(bash deploy/nonproduction/resolve-original-oci-build.sh "$subject" "$RELEASE_SHA")"
+              read -r invocation build_workflow_sha <<< "$original"
+              [[ "$original" == "$invocation $build_workflow_sha" && "$build_workflow_sha" == "$RELEASE_SHA" ]]
+              ;;
             *) echo '::error::Invalid candidate build disposition.'; exit 1 ;;
           esac
           [[ "$invocation" =~ ^https://github\.com/Forexpuk/hypercord/actions/runs/[1-9][0-9]{0,18}/attempts/[1-9][0-9]{0,18}$ ]]

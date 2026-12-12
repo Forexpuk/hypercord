@@ -34,9 +34,16 @@ flags = sys.argv[1:]
 trace = Path(os.environ['TRACE'])
 with trace.open('a') as out:
     out.write(json.dumps(flags) + '\\n')
+if flags[0] == 'api':
+    responses = json.loads(os.environ.get('API_FIXTURE', '{}'))
+    path = flags[-1]
+    if path not in responses:
+        sys.exit(1)
+    print(json.dumps(responses[path]))
+    sys.exit(0)
 kind = flags[flags.index('--predicate-type') + 1]
 if kind == 'https://slsa.dev/provenance/v1':
-    print(os.environ['FIXTURE'])
+    print(os.environ.get('DISCOVERY_FIXTURE',os.environ['FIXTURE']) if '--source-digest' not in flags else os.environ['FIXTURE'])
     sys.exit(int(os.environ['FIXTURE_STATUS']))
 if kind != 'https://github.com/Forexpuk/hypercord/attestations/release-source/v1':
     sys.exit(99)
@@ -285,6 +292,13 @@ sys.exit(int(os.environ.get('BINDING_STATUS', '0')))
         body = step.split('        run: ', 1)[1]
         script = textwrap.dedent(body[2:]) if body.startswith('|\n') else body
         old_uri = INVOCATION.replace('/attempts/2', '/attempts/1')
+        from test_original_oci_build import OriginalOCIBuildTests
+        custody = OriginalOCIBuildTests()
+        custody.setUp()
+        custody.run.update(head_sha=SOURCE, run_attempt=1)
+        custody.job.update(head_sha=SOURCE, run_attempt=1)
+        path = 'repos/Forexpuk/hypercord/actions/runs/123/attempts/1'
+        api_fixture = {path: custody.run, path+'/jobs?per_page=100': {'total_count': 1, 'jobs': [custody.job]}}
         for fresh, uri, accepted, called, exact in (
                 ('true', INVOCATION, True, True, True),
                 ('true', old_uri, False, True, True),
@@ -299,7 +313,7 @@ sys.exit(int(os.environ.get('BINDING_STATUS', '0')))
                 result = subprocess.run(['bash', '-c', script], cwd=root,
                     env=dict(self.env, GITHUB_OUTPUT=str(self.root / 'outputs'), IMAGE_DIGEST=OCI.split('@')[1], RELEASE_SHA=SOURCE,
                              FRESH=fresh, GITHUB_SHA=SOURCE, GITHUB_WORKFLOW_SHA=SOURCE, GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='2',
-                             FIXTURE=json.dumps([verified(uri)]), FIXTURE_STATUS='0'),
+                             FIXTURE=json.dumps([verified(uri)]), FIXTURE_STATUS='0', API_FIXTURE=json.dumps(api_fixture)),
                     capture_output=True, timeout=10)
                 self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
                 self.assertEqual(self.trace.exists(), called)
@@ -310,6 +324,57 @@ sys.exit(int(os.environ.get('BINDING_STATUS', '0')))
                     flags = json.loads(self.trace.read_text().splitlines()[0])
                     self.assertEqual(flags[2], OCI)
                     self.assertEqual('--format' in flags, exact)
+                    calls = [json.loads(line) for line in self.trace.read_text().splitlines()]
+                    self.assertEqual([x[-1] for x in calls if x[0]=='api'], list(api_fixture) if fresh=='false' and accepted else [])
+                    if fresh=='false' and accepted:
+                        attestation_calls = [x for x in calls if x[0]=='attestation']
+                        self.assertEqual(len(attestation_calls),3)
+                        self.assertNotIn('--source-digest',attestation_calls[0])
+                        self.assertNotIn('--signer-digest',attestation_calls[0])
+                        for pinned in attestation_calls[1:]:
+                            self.assertEqual(pinned[pinned.index('--source-digest')+1],SOURCE)
+                            self.assertEqual(pinned[pinned.index('--signer-digest')+1],SOURCE)
+                        self.assertEqual([x[0] for x in calls],['attestation','api','api','attestation','attestation'])
+        # Authenticated API custody is independently required even when both
+        # cryptographic verifier responses succeed. No release output on error.
+        for bad in ({}, {**api_fixture, path: dict(custody.run, head_sha='c'*40)},
+                    {**api_fixture, path+'/jobs?per_page=100': {'total_count': 0, 'jobs': []}}):
+            with self.subTest(api=bad):
+                output.unlink(missing_ok=True)
+                result = subprocess.run(['bash','-c',script], cwd=root,
+                    env=dict(self.env, GITHUB_OUTPUT=str(output), IMAGE_DIGEST=OCI.split('@')[1], RELEASE_SHA=SOURCE,
+                             FRESH='false', GITHUB_SHA=SOURCE, GITHUB_WORKFLOW_SHA=SOURCE, GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='2',
+                             FIXTURE=json.dumps([verified(old_uri)]), FIXTURE_STATUS='0', API_FIXTURE=json.dumps(bad)),
+                    capture_output=True, timeout=10)
+                self.assertNotEqual(result.returncode,0)
+                self.assertFalse(output.exists())
+
+    def test_original_discovery_never_exports_unpinned_or_ambiguous_evidence(self):
+        from test_original_oci_build import OriginalOCIBuildTests
+        custody = OriginalOCIBuildTests(); custody.setUp()
+        custody.run.update(head_sha=SOURCE, run_attempt=2)
+        custody.job.update(head_sha=SOURCE, run_attempt=2)
+        path='repos/Forexpuk/hypercord/actions/runs/123/attempts/2'
+        api={path:custody.run,path+'/jobs?per_page=100':{'total_count':1,'jobs':[custody.job]}}
+        helper=SCRIPT.with_name('resolve-original-oci-build.sh')
+        older=INVOCATION.replace('/attempts/2','/attempts/1')
+        for discovered,pinned,accepted in (([verified(INVOCATION)],[verified(INVOCATION)],True),
+            ([verified(INVOCATION),verified(INVOCATION)],[verified(INVOCATION)],True),
+            ([verified(INVOCATION),verified(older)],[verified(INVOCATION)],False),
+            ([verified(None)],[verified(INVOCATION)],False),
+            ([verified(INVOCATION)],[verified(older)],False),
+            ([verified(INVOCATION)],[],False)):
+            with self.subTest(discovered=discovered,pinned=pinned):
+                result=subprocess.run(['bash',str(helper),OCI,SOURCE],
+                    env=dict(self.env,DISCOVERY_FIXTURE=json.dumps(discovered),FIXTURE=json.dumps(pinned),FIXTURE_STATUS='0',API_FIXTURE=json.dumps(api)),capture_output=True,timeout=10)
+                self.assertEqual(result.returncode==0,accepted,result.stderr)
+                self.assertEqual(result.stdout.decode(),INVOCATION+' '+SOURCE+'\n' if accepted else '')
+        # Distinct SHA is valid metadata but does not authorize a historical build today.
+        custody.run['head_sha']=custody.job['head_sha']='c'*40
+        result=subprocess.run(['bash',str(helper),OCI,SOURCE],
+            env=dict(self.env,FIXTURE=json.dumps([verified(INVOCATION)]),FIXTURE_STATUS='0',API_FIXTURE=json.dumps(api)),capture_output=True,timeout=10)
+        self.assertNotEqual(result.returncode,0)
+        self.assertEqual(result.stdout,b'')
 
     def test_deployment_oci_consumer_reverifies_pinned_build_identity(self):
         from test_candidate_evidence import candidate

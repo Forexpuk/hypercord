@@ -113,7 +113,7 @@ def validate_run(run, run_id, attempt, *, workflow=WORKFLOW, conclusions=("succe
             and run["event"] == "workflow_dispatch"
             and run["status"] == "completed" and run["conclusion"] in conclusions
             and SHA.fullmatch(run["head_sha"]),
-            "Run is not the latest completed trusted main release attempt")
+            "Run is not a completed trusted main release attempt")
     return run["head_sha"]
 
 
@@ -132,6 +132,61 @@ def validate_jobs(jobs, run_id, attempt, source, *, name=JOB, steps_required=Non
         steps = [step for step in job["steps"] if step["name"] == name]
         require(len(steps) == 1 and steps[0]["status"] == "completed"
                 and steps[0]["conclusion"] == "success", "Required candidate step did not pass")
+
+
+# Only the two known OCI publisher job identities that issue the required
+# signed source-binding predicate are accepted. A reusable tag alone is
+# not evidence of a completed original publication step.
+OCI_PUBLISH_JOBS = (
+    "Container / Build isolated immutable GHCR candidate",
+    "Container / Publish and attest verified immutable OCI candidate",
+)
+OCI_PUBLISH_STEPS = (
+    "Verify candidate index and platform source identity",
+    "Record source binding for newly built OCI candidate",
+    "Attest only newly built immutable OCI candidate",
+    "Attest source binding only for newly built immutable OCI candidate",
+    "Verify trusted OCI build provenance including reuse",
+    "Scan both published image platforms by immutable digest",
+    "Publish verified reusable candidate tag after security scans",
+)
+
+
+def original_oci_workflow(invocation, api=gh_json):
+    """Read the exact original OCI attempt's authenticated workflow identity.
+
+    This metadata is discovery only, not cryptographic artifact authorization.
+    The caller must verify both signed predicates against the returned SHA
+    and exact invocation before admitting the image. A later retry or a
+    failure after publication does not invalidate completed original steps.
+    """
+    validate_build_invocation(invocation)
+    parts = invocation.split("/")
+    run_id, attempt = number(parts[-3]), number(parts[-1])
+    path = f"actions/runs/{run_id}/attempts/{attempt}"
+    run = api(path)
+    conclusions = ("success", "failure", "cancelled")
+    workflow_sha = validate_run(run, run_id, attempt, conclusions=conclusions)
+    require(type(run["id"]) is int and type(run["run_attempt"]) is int
+            and type(run["repository"]["id"]) is int and run["repository"]["id"] > 0
+            and type(run["head_repository"]["id"]) is int
+            and run["head_repository"]["id"] == run["repository"]["id"],
+            "Original OCI workflow repository identity mismatch")
+    jobs = api(f"{path}/jobs?per_page=100")
+    require(type(jobs["total_count"]) is int and isinstance(jobs["jobs"], list)
+            and jobs["total_count"] == len(jobs["jobs"]), "Incomplete original OCI job list")
+    matches = [job for job in jobs["jobs"] if job["name"] in OCI_PUBLISH_JOBS]
+    require(len(matches) == 1, "Missing or ambiguous original OCI publisher")
+    job = matches[0]
+    require(type(job["run_id"]) is int and type(job["run_attempt"]) is int
+            and job["run_id"] == run_id and job["run_attempt"] == attempt
+            and job["head_sha"] == workflow_sha and job["status"] == "completed"
+            and job["conclusion"] in conclusions, "Original OCI publisher identity mismatch")
+    for name in OCI_PUBLISH_STEPS:
+        steps = [step for step in job["steps"] if step["name"] == name]
+        require(len(steps) == 1 and steps[0]["status"] == "completed"
+                and steps[0]["conclusion"] == "success", "Required original OCI publication step did not pass")
+    return workflow_sha
 
 
 def select_artifact(artifacts, run, attempt, *, prefix="release-candidate", maximum=MAX_ARCHIVE):
@@ -234,7 +289,12 @@ def main():
     verify.add_argument("output", type=Path)
     policy = sub.add_parser("environment")
     policy.add_argument("name", choices=("development", "staging", "production-promotion", "release-publication"))
+    original = sub.add_parser("original-oci-workflow")
+    original.add_argument("invocation")
     args = parser.parse_args()
+    if args.action == "original-oci-workflow":
+        print(original_oci_workflow(args.invocation))
+        return
     if args.action == "environment":
         require(os.environ["GITHUB_REPOSITORY"] == REPO
                 and os.environ["GITHUB_REF"] == "refs/heads/main",

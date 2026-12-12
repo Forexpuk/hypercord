@@ -206,3 +206,7 @@
 ## Origin-scoped Android bridge v3
 - Replace the origin-blind native interface with exact-origin/main-frame, document-bound asynchronous native messaging; retain installed v2 APK compatibility in the web bundle, require server-first v3 migration, and await native acknowledgements without automatic duplicate writes. No CodeQL exception introduced.
 - 28 Android unit tests, strict lint/build, 637 web unit and 57 Node security tests, typecheck, production build and 178 Firefox client-flow checks passed. Actual isolated offline Android WebView transport fixture passed twice and was removed. Full native app operations and exact-head CodeQL remain unverified. Previous four JS/TS findings cleared by actual hosted SARIF recheck; previous Java analysis failed to resolve dependencies due Maven HTTP 429.
+
+## Original OCI attempt custody
+- Independently discover and authenticate the original OCI workflow via exact completed Actions attempt and publisher steps; pin both cryptographic predicates to the discovered workflow SHA before accepting reuse. Historical admission remains closed, no digest-only fallback.
+- 176 infrastructure, 45 release, 35 licensing, 12 SARIF and seven Gitleaks tests passed. Real hosted nonrelease cross-run attestation/metadata fixture passed; no actual release OCI verified. Prior exact-head CodeQL now reports one remaining contextual WebView JavaScript rule, no suppression.
