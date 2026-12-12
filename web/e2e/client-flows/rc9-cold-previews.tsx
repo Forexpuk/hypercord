@@ -144,6 +144,27 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     if (subtitle("u-bob")?.textContent !== "LIVE_PREVIEW_WITHOUT_HTTP" || requests.length !== beforeOldMutation) {
       throw new Error("Old message mutation displaced newer DM preview");
     }
+    const expiresAt = Math.ceil(Date.now()/1000)+1;
+    const expiringWire={...wire("cold-bob",12,"u-bob","EXPIRING_PREVIEW"),expires_at:expiresAt};
+    const expiring=chat.decodeWireMessage(expiringWire,sessionA.bundle)!;
+    if(expiring.expires_at!==expiresAt)throw Error("Wire decoder lost message expiry");
+    chat.setMessages(prev=>[...prev,expiring]);
+    chat.invalidateDirectPreview({message:expiring});
+    await wait(()=>subtitle("u-bob")?.textContent==="EXPIRING_PREVIEW","live expiring snapshot rendered");
+    await wait(()=>!!pending("cold-bob")&&subtitle("u-bob")?.textContent!=="EXPIRING_PREVIEW","expired snapshot hidden and refreshed");
+    answer(pending("cold-bob")!,{messages:[expiringWire]});
+    await wait(()=>chat.directMessagePreviews.get("cold-bob")?.status==="unavailable","expired HTTP response ignored");
+    // The main cache can still contain the expired row; the sidebar must
+    // not re-expose it or wait for an unrelated UI render.
+    const cacheExpiry=Math.ceil(Date.now()/1000)+1;
+    const cacheOnly=chat.decodeWireMessage({...wire("cold-bob",12,"u-bob","CACHE_EXPIRING_PREVIEW"),message_id:"cold-bob-12",expires_at:cacheExpiry},sessionA.bundle)!;
+    chat.setMessages(prev=>[...prev.filter(m=>m.channel_id!=="cold-bob"),cacheOnly]);
+    await wait(()=>subtitle("u-bob")?.textContent==="CACHE_EXPIRING_PREVIEW","cached expiring preview rendered");
+    await wait(()=>subtitle("u-bob")?.textContent!=="CACHE_EXPIRING_PREVIEW","cached preview expires without network or input");
+    if(host.textContent?.includes("EXPIRING_PREVIEW"))throw Error("Expired DM text remained visible");
+    if(!chat.messages.some(m=>m.message_id===cacheOnly.message_id && m.expires_at===cacheExpiry))throw Error("Sidebar expiry unexpectedly changed the main history cache");
+    chat.setMessages(prev=>prev.filter(m=>m.channel_id!=="cold-bob"));
+    await wait(()=>!chat.messages.some(m=>m.channel_id==="cold-bob"),"cache fixture cleanup");
     const beforeHistory = requests.length;
     const historyLoad = chat.loadChannelMessages("cold-bob");
     await wait(() => !!pending("cold-bob") && pending("cold-bob")!.path.endsWith("limit=50"), "full HTTP history read");
@@ -189,7 +210,7 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     answer(pending("cold-bob", sessionB.token)!, { messages: [wire("cold-bob", 14, sessionA.userId, "NEW_ACCOUNT_PREVIEW")] });
     await wait(() => subtitle("u-admin")?.textContent === "NEW_ACCOUNT_PREVIEW", "new account isolated shared DM preview");
     if (auth.session?.token !== sessionB.token || cleanupCalls !== 0 || host.textContent?.includes("OLD_ACCOUNT_MUST_NOT_RENDER") ||
-        [...storageSnapshot(localStorage), ...storageSnapshot(sessionStorage)].some(([, value]) => /COLD_AUTHENTICATED_TEXT|NEW_ACCOUNT_PREVIEW|OLD_ACCOUNT_MUST_NOT_RENDER|LIVE_PREVIEW_WITHOUT_HTTP|RETAIN_DURING_REFRESH/.test(value))) {
+        [...storageSnapshot(localStorage), ...storageSnapshot(sessionStorage)].some(([, value]) => /COLD_AUTHENTICATED_TEXT|NEW_ACCOUNT_PREVIEW|OLD_ACCOUNT_MUST_NOT_RENDER|LIVE_PREVIEW_WITHOUT_HTTP|RETAIN_DURING_REFRESH|EXPIRING_PREVIEW/.test(value))) {
       throw new Error("Stale session response or plaintext storage regression");
     }
     // A real 401 for the active token must retain the existing logout contract.
@@ -199,7 +220,7 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     await current401;
     await wait(() => !!query('[data-testid="rc9-logged-out"]') && auth.sessionRef.current === null && chat.directMessagePreviews.size === 0, "active 401 clears previews");
     if (Number(cleanupCalls) !== 1) throw new Error("Logout cleanup contract changed");
-    return ["rc9-cold-dm-authorized-decryption-and-empty", "rc9-cold-dm-inflight-invalidation-and-denied-cache", "rc9-cold-dm-reconnect-and-account-switch", "rc9-preview-stale-and-current-401-authority", "rc9-preview-retention-and-live-event-deduplication"];
+    return ["rc9-cold-dm-authorized-decryption-and-empty", "rc9-cold-dm-inflight-invalidation-and-denied-cache", "rc9-cold-dm-reconnect-and-account-switch", "rc9-preview-stale-and-current-401-authority", "rc9-preview-retention-and-live-event-deduplication", "rc9-preview-wire-and-cached-expiry"];
   } finally {
     root.unmount(); host.remove(); style.remove(); window.fetch = originalFetch;
     localStorage.clear(); for (const [k,v] of savedLocal) localStorage.setItem(k,v);

@@ -15,6 +15,7 @@ import { getAndroidBridge } from "@/lib/sound";
 import type { ChatMessage, Member, PollData, PollVote, Reaction, TodoCheck } from "@/lib/chat-types";
 import { useDirectMessagePreviews } from "@/hooks/useDirectMessagePreviews";
 import { decodeDirectPreviewResponse } from "@/lib/direct-message-previews";
+import { parseMessageExpiry } from "@/lib/message-expiry";
 import { useBoundedChatMessages } from "@/lib/use-bounded-chat-messages";
 import { mergeChatHistoryWindow, replaceLatestChatHistoryWindow, MAX_CHAT_MESSAGES_PER_CHANNEL } from "@/lib/chat-message-window";
 import { captureChatScrollAnchor, restoreChatScrollAnchor } from "@/lib/chat-scroll-anchor";
@@ -569,6 +570,7 @@ export function useChatMessages({
       file_chunk_size,
       file_chunk_count,
       created_at: Number(raw.created_at || 0),
+      expires_at: parseMessageExpiry(raw.expires_at),
       edited_at: raw.edited_at ? Number(raw.edited_at) : undefined,
       pinned: Boolean(raw.pinned),
       reactions: Array.isArray(raw.reactions) ? (raw.reactions as Reaction[]) : undefined,

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Channel, SessionData } from "@/lib/app-types";
 import type { ChatMessage } from "@/lib/chat-types";
 import type { UserKeyBundle } from "@/lib/crypto";
+import { isMessageExpired } from "@/lib/message-expiry";
 import { createDirectPreviewLoader, decodeDirectPreviewResponse, directPreviewChannelIds, type DirectPreview, type PreviewInvalidation } from "@/lib/direct-message-previews";
 
 const EMPTY: ReadonlyMap<string, DirectPreview> = new Map();
@@ -32,7 +33,8 @@ export function useDirectMessagePreviews({
     const previous = snapshotRef.current;
     const authorized = new Set(ids);
     const retained = previous?.scope === scope
-      ? new Map([...previous.values].filter(([id, value]) => authorized.has(id) && value.status !== "unavailable"))
+      ? new Map([...previous.values].filter(([id, value]) => authorized.has(id) && value.status !== "unavailable" &&
+          (value.status !== "ready" || !isMessageExpired(value.message))))
       : new Map<string, DirectPreview>();
     const publish = (values: ReadonlyMap<string, DirectPreview>) => {
       if (sessionScope(sessionRef.current) !== scope) return;
@@ -60,7 +62,15 @@ export function useDirectMessagePreviews({
     loaderRef.current = {scope, idsKey, loader};
     publish(retained);
     loader.start();
-    return () => { loader.close(); if (loaderRef.current?.loader === loader) loaderRef.current = null; };
+    // Timers can be throttled while a tab or native WebView is backgrounded.
+    document.addEventListener("visibilitychange", loader.expire);
+    window.addEventListener("focus", loader.expire);
+    return () => {
+      document.removeEventListener("visibilitychange", loader.expire);
+      window.removeEventListener("focus", loader.expire);
+      loader.close();
+      if (loaderRef.current?.loader === loader) loaderRef.current = null;
+    };
   }, [scope, idsKey, activeToken, bundle, wsConnected, apiFetch, decodeWireMessage, sessionRef]);
   const invalidateDirectPreview = useCallback((event: PreviewInvalidation) => {
     const current = loaderRef.current;

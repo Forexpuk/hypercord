@@ -1,5 +1,6 @@
 import type { Channel } from "./app-types";
 import type { ChatMessage } from "./chat-types";
+import { isMessageExpired } from "./message-expiry";
 
 export function findDirectChannel(channels: readonly Channel[], self: string, peer: string): Channel | undefined {
   if (!self || !peer || self === peer) return undefined;
@@ -17,6 +18,7 @@ export function findDirectChannel(channels: readonly Channel[], self: string, pe
 export function latestCachedDirectMessages(
   channels: readonly Channel[], messages: readonly ChatMessage[], self: string,
   hasNewer: Readonly<Record<string, boolean>>,
+  now = Date.now(),
 ): Map<string, ChatMessage> {
   const directIds = new Set(channels.filter(c => {
     const pair = c.allowed_users?.length ? c.allowed_users : c.dm_peer_key?.split(":") ?? [];
@@ -25,7 +27,7 @@ export function latestCachedDirectMessages(
   }).map(c => c.channel_id));
   const result = new Map<string, ChatMessage>();
   for (const msg of messages) {
-    if (!directIds.has(msg.channel_id) || msg.deleted) continue;
+    if (!directIds.has(msg.channel_id) || msg.deleted || isMessageExpired(msg, now)) continue;
     const prev = result.get(msg.channel_id);
     // Pending local messages have no server sequence; use their actual timestamp.
     const newer = !prev || (msg.seq > 0 && prev.seq > 0

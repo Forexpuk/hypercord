@@ -33,7 +33,7 @@ try:
             assert not page.evaluate("window.__clientFlowsErrors"), page.evaluate("window.__clientFlowsErrors")
             print(f"Chromium {width}x{height}: {checks}", flush=True)
             cold_checks = page.evaluate("window.runRC9ColdPreviewE2E()")
-            assert len(cold_checks) == 5, cold_checks
+            assert len(cold_checks) == 6 and "rc9-preview-wire-and-cached-expiry" in cold_checks, cold_checks
             print(f"Chromium cold previews {width}x{height}: {cold_checks}", flush=True)
             audio_checks = page.evaluate("window.runRC9ParticipantAudioE2E()")
             assert len(audio_checks) == 4, audio_checks

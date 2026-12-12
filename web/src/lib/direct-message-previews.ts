@@ -1,11 +1,12 @@
 import type { ChatMessage } from "./chat-types";
 import type { Channel } from "./app-types";
 import { findDirectChannel } from "./workspace-peer-controls";
+import { isMessageExpired, nextMessageExpiryDelay, parseMessageExpiry } from "./message-expiry";
 
 /** Only presentation data, never attachment keys or the full history window. */
 export type DirectPreviewMessage = Pick<ChatMessage,
   "message_id" | "channel_id" | "sender_user_id" | "seq" | "created_at" | "text" |
-  "file_name" | "poll" | "poll_votes" | "todo_checks">;
+  "file_name" | "poll" | "poll_votes" | "todo_checks" | "expires_at">;
 export type DirectPreview =
   | { status: "ready"; message: DirectPreviewMessage }
   | { status: "empty" | "unavailable" | "denied" };
@@ -20,8 +21,8 @@ export function directPreviewChannelIds(channels: readonly Channel[], self: stri
 }
 
 export function previewMessage(message: ChatMessage): DirectPreviewMessage {
-  const { message_id, channel_id, sender_user_id, seq, created_at, text, file_name, poll, poll_votes, todo_checks } = message;
-  return { message_id, channel_id, sender_user_id, seq, created_at, text, file_name, poll, poll_votes, todo_checks };
+  const { message_id, channel_id, sender_user_id, seq, created_at, text, file_name, poll, poll_votes, todo_checks, expires_at } = message;
+  return { message_id, channel_id, sender_user_id, seq, created_at, text, file_name, poll, poll_votes, todo_checks, expires_at };
 }
 
 /** A confirmed server snapshot takes precedence over stale cached history.
@@ -30,6 +31,9 @@ export function chooseDirectPreview(
   cached: ChatMessage | undefined, snapshot: DirectPreview | undefined, self: string,
 ): DirectPreview {
   if (snapshot?.status === "denied") return snapshot;
+  const now = Date.now();
+  if (cached && isMessageExpired(cached, now)) cached = undefined;
+  if (snapshot?.status === "ready" && isMessageExpired(snapshot.message, now)) snapshot = undefined;
   if (cached && cached.seq <= 0 && cached.sender_user_id === self &&
       (snapshot?.status !== "ready" || cached.created_at >= snapshot.message.created_at)) {
     return { status: "ready", message: previewMessage(cached) };
@@ -49,11 +53,14 @@ export function decodeDirectPreviewResponse(
       !Number.isSafeInteger(raw.seq) || raw.seq <= 0 || typeof raw.message_id !== "string" || !raw.message_id) {
     return { status: "unavailable" };
   }
+  const expiresAt = parseMessageExpiry(raw.expires_at);
+  if (isMessageExpired({expires_at: expiresAt})) return { status: "unavailable" };
   const decoded = decode(raw);
   if (!decoded || decoded.deleted || decoded.channel_id !== channelId || decoded.message_id !== raw.message_id) {
     return { status: "unavailable" };
   }
-  return { status: "ready", message: previewMessage(decoded) };
+  const message = previewMessage({...decoded, expires_at: expiresAt ?? decoded.expires_at});
+  return isMessageExpired(message) ? { status: "unavailable" } : { status: "ready", message };
 }
 
 // Include body parsing in the deadline. Abort also releases the slot if a
@@ -82,7 +89,21 @@ export function createDirectPreviewLoader({
   // history request but not yet seen by this loader. A scalar generation
   // covers such reads without retaining a potentially unbounded ID set.
   let unknownMutationRevision = 0;
-  const publish = () => { if (!closed) onChange(new Map(snapshots)); };
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleExpiry = () => {
+    clearTimeout(expiryTimer);
+    expiryTimer = undefined;
+    if (closed) return;
+    const delay = nextMessageExpiryDelay([...snapshots.values()].flatMap(value =>
+      value.status === "ready" ? [value.message] : []));
+    if (delay !== undefined) expiryTimer = setTimeout(expire, delay);
+  };
+  const publish = () => {
+    if (!closed) {
+      scheduleExpiry();
+      onChange(new Map(snapshots));
+    }
+  };
   const drain = () => {
     if (closed) return;
     while (inFlight.size < 3) {
@@ -103,6 +124,7 @@ export function createDirectPreviewLoader({
         return load(id, controller.signal);
       }).catch((): DirectPreview => ({ status: "unavailable" }));
       void Promise.race([request, aborted]).then(result => {
+        if (result.status === "ready" && isMessageExpired(result.message)) result = { status: "unavailable" };
         if (!closed && (revisions.get(id) ?? 0) === revision) {
           // A failed refresh cannot erase a previously accepted snapshot or
           // turn an explicit denial into a cache fallback. Successful empty,
@@ -118,6 +140,22 @@ export function createDirectPreviewLoader({
       });
     }
   };
+  function expire() {
+    if (closed) return;
+    const now = Date.now();
+    let changed = false;
+    for (const [id, value] of snapshots) {
+      if (value.status !== "ready" || !isMessageExpired(value.message, now)) continue;
+      snapshots.set(id, { status: "unavailable" });
+      revisions.set(id, (revisions.get(id) ?? 0) + 1);
+      queued.add(id);
+      changed = true;
+    }
+    if (changed) {
+      publish();
+      drain();
+    } else scheduleExpiry();
+  }
   const invalidate = (event: PreviewInvalidation) => {
     if (closed) return;
     if ("messageId" in event && event.messageId) {
@@ -145,7 +183,7 @@ export function createDirectPreviewLoader({
     }
     if ("message" in event) {
       const m = event.message;
-      if (!authorized.has(m.channel_id)) return;
+      if (!authorized.has(m.channel_id) || isMessageExpired(m)) return;
       const previous = snapshots.get(m.channel_id);
       // Advance only a settled, previously authorized snapshot from a
       // confirmed live event. Never bypass an initial/denied/ongoing HTTP
@@ -188,7 +226,7 @@ export function createDirectPreviewLoader({
       // intervening event or preview response makes its ordering ambiguous.
       if ((revisions.get(channelId) ?? 0) !== revision || unknownMutationRevision !== unknownRevision ||
           snapshots.get(channelId) !== previous ||
-          result.status === "unavailable") {
+          result.status === "unavailable" || (result.status === "ready" && isMessageExpired(result.message))) {
         invalidate({ revalidateChannelId: channelId });
         return;
       }
@@ -199,11 +237,13 @@ export function createDirectPreviewLoader({
     };
   };
   return {
-    start: drain,
+    start() { expire(); drain(); },
+    expire,
     invalidate,
     beginHistory,
     close() {
       closed = true;
+      clearTimeout(expiryTimer);
       queued.clear();
       snapshots.clear();
       for (const controller of inFlight.values()) controller.abort();

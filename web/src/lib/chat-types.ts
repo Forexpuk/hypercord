@@ -82,6 +82,7 @@ export interface ChatMessage {
   file_chunk_size?: number;
   file_chunk_count?: number;
   created_at: number;
+  expires_at?: number;
   edited_at?: number;
   deleted?: boolean;
   is_system?: boolean;

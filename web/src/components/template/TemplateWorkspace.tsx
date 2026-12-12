@@ -47,6 +47,7 @@ import {
 import { isExternalFileDrag } from "@/lib/drag-drop-guard";
 import { computeGroupReceiptSeq, isMessageGroupedWithPrev } from "@/lib/message-receipts";
 import { chooseDirectPreview, type DirectPreview } from "@/lib/direct-message-previews";
+import { nextMessageExpiryDelay } from "@/lib/message-expiry";
 import { DEFAULT_AUDIO_PREF, type AudioChange, type StreamOwners } from "@/lib/participant-audio-preferences";
 import type { StreamAudioPreference } from "@/lib/workspace-peer-controls";
 import { findDirectChannel, latestCachedDirectMessages, peerAudioStreamIds, audioPreference, updatePeerAudio } from "@/lib/workspace-peer-controls";
@@ -1095,10 +1096,23 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     () => channels.filter((c) => c.kind === "dm"),
     [channels],
   );
+  const [previewClock, setPreviewClock] = useState(() => Date.now());
   const directPreviews = useMemo(
-    () => latestCachedDirectMessages(dmChannels, cachedMessages ?? messages, session.userId, hasNewerByChannel ?? {}),
-    [dmChannels, cachedMessages, messages, session.userId, hasNewerByChannel],
+    () => latestCachedDirectMessages(dmChannels, cachedMessages ?? messages, session.userId, hasNewerByChannel ?? {}, Math.max(previewClock, Date.now())),
+    [dmChannels, cachedMessages, messages, session.userId, hasNewerByChannel, previewClock],
   );
+  useEffect(() => {
+    const refresh = () => setPreviewClock(Date.now());
+    const delay = nextMessageExpiryDelay(directPreviews.values());
+    const timer = delay === undefined ? undefined : setTimeout(refresh, delay);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+    };
+  }, [directPreviews]);
   const activeChannel = useMemo(
     () => channels.find((c) => c.channel_id === activeChannelId) || textChannels[0] || null,
     [channels, activeChannelId, textChannels],

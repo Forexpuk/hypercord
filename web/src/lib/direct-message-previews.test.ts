@@ -318,3 +318,73 @@ describe("message-specific preview invalidation", () => {
     } finally {loader.close();}
   });
 });
+
+describe("DM preview expiry", () => {
+  it("retains the wire expiry and rejects expired or malformed explicit deadlines", () => {
+    const now = Math.floor(Date.now()/1000);
+    const m=message("a",8);
+    const decode=vi.fn(()=>m);
+    const future=decodeDirectPreviewResponse({messages:[{...m,expires_at:now+60}]},"a",decode);
+    expect(future).toMatchObject({status:"ready",message:{expires_at:now+60}});
+    expect(decodeDirectPreviewResponse({messages:[{...m,expires_at:now}]},"a",decode)).toEqual({status:"unavailable"});
+    expect(decodeDirectPreviewResponse({messages:[{...m,expires_at:"invalid"}]},"a",decode)).toEqual({status:"unavailable"});
+    expect(decodeDirectPreviewResponse({messages:[{...m,expires_at:null}]},"a",decode)).toEqual(ready("a",8));
+    expect(decode).toHaveBeenCalledTimes(2);
+  });
+  it("never displays an expired cached or snapshot message, even if a timer has not run",()=>{
+    const now=Math.floor(Date.now()/1000);
+    const expired=message("a",10,{expires_at:now});
+    const snapshot:DirectPreview={status:"ready",message:previewMessage(expired)};
+    expect(chooseDirectPreview(expired,snapshot,"self")).toEqual({status:"unavailable"});
+    const older=message("a",9);
+    expect(chooseDirectPreview(older,snapshot,"self")).toEqual(ready("a",9));
+    expect(chooseDirectPreview(expired,{status:"denied"},"self")).toEqual({status:"denied"});
+  });
+  it("expires settled text at the deadline, refreshes once and ignores expired late responses",async()=>{
+    vi.useFakeTimers();
+    vi.setSystemTime(1_800_000_000_000);
+    const expiry=1_800_000_002;
+    const expiring:DirectPreview={status:"ready",message:previewMessage(message("a",10,{expires_at:expiry}))};
+    let visible:ReadonlyMap<string,DirectPreview>=new Map();
+    const load=vi.fn(async ():Promise<DirectPreview>=>expiring);
+    const loader=createDirectPreviewLoader({channelIds:["a"],load,onChange:v=>{visible=v;}});
+    try{
+      loader.start();await flush();
+      expect(visible.get("a")).toEqual(expiring);
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(visible.get("a")).toEqual(expiring);
+      expect(load).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(visible.get("a")).toEqual({status:"unavailable"});
+      expect(load).toHaveBeenCalledTimes(2);
+      loader.invalidate({message:message("a",11,{expires_at:expiry})});
+      await vi.advanceTimersByTimeAsync(60000);
+      expect(load).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(0);
+    }finally{loader.close();vi.useRealTimers();}
+  });
+  it("rechecks on resume, rejects expired initial snapshots and cancels the expiry timer on close",async()=>{
+    vi.useFakeTimers();
+    vi.setSystemTime(1_800_000_000_000);
+    const expiring:DirectPreview={status:"ready",message:previewMessage(message("a",10,{expires_at:1_800_000_003}))};
+    const expired:DirectPreview={status:"ready",message:previewMessage(message("b",20,{expires_at:1_799_999_999}))};
+    let visible:ReadonlyMap<string,DirectPreview>=new Map();
+    const load=vi.fn(async ():Promise<DirectPreview>=>({status:"unavailable"}));
+    const loader=createDirectPreviewLoader({channelIds:["a","b"],initialSnapshots:new Map([["a",expiring],["b",expired]]),load,onChange:v=>{visible=v;}});
+    try{
+      loader.start();await flush();
+      expect(visible.get("a")).toEqual(expiring);
+      expect(visible.get("b")).toEqual({status:"unavailable"});
+      vi.setSystemTime(1_800_000_004_000);
+      loader.expire();await flush();
+      expect(visible.get("a")).toEqual({status:"unavailable"});
+      expect(visible.get("b")).toEqual({status:"unavailable"});
+      load.mockResolvedValueOnce({status:"ready",message:previewMessage(message("a",11,{expires_at:1_800_000_030}))});
+      loader.invalidate({revalidateChannelId:"a"});await flush();
+      expect(visible.get("a")?.status).toBe("ready");
+      expect(vi.getTimerCount()).toBe(1);
+      loader.close();await flush();
+      expect(vi.getTimerCount()).toBe(0);
+    }finally{loader.close();vi.useRealTimers();}
+  });
+});

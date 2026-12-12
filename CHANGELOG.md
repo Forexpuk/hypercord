@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 DM preview expiry](changelogs/2026-12-12-design-system-rc9-preview-expiry.md).
+
 UI: [Precise RC9 DM preview invalidation](changelogs/2026-12-12-design-system-rc9-preview-identity.md).
 
 UI: [Bounded RC9 DM preview requests and history authority](changelogs/2026-12-12-design-system-rc9-preview-deadline.md).

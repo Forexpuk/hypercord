@@ -24,6 +24,12 @@ describe("RC9 direct-message projection", () => {
     expect(latestCachedDirectMessages([dm], messages, "self", { "dm-b": true }).size).toBe(0);
     expect(latestCachedDirectMessages([dm], messages, "other", {}).size).toBe(0);
   });
+  it("excludes expired messages before selecting the latest cached DM", () => {
+    const older=message(7);
+    const expiring=message(8,{expires_at:200});
+    expect(latestCachedDirectMessages([dm],[older,expiring],"self",{},199999).get("dm-b")).toBe(expiring);
+    expect(latestCachedDirectMessages([dm],[older,expiring],"self",{},200000).get("dm-b")).toBe(older);
+  });
   it("prefers pending conversation order over a tied confirmed timestamp", () => {
     const confirmed = message(8, { created_at: 20 });
     const pending = message(0, { sender_user_id: "self", created_at: 20, delivery_status: "sending" });
