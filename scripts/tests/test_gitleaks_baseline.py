@@ -22,6 +22,7 @@ EXPECTED = {
     "240150765ad62bdf5222aefa3d5a8588d2b58900:web/src/lib/pqc-crypto.ts:generic-api-key:16": "protocol-algorithm-identifier",
     "240150765ad62bdf5222aefa3d5a8588d2b58900:web/src/lib/pqc-crypto.ts:generic-api-key:17": "protocol-algorithm-identifier",
     "240150765ad62bdf5222aefa3d5a8588d2b58900:server/internal/e2ee/testdata/pqc-wire-interop-v3.json:generic-api-key:4": "deterministic-test-vector",
+    "36ae4d55c639ed95d15bf92d0f36f9a23acfe208:.github/workflows/oci-transport-fixture.yml:curl-auth-user:198": "test-fixture",
     "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:357": "test-fixture",
     "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:365": "test-fixture",
 }
@@ -42,7 +43,12 @@ class GitleaksBaselineTests(unittest.TestCase):
         for fingerprint, classification in EXPECTED.items():
             with self.subTest(fingerprint=fingerprint):
                 entry = self.by_fingerprint[fingerprint]
-                self.assertEqual(entry["RuleID"], "generic-api-key")
+                expected_rule_id = (
+                    "curl-auth-user"
+                    if fingerprint.startswith("36ae4d55c639ed95d15bf92d0f36f9a23acfe208:")
+                    else "generic-api-key"
+                )
+                self.assertEqual(entry["RuleID"], expected_rule_id)
                 self.assertIn("reviewed-false-positive", entry["Tags"])
                 self.assertIn(classification, entry["Tags"])
                 self.assertEqual(entry["Secret"], "[REDACTED]")

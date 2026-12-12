@@ -141,6 +141,30 @@
     "Fingerprint": "240150765ad62bdf5222aefa3d5a8588d2b58900:web/src/lib/pqc-crypto.ts:generic-api-key:17"
   },
   {
+    "RuleID": "curl-auth-user",
+    "Description": "Discovered a potential basic authorization token provided in a curl command, which could compromise the curl accessed resource.",
+    "StartLine": 198,
+    "EndLine": 198,
+    "StartColumn": 22,
+    "EndColumn": 66,
+    "Match": "[REDACTED: loopback test fixture credential]",
+    "Secret": "[REDACTED]",
+    "File": ".github/workflows/oci-transport-fixture.yml",
+    "SymlinkFile": "",
+    "Commit": "36ae4d55c639ed95d15bf92d0f36f9a23acfe208",
+    "Link": "https://github.com/Forexpuk/hypercord/blob/36ae4d55c639ed95d15bf92d0f36f9a23acfe208/.github/workflows/oci-transport-fixture.yml#L198",
+    "Entropy": 3.756796,
+    "Author": "Forexpuk",
+    "Email": "362463852+Forexpuk@users.noreply.github.com",
+    "Date": "2026-12-12T19:35:28Z",
+    "Message": "[no-release] test: verify hosted OCI archive transport",
+    "Tags": [
+      "reviewed-false-positive",
+      "test-fixture"
+    ],
+    "Fingerprint": "36ae4d55c639ed95d15bf92d0f36f9a23acfe208:.github/workflows/oci-transport-fixture.yml:curl-auth-user:198"
+  },
+  {
     "RuleID": "gcp-api-key",
     "Description": "Uncovered a GCP API key, which could lead to unauthorized access to Google Cloud services and data breaches.",
     "StartLine": 18,
