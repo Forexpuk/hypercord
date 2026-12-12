@@ -1,0 +1,43 @@
+name: Nonrelease dispatch identity fixture
+on:
+  push:
+    branches: [test/provenance-fixture-20261212]
+    paths: [.github/workflows/release-dispatch-identities-fixture.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout trusted release management policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify exact manager checkout and reserved release identities without dispatch
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=scripts/tests/nonrelease-dispatch-identities-fixture
+          bash "$dir/manager-guard.sh"
+          tag=v999999.999999.999999
+          ! git show-ref --verify --quiet "refs/tags/$tag" || exit 1
+          git tag "$tag" "$GITHUB_SHA"
+          export REQUESTED_TAG="$tag" EXPECTED_SOURCE_SHA="$GITHUB_SHA" EXPECTED_WORKFLOW_SHA="$GITHUB_WORKFLOW_SHA"
+          export GITHUB_OUTPUT="$RUNNER_TEMP/fixture-output"
+          bash "$dir/admission-guard.sh"
+          grep -Fx "release_sha=$GITHUB_SHA" "$GITHUB_OUTPUT"
+          grep -Fx "workflow_sha=$GITHUB_WORKFLOW_SHA" "$GITHUB_OUTPUT"
+          rm "$GITHUB_OUTPUT"
+          parent=$(git rev-parse HEAD^)
+          if EXPECTED_WORKFLOW_SHA="$parent" bash "$dir/admission-guard.sh"; then exit 1; fi
+          test ! -e "$GITHUB_OUTPUT"
+          if EXPECTED_SOURCE_SHA='' bash "$dir/admission-guard.sh"; then exit 1; fi
+          test ! -e "$GITHUB_OUTPUT"
+          if EXPECTED_SOURCE_SHA="$parent" bash "$dir/admission-guard.sh"; then exit 1; fi
+          test ! -e "$GITHUB_OUTPUT"
+          git tag -d "$tag"
+          test -z "$(git status --porcelain)"
+          echo 'PASS: actual pinned checkout; exact paired reservation accepted; stale and incomplete reservations refused before outputs; no release dispatched'
