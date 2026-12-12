@@ -8,12 +8,39 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"hypercord/server/internal/store"
 )
+
+func (s *Server) acquireUploadLock(uploadID string) (*sync.RWMutex, func()) {
+	s.uploadLocksMu.Lock()
+	if s.uploadLocks == nil {
+		s.uploadLocks = make(map[string]*uploadLockEntry)
+	}
+	entry := s.uploadLocks[uploadID]
+	if entry == nil {
+		entry = &uploadLockEntry{}
+		s.uploadLocks[uploadID] = entry
+	}
+	entry.refs++
+	s.uploadLocksMu.Unlock()
+
+	var once sync.Once
+	return &entry.mu, func() {
+		once.Do(func() {
+			s.uploadLocksMu.Lock()
+			entry.refs--
+			if entry.refs <= 0 {
+				delete(s.uploadLocks, uploadID)
+			}
+			s.uploadLocksMu.Unlock()
+		})
+	}
+}
 
 const maxUploadChunkBytes int64 = 4 << 20
 
@@ -68,6 +95,8 @@ func (s *Server) handleCreateUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
 	uploadID := uuid.NewString()
 	now := time.Now().Unix()
 	var exp *int64
@@ -129,12 +158,12 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	uploadDir := filepath.Join(s.store.DataDir, "uploads", uploadID)
-	if err := os.MkdirAll(uploadDir, 0o700); err != nil {
+	uploadsRoot := filepath.Join(s.store.DataDir, "uploads")
+	if err := os.MkdirAll(uploadsRoot, 0o700); err != nil {
 		writeErr(w, http.StatusInternalServerError, "fs error")
 		return
 	}
-	tmp, err := os.CreateTemp(uploadDir, fmt.Sprintf(".%d-*.part", n))
+	tmp, err := os.CreateTemp(uploadsRoot, fmt.Sprintf(".staging-%s-%d-*.part", uploadID, n))
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "fs error")
 		return
@@ -159,6 +188,25 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := tmp.Close(); err != nil {
 		writeErr(w, http.StatusInternalServerError, "write error")
+		return
+	}
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
+	uploadLock, releaseUploadLock := s.acquireUploadLock(uploadID)
+	uploadLock.RLock()
+	defer func() {
+		uploadLock.RUnlock()
+		releaseUploadLock()
+	}()
+	current, curErr := s.store.GetBlob(uploadID)
+	if curErr != nil || current.Status != "uploading" || current.UploaderUserID != userID ||
+		(current.ExpiresAt != nil && *current.ExpiresAt < time.Now().Unix()) {
+		writeErr(w, http.StatusConflict, "upload is no longer accepting chunks")
+		return
+	}
+	uploadDir := filepath.Join(uploadsRoot, uploadID)
+	if err := os.MkdirAll(uploadDir, 0o700); err != nil {
+		writeErr(w, http.StatusInternalServerError, "fs error")
 		return
 	}
 	chunkPath := filepath.Join(uploadDir, fmt.Sprintf("%d.part", n))
@@ -210,12 +258,20 @@ func (s *Server) handleUploadStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCompleteUpload(w http.ResponseWriter, r *http.Request) {
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	uploadID := r.PathValue("upload_id")
 	if !validBlobID(uploadID) {
 		writeErr(w, http.StatusBadRequest, "invalid upload_id")
 		return
 	}
+	uploadLock, releaseUploadLock := s.acquireUploadLock(uploadID)
+	uploadLock.Lock()
+	defer func() {
+		uploadLock.Unlock()
+		releaseUploadLock()
+	}()
 	b, err := s.store.GetBlob(uploadID)
 	if err == nil && b.ExpiresAt != nil && *b.ExpiresAt < time.Now().Unix() {
 		writeErr(w, http.StatusNotFound, "blob not found")
@@ -385,6 +441,10 @@ func (s *Server) handleDeleteAllFiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, "admin only")
 		return
 	}
+	// Delete-all is a global lifecycle barrier: it must wait for all in-flight
+	// chunk commits/completions and prevent new uploads until disk cleanup ends.
+	s.uploadLifecycleMu.Lock()
+	defer s.uploadLifecycleMu.Unlock()
 	ids, err := s.store.DeleteAllBlobs()
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "db error")
@@ -398,11 +458,19 @@ func (s *Server) handleDeleteAllFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
+	s.uploadLifecycleMu.RLock()
+	defer s.uploadLifecycleMu.RUnlock()
 	blobID := r.PathValue("blob_id")
 	if !validBlobID(blobID) {
 		writeErr(w, http.StatusBadRequest, "invalid blob_id")
 		return
 	}
+	uploadLock, releaseUploadLock := s.acquireUploadLock(blobID)
+	uploadLock.Lock()
+	defer func() {
+		uploadLock.Unlock()
+		releaseUploadLock()
+	}()
 	b, err := s.store.GetBlob(blobID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "file not found")
