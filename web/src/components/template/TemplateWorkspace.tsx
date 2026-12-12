@@ -557,7 +557,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const [functionsPopupOpen, setFunctionsPopupOpen] = useState(false);
   const [emojiPopupOpen, setEmojiPopupOpen] = useState(false);
   const [callDetached, setCallDetached] = useState(false);
-  const [callPipHidden, setCallPipHidden] = useState(false);
+  const [callPipHidden, setCallPipHidden] = useState(true);
   const [noticeText, setNoticeText] = useState<WorkspaceNotice | null>(null);
   const [composerState, setComposerState] = useState<ChannelComposerState>(EMPTY_CHANNEL_COMPOSER_STATE);
   const [dragOverExternal, setDragOverExternal] = useState(false);
@@ -1098,9 +1098,14 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   useEffect(() => {
     if (!isCallActive) {
       setCallDetached(false);
-      setCallPipHidden(false);
+      setCallPipHidden(true);
     }
   }, [isCallActive]);
+  // Returning inline restores the default compact background-call behavior.
+  // PiP only opens from an explicit detach/expand action.
+  useEffect(() => {
+    if (callInlineActive) setCallPipHidden(true);
+  }, [callInlineActive]);
 
   // HC-11: Auto-collapse DM card whenever a DM call starts; restore previous dmCardCollapsed when call ends
   const prevDmCallActiveRef = useRef(false);
@@ -2742,7 +2747,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             onShowPip={() => setCallPipHidden(false)}
             onReturnFromHiddenBar={() => {
               setCallDetached(false);
-              setCallPipHidden(false);
+              setCallPipHidden(true);
               if (activeVoiceChannelId) onSelectChannel(activeVoiceChannelId);
               else if (peerUserId) void onOpenOrCreateDM(peerUserId);
             }}
@@ -2760,7 +2765,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
             }}
             onReturnToChat={() => {
               setCallDetached(false);
-              setCallPipHidden(false);
+              setCallPipHidden(true);
               if (activeVoiceChannelId) onSelectChannel(activeVoiceChannelId);
               else if (peerUserId) void onOpenOrCreateDM(peerUserId);
             }}

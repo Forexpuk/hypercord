@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { StreamAudioPreference } from "@/lib/workspace-peer-controls";
 import type { Member } from "@/lib/chat-types";
@@ -20,6 +20,9 @@ import { useCoreMessages } from "@/lib/localization/core-message-context";
 import { formatCoreMessage, formatNumberedDeviceLabel } from "@/lib/localization/core-messages";
 import { TemplateAvatar, memberDisplayName } from "./TemplateAvatar";
 import { TIcon } from "./TemplateIcons";
+import { TemplateCallIsland } from "./TemplateCallIsland";
+import { CallActivityMeter } from "./CallActivityMeter";
+import type { IslandPosition } from "@/lib/call-island-placement";
 
 function StreamVideo({
   stream,
@@ -370,6 +373,13 @@ export function TemplateCallSurface({
   const wouldFloat = isActive && (!inlineDock || detached);
   const showFloating = wouldFloat && !pipHidden;
   const showHiddenBar = wouldFloat && pipHidden;
+  const islandPlacement = useRef<IslandPosition | null>(null);
+  const micMeterSources = useMemo(() => localStream ? [{ stream: localStream, gain: 1 }] : [], [localStream]);
+  const peerMeterSources = useMemo(() => remoteStreams.flatMap(({ id, stream }) => {
+    const pref = Object.hasOwn(streamAudioPrefs, id) ? streamAudioPrefs[id] : undefined;
+    return pref?.muted || (audioStreamOwners && !audioStreamOwners.has(id)) ? [] : [{ stream, gain: pref?.volume ?? 1 }];
+  }), [remoteStreams, streamAudioPrefs, audioStreamOwners]);
+  useEffect(() => { if (!isActive) islandPlacement.current = null; }, [isActive]);
   const settingsPopoverOpen = setShowStreamSettings ? showStreamSettings : localSettingsOpen;
   const toggleSettingsPopover = () => {
     if (setShowStreamSettings) setShowStreamSettings((prev) => !prev);
@@ -560,9 +570,9 @@ export function TemplateCallSurface({
   const hasRemoteVideo = remoteVideoStreams.length > 0;
   const hasAnyVideo = camOn || screenOn || hasRemoteVideo;
   const showTelemetryHud = callStatus === "connected" && (telemetryOpen || hasAnyVideo);
-  const anySpeaking = isVoiceRoom
-    ? localSpeaking || voiceParticipants.some((p) => p.speaking)
-    : localSpeaking || remoteSpeaking;
+  const remoteActivity = isVoiceRoom
+    ? voiceParticipants.some(p => p.user_id !== selfMember?.user_id && p.speaking)
+    : remoteSpeaking;
 
   const formatRate = (mbpsStr: string) => {
     const val = Number(mbpsStr);
@@ -1214,6 +1224,7 @@ export function TemplateCallSurface({
             onClick={onToggleMic}
           >
             <span className="call-key">
+              <CallActivityMeter mode="level" sources={micMeterSources} enabled={callStatus === "connected" && micOn && !deafened}/>
               <svg aria-hidden="true" viewBox="0 0 24 24">
                 <use href="#mic" />
                 <path className="call-mute-mark" d="M4.5 4.5l15 15" />
@@ -1731,57 +1742,21 @@ export function TemplateCallSurface({
           );
         })}
 
-      {/* Compact persistent top status bar when active call PiP is hidden */}
+      {/* Compact call island when the active conversation is not inline and PiP was not requested. */}
       {showHiddenBar && (
-        <div className="call-hidden-bar" id="call-hidden-bar" data-testid="call-hidden-bar" role="region" aria-label={t("call.hiddenBar.region")}>
-          <button
-            type="button"
-            className="call-hidden-bar-main"
-            id="call-hidden-bar-jump"
-            title={t("call.hiddenBar.jump")}
-            onClick={onReturnFromHiddenBar || onReturnToChat}
-          >
-            <span className={`call-hidden-dot${anySpeaking ? " is-speaking" : ""}`} />
-            <span className="call-hidden-title">
-              {isVoiceRoom ? voiceChannel?.name || t("call.title.voiceChannel") : memberDisplayName(peerMember, callTitle)}
-            </span>
-            <span className="call-hidden-meta">
-              {callStatus === "connected" ? formatClock(elapsedSec) : stageLabel}
-              {mediaE2eeActive ? " · E2EE v4" : ""}
-              {streamStats.rttMs !== null ? ` · ${formatCoreMessage(t, "call.units.ms", { value: streamStats.rttMs })}` : ""}
-            </span>
-          </button>
-          <div className="call-hidden-actions">
-            <button
-              type="button"
-              className={`call-hidden-btn${!micOn ? " is-muted" : ""}`}
-              aria-label={micOn ? t("call.controls.muteMic") : t("call.controls.unmuteMic")}
-              onClick={onToggleMic}
-            >
-              {micOn ? t("call.hiddenBar.micShort") : t("call.hiddenBar.mutedShort")}
-            </button>
-            {onShowPip && (
-              <button
-                type="button"
-                className="call-hidden-btn"
-                id="call-hidden-bar-expand"
-                aria-label={t("call.hiddenBar.showPip")}
-                title={t("call.hiddenBar.showPip")}
-                onClick={onShowPip}
-              >
-                PIP
-              </button>
-            )}
-            <button
-              type="button"
-              className="call-hidden-btn is-danger"
-              aria-label={isVoiceRoom ? t("call.hiddenBar.leaveChannel") : t("call.hiddenBar.endCall")}
-              onClick={onFinish}
-            >
-              {isVoiceRoom ? t("call.controls.leave") : t("call.controls.end")}
-            </button>
-          </div>
-        </div>
+        <TemplateCallIsland placement={islandPlacement}
+          title={isVoiceRoom ? voiceChannel?.name || t("call.title.voiceChannel") : memberDisplayName(peerMember, callTitle)}
+          clock={callStatus === "connected" ? formatClock(elapsedSec) : stageLabel}
+          details={(mediaE2eeActive ? " · E2EE v4" : "") + (streamStats.rttMs !== null ? ` · ${formatCoreMessage(t, "call.units.ms", { value: streamStats.rttMs })}` : "")}
+          connected={callStatus === "connected"} remoteActivity={remoteActivity} micOn={micOn}
+          micSources={micMeterSources} peerSources={peerMeterSources} deafened={deafened}
+          label={t("call.hiddenBar.region")} jumpLabel={t("call.hiddenBar.jump")} moveLabel={t("call.hiddenBar.move")}
+          micLabel={micOn ? t("call.controls.muteMic") : t("call.controls.unmuteMic")}
+          micStateLabel={micOn ? t("call.hiddenBar.micShort") : t("call.hiddenBar.mutedShort")}
+          expandLabel={t("call.hiddenBar.showPip")} endLabel={isVoiceRoom ? t("call.hiddenBar.leaveChannel") : t("call.hiddenBar.endCall")}
+          endShortLabel={isVoiceRoom ? t("call.controls.leave") : t("call.controls.end")}
+          onReturn={onReturnFromHiddenBar || onReturnToChat} onToggleMic={onToggleMic}
+          onExpand={onShowPip} onFinish={onFinish}/>
       )}
 
       {/* Inline docked call surface (rendered inside stage when showInline) */}

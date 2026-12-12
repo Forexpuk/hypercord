@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 active call island and measured audio activity](changelogs/2026-12-12-design-system-rc9-call-island.md).
+
 UI: [RC9 durable participant audio preferences](changelogs/2026-12-12-design-system-rc9-participant-audio.md).
 
 UI: [RC9 cold-start direct-message previews](changelogs/2026-12-12-design-system-rc9-cold-previews.md).

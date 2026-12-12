@@ -203,6 +203,25 @@ try {
     body: JSON.stringify({ url: `http://127.0.0.1:${staticPort}/` }),
   });
 
+  // AudioContext requires an actual user activation in Firefox. Exercise a
+  // trusted WebDriver click rather than disabling the browser's autoplay policy.
+  const activation = await fetchJson(`${driverUrl}/session/${sessionId}/execute/sync`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ script: `
+      const button = document.createElement("button");
+      button.id = "client-flow-audio-activation";
+      button.textContent = "Start client-flow tests";
+      button.style.cssText = "position:fixed;top:8px;left:8px;z-index:2147483647";
+      button.addEventListener("click", () => button.remove(), {once:true});
+      document.body.appendChild(button);
+      return button;
+    `, args: [] }),
+  });
+  const activationId = activation.value?.["element-6066-11e4-a52e-4f735466cecf"];
+  if (!activationId) throw new Error("Missing browser activation element");
+  await fetchJson(`${driverUrl}/session/${sessionId}/element/${activationId}/click`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+  });
   const execution = await fetchJson(`${driverUrl}/session/${sessionId}/execute/async`, {
     signal: AbortSignal.timeout(90_000),
     method: "POST",
