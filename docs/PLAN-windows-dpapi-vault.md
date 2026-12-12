@@ -3,7 +3,7 @@
 **Updated:** 2026-12-12  
 **Status:** active; product PR #182 remains open  
 **Product branch:** fix/windows-dpapi-origin-binding-and-atomic-io  
-**Current candidate:** 344309d457996e42cba0efdf18858ac9a5b68ce5  
+**Current candidate:** 7ce5f6dbdb36b8172dc074335f282c1d6772a23a  
 **Base:** a82cda3b70b7dac5baa4a84c6d18cb41eb7f60ee
 
 ## Objective
@@ -19,8 +19,11 @@ Harden the Windows DPAPI cache against cross-origin blob substitution and interr
 - [x] Clear removes abandoned temporary files for the selected origin without deleting another origin's files.
 - [x] Locked temporary-file cleanup fails closed and can be retried after the lock is released.
 - [x] Rollback incompatibility and the password-based recovery action are documented.
-- [ ] Exact-current-head Windows tests, full CI, and Security workflow complete successfully.
-- [ ] Review findings are reconciled on the exact current head.
+- [x] Exact-current-head Windows Release tests passed 42/42 (0 failed, 0 skipped); self-contained Windows x64 publish passed.
+- [x] Exact-current-head Security workflow 48916069409 passed all jobs.
+- [ ] Full CI 48916106639 remains in progress; Server/Go race, Container and Integration jobs have not completed.
+- [x] HeyDeer rollback/changelog finding addressed; its inline thread was replied to and resolved. CodeRabbit's stale-temp finding addressed with origin-scoped cleanup and locked-temp regression. Rollback incompatibility and password-based recovery are documented.
+- [ ] Fresh independent review of the final head remains pending.
 - [ ] Product PR #182 is merged only after the applicable gates and review are satisfied.
 
 ## Findings and compatibility boundaries
@@ -32,9 +35,11 @@ Harden the Windows DPAPI cache against cross-origin blob substitution and interr
 
 ## Verification record
 
-- On previous head dde77b0f239b8de142db9bd8a5b9e52d45765f5c, the Windows Desktop job ran the Release test project: 40 passed, 0 failed, 0 skipped; self-contained Windows x64 publish also succeeded. The overall CI run was cancelled, and Security was still in progress at that observation.
-- Current head 344309d457996e42cba0efdf18858ac9a5b68ce5 adds two Windows-only tests; exact-head hosted results are pending.
-- No real WebView2 application E2E or installed-client rollback drill has been performed.
+- Exact current head 7ce5f6dbdb36b8172dc074335f282c1d6772a23a: GitHub Windows runner restored both locked projects, ran the Release test project with 42 passed, 0 failed, 0 skipped, and published the self-contained Windows x64 client.
+- Exact current head Security workflow 48916069409 passed all jobs, including Gitleaks, CodeQL C#/Go/Java-Kotlin/TypeScript, YARA-X, dependency/SBOM, static audit and the high/critical findings gate.
+- Exact current head CI workflow 48916106639 is still in progress. Windows, Android, Linux, Web, release-metadata and title jobs passed; Server/Go race, Container and Integration jobs remain in progress. No overall CI pass is claimed.
+- No real Windows WebView2 application E2E or installed-client rollback drill has been performed.
+- The Kilo 7.8.1 binary is present on the authorized Linux host, but kilo auth list reports zero credentials. Further product-source edits are blocked until the Kilo provider is authenticated; do not substitute a different editor.
 
 ## Next action
 
