@@ -126,12 +126,16 @@ jobs:
       actions: read
       contents: read
 
-  android-release:
-    name: Build signed Android release
+  android-build:
+    name: Build unsigned Android release
     needs: [validate-tag, ci, security]
     runs-on: ubuntu-latest
-    environment: android-signing
     timeout-minutes: 35
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.unsigned.outputs.artifact-id }}
+      artifact_digest: ${{ steps.unsigned.outputs.artifact-digest }}
     steps:
       - name: Checkout release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -182,46 +186,113 @@ jobs:
           (cd android && ./gradlew --dependency-verification=strict :app:exportReleaseRuntimeNoticeInputs --no-configuration-cache --no-daemon --stacktrace)
           python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/release.json --lock android/app/gradle.lockfile --supplements android/third-party-notices --verification android/gradle/verification-metadata.xml --out android/app/build/generated/licenseAssets/release/hypercord-licenses
 
-      - name: Validate signing secrets and materialize temporary keystore
+      - name: Build unsigned release APK
+        working-directory: android
+        run: ./gradlew --dependency-verification=strict :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify packaged release Android licence notices
+        run: python3 scripts/collect_android_notices.py verify --apk android/app/build/outputs/apk/release/app-release-unsigned.apk --out android/app/build/generated/licenseAssets/release/hypercord-licenses
+
+      - name: Stage unsigned Android artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/unsigned"
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/unsigned/HyperCord-android-unsigned.apk"
+
+      - name: Upload unsigned Android release
+        id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-android-unsigned-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned/HyperCord-android-unsigned.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  android-release:
+    name: Sign Android release on isolated runner
+    needs: [validate-tag, android-build]
+    runs-on: ubuntu-latest
+    environment: android-signing
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted signing policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
+
+      - name: Validate unsigned artifact identity
+        shell: bash
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.android-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.android-build.outputs.artifact_digest }}
+        run: python scripts/release_signing_input.py identity android
+
+      - name: Download exact raw unsigned artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.android-build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/unsigned-archive
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Extract only verified unsigned release files
+        shell: bash
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.android-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.android-build.outputs.artifact_digest }}
+        run: python scripts/release_signing_input.py extract android "$RUNNER_TEMP/unsigned-archive" "$RUNNER_TEMP/signing-input"
+
+      - name: Set up JDK 17 for APK signing
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure pinned Android signing tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            sdkmanager 'build-tools;36.0.0'
+          fi
+
+      - name: Sign and verify exact unsigned APK
+        shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        shell: bash
         run: |
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::Missing required android-signing environment secret: $name"
-              exit 1
-            fi
-          done
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/hypercord-release.jks"
-          chmod 600 "$RUNNER_TEMP/hypercord-release.jks"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/hypercord-release.jks" >> "$GITHUB_ENV"
-
-      - name: Build signed release APK
-        working-directory: android
-        env:
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/hypercord-release.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --dependency-verification=strict :app:assembleRelease --no-daemon --stacktrace
-
-      - name: Verify packaged release Android licence notices
-        run: python3 scripts/collect_android_notices.py verify --apk android/app/build/outputs/apk/release/app-release.apk --out android/app/build/generated/licenseAssets/release/hypercord-licenses
-
-      - name: Verify APK signature and prepare release artifact
-        shell: bash
-        run: |
-          APK="android/app/build/outputs/apk/release/app-release.apk"
-          test -s "$APK"
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
-          test -x "$APKSIGNER"
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          set -euo pipefail
           mkdir -p release
-          cp "$APK" release/HyperCord-android.apk
+          bash scripts/sign-release-android.sh "$RUNNER_TEMP/signing-input/HyperCord-android-unsigned.apk" release/HyperCord-android.apk
 
       - name: Upload signed Android release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -231,17 +302,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Remove temporary Android signing keystore
-        if: ${{ always() }}
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/hypercord-release.jks"
-
-  windows-release:
-    name: Build Windows x64 release
+  windows-build:
+    name: Build unsigned Windows x64 release
     needs: [validate-tag, ci, security]
     runs-on: windows-latest
-    environment: windows-signing
     timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.unsigned.outputs.artifact-id }}
+      artifact_digest: ${{ steps.unsigned.outputs.artifact-digest }}
     steps:
       - name: Checkout release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -294,15 +364,102 @@ jobs:
       - name: Collect exact Windows publish package notice candidates
         run: python scripts/collect_windows_notices.py --assets windows/obj/project.assets.json --lock windows/packages.lock.json --runtime-inputs windows/obj/hypercord-runtime-notice-inputs.txt --out artifacts/windows/HyperCord-windows-notices.zip
 
+      - name: Stage unsigned Windows release files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = Join-Path $env:RUNNER_TEMP 'unsigned'
+          New-Item -ItemType Directory -Path $output | Out-Null
+          Copy-Item artifacts/windows/HyperCord.exe (Join-Path $output 'HyperCord-win-x64.exe')
+          Copy-Item artifacts/windows/HyperCord-windows-notices.zip (Join-Path $output 'HyperCord-windows-notices.zip')
+
+      - name: Upload unsigned Windows release
+        id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-windows-unsigned-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/unsigned/HyperCord-win-x64.exe
+            ${{ runner.temp }}/unsigned/HyperCord-windows-notices.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-release:
+    name: Sign Windows release on isolated runner
+    needs: [validate-tag, windows-build]
+    runs-on: windows-latest
+    environment: windows-signing
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted signing policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
+
+      - name: Validate unsigned artifact identity
+        shell: bash
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.windows-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.windows-build.outputs.artifact_digest }}
+        run: python scripts/release_signing_input.py identity windows
+
+      - name: Download exact raw unsigned artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.windows-build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/unsigned-archive
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Extract only verified unsigned release files
+        shell: bash
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.windows-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.windows-build.outputs.artifact_digest }}
+        run: python scripts/release_signing_input.py extract windows "$RUNNER_TEMP/unsigned-archive" "$RUNNER_TEMP/signing-input"
+
       - name: Prepare Windows release artifact (optional Authenticode signing)
         env:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force release | Out-Null
-          Copy-Item artifacts/windows/HyperCord.exe release/HyperCord-win-x64.exe
-          Copy-Item artifacts/windows/HyperCord-windows-notices.zip release/HyperCord-windows-notices.zip
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory release | Out-Null
+          $inputDir = Join-Path $env:RUNNER_TEMP 'signing-input'
+          Copy-Item (Join-Path $inputDir 'HyperCord-win-x64.exe') release/HyperCord-win-x64.exe
+          Copy-Item (Join-Path $inputDir 'HyperCord-windows-notices.zip') release/HyperCord-windows-notices.zip
+          if ((Get-AuthenticodeSignature release/HyperCord-win-x64.exe).Status -ne 'NotSigned') {
+            throw 'Unexpected already signed Windows input.'
+          }
+          $hasPfx = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)
+          $hasPassword = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)
+          if ($hasPfx -ne $hasPassword) { throw 'Incomplete Windows signing configuration.' }
           if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64) -and -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)) {
             $pfxPath = Join-Path $env:RUNNER_TEMP "hypercord-code-sign.pfx"
             try {
@@ -311,7 +468,9 @@ jobs:
               if (-not $signtool) { throw "signtool.exe not found on runner." }
               & $signtool sign /fd SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 release/HyperCord-win-x64.exe
               if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed with exit code $LASTEXITCODE" }
-              Write-Host "Authenticode signature applied to release/HyperCord-win-x64.exe"
+              & $signtool verify /pa release/HyperCord-win-x64.exe
+              if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed with exit code $LASTEXITCODE" }
+              Write-Host "Authenticode signature applied and verified on release/HyperCord-win-x64.exe"
             } finally {
               Remove-Item -Path $pfxPath -Force -ErrorAction SilentlyContinue
             }

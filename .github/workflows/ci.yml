@@ -75,6 +75,9 @@ jobs:
       - name: Test release automation configuration
         run: python3 -m unittest discover -s scripts/tests -p 'test_release_automation.py' -v
 
+      - name: Test unsigned release artifact custody
+        run: python3 -m unittest discover -s scripts/tests -p 'test_release_signing_input.py' -v
+
       - name: Test ZAP report security gate
         run: python3 -m unittest discover -s scripts/tests -p 'test_check_zap_report.py' -v
 

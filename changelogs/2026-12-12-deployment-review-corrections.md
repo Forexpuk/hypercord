@@ -174,3 +174,7 @@
 ## Explicit checkout roles
 - Admit and propagate distinct source/workflow commit and tree fields; bind each reusable CI/Security and release job to its intended checkout role. Runtime acceptance and workflow/SARIF policy checks use trusted workflow identity. Historical source admission remains closed until mixed source/policy and credential-bearing builds are isolated.
 - 168 infrastructure, 28 release automation, actionlint and real nonrelease reusable/direct hosted Linux/Windows checkout fixtures passed. Actual release and historical build/scan execution remain unverified.
+
+## Client build/signing isolation
+- Split unsigned Android/Windows build jobs from fresh trusted signing runners. Require exact same-run artifact ID, raw ZIP SHA-256 and expected regular files before signing; preserve final attempt-qualified artifacts and licensing notices. Reject incomplete signing configuration, verify signatures, and keep historical admission closed.
+- 168 infrastructure, 29 release automation, five custody tests, actionlint and real hosted isolated synthetic artifact handoff passed. Actual Android APK signing with disposable key passed locally and hosted; Windows optional unsigned and partial-configuration refusal passed hosted. Actual configured Authenticode signing/timestamp and real application release acceptance remain pending.

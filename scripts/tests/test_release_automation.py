@@ -86,23 +86,24 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
 
     def test_release_jobs_verify_exact_source_tree_before_build(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
-        expected_jobs = {'android-release', 'windows-release', 'linux-release', 'mcp-cli-release',
+        expected_jobs = {'android-build', 'android-release', 'windows-build', 'windows-release', 'linux-release', 'mcp-cli-release',
                          'prepare-publication', 'container-publish', 'candidate-runtime'}
         jobs = dict(re.findall(r'^  ([a-z][a-z0-9-]+):\n(.*?)(?=^  [a-z][a-z0-9-]+:\n|\Z)',
                                workflow.split('jobs:\n', 1)[1], re.M | re.S))
         selected = {name for name, body in jobs.items()
                     if 'ref: ${{ needs.validate-tag.outputs.release_sha }}' in body}
-        self.assertEqual(selected, expected_jobs - {'candidate-runtime'})
+        policy_jobs = {'candidate-runtime', 'android-release', 'windows-release'}
+        self.assertEqual(selected, expected_jobs - policy_jobs)
         policy = {name for name, body in jobs.items()
                   if 'ref: ${{ needs.validate-tag.outputs.workflow_sha }}' in body}
-        self.assertEqual(policy, {'candidate-runtime'})
+        self.assertEqual(policy, policy_jobs)
         self.assertIn('release_tree: ${{ steps.resolve.outputs.release_tree }}', jobs['validate-tag'])
         scripts = set()
         for name in sorted(expected_jobs):
             with self.subTest(job=name):
                 steps = re.split(r'^      - name: ', jobs[name], flags=re.M)[1:]
-                field = 'workflow_sha' if name == 'candidate-runtime' else 'release_sha'
-                role = 'workflow' if name == 'candidate-runtime' else 'source'
+                field = 'workflow_sha' if name in policy_jobs else 'release_sha'
+                role = 'workflow' if name in policy_jobs else 'source'
                 checkout = next(i for i, step in enumerate(steps)
                                 if f'ref: ${{{{ needs.validate-tag.outputs.{field} }}}}' in step)
                 guard = steps[checkout + 1]
@@ -516,6 +517,36 @@ else:
                                         env=dict(os.environ, LEGACY_PROD=flag),
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_client_signing_has_fresh_runner_and_exact_artifact_custody(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text()
+        jobs = dict(re.findall(r'^  ([a-z][a-z0-9-]+):\n(.*?)(?=^  [a-z][a-z0-9-]+:\n|\Z)',
+                               workflow.split('jobs:\n', 1)[1], re.M | re.S))
+        for platform in ('android', 'windows'):
+            with self.subTest(platform=platform):
+                build, signer = jobs[platform+'-build'], jobs[platform+'-release']
+                self.assertNotIn('environment:', build)
+                self.assertNotIn('secrets.', build)
+                self.assertNotIn('id-token: write', build)
+                self.assertIn('permissions:\n      contents: read', build)
+                self.assertIn('ref: ${{ needs.validate-tag.outputs.release_sha }}', build)
+                self.assertIn('artifact_id: ${{ steps.unsigned.outputs.artifact-id }}', build)
+                self.assertIn('artifact_digest: ${{ steps.unsigned.outputs.artifact-digest }}', build)
+                self.assertIn(f'environment: {platform}-signing', signer)
+                self.assertIn(f'needs: [validate-tag, {platform}-build]', signer)
+                self.assertIn('ref: ${{ needs.validate-tag.outputs.workflow_sha }}', signer)
+                self.assertIn(f'artifact-ids: ${{{{ needs.{platform}-build.outputs.artifact_id }}}}', signer)
+                self.assertIn('skip-decompress: true', signer)
+                self.assertIn('digest-mismatch: error', signer)
+                self.assertIn('Validate unsigned artifact identity', signer)
+                self.assertIn('Extract only verified unsigned release files', signer)
+                self.assertLess(signer.index('Validate unsigned artifact identity'), signer.index('artifact-ids:'))
+                self.assertLess(signer.index('Extract only verified unsigned release files'), signer.index('secrets.'))
+                for forbidden in ('./gradlew', 'dotnet publish', 'dotnet restore', 'npm ci', 'cargo build'):
+                    self.assertNotIn(forbidden, signer)
+                self.assertIn(f'{platform}-release', jobs['prepare-publication'].split('    runs-on:',1)[0])
+        self.assertIn('app-release-unsigned.apk', jobs['android-build'])
+        self.assertIn('sign-release-android.sh', jobs['android-release'])
 
     def test_server_candidate_build_does_not_depend_on_client_signing(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')

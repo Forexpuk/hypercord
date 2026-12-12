@@ -715,7 +715,17 @@ jobs explicitly select their assigned identity: the static workflow audit
 and SARIF severity gate check out the workflow commit; the other 14 jobs
 check out the source commit. The release runtime acceptance job checks out
 the workflow commit and verifies the actual image against the selected
-source; the six remaining release build/bundle jobs check out the source.
+source. Android and Windows unsigned build jobs check out the source and
+have no signing environment or signing secrets; fresh signing runners check
+out the trusted workflow identity. The other release build/bundle jobs
+still check out the source. Signing consumes only the same-run unsigned
+artifact ID and SHA-256 from the build job, checks the raw archive digest,
+and extracts only expected regular files into a fresh temporary directory.
+Android uses pinned build-tools 36.0.0 to sign and verify the aligned APK
+without running Gradle on the signing runner. Windows preserves its optional
+unsigned behavior when both signing secrets are absent, refuses partial
+configuration and requires Authenticode verification after signing. The
+final attempt-qualified client artifact names and notice files are preserved.
 Every such job checks the canonical release context, workflow/event SHA,
 assigned commit/tree and clean tracked/nonignored worktree immediately after
 checkout. Normal CI/Security events retain their original checkout (empty
@@ -724,7 +734,7 @@ nonrelease reusable and ordinary-push fixtures on Linux and Windows
 verified these checkout semantics (runs 49013989309 and 49013989376).
 The current admission and all job guards still require the selected source
 and workflow identities, including trees, to be equal. Mixed jobs (notably
-publication bundle/SBOM, source scans and credential-bearing build/signing)
+publication bundle/SBOM, source scans and credential-bearing OCI build/attestation)
 are not yet isolated for historical sources; do not remove that refusal.
 If main advances beyond the reserved tag, the release fails closed. Historical
 source support remains a separate protocol migration; never move the immutable
