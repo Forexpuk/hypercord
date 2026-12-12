@@ -35,9 +35,9 @@ try:
             page = browser.new_page(viewport={"width":width,"height":height})
             page.goto(url)
             page.wait_for_function("typeof window.runRC9CallIslandE2E === 'function'")
-            page.evaluate("""() => {const b=document.createElement('button');b.id='rc9-activation';b.textContent='Start fixture';b.style.cssText='position:fixed;top:8px;left:8px;z-index:2147483647';b.onclick=()=>b.remove();document.body.appendChild(b)}""")
-            page.locator("#rc9-activation").click()
-            checks = page.evaluate("window.runRC9CallIslandE2E()")
+            page.evaluate("() => {window.rc9CallResult=window.runRC9CallIslandE2E()}")
+            page.locator("#rc9-activate-audio").click()
+            checks = page.evaluate("window.rc9CallResult")
             assert len(checks)==3,checks
             incoming_checks=page.evaluate("window.runRC9IncomingCallE2E()")
             assert len(incoming_checks)==3,incoming_checks
@@ -72,7 +72,107 @@ try:
         assert not island.get_attribute("data-island-dragging")
         assert not page.locator("#rc9-island-drag-fixture").get_attribute("data-return-count"),"Cancelled drag activated return"
         assert abs(island.bounding_box()["x"]-orig["x"])<2
+        island_key="hc_floating_placement_v1:u-admin:island"
+        pip_key="hc_floating_placement_v1:u-admin:pip"
+        assert page.evaluate("(key)=>JSON.parse(localStorage.getItem(key)).edgeY",island_key)=="bottom"
+        # Reload at the mobile viewport, then reopen the same account. Real
+        # storage survives the browser navigation, not just a React ref.
+        page.reload();page.wait_for_function("typeof window.mountRC9IslandDragFixture==='function'")
+        page.evaluate("window.mountRC9IslandDragFixture()")
+        page.wait_for_function(snap)
+        page.reload();page.wait_for_function("typeof window.mountRC9IslandDragFixture==='function'")
+        page.evaluate("window.mountRC9IslandDragFixture('another-account')")
+        page.wait_for_function("document.querySelector('#call-hidden-bar')?.dataset.islandPositioned==='true'")
+        assert not page.evaluate(snap),"Another account inherited placement"
+        page.reload();page.wait_for_function("typeof window.mountRC9IslandDragFixture==='function'")
+        page.evaluate("window.mountRC9IslandDragFixture()")
+        page.wait_for_function(snap)
+        page.set_viewport_size({"width":1366,"height":900})
+        page.wait_for_function(snap)
+        page.locator("#call-hidden-bar-expand").click()
+        pip=page.locator("#demo-call-dialog")
+        pip.wait_for(state="visible")
+        page.wait_for_function("document.querySelector('#demo-call-dialog')?.dataset.pipPlaced==='true'")
+        pg=page.locator("#pip-grip")
+        pg.focus();pg.press("Shift+ArrowLeft");pg.press("Shift+ArrowUp")
+        page.wait_for_function("Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().left-12)<2 && Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().top-12)<2")
+        # A fine-pointer resize handle is invisible until the one-second
+        # reveal, but keyboard focus remains immediate.
+        east=pip.locator(".grip-window-east")
+        page.locator("#demo-call-title").hover()
+        page.evaluate("document.activeElement?.blur()")
+        assert float(east.evaluate("el=>getComputedStyle(el,'::after').opacity"))==0
+        east.hover()
+        assert east.evaluate("el=>getComputedStyle(el,'::after').animationDelay")=="1s"
+        assert float(east.evaluate("el=>getComputedStyle(el,'::after').opacity"))==0
+        page.wait_for_function("parseFloat(getComputedStyle(document.querySelector('#demo-call-dialog .grip-window-east'),'::after').opacity)>.9")
+        old=pip.bounding_box();g=east.bounding_box()
+        x=g["x"]+g["width"]/2;y=g["y"]+g["height"]/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x+72,y,steps=8);page.mouse.up()
+        page.wait_for_function("(old)=>Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().width-old.width-72)<2",arg=old)
+        resized=pip.bounding_box()
+        assert abs(resized["x"]-old["x"])<2
+        # A west-edge resize anchors the opposite side; committed placement
+        # must not subsequently jump back to the old left snap.
+        pg.focus();pg.press("Shift+ArrowRight")
+        west=pip.locator(".grip-window-west")
+        old=pip.bounding_box();g=west.bounding_box();x=g["x"]+g["width"]/2;y=g["y"]+g["height"]/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x-40,y,steps=6);page.mouse.up()
+        page.wait_for_function("(old)=>Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().width-old.width-40)<2",arg=old)
+        resized=pip.bounding_box()
+        assert abs(resized["x"]+resized["width"]-old["x"]-old["width"])<2
+        assert page.evaluate("(key)=>JSON.parse(localStorage.getItem(key)).edgeX",pip_key)=="right"
+        # The same resize controller must anchor the vertical edges and
+        # roll back both geometry and persisted size on cancellation.
+        bottom=pip.locator(".grip-window-bottom")
+        old=pip.bounding_box();g=bottom.bounding_box();x=g["x"]+g["width"]/2;y=g["y"]+g["height"]/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x,y+64,steps=8);page.mouse.up()
+        page.wait_for_function("(old)=>Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().height-old.height-64)<2",arg=old)
+        assert abs(pip.bounding_box()["y"]-old["y"])<2
+        pg.focus();pg.press("Shift+ArrowDown")
+        top=pip.locator(".grip-window-top")
+        old=pip.bounding_box();g=top.bounding_box();x=g["x"]+g["width"]/2;y=g["y"]+g["height"]/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x,y-48,steps=6);page.mouse.up()
+        page.wait_for_function("(old)=>Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().height-old.height-48)<2",arg=old)
+        resized=pip.bounding_box()
+        assert abs(resized["y"]+resized["height"]-old["y"]-old["height"])<2
+        assert page.evaluate("(key)=>JSON.parse(localStorage.getItem(key)).edgeY",pip_key)=="bottom"
+        old=pip.bounding_box()
+        before=page.evaluate("()=>[localStorage.getItem('hypercord.layout-sizes.v1'),localStorage.getItem('hc_floating_placement_v1:u-admin:pip')]")
+        g=west.bounding_box();x=g["x"]+g["width"]/2;y=g["y"]+g["height"]/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x-35,y,steps=5)
+        page.wait_for_function("(old)=>document.querySelector('#demo-call-dialog').getBoundingClientRect().width>old.width+20",arg=old)
+        page.keyboard.press("Escape");page.mouse.up()
+        page.wait_for_function("(old)=>{const r=document.querySelector('#demo-call-dialog').getBoundingClientRect();return Math.abs(r.x-old.x)<2&&Math.abs(r.width-old.width)<2}",arg=old)
+        assert page.evaluate("()=>[localStorage.getItem('hypercord.layout-sizes.v1'),localStorage.getItem('hc_floating_placement_v1:u-admin:pip')]")==before
+        assert not pip.get_attribute("data-layout-resizing")
+        # Actual pointer capture loss during header drag restores position.
+        head=pip.locator(".modal-head")
+        head.evaluate("el=>el.addEventListener('pointerdown',e=>el.dataset.testPointer=String(e.pointerId))")
+        old=pip.bounding_box();g=pg.bounding_box();x=g["x"]+g["width"]/2;y=g["y"]+g["height"]/2
+        page.mouse.move(x,y);page.mouse.down();page.mouse.move(x-45,y-45,steps=5)
+        head.evaluate("el=>el.releasePointerCapture(Number(el.dataset.testPointer))")
+        page.mouse.move(x-46,y-46);page.mouse.up()
+        page.wait_for_function("(old)=>{const r=document.querySelector('#demo-call-dialog').getBoundingClientRect();return Math.abs(r.x-old.x)<2&&Math.abs(r.y-old.y)<2}",arg=old)
+        assert not pip.get_attribute("data-pip-dragging")
+        # Browser reload and mobile shrink restore the persisted edge and
+        # clamp saved sizes to the visible viewport.
+        page.reload();page.wait_for_function("typeof window.mountRC9IslandDragFixture==='function'")
+        page.evaluate("window.mountRC9IslandDragFixture()")
+        page.wait_for_function(snap)
+        page.locator("#call-hidden-bar-expand").click()
+        pip.wait_for(state="visible")
+        page.wait_for_function("Math.abs(document.querySelector('#demo-call-dialog').getBoundingClientRect().right-innerWidth+12)<2")
+        assert abs(pip.bounding_box()["width"]-old["width"])<2
+        assert abs(pip.bounding_box()["height"]-old["height"])<2
+        page.set_viewport_size({"width":390,"height":844})
+        page.wait_for_function("()=>{const r=document.querySelector('#demo-call-dialog').getBoundingClientRect();return r.left>=11&&r.right<=innerWidth-11&&r.top>=11&&r.bottom<=innerHeight-11}")
+        page.locator("#call-pip-hide").click()
+        page.wait_for_function(snap)
+        print("Persistent account-scoped island/PiP placement, delayed grip, anchored resizing and cancelled PiP drag: PASS",flush=True)
+        handle=page.locator("#call-hidden-bar-jump")
         handle.press("Home")
+        assert page.evaluate("(key)=>localStorage.getItem(key)",island_key) is None
         page.wait_for_function("document.querySelector('#call-hidden-bar').getBoundingClientRect().bottom < document.querySelector('.stage .foot').getBoundingClientRect().top")
         handle.click()
         page.wait_for_function("document.querySelector('#rc9-island-drag-fixture').dataset.returnCount==='1'")

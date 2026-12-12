@@ -240,6 +240,8 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
       delete sizes[s.id];
       sizesRef.current = sizes;
       apply();
+      s.anchor?.();
+      if (s.dialog?.id === "demo-call-dialog") s.dialog.dispatchEvent(new Event("hc-pip-resize-commit"));
       saveLayoutSizes(sizes);
       refresh();
     };
@@ -261,8 +263,10 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
         else delete sizes[spec.id];
         sizesRef.current = sizes;
         apply();
+        spec.anchor?.();
       }
       if (moved && !cancel) {
+        if (spec.dialog?.id === "demo-call-dialog") spec.dialog.dispatchEvent(new Event("hc-pip-resize-commit"));
         saveLayoutSizes(sizes);
       }
       refresh();
@@ -361,6 +365,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
             ? s.bounds()[1]
             : s.read() + step * (e.key === keys[0] ? -1 : 1) * Math.sign(s.factor);
         commit(s, nextVal);
+        if (s.dialog?.id === "demo-call-dialog") s.dialog.dispatchEvent(new Event("hc-pip-resize-commit"));
         saveLayoutSizes(sizes);
       };
 

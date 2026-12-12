@@ -2745,6 +2745,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
           {/* Call Surface (inline when docked inside active room/DM, or magnetic draggable PiP) */}
           <TemplateCallSurface
+            key={session.userId}
+            placementAccountId={session.userId}
             callStatus={callStatus}
             callTopology={callTopology}
             activeVoiceChannelId={activeVoiceChannelId}

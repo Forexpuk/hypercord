@@ -32,3 +32,32 @@ export function islandBounds(stage: DOMRect, panel: DOMRect, headerBottom: numbe
   const bottom = Math.max(top, Math.min(stage.bottom, composerTop) - stage.top - height - margin);
   return { left, right, top, bottom };
 }
+
+
+export const floatingPlacementKey = (accountId: string, surface: "island" | "pip") =>
+  "hc_floating_placement_v1:" + encodeURIComponent(accountId) + ":" + surface;
+
+export function parseFloatingPlacement(raw: unknown): IslandPosition | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const p = raw as Partial<IslandPosition>;
+  if (typeof p.x !== "number" || typeof p.y !== "number" ||
+      !Number.isFinite(p.x) || !Number.isFinite(p.y) || Math.abs(p.x) > 100000 || Math.abs(p.y) > 100000) return null;
+  return {x:p.x,y:p.y,edgeX:p.edgeX==="left"||p.edgeX==="right"?p.edgeX:null,
+    edgeY:p.edgeY==="top"||p.edgeY==="bottom"?p.edgeY:null};
+}
+
+export function loadFloatingPlacement(accountId: string | undefined, surface: "island" | "pip"): IslandPosition | null {
+  if (!accountId || typeof window === "undefined") return null;
+  try { return parseFloatingPlacement(JSON.parse(localStorage.getItem(floatingPlacementKey(accountId,surface)) ?? "null")); }
+  catch { return null; }
+}
+
+export function saveFloatingPlacement(accountId: string | undefined, surface: "island" | "pip", position: IslandPosition | null) {
+  if (!accountId || typeof window === "undefined") return;
+  try {
+    const key = floatingPlacementKey(accountId,surface);
+    const valid = parseFloatingPlacement(position);
+    if (valid) localStorage.setItem(key,JSON.stringify(valid));
+    else localStorage.removeItem(key);
+  } catch {}
+}

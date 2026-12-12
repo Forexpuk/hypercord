@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 durable call placement and PiP resize integration](changelogs/2026-12-12-design-system-rc9-floating-placement.md).
+
 UI: [RC9 history, preview and roster review follow-ups](changelogs/2026-12-12-design-system-rc9-review-followups.md).
 
 UI: [RC9 incoming call island and playback ordering](changelogs/2026-12-12-design-system-rc9-incoming-call.md).

@@ -6,13 +6,14 @@ import { TIcon } from "./TemplateIcons";
 
 export function TemplateCallIsland({
   title, clock, details, connected, remoteActivity, micOn, micSources, peerSources, deafened, label, jumpLabel, moveLabel,
-  micLabel, micStateLabel, expandLabel, endLabel, endShortLabel, onReturn, onToggleMic, onExpand, onFinish, placement,
+  micLabel, micStateLabel, expandLabel, endLabel, endShortLabel, onReturn, onToggleMic, onExpand, onFinish, placement, onPlacementCommit,
 }: {
   title: string; clock: string; details: string; connected: boolean; remoteActivity: boolean;
   micOn: boolean; micSources: readonly MeterInput[]; peerSources: readonly MeterInput[]; deafened: boolean;
   label: string; jumpLabel: string; moveLabel: string; micLabel: string; micStateLabel: string; expandLabel: string; endLabel: string; endShortLabel: string;
   onReturn: () => void; onToggleMic: () => void; onExpand?: () => void; onFinish: () => void;
   placement: MutableRefObject<IslandPosition | null>;
+  onPlacementCommit: (position: IslandPosition | null) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ id: number; startX: number; startY: number; origin: IslandPosition; moved: boolean } | null>(null);
@@ -61,6 +62,7 @@ export function TemplateCallIsland({
     window.visualViewport?.addEventListener("resize", restore);
     window.visualViewport?.addEventListener("scroll", restore);
     return () => {
+      if (drag.current) placement.current = drag.current.origin;
       observer?.disconnect();
       window.removeEventListener("resize", restore);
       window.visualViewport?.removeEventListener("resize", restore);
@@ -95,22 +97,28 @@ export function TemplateCallIsland({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
     const b = bounds();
     if (b && cancelled) place(settleIslandPosition(b, d.origin));
-    else if (b && d.moved && placement.current) place(settleIslandPosition(b, placement.current, true));
+    else if (b && d.moved && placement.current) {
+      const next = settleIslandPosition(b, placement.current, true);
+      place(next);
+      onPlacementCommit(next);
+    }
   };
   const keyboard = (e: React.KeyboardEvent<HTMLButtonElement>) => {
     const b = bounds();
     if (!b || !["Home", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
     e.preventDefault();
     e.stopPropagation();
-    if (e.key === "Home") { place(defaultIslandPosition(b)); return; }
+    if (e.key === "Home") { place(defaultIslandPosition(b)); onPlacementCommit(null); return; }
     const p = placement.current ?? defaultIslandPosition(b);
     const horizontal = e.key === "ArrowLeft" || e.key === "ArrowRight";
     const sign = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1;
-    place(settleIslandPosition(b, {
+    const next = settleIslandPosition(b, {
       x: p.x + (horizontal ? sign * 16 : 0), y: p.y + (horizontal ? 0 : sign * 16),
       edgeX: horizontal ? e.shiftKey ? sign < 0 ? "left" : "right" : null : p.edgeX,
       edgeY: !horizontal ? e.shiftKey ? sign < 0 ? "top" : "bottom" : null : p.edgeY,
-    }));
+    });
+    place(next);
+    onPlacementCommit(next);
   };
   return <div ref={ref} className="call-hidden-bar call-island" id="call-hidden-bar" data-testid="call-hidden-bar" role="region" aria-label={label} data-connected={String(connected)}>
     <button type="button" className="call-hidden-bar-main" id="call-hidden-bar-jump" title={title + " · " + clock + details}

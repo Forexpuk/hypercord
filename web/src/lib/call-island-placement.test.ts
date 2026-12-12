@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultIslandPosition, islandBounds, settleIslandPosition } from "./call-island-placement";
+import { defaultIslandPosition, islandBounds, settleIslandPosition, parseFloatingPlacement, floatingPlacementKey } from "./call-island-placement";
 const rect = (left: number, top: number, width: number, height: number) => ({left, top, width, height, right: left + width, bottom: top + height}) as DOMRect;
 describe("RC9 active call island placement", () => {
   const b = islandBounds(rect(300, 10, 800, 700), rect(300, 10, 550, 630), 58, 640, 308, 42);
@@ -16,5 +16,16 @@ describe("RC9 active call island placement", () => {
   });
   it("keeps bounds ordered when space is constrained", () => {
     expect(islandBounds(rect(0,0,180,90),rect(0,0,180,90),52,65,308,42)).toEqual({left:8,right:8,top:57,bottom:57});
+  });
+});
+
+describe("persisted floating placement",()=>{
+  it("accepts finite coordinates and normalizes edge values",()=>{
+    expect(parseFloatingPlacement({x:100,y:200,edgeX:"right",edgeY:"unexpected",token:"not copied"})).toEqual({x:100,y:200,edgeX:"right",edgeY:null});
+    for(const bad of [null,[],{x:NaN,y:0},{x:0,y:Infinity},{x:100001,y:0},{x:"10",y:20}]) expect(parseFloatingPlacement(bad)).toBeNull();
+  });
+  it("separates account and surface keys",()=>{
+    expect(floatingPlacementKey("alice","island")).not.toBe(floatingPlacementKey("alice","pip"));
+    expect(floatingPlacementKey("alice","island")).not.toBe(floatingPlacementKey("bob","island"));
   });
 });

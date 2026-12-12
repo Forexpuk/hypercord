@@ -80,7 +80,7 @@ declare global {
     runRC9ParticipantAudioE2E?: () => Promise<string[]>;
     runRC9CallIslandE2E?: () => Promise<string[]>;
     runRC9IncomingCallE2E?: () => Promise<string[]>;
-    mountRC9IslandDragFixture?: () => Promise<void>;
+    mountRC9IslandDragFixture?: (accountId?: string) => Promise<void>;
     unmountClientFlowsFixture?: () => void;
   }
 }

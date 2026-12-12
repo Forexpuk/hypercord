@@ -1,9 +1,10 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TemplateWorkspace } from "../../src/components/template/TemplateWorkspace";
-import { makeWorkspaceProps } from "../../src/components/template/__tests__/workspace-fixture";
+import { ADMIN_SESSION, makeWorkspaceProps } from "../../src/components/template/__tests__/workspace-fixture";
 import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
 import { createCoreMessageLookup } from "../../src/lib/localization/core-messages";
+import { floatingPlacementKey } from "../../src/lib/call-island-placement";
 import type { IncomingCallState } from "../../src/hooks/useCallManager";
 
 export async function runRC9IncomingCallFlow(): Promise<string[]> {
@@ -11,6 +12,8 @@ export async function runRC9IncomingCallFlow(): Promise<string[]> {
   host.style.cssText = "position:fixed;inset:0;overflow:hidden";
   const root = createRoot(host);
   const key = "hc_template_ui_prefs_v2", saved = localStorage.getItem(key);
+  const placementKey=floatingPlacementKey(ADMIN_SESSION.userId,"island"), savedPlacement=localStorage.getItem(placementKey);
+  localStorage.removeItem(placementKey);
   const attrs = ["data-layout","data-compact","data-smooth-scroll","data-scroll-level","data-season"];
   const values = attrs.map(a => document.documentElement.getAttribute(a));
   const offer: IncomingCallState = { callId:"rc9-incoming",fromUserId:"u-bob",fromDeviceId:"dev-bob",
@@ -86,8 +89,11 @@ export async function runRC9IncomingCallFlow(): Promise<string[]> {
     // Move the existing active island to the opposite edge. The notification
     // should choose a non-overlapping edge without closing or changing the call.
     const handle=q("#call-hidden-bar-jump");
+    const beforeIsland=q("#call-hidden-bar").getBoundingClientRect();
+    const beforeIncoming=overlay().getBoundingClientRect();
     handle.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",shiftKey:true,bubbles:true,cancelable:true}));
-    await wait(notOverlap,"active island repositioned without collision");
+    await wait(()=>q("#call-hidden-bar").getBoundingClientRect().top>beforeIsland.top+30 &&
+      overlay().getBoundingClientRect().top<beforeIncoming.top-30 && notOverlap(),"both islands move to non-overlapping edges");
     checkHitTargets();
     action(".call-incoming-reject").click();
     if(actions.join(",")!=="decline"||!q("#call-hidden-bar"))throw Error("Decline changed current call");
@@ -102,6 +108,7 @@ export async function runRC9IncomingCallFlow(): Promise<string[]> {
   } finally {
     root.unmount();host.remove();style.remove();
     if(saved===null)localStorage.removeItem(key);else localStorage.setItem(key,saved);
+    if(savedPlacement===null)localStorage.removeItem(placementKey);else localStorage.setItem(placementKey,savedPlacement);
     attrs.forEach((a,i)=>values[i]===null?document.documentElement.removeAttribute(a):document.documentElement.setAttribute(a,values[i]!));
   }
 }

@@ -23,7 +23,7 @@ import { TIcon } from "./TemplateIcons";
 import { TemplateCallIsland } from "./TemplateCallIsland";
 import { TemplateIncomingCall } from "./TemplateIncomingCall";
 import { CallActivityMeter } from "./CallActivityMeter";
-import type { IslandPosition } from "@/lib/call-island-placement";
+import { loadFloatingPlacement, saveFloatingPlacement, type IslandPosition } from "@/lib/call-island-placement";
 
 function StreamVideo({
   stream,
@@ -167,6 +167,7 @@ function RemoteAudioElement({
 }
 
 export interface TemplateCallSurfaceProps {
+  placementAccountId?: string;
   callStatus: "idle" | "calling" | "ringing" | "connected";
   callTopology: "p2p-mesh" | "sfu";
   activeVoiceChannelId: string | null;
@@ -245,6 +246,7 @@ export interface TemplateCallSurfaceProps {
 }
 
 export function TemplateCallSurface({
+  placementAccountId,
   callStatus,
   callTopology,
   activeVoiceChannelId,
@@ -372,7 +374,11 @@ export function TemplateCallSurface({
   const pipDialogRef = useRef<HTMLDialogElement | null>(null);
   const transferDialogRef = useRef<HTMLDialogElement | null>(null);
   const transferInputRef = useRef<HTMLInputElement | null>(null);
-  const pipPosRef = useRef<{ x: number; y: number; edgeX: "left" | "right" | null; edgeY: "top" | "bottom" | null } | null>(null);
+  const [placements] = useState(() => ({
+    pip: {current: loadFloatingPlacement(placementAccountId, "pip")},
+    island: {current: loadFloatingPlacement(placementAccountId, "island")},
+  }));
+  const pipPosRef = placements.pip;
   const pipDragRef = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean; leftNow: number; topNow: number } | null>(null);
 
   const isActive = callStatus === "calling" || callStatus === "connected";
@@ -381,13 +387,13 @@ export function TemplateCallSurface({
   const wouldFloat = isActive && (!inlineDock || detached);
   const showFloating = wouldFloat && !pipHidden;
   const showHiddenBar = wouldFloat && pipHidden;
-  const islandPlacement = useRef<IslandPosition | null>(null);
+  const islandPlacement = placements.island;
   const micMeterSources = useMemo(() => localStream ? [{ stream: localStream, gain: 1 }] : [], [localStream]);
   const peerMeterSources = useMemo(() => remoteStreams.flatMap(({ id, stream }) => {
     const pref = Object.hasOwn(streamAudioPrefs, id) ? streamAudioPrefs[id] : undefined;
     return pref?.muted || (audioStreamOwners && !audioStreamOwners.has(id)) ? [] : [{ stream, gain: pref?.volume ?? 1 }];
   }), [remoteStreams, streamAudioPrefs, audioStreamOwners]);
-  useEffect(() => { if (!isActive) islandPlacement.current = null; }, [isActive]);
+
   const settingsPopoverOpen = setShowStreamSettings ? showStreamSettings : localSettingsOpen;
   const toggleSettingsPopover = () => {
     if (setShowStreamSettings) setShowStreamSettings((prev) => !prev);
@@ -506,41 +512,69 @@ export function TemplateCallSurface({
       const endY = nextEdgeY ? b[nextEdgeY] : y;
       pipPosRef.current = { x: endX, y: endY, edgeX: nextEdgeX, edgeY: nextEdgeY };
       placePip(endX, endY);
+      saveFloatingPlacement(placementAccountId, "pip", pipPosRef.current);
     },
-    [],
+    [placementAccountId, pipPosRef],
   );
 
   // HC-11: keep floating PiP clamped inside visualViewport on resize/scroll/orientation change
   useEffect(() => {
     if (!showFloating) return;
+    const dlg = pipDialogRef.current;
+    if (!dlg) return;
     const restore = () => {
-      const dlg = pipDialogRef.current;
       const p = pipPosRef.current;
-      if (!dlg?.open || !p || pipDragRef.current || dlg.hasAttribute("data-layout-resizing")) return;
+      if (!dlg.open || pipDragRef.current || dlg.hasAttribute("data-layout-resizing")) return;
+      const viewport = window.visualViewport;
+      dlg.style.setProperty("--pip-viewport-width", (viewport?.width ?? window.innerWidth) + "px");
+      dlg.style.setProperty("--pip-viewport-height", (viewport?.height ?? window.innerHeight) + "px");
       const b = pipBounds();
+      if (!p) {
+        const mobile = window.matchMedia("(max-width:760px)").matches;
+        placePip(Math.max(b.left,b.right-(mobile?0:4)),Math.max(b.top,b.bottom-(mobile?61:64)));
+        return;
+      }
       placePip(
         p.edgeX ? b[p.edgeX] : Math.max(b.left, Math.min(b.right, p.x)),
         p.edgeY ? b[p.edgeY] : Math.max(b.top, Math.min(b.bottom, p.y)),
       );
     };
+    const resized = () => {
+      const r = dlg.getBoundingClientRect();
+      const b = pipBounds();
+      settlePip(r.left,r.top,Math.abs(r.left-b.left)<1?"left":Math.abs(r.left-b.right)<1?"right":null,
+        Math.abs(r.top-b.top)<1?"top":Math.abs(r.top-b.bottom)<1?"bottom":null);
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(restore);
+    observer?.observe(dlg);
+    dlg.addEventListener("hc-pip-resize-commit", resized);
     restore();
     window.addEventListener("resize", restore, { passive: true });
     window.visualViewport?.addEventListener("resize", restore, { passive: true });
     window.visualViewport?.addEventListener("scroll", restore, { passive: true });
     return () => {
+      observer?.disconnect();
+      dlg.removeEventListener("hc-pip-resize-commit", resized);
+      pipDragRef.current = null;
+      delete dlg.dataset.pipDragging;
       window.removeEventListener("resize", restore);
       window.visualViewport?.removeEventListener("resize", restore);
       window.visualViewport?.removeEventListener("scroll", restore);
     };
-  }, [showFloating]);
+  }, [showFloating, pipPosRef, settlePip]);
 
-  const handlePipPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+  const handlePipPointerUp = (e: React.PointerEvent<HTMLElement>, cancelled = false) => {
     const drag = pipDragRef.current;
     const dlg = pipDialogRef.current;
     if (!drag || !dlg || e.pointerId !== drag.id) return;
     pipDragRef.current = null;
     delete dlg.dataset.pipDragging;
     if (e.currentTarget.hasPointerCapture(drag.id)) e.currentTarget.releasePointerCapture(drag.id);
+    if (cancelled) {
+      const b = pipBounds();
+      placePip(Math.max(b.left,Math.min(b.right,drag.left)),Math.max(b.top,Math.min(b.bottom,drag.top)));
+      return;
+    }
     if (!drag.moved) return;
     settlePip(drag.leftNow, drag.topNow, null, null, true);
   };
@@ -558,9 +592,10 @@ export function TemplateCallSurface({
     if (e.key === "Home") {
       e.preventDefault();
       pipPosRef.current = null;
-      delete dlg.dataset.pipPlaced;
-      dlg.style.removeProperty("--pip-x");
-      dlg.style.removeProperty("--pip-y");
+      saveFloatingPlacement(placementAccountId, "pip", null);
+      const b = pipBounds();
+      const mobile = window.matchMedia("(max-width:760px)").matches;
+      placePip(Math.max(b.left,b.right-(mobile?0:4)),Math.max(b.top,b.bottom-(mobile?61:64)));
       return;
     }
     const move = moveMap[e.key];
@@ -689,7 +724,9 @@ export function TemplateCallSurface({
         className="modal-head"
         onPointerDown={handlePipPointerDown}
         onPointerMove={handlePipPointerMove}
-        onPointerUp={handlePipPointerUp}
+        onPointerUp={e => handlePipPointerUp(e)}
+        onPointerCancel={e => handlePipPointerUp(e,true)}
+        onLostPointerCapture={e => handlePipPointerUp(e,true)}
       >
         <div className="modal-heading">
           <span className="item-icon" id="call-heading-icon">
@@ -1678,6 +1715,7 @@ export function TemplateCallSurface({
       {/* Compact call island when the active conversation is not inline and PiP was not requested. */}
       {showHiddenBar && (
         <TemplateCallIsland placement={islandPlacement}
+          onPlacementCommit={position => saveFloatingPlacement(placementAccountId,"island",position)}
           title={isVoiceRoom ? voiceChannel?.name || t("call.title.voiceChannel") : memberDisplayName(peerMember, callTitle)}
           clock={callStatus === "connected" ? formatClock(elapsedSec) : stageLabel}
           details={(mediaE2eeActive ? " · E2EE v4" : "") + (streamStats.rttMs !== null ? ` · ${formatCoreMessage(t, "call.units.ms", { value: streamStats.rttMs })}` : "")}

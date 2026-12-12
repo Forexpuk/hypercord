@@ -97,6 +97,9 @@ export function CallActivityMeter({ mode, sources, enabled }: {
       startSampling();
       resume();
       document.addEventListener("pointerdown", resume, { capture: true, passive: true });
+      // Touch activation is granted on pointerup; click is also the explicit
+      // trusted activation path for keyboard/accessibility controls.
+      document.addEventListener("click", resume, { capture: true, passive: true });
       document.addEventListener("keydown", resume, { capture: true, passive: true });
     } catch {
       reset();
@@ -105,6 +108,7 @@ export function CallActivityMeter({ mode, sources, enabled }: {
       disposed = true;
       if (timer !== undefined) clearInterval(timer);
       document.removeEventListener("pointerdown", resume, true);
+      document.removeEventListener("click", resume, true);
       document.removeEventListener("keydown", resume, true);
       removeVisibility();
       if (context && context.state !== "closed") void context.close().catch(() => {});

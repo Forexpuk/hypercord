@@ -1943,3 +1943,12 @@ html:root .sidebar .voice-context-avatar{display:grid;place-items:center;flex:0 
 html:root .sidebar .voice-context-avatar + :is(.voice-context-avatar,.voice-more){margin-left:-5px}
 html:root :is(.voice-context-avatar,.voice-detail-item,.call-group-member,.call-tile,#voice-dialog-list li)[aria-haspopup=dialog]:focus-visible{outline:2px solid #9dbbe1;outline-offset:-2px}
 @media(forced-colors:active){html:root .ctx-volume-label input[type=range]{appearance:auto;-webkit-appearance:auto;accent-color:auto}html:root .ctx-user-audio .ctx-peer-mute[aria-pressed=true]{color:Highlight}}
+
+/* RC9 PiP resizing: invisible hit targets, delayed fine-pointer cue. */
+#demo-call-dialog > .layout-grip::after{opacity:0;transition:none}
+@keyframes hc-pip-grip-reveal{from{opacity:0}to{opacity:.94}}
+@media(any-hover:hover) and (any-pointer:fine){
+ #demo-call-dialog > .layout-grip:hover::after{animation:hc-pip-grip-reveal 0s 1s both}
+}
+#demo-call-dialog > .layout-grip:is(:focus-visible,[data-grabbing])::after{animation:none;opacity:.94}
+dialog.studio-window#demo-call-dialog[open]{max-width:calc(var(--pip-viewport-width,100vw) - 24px);max-height:calc(var(--pip-viewport-height,100dvh) - 24px)}

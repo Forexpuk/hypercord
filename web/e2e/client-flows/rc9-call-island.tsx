@@ -1,15 +1,20 @@
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TemplateWorkspace } from "../../src/components/template/TemplateWorkspace";
-import { makeWorkspaceProps } from "../../src/components/template/__tests__/workspace-fixture";
+import { ADMIN_SESSION, makeWorkspaceProps } from "../../src/components/template/__tests__/workspace-fixture";
 import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
 import { createCoreMessageLookup } from "../../src/lib/localization/core-messages";
+import { floatingPlacementKey } from "../../src/lib/call-island-placement";
+import { LAYOUT_SIZES_STORAGE_KEY } from "../../src/hooks/useResizableLayout";
 
 export async function runRC9CallIslandFlow(): Promise<string[]> {
   const host = document.createElement("section"), style = document.createElement("style");
   host.style.cssText="position:fixed;inset:0;z-index:1000;overflow:hidden";
   const root = createRoot(host);
   const key = "hc_template_ui_prefs_v2", saved = localStorage.getItem(key);
+  const placementKeys = [floatingPlacementKey(ADMIN_SESSION.userId,"island"), floatingPlacementKey(ADMIN_SESSION.userId,"pip"), LAYOUT_SIZES_STORAGE_KEY];
+  const placementValues = placementKeys.map(k=>localStorage.getItem(k));
+  placementKeys.forEach(k=>localStorage.removeItem(k));
   const attributes = ["data-layout","data-compact","data-smooth-scroll","data-scroll-level","data-season"];
   const attrs = attributes.map(name => document.documentElement.getAttribute(name));
   const ac = new AudioContext();
@@ -57,6 +62,18 @@ export async function runRC9CallIslandFlow(): Promise<string[]> {
     style.textContent=await css.text();document.head.appendChild(style);document.body.appendChild(host);
     root.render(<Fixture/>);
     await wait(()=>!!query("#call-inline:not([hidden]) #call-mute"),"inline call");
+    // Run the generator resume in an actual trusted browser gesture, after
+    // both the source and product analysis graph have been mounted.
+    const activate=document.createElement("button");
+    activate.id="rc9-activate-audio";activate.textContent="Start audio measurement";
+    activate.style.cssText="position:fixed;top:8px;left:8px;z-index:2147483647";
+    host.appendChild(activate);
+    activate.addEventListener("click",event=>{
+      if(!event.isTrusted)return;
+      void ac.resume().catch(()=>{});
+      activate.remove();
+    });
+    await wait(()=>!activate.isConnected && ac.state==="running","trusted audio activation");
     local.gain.gain.value=.18;
     await wait(()=>signal("#call-mute .call-level"),"actual microphone waveform");
     query<HTMLButtonElement>("#call-mute").click();
@@ -96,6 +113,7 @@ export async function runRC9CallIslandFlow(): Promise<string[]> {
   }finally{
     root.unmount();host.remove();style.remove();local.stream.getTracks().forEach(t=>t.stop());remote.stream.getTracks().forEach(t=>t.stop());await ac.close();
     if(saved===null)localStorage.removeItem(key);else localStorage.setItem(key,saved);
+    placementKeys.forEach((k,i)=>placementValues[i]===null?localStorage.removeItem(k):localStorage.setItem(k,placementValues[i]!));
     attributes.forEach((name,i)=>attrs[i]===null?document.documentElement.removeAttribute(name):document.documentElement.setAttribute(name,attrs[i]!));
   }
 }
@@ -103,16 +121,16 @@ export async function runRC9CallIslandFlow(): Promise<string[]> {
 
 // Separate fixture for actual pointer movement and viewport resize. No live
 // capture or network session is needed to exercise the production UI geometry.
-export async function mountRC9IslandDragFixture() {
+export async function mountRC9IslandDragFixture(accountId = ADMIN_SESSION.userId) {
   const host = document.createElement("section"), style = document.createElement("style");
-  host.style.cssText="position:fixed;inset:0;z-index:1000;overflow:hidden";
+  host.style.cssText="position:fixed;inset:0;overflow:hidden";
   const css = await fetch("/signed-widget-test-theme.css");
   if (!css.ok) throw new Error("Missing actual stylesheet");
   style.textContent = await css.text();
   document.head.appendChild(style); document.body.appendChild(host);
   localStorage.setItem("hc_template_ui_prefs_v2", JSON.stringify({layout:"focus"}));
   const root = createRoot(host);
-  const props = makeWorkspaceProps({callStatus:"connected",callTopology:"p2p-mesh",peerUserId:"u-bob",
+  const props = makeWorkspaceProps({session:{...ADMIN_SESSION,userId:accountId},callStatus:"connected",callTopology:"p2p-mesh",peerUserId:"u-bob",
     callConnectedAt:Date.now()-60000,mediaE2eeActive:true,iceState:"connected",activeChannelId:"general",
     onOpenOrCreateDM:async()=>{host.dataset.returnCount=String(Number(host.dataset.returnCount||0)+1);}});
   host.id="rc9-island-drag-fixture";
