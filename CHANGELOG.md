@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [RC9 rendered workspace shell fidelity](changelogs/2026-12-12-design-system-rc9-visual-workspace.md).
+
 UI/CI: [RC9 committed history follow and shared Firefox audio setup](changelogs/2026-12-12-design-system-rc9-reconnect-follow.md).
 
 UI: [RC9 latest navigation priority](changelogs/2026-12-12-design-system-rc9-latest-priority.md).

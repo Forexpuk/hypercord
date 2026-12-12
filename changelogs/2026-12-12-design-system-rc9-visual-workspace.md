@@ -1,0 +1,5 @@
+# RC9 rendered workspace shell fidelity
+
+- Match the reference default roster width, sidebar colors and navigation geometry, normal message inset and enabled/disabled send styling. Retain custom pane sizes, existing product actions and higher-contrast navigation text.
+- Add a repeatable isolated Chromium comparison of the approved private reference and real workspace fixture at three viewport sizes, with measured geometry, screenshots and actual navigation/resize/composer interactions. The source template stays outside Git.
+- Verification: TypeScript, 677 Vitest tests, 57 Node security tests, production build, npm audit (0 findings), Firefox 219 client-flow checks with real Go/browser exchange. Chromium shell comparison and history, DM/audio, call/PiP, composer, presentation and Studio regressions pass. Previous CSS fails the new send-state assertion. Full pixel parity, other dialog states, actual live/native acceptance and fresh combined CI remain open. See [integration ledger](../docs/PLAN-DESIGN-SYSTEM-RC9.md).

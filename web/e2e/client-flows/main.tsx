@@ -53,6 +53,7 @@ import { runHeaderLocalizationFlow } from "./header-localization";
 import { runRailLocalizationFlow } from "./rail-localization";
 import { runTransientLocalizationFlow } from "./transient-localization";
 import { runRC9PresentationFlow } from "./rc9-presentation";
+import { mountRC9VisualWorkspace } from "./rc9-visual-workspace";
 import { runRC9StudioLayoutFlow, mountRC9StudioResizeFixture } from "./rc9-studio-layout";
 import { runRC9ComposerLayoutFlow } from "./rc9-composer-layout";
 import { runRC9IncomingCallFlow, mountRC9IncomingDragFixture } from "./rc9-incoming-call";
@@ -88,6 +89,7 @@ declare global {
     runRC9ComposerLayoutE2E?: (fallback?: boolean, noDynamicViewport?: boolean) => Promise<string[]>;
     runRC9PresentationE2E?: (pointerFixture?: boolean) => Promise<string[]>;
     runRC9StudioLayoutE2E?: (savedHeight?: boolean) => Promise<string[]>;
+    mountRC9VisualWorkspace?: () => Promise<void>;
     mountRC9StudioResizeFixture?: () => Promise<void>;
     mountRC9IslandDragFixture?: (accountId?: string, team?: boolean) => Promise<void>;
     unmountClientFlowsFixture?: () => void;
@@ -152,6 +154,7 @@ function App() {
     window.runRC9ComposerLayoutE2E = runRC9ComposerLayoutFlow;
     window.runRC9PresentationE2E = runRC9PresentationFlow;
     window.runRC9StudioLayoutE2E = runRC9StudioLayoutFlow;
+    window.mountRC9VisualWorkspace = mountRC9VisualWorkspace;
     window.mountRC9StudioResizeFixture = mountRC9StudioResizeFixture;
     window.mountRC9IslandDragFixture = mountRC9IslandDragFixture;
     window.runClientFlowsE2E = async () => {

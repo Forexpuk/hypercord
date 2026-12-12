@@ -435,7 +435,7 @@ export function useResizableLayout(shellRef: React.RefObject<HTMLDivElement | nu
 
     addGrip(panes.stage, "roster", "x", "layout.grip.roster", "team-pane", () => ({
       id: "roster",
-      read: () => panes.roster?.offsetWidth || 230,
+      read: () => panes.roster?.offsetWidth || 302,
       factor: -1,
       bounds: () => sideBounds(false),
     }));

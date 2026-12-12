@@ -1607,7 +1607,7 @@ html[data-resizing] .shell,html[data-resizing] .shell .stage,html[data-resizing]
  --side-w:clamp(181px,var(--size-nav,238px),min(420px,39dvw));
  --size-chat-floor:380px;
  --nav-reserve:var(--side-w);
- --roster-width:clamp(181px,var(--size-roster,230px),min(390px,calc(100dvw - var(--rail-w) - var(--nav-reserve) - var(--size-chat-floor))));
+ --roster-width:clamp(181px,var(--size-roster,302px),min(390px,calc(100dvw - var(--rail-w) - var(--nav-reserve) - var(--size-chat-floor))));
  --dm-width:clamp(245px,var(--size-dm,302px),min(436px,calc(100dvw - var(--rail-w) - var(--nav-reserve) - var(--size-chat-floor))));
  position:relative
 }
@@ -2040,4 +2040,33 @@ html:root .stage > .grip-call{left:12px;right:calc(var(--dm-reserve,0px) + 12px)
  #call-media[data-presentation=true]{--presentation-width:clamp(min(76px,35%),var(--size-presentation,clamp(76px,29%,106px)),45%);gap:5px}
  #call-media[data-presentation-side=true] :is(.call-portrait,.call-group-member) :is(img,.dm-avatar,.voice-avatar){width:21px;height:21px;font-size:9px}
  #call-media[data-presentation-side=true] .call-label{font-size:10px}
+}
+
+/* RC9 rendered shell fidelity. Preserve product-only navigation actions,
+   independently resizable panes and compact/docked conversation behavior. */
+html:root .shell>.sidebar{background:#1b1b1b}
+html:root .shell>.sidebar .nav-scroll{padding:7px 4px 14px 0}
+html:root .shell>.sidebar .nav-scroll .nav-group{padding-bottom:16px;gap:2px}
+html:root .shell>.sidebar .nav-scroll .nav-group h2{margin:8px 6px 6px;font-size:10.5px;line-height:1.45;letter-spacing:.06em;font-weight:600;color:#96969e}
+html:root .shell>.sidebar .nav-scroll .nav-item:not([hidden]){font-size:13.5px;line-height:1.45;padding-inline:7px;gap:9px;color:#a6a6ae}
+html:root .shell>.sidebar .nav-scroll .nav-item[aria-current=true]{background:#29282d;color:#eeeef0;font-weight:400}
+html:root .shell>.sidebar .nav-scroll .nav-item:hover{color:#f4f4f6}
+html:root .shell>.sidebar .nav-scroll #channels .nav-item:not([hidden]),
+html:root .shell>.sidebar .voice-room-head>.nav-item:not([hidden]){height:35px;min-height:35px}
+html:root .shell>.sidebar .nav-scroll #channels .nav-item>svg,
+html:root .shell>.sidebar .voice-room-head>.nav-item>svg{width:17px;height:17px;color:inherit}
+html:root .shell>.sidebar .nav-scroll #direct-list .nav-item:not([hidden]){height:45px;min-height:45px;padding-block:5px}
+html:root .shell>.sidebar .nav-scroll #direct-list .dm-nav-meta{gap:0}
+html:root .shell>.sidebar .nav-scroll #direct-list .dm-nav-name{font-size:13.5px;line-height:1.45}
+html:root .shell>.sidebar .nav-scroll #direct-list .nav-subtitle-text{font-size:11px;line-height:1.45}
+html:root .shell .composer .send{background:#d5d5d5;color:#171717}
+html:root .shell .composer .send:not(:disabled):hover{background:#ebebeb}
+html:root .shell .composer .send:not(:disabled):active{background:#bcbcbc}
+html:root .shell .composer .send:disabled{background:#303030;color:#a0a0a0;opacity:1;cursor:default}
+html:root .shell .composer .send svg{color:currentColor}
+.shell:not([data-call-inline=true]) .stage #messages:not([data-virtual-history]){padding-top:136px}
+@media(max-width:760px){
+ html:root .shell>.sidebar .nav-scroll #channels .nav-item:not([hidden]),
+ html:root .shell>.sidebar .voice-room-head>.nav-item:not([hidden]){height:44px;min-height:44px}
+ html:root .shell>.sidebar .nav-scroll #direct-list .nav-item:not([hidden]){height:48px;min-height:48px}
 }
