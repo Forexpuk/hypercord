@@ -110,10 +110,16 @@ test("webpack plugin records nested identifiers deterministically", (t) => {
   let callback;
   const compiler = { hooks: { done: { tap(name, handler) { assert.equal(name, "HyperCordClientModuleInventory"); callback = handler; } } } };
   new ClientModuleInventoryPlugin().apply(compiler);
-  callback({ toJson() { return { modules: [
-    { identifier: "/repo/node_modules/a/index.js", modules: [{ identifier: "/repo/node_modules/b/index.js" }] },
-    { identifier: "/repo/node_modules/a/index.js" },
-  ]}; }});
+  callback({ toJson(options) {
+    assert.equal(options.children, true);
+    return {
+      modules: [
+        { identifier: "/repo/node_modules/a/index.js", modules: [{ identifier: "/repo/node_modules/b/index.js" }] },
+        { identifier: "/repo/node_modules/a/index.js" },
+      ],
+      children: [{ modules: [{ identifier: "/repo/node_modules/c/index.js" }] }],
+    };
+  }});
   assert.deepEqual(JSON.parse(readFileSync(output, "utf8")).moduleIdentifiers,
-    ["/repo/node_modules/a/index.js", "/repo/node_modules/b/index.js"]);
+    ["/repo/node_modules/a/index.js", "/repo/node_modules/b/index.js", "/repo/node_modules/c/index.js"]);
 });
