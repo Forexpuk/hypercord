@@ -159,8 +159,48 @@ internal static class DpapiVault
         try
         {
             var path = VaultFilePath(originKey, vaultDirOverride);
-            File.Delete(path);
-            return true;
+            var success = true;
+
+            // Delete the committed vault entry first, but still attempt to remove abandoned
+            // temp files if the main path is malformed or locked.
+            try
+            {
+                File.Delete(path);
+            }
+            catch
+            {
+                success = false;
+            }
+
+            var directory = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(directory))
+            {
+                return false;
+            }
+
+            try
+            {
+                var pattern = $"{Path.GetFileName(path)}.*.tmp";
+                foreach (var tempPath in Directory.EnumerateFiles(directory, pattern, SearchOption.TopDirectoryOnly))
+                {
+                    try
+                    {
+                        // Active saves hold the temp file with FileShare.None on Windows;
+                        // deletion fails and is reported instead of unlinking an in-flight write.
+                        File.Delete(tempPath);
+                    }
+                    catch
+                    {
+                        success = false;
+                    }
+                }
+            }
+            catch
+            {
+                success = false;
+            }
+
+            return success;
         }
         catch
         {

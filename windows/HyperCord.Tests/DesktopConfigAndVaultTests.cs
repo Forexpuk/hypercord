@@ -179,6 +179,69 @@ public sealed class DesktopConfigAndVaultTests
     }
 
     [Fact]
+    public void DpapiVaultClearRemovesOrphanedTempFilesWithoutTouchingOtherOrigins()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var dir = Path.Combine(Path.GetTempPath(), "hc-win-vault-clear-stale-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            const string origin = "https://clear-stale.example";
+            const string otherOrigin = "https://preserve-other.example";
+            var vaultPath = DpapiVault.VaultFilePath(origin, dir);
+            var otherVaultPath = DpapiVault.VaultFilePath(otherOrigin, dir);
+            var staleTempPath = vaultPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            var otherTempPath = otherVaultPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllBytes(staleTempPath, new byte[] { 1, 2, 3, 4 });
+            File.WriteAllBytes(otherTempPath, new byte[] { 5, 6, 7, 8 });
+
+            Assert.True(DpapiVault.ClearSecret(origin, dir));
+            Assert.False(File.Exists(staleTempPath));
+            Assert.True(File.Exists(otherTempPath));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
+    public void DpapiVaultClearReportsFailureForLockedTempFileAndCanRetry()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        var dir = Path.Combine(Path.GetTempPath(), "hc-win-vault-clear-locked-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            const string origin = "https://clear-locked-temp.example";
+            var vaultPath = DpapiVault.VaultFilePath(origin, dir);
+            var tempPath = vaultPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllBytes(tempPath, new byte[] { 9, 8, 7, 6 });
+
+            using (var locked = new FileStream(tempPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.False(DpapiVault.ClearSecret(origin, dir));
+                Assert.True(File.Exists(tempPath));
+            }
+
+            Assert.True(DpapiVault.ClearSecret(origin, dir));
+            Assert.False(File.Exists(tempPath));
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public void DpapiVaultRejectsCrossOriginBlobSubstitutionAndReportsClearFailureOnWindows()
     {
         if (!OperatingSystem.IsWindows())
