@@ -808,7 +808,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
           RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
-        run: bash deploy/nonproduction/verify-release-provenance.sh "oci://ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST" "$RELEASE_SHA"
+          FRESH: ${{ steps.build.outputs.fresh }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          subject="oci://ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST"
+          case "$FRESH" in
+            true) bash deploy/nonproduction/verify-release-provenance.sh "$subject" "$RELEASE_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" ;;
+            false) bash deploy/nonproduction/verify-release-provenance.sh "$subject" "$RELEASE_SHA" ;;
+            *) echo '::error::Invalid candidate build disposition.'; exit 1 ;;
+          esac
 
       - name: Scan both published image platforms by immutable digest
         env:

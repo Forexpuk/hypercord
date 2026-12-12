@@ -154,3 +154,7 @@
 ## Client manifest original attestation identity
 - Bind verified client-manifest provenance at retention and publication to the original candidate release run and attempt through the GitHub-issued certificate invocation URI. Refuse missing/mismatched identity without fallback; preserve immutable OCI reuse and existing source/signer policy.
 - 158 infrastructure and 27 release automation tests, actionlint, Bash syntax and diff check passed; actual workflow shell steps exercised with local bundle fixtures and synthetic CLI output. Hosted attestation validation and historical-source protocol remain pending.
+
+## Fresh OCI attestation invocation
+- Require a newly built OCI digest's verified attestation certificate to match the exact build run and attempt; fail closed on invalid fresh/reuse disposition. Preserve immutable reuse and its existing source/signer provenance checks, without rewriting the original invocation.
+- 160 infrastructure, 27 release automation, six focused provenance tests, actionlint, Bash syntax and diff check passed. Ten previous-code regression failures reproduced. Actual hosted attestation verification and the versioned historical-source protocol remain pending.

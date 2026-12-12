@@ -53,7 +53,7 @@ sys.exit(int(os.environ['FIXTURE_STATUS']))
                                 ('--signer-digest', SOURCE), ('--predicate-type', 'https://slsa.dev/provenance/v1')):
                 self.assertEqual(flags[flags.index(flag)+1], value)
             self.assertIn('--deny-self-hosted-runners', flags)
-            if str(args[0]) == str(self.subject):
+            if len(args) == 4:
                 self.assertEqual(flags[flags.index('--format')+1], 'json')
             else:
                 self.assertNotIn('--format', flags)
@@ -83,10 +83,49 @@ sys.exit(int(os.environ['FIXTURE_STATUS']))
     def test_oci_reuse_does_not_require_current_acceptance_run(self):
         self.check(OCI, SOURCE, fixture=None, accepted=True)
         self.check(OCI, SOURCE, fixture=None, status=1)
-        self.check(OCI, SOURCE, '123', '2', fixture=None, called=False)
         for subject in ('oci://ghcr.io/nexxrt/hypercord:latest',
                         OCI.replace('nexxrt', 'other'), OCI[:-1]):
             self.check(subject, SOURCE, fixture=None, called=False)
+
+    def test_fresh_oci_requires_exact_build_invocation(self):
+        for uri, accepted in ((INVOCATION, True), (INVOCATION.replace('/attempts/2', '/attempts/1'), False),
+                              (INVOCATION.replace('/runs/123', '/runs/124'), False), (None, False)):
+            with self.subTest(uri=uri):
+                self.check(OCI, SOURCE, '123', '2', fixture=[verified(uri)], accepted=accepted)
+        self.check(OCI, SOURCE, '123', '2', fixture=[verified(INVOCATION)], status=1)
+        for args in ((OCI, SOURCE, '123'), (OCI, SOURCE, '123', '0'),
+                     (OCI, SOURCE, '', '2'), (OCI.replace('@sha256:', ':sha256-'), SOURCE, '123', '2')):
+            with self.subTest(args=args):
+                self.check(*args, fixture=[verified(INVOCATION)], called=False)
+
+    def test_release_oci_workflow_preserves_fresh_and_reused_identity_boundary(self):
+        root = SCRIPT.parents[2]
+        step = (root / '.github/workflows/release.yml').read_text().split(
+            '      - name: Verify trusted OCI build provenance including reuse\n', 1)[1].split('\n\n      - name:', 1)[0]
+        self.assertIn('FRESH: ${{ steps.build.outputs.fresh }}', step)
+        body = step.split('        run: ', 1)[1]
+        script = textwrap.dedent(body[2:]) if body.startswith('|\n') else body
+        old_uri = INVOCATION.replace('/attempts/2', '/attempts/1')
+        for fresh, uri, accepted, called, exact in (
+                ('true', INVOCATION, True, True, True),
+                ('true', old_uri, False, True, True),
+                ('false', old_uri, True, True, False),
+                ('', INVOCATION, False, False, False),
+                ('TRUE', INVOCATION, False, False, False),
+                ('unknown', INVOCATION, False, False, False)):
+            with self.subTest(fresh=fresh, uri=uri):
+                self.trace.unlink(missing_ok=True)
+                result = subprocess.run(['bash', '-c', script], cwd=root,
+                    env=dict(self.env, IMAGE_DIGEST=OCI.split('@')[1], RELEASE_SHA=SOURCE,
+                             FRESH=fresh, GITHUB_RUN_ID='123', GITHUB_RUN_ATTEMPT='2',
+                             FIXTURE=json.dumps([verified(uri)]), FIXTURE_STATUS='0'),
+                    capture_output=True, timeout=10)
+                self.assertEqual(result.returncode == 0, accepted, result.stdout + result.stderr)
+                self.assertEqual(self.trace.exists(), called)
+                if called:
+                    flags = json.loads(self.trace.read_text())
+                    self.assertEqual(flags[2], OCI)
+                    self.assertEqual('--format' in flags, exact)
 
     def test_both_workflow_consumers_use_original_candidate_invocation(self):
         from test_candidate_evidence import candidate

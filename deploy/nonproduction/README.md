@@ -738,7 +738,11 @@ digest, before the security scan. Reused images are never re-attested as
 fresh builds. Both fresh and reused digests must verify against the canonical
 repository, exact release source SHA, main ref, exact signer workflow and
 signer SHA, SLSA provenance predicate, and GitHub-hosted runner policy using
-`gh attestation verify`. Fresh builds are pushed only under a distinct
+`gh attestation verify`. For a fresh build, the verified certificate must
+also identify the exact current release run and attempt. A reused digest
+must retain its original provenance; its build invocation is not replaced
+with the current acceptance run. An absent or invalid fresh/reuse
+disposition refuses verification. Fresh builds are pushed only under a distinct
 `candidate-<source-sha>-<run-id>-<attempt>` tag. The reusable
 `candidate-verified-<source-sha>` tag is created only after provenance
 verification, both amd64/arm64 vulnerability scans and permanent-alias
