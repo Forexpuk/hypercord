@@ -6,7 +6,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1247);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1248);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("registry.")).sort()).toEqual([
       "registry.alreadyInstalled",
       "registry.cannotDeleteBuiltin",
@@ -818,6 +818,7 @@ describe("Embedded Core settings catalog", () => {
       "workspace.roster.call",
       "workspace.roster.description",
       "workspace.roster.empty",
+      "workspace.roster.fallback",
       "workspace.roster.group",
       "workspace.roster.heading",
       "workspace.roster.hide",

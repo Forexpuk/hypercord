@@ -1216,6 +1216,7 @@
     "workspace.roster.call": "P2P call: {name}",
     "workspace.roster.description": "Workspace member list.",
     "workspace.roster.empty": "No members found",
+    "workspace.roster.fallback": "User",
     "workspace.roster.group": "{status} · {count}",
     "workspace.roster.heading": "Members",
     "workspace.roster.hide": "Hide members",
