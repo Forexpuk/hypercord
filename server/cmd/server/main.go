@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -61,7 +62,9 @@ func main() {
 	if recovered > 0 {
 		log.Warn("recovered interrupted uploads", "count", recovered)
 	}
-	runExpiredCleanup(st, log)
+	// Expire metadata before serving requests, but do not drain inherited
+	// physical deletions on the HTTP startup path.
+	runExpiredCleanupWithReconciliation(st, log, false)
 
 	am := auth.NewManager()
 	hub := ws.NewHub(st, log)
@@ -92,9 +95,28 @@ func main() {
 		defer hub.StopPushWorkers()
 	}
 
+	listener, err := net.Listen("tcp", httpServer.Addr)
+	if err != nil {
+		log.Error("http server error", "err", err)
+		os.Exit(1)
+	}
+
+	go func() {
+		log.Info("HyperCord server listening", "addr", cfg.HTTPAddr, "data_dir", cfg.DataDir, "max_users", cfg.MaxUsers)
+		if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
+			log.Error("http server error", "err", err)
+			os.Exit(1)
+		}
+	}()
+
 	go func() {
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
+		// The listener is bound; retry the durable queue immediately, then
+		// continue with the existing periodic cleanup in this same worker.
+		if ctx.Err() == nil {
+			reconcilePendingBlobDeletions(st, log)
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -102,14 +124,6 @@ func main() {
 			case <-ticker.C:
 				runExpiredCleanup(st, log)
 			}
-		}
-	}()
-
-	go func() {
-		log.Info("HyperCord server listening", "addr", cfg.HTTPAddr, "data_dir", cfg.DataDir, "max_users", cfg.MaxUsers)
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Error("http server error", "err", err)
-			os.Exit(1)
 		}
 	}()
 
@@ -168,13 +182,18 @@ func cleanupInterruptedChunkStaging(dataDir string) error {
 }
 
 func runExpiredCleanup(st *store.Store, log *slog.Logger) {
+	runExpiredCleanupWithReconciliation(st, log, true)
+}
+
+func runExpiredCleanupWithReconciliation(st *store.Store, log *slog.Logger, reconcileBlobs bool) {
 	now := time.Now().Unix()
-	expired, err := st.CleanupExpired(now)
-	if err != nil {
+	if _, err := st.CleanupExpired(now); err != nil {
 		log.Error("expired data cleanup failed", "err", err)
 		return
 	}
-	cleanupExpiredArtifacts(st.DataDir, expired, log)
+	if reconcileBlobs {
+		reconcilePendingBlobDeletions(st, log)
+	}
 
 	expiredMedia, err := st.ListExpiredSharedMedia(now)
 	if err != nil {
@@ -215,7 +234,34 @@ func cleanupExpiredSharedMediaArtifacts(dataDir string, ids []string, log *slog.
 	return removed
 }
 
-func cleanupExpiredArtifacts(dataDir string, ids []string, log *slog.Logger) {
+func reconcilePendingBlobDeletions(st *store.Store, log *slog.Logger) {
+	for {
+		pending, err := st.ListPendingBlobDeletions(1000)
+		if err != nil {
+			log.Error("pending blob deletion listing failed", "err", err)
+			return
+		}
+		if len(pending) == 0 {
+			return
+		}
+		removed := cleanupExpiredArtifacts(st.DataDir, pending, log)
+		for _, id := range removed {
+			if err := st.CompletePendingBlobDeletion(id); err != nil {
+				log.Warn("complete pending blob deletion failed", "blob_id", id, "err", err)
+				// Do not spin forever on a persistent database error. The durable
+				// queue row remains and will be retried on the next cleanup pass.
+				return
+			}
+		}
+		// Avoid spinning forever when any filesystem unlink failed (e.g. locked file).
+		if len(removed) != len(pending) {
+			return
+		}
+	}
+}
+
+func cleanupExpiredArtifacts(dataDir string, ids []string, log *slog.Logger) []string {
+	removed := make([]string, 0, len(ids))
 	for _, id := range ids {
 		parsed, err := uuid.Parse(id)
 		if err != nil || parsed.String() != strings.ToLower(id) {
@@ -223,15 +269,23 @@ func cleanupExpiredArtifacts(dataDir string, ids []string, log *slog.Logger) {
 			continue
 		}
 		blobPath := filepath.Join(dataDir, "blobs", id[:2], id)
+		blobRemoved := true
 		if err := os.Remove(blobPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Warn("remove expired blob failed", "blob_id", id, "err", err)
+			blobRemoved = false
 		}
 		uploadPath := filepath.Join(dataDir, "uploads", id)
+		uploadsRemoved := true
 		if err := os.RemoveAll(uploadPath); err != nil {
 			log.Warn("remove expired upload chunks failed", "blob_id", id, "err", err)
+			uploadsRemoved = false
 		}
-		_ = os.Remove(filepath.Dir(blobPath))
+		if blobRemoved && uploadsRemoved {
+			_ = os.Remove(filepath.Dir(blobPath))
+			removed = append(removed, id)
+		}
 	}
+	return removed
 }
 
 func loadDotEnv(path string) {

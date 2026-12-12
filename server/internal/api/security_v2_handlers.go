@@ -315,23 +315,72 @@ func (s *Server) handleSetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func requestOriginAndRPID(r *http.Request) (origin, rpID string) {
-	origin = strings.TrimRight(strings.TrimSpace(r.Header.Get("Origin")), "/")
-	if origin != "" {
-		if u, err := url.Parse(origin); err == nil && u.Hostname() != "" {
-			return origin, strings.ToLower(u.Hostname())
+func parseCanonicalOrigin(raw string) (origin, rpID string, ok bool) {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return "", "", false
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.User != nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" || u.Path != "" || u.ForceQuery || u.RawQuery != "" || strings.Contains(trimmed, "#") {
+		return "", "", false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", "", false
+	}
+	if port := u.Port(); port != "" || strings.HasSuffix(u.Host, ":") {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return "", "", false
 		}
 	}
-	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https") {
-		scheme = "https"
+	host := strings.ToLower(u.Host)
+	rpID = strings.ToLower(u.Hostname())
+	if (scheme == "https" && u.Port() == "443") || (scheme == "http" && u.Port() == "80") {
+		host = strings.TrimSuffix(host, ":"+u.Port())
 	}
-	host := strings.TrimSpace(r.Host)
-	origin = scheme + "://" + host
-	if u, err := url.Parse(origin); err == nil && u.Hostname() != "" {
-		return origin, strings.ToLower(u.Hostname())
+	return scheme + "://" + host, rpID, true
+}
+
+func (s *Server) resolveWebAuthnOriginAndRPID(r *http.Request) (origin, rpID string, ok bool) {
+	if r == nil {
+		return "", "", false
 	}
-	return origin, strings.ToLower(host)
+	rawOrigin := strings.TrimSpace(r.Header.Get("Origin"))
+	hasOriginHeader := rawOrigin != ""
+	var candidateOrigin, candidateRPID string
+	if hasOriginHeader {
+		candidateOrigin, candidateRPID, ok = parseCanonicalOrigin(rawOrigin)
+		if !ok {
+			return "", "", false
+		}
+	} else {
+		scheme := "http"
+		if r.TLS != nil || strings.EqualFold(strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Proto"), ",")[0]), "https") {
+			scheme = "https"
+		}
+		host := strings.TrimSpace(r.Host)
+		if host == "" {
+			return "", "", false
+		}
+		candidateOrigin, candidateRPID, ok = parseCanonicalOrigin(scheme + "://" + host)
+		if !ok {
+			return "", "", false
+		}
+	}
+	if len(s.cfg.AllowedOrigins) > 0 {
+		for _, allowed := range s.cfg.AllowedOrigins {
+			allowedOrigin, allowedRPID, validAllowed := parseCanonicalOrigin(allowed)
+			if validAllowed && strings.EqualFold(allowedOrigin, candidateOrigin) {
+				return allowedOrigin, allowedRPID, true
+			}
+		}
+		return "", "", false
+	}
+	if hasOriginHeader && !s.originAllowed(r, candidateOrigin) {
+		return "", "", false
+	}
+	return candidateOrigin, candidateRPID, true
 }
 
 func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Request) {
@@ -363,7 +412,11 @@ func (s *Server) handlePasskeyRegisterBegin(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusUpgradeRequired, "client update required for secure passkey registration")
 		return
 	}
-	origin, rpID := requestOriginAndRPID(r)
+	origin, rpID, ok := s.resolveWebAuthnOriginAndRPID(r)
+	if !ok {
+		writeErr(w, http.StatusForbidden, "origin not allowed")
+		return
+	}
 	existing, err := s.store.ListWebAuthnCredentials(userID)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, "passkey lookup failed")
@@ -587,6 +640,11 @@ func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request)
 	if !s.allowAuthAttempt(w, ip, username) {
 		return
 	}
+	origin, rpID, ok := s.resolveWebAuthnOriginAndRPID(r)
+	if !ok {
+		writeErr(w, http.StatusForbidden, "origin not allowed")
+		return
+	}
 	u, err := s.store.GetUserByUsername(username)
 	if err != nil || u.Disabled || u.IsBot {
 		s.auth.RecordFailure(ip, username)
@@ -600,7 +658,6 @@ func (s *Server) handlePasskeyLoginBegin(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
-	origin, rpID := requestOriginAndRPID(r)
 	ch, err := s.auth.NewWebAuthnChallenge(u.UserID, "login", origin, rpID)
 	if err != nil {
 		writeErr(w, http.StatusServiceUnavailable, "challenge capacity reached")
