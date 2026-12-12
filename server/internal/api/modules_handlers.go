@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hypercord/server/internal/kanban"
 	"hypercord/server/internal/modules"
@@ -313,18 +314,42 @@ func (s *Server) callModuleWebhook(ctx context.Context, rawURL string, body map[
 	}
 	defer resp.Body.Close()
 
-	respBytes, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	return parseModuleWebhookResponse(resp.StatusCode, resp.Body)
+}
+
+const maxModuleWebhookResponseBytes = 256 * 1024
+
+func parseModuleWebhookResponse(statusCode int, body io.Reader) (map[string]any, error) {
+	respBytes, err := io.ReadAll(io.LimitReader(body, maxModuleWebhookResponseBytes+1))
 	if err != nil {
 		return nil, err
 	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("webhook returned status %d", resp.StatusCode)
+	if len(respBytes) > maxModuleWebhookResponseBytes {
+		return nil, errors.New("webhook response exceeds 256 KiB limit")
+	}
+	if statusCode < 200 || statusCode >= 300 {
+		return nil, fmt.Errorf("webhook returned status %d", statusCode)
+	}
+	trimmed := bytes.TrimSpace(respBytes)
+	if len(trimmed) == 0 {
+		return map[string]any{"ok": true, "status": statusCode}, nil
+	}
+	if !utf8.Valid(trimmed) {
+		return nil, errors.New("webhook response contains invalid UTF-8")
 	}
 	var out map[string]any
-	if len(respBytes) > 0 && json.Unmarshal(respBytes, &out) == nil && out != nil {
-		return out, nil
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	if err := dec.Decode(&out); err != nil {
+		return nil, fmt.Errorf("invalid webhook JSON response: %w", err)
 	}
-	return map[string]any{"ok": true, "status": resp.StatusCode}, nil
+	if out == nil {
+		return nil, errors.New("webhook response must be a JSON object")
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return nil, errors.New("webhook response contains trailing non-whitespace data")
+	}
+	return out, nil
 }
 
 func (s *Server) requireModuleEnabled(moduleID string, next http.HandlerFunc) http.HandlerFunc {

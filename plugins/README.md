@@ -6,7 +6,7 @@
 
 ## 1. Архитектура и виды плагинов
 
-Целевые архитектурные границы и условия приёмки описаны в [ARCHITECTURE_BOUNDARIES.md](https://github.com/Forexpuk/hypercord/blob/main/docs/ARCHITECTURE_BOUNDARIES.md). Ограничения `builtin` и скомпилированные обработчики ниже отражают текущую реализацию API 2.0, а не допустимые исключения в целевой архитектуре.
+Целевые архитектурные границы и правила проверки описаны в [`scripts/architecture/boundaries.json`](../scripts/architecture/boundaries.json) и [`scripts/architecture/check-boundaries.mjs`](../scripts/architecture/check-boundaries.mjs). Ограничения `builtin` и скомпилированные обработчики ниже отражают текущую реализацию API 2.0, а не допустимые исключения в целевой архитектуре.
 
 HyperCord поддерживает три вида модулей (`kind`) и две области установки (`install_scope`):
 
@@ -101,6 +101,8 @@ node plugins/sdk/validate-manifest.mjs plugins/templates
   - `X-HyperCord-Timestamp: <unix_seconds>`
   - `X-HyperCord-Signature: sha256=<hex(HMAC_SHA256(webhook_secret, timestamp + "." + raw_body))>`
 - Пример проверки подписи смотрите в [`templates/server-template/server.mjs`](templates/server-template/server.mjs).
+- Ошибка чтения секретов модуля блокирует отправку вебхука. Успешное чтение без `webhook_secret` сохраняет прежний режим без подписи.
+- Успешный ответ вебхука: HTTP 2xx, тело не более 256 КиБ (262144 байта), пустое/состоящее только из пробельных символов либо один JSON-объект в UTF-8. Массивы, скаляры, `null`, обычный текст, некорректный JSON/UTF-8 и дополнительные данные после объекта отклоняются. Для совместимости замените текстовые ответы на пустое тело или, например, `{"ok":true}`. Неуспешный HTTP-статус также считается ошибкой.
 
 ---
 

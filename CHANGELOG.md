@@ -1,5 +1,21 @@
 # Changelog
 
+Storage maintenance: [Upload lifecycle barriers for chunk commit, completion, and deletion](changelogs/2026-12-12-upload-lifecycle-barriers.md) (no product release).
+
+Security maintenance: [WebSocket live client access](changelogs/2026-12-12-ws-live-client-access.md) (no product release).
+
+Security: [Strict server startup configuration validation](changelogs/2026-12-12-strict-startup-config.md).
+
+Android security maintenance: [WebView callback ownership and stale ActivityResult fencing](changelogs/2026-12-12-android-webview-callback-ownership.md) (no product release).
+
+Security: [Offline DM push audience and metadata minimization](changelogs/2026-12-12-offline-dm-push-acl.md).
+
+Security: [Authenticate incoming call signals before committing replay state](changelogs/2026-12-12-call-signal-replay-state.md).
+
+Security: [Module webhook fail-closed dispatch and response validation](changelogs/2026-12-12-module-webhook-validation.md).
+
+Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-12-12-webauthn-passkeys-hardening.md) (exact-session enrollment proof and stale-client version negotiation, isolated challenge budgets and single-use ceremony lifecycle, strict attestation validation, resilient legacy credential descriptors, complete Webpack client-license inventory, race-safe Android Digital Asset Links gating and patched Android test dependency).
+
 ## Unreleased
 
 - **modules:** serialize enable transitions, make repeated enable idempotent, reject uninstall during an in-flight enable, and revoke partial EventBus subscriptions on every failed enable path, including persistence failure. Cleanup no longer depends on `OnDisable` succeeding. See [module lifecycle failure cleanup](changelogs/2026-12-12-module-enable-failure-cleanup.md).
