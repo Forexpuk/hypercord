@@ -20,5 +20,6 @@ A pending encrypted message could be permanently removed from browser storage wh
 ## Verification
 
 - Regression coverage exercises delayed key availability, stale user/device restore requests, and cross-device send rejection.
+- Historical hosted verification on exact head `58552b6a0460bc8f48168021f1929a71b4b2cd9b`: [CI 48922678444](https://github.com/Forexpuk/hypercord/actions/runs/48922678444) and [Security 48922666548](https://github.com/Forexpuk/hypercord/actions/runs/48922666548) passed. The [Web / Next.js job 150465516387](https://github.com/Forexpuk/hypercord/actions/runs/48922678444/job/150465516387) passed TypeScript typecheck, unit tests, Firefox client-flow regression tests, and static web build. These are historical hosted results, not a local rerun or verification of a later integration head.
 - Remote CI and Security results are tracked against the live pull-request head; do not reuse results from an earlier SHA.
 - No authenticated live-browser E2E is claimed for this change.

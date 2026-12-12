@@ -93,6 +93,33 @@ export function authPublicKey(bundle: UserKeyBundle): Uint8Array {
   return ed25519.getPublicKey(b64uDecode(bundle.auth_seed));
 }
 
+/** Sign a one-time, device-bound proof for the exact WebAuthn registration response. */
+export function signPasskeyRegistrationProof(
+  bundle: UserKeyBundle,
+  userId: string,
+  deviceId: string,
+  challenge: string,
+  credentialId: Uint8Array,
+  clientDataJSON: Uint8Array,
+  registrationPayload: Uint8Array,
+): string {
+  if (
+    !userId || !deviceId || !challenge || challenge.length > 128 ||
+    credentialId.length === 0 || credentialId.length > 1023 ||
+    clientDataJSON.length === 0 || clientDataJSON.length > 8 * 1024 ||
+    registrationPayload.length === 0 || registrationPayload.length > 16 * 1024
+  ) {
+    throw new Error("Invalid passkey registration proof context.");
+  }
+  const credentialHash = b64uEncode(sha256(credentialId));
+  const clientDataHash = b64uEncode(sha256(clientDataJSON));
+  const payloadHash = b64uEncode(sha256(registrationPayload));
+  const message = enc.encode(
+    `hypercord:passkey-registration-step-up:v2\u0000${userId}\u0000${deviceId}\u0000${challenge}\u0000${credentialHash}\u0000${clientDataHash}\u0000${payloadHash}`,
+  );
+  return b64uEncode(ed25519.sign(message, b64uDecode(bundle.auth_seed)));
+}
+
 export function identityPublicKey(bundle: UserKeyBundle): Uint8Array {
   return x25519.getPublicKey(b64uDecode(bundle.identity_seed));
 }
