@@ -974,6 +974,17 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 		r.mu.Unlock()
 		return ModuleState{}, ErrModuleNotFound
 	}
+	// Handler initialization runs outside the registry mutex. Revalidate
+	// dependency availability under the lock before persisting activation.
+	if enabled {
+		if err := r.checkDependenciesLocked(entry.state.Manifest, true); err != nil {
+			r.mu.Unlock()
+			if handler != nil {
+				_ = handler.OnDisable(ctx)
+			}
+			return ModuleState{}, err
+		}
+	}
 	prevEnabled := entry.state.Enabled
 	prevStatus := entry.state.Status
 	prevLastErr := entry.state.LastError
