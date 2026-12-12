@@ -140,14 +140,17 @@ func (b *EventBus) isSubscribed(subID uint64) bool {
 
 func (b *EventBus) Recent(limit int) []Event {
 	b.mu.RLock()
-	defer b.mu.RUnlock()
 	if limit <= 0 || limit > len(b.history) {
 		limit = len(b.history)
 	}
 	out := make([]Event, limit)
 	src := b.history[len(b.history)-limit:]
 	for i := range src {
-		out[i] = cloneEvent(src[i])
+		out[i] = src[i]
+	}
+	b.mu.RUnlock()
+	for i := range out {
+		out[i] = cloneEvent(out[i])
 	}
 	return out
 }

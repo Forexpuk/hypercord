@@ -1,6 +1,6 @@
 # Changelog
 
-Compatibility maintenance: [EventBus typed-nil slice preservation](changelogs/2026-12-12-eventbus-typed-nil-compatibility.md) (no product release).
+Compatibility and performance maintenance: [EventBus typed-nil slice preservation and history snapshot lock scope](changelogs/2026-12-12-eventbus-typed-nil-compatibility.md) (no product release).
 
 Security maintenance: [Dynamic voice media-key acceptance and installation fencing](changelogs/2026-12-12-voice-key-acceptance-guard.md) (no product release).
 
