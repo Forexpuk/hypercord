@@ -93,7 +93,7 @@ export interface UseWebSocketConnectionParams {
   ) => Promise<void>;
   sendChannelRead: (channelId: string, upToSeq: number) => void;
   syncVisibleReadReceipts: () => void;
-  restoreOutboxForUser: (userId: string, deviceId?: string) => void;
+  restoreOutboxForUser: (userId: string, deviceId: string) => void;
   flushOutbox: (ws: WebSocket | null) => void;
   markMessageDelivered: (msgId: string, seq?: number) => void;
   reconcileDeliveredMessages?: (persisted: Array<{ message_id: string; seq?: number }>) => void;
