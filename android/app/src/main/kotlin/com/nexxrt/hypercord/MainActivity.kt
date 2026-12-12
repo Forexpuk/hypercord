@@ -36,6 +36,9 @@ class MainActivity : AppCompatActivity() {
     companion object {
         @Volatile
         var isScreenVisible = false
+
+        private const val STATE_WEB_PERMISSION_IN_FLIGHT = "hc.web_permission_in_flight"
+        private const val STATE_FILE_CHOOSER_IN_FLIGHT = "hc.file_chooser_in_flight"
     }
 
     private lateinit var webView: WebView
@@ -65,6 +68,7 @@ class MainActivity : AppCompatActivity() {
     private var documentGeneration: Long = 0L
     private var pendingFileUpload: PendingFileUpload? = null
     private var pendingWebPermission: PendingWebPermission? = null
+    private var activityResultGate = AndroidActivityResultGate()
 
     private fun invalidatePendingWebCallbacks() {
         pendingWebPermission?.request?.deny()
@@ -76,6 +80,7 @@ class MainActivity : AppCompatActivity() {
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        activityResultGate.finishFileChooser()
         val pending = pendingFileUpload
         pendingFileUpload = null
         if (pending == null) return@registerForActivityResult
@@ -97,9 +102,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    // Initial app permissions and WebView-originated permission requests must not
+    // share an ActivityResultLauncher: their results have different authorization
+    // contexts and must never consume each other's pending WebView request.
+    private val initialPermsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { }
+
     private val runtimePermsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        activityResultGate.finishWebPermissionRequest()
         val pending = pendingWebPermission ?: return@registerForActivityResult
         pendingWebPermission = null
         if (!AndroidPermissionPolicy.isCallbackContextValid(
@@ -136,6 +149,10 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activityResultGate = AndroidActivityResultGate(
+            webPermissionRequestInFlight = savedInstanceState?.getBoolean(STATE_WEB_PERMISSION_IN_FLIGHT) ?: false,
+            fileChooserInFlight = savedInstanceState?.getBoolean(STATE_FILE_CHOOSER_IN_FLIGHT) ?: false,
+        )
         isScreenVisible = true
         CallNotificationService.dismiss(this)
         NotificationHelper.ensureChannels(this)
@@ -241,6 +258,10 @@ class MainActivity : AppCompatActivity() {
                     if (needed.isEmpty()) {
                         request.grant(approved)
                     } else {
+                        if (!activityResultGate.tryBeginWebPermissionRequest()) {
+                            request.deny()
+                            return@runOnUiThread
+                        }
                         pendingWebPermission?.request?.deny()
                         pendingWebPermission = PendingWebPermission(
                             request = request,
@@ -248,7 +269,13 @@ class MainActivity : AppCompatActivity() {
                             origin = originStr,
                             documentGeneration = documentGeneration,
                         )
-                        runtimePermsLauncher.launch(needed.toTypedArray())
+                        try {
+                            runtimePermsLauncher.launch(needed.toTypedArray())
+                        } catch (_: Exception) {
+                            pendingWebPermission = null
+                            activityResultGate.finishWebPermissionRequest()
+                            request.deny()
+                        }
                     }
                 }
             }
@@ -266,7 +293,7 @@ class MainActivity : AppCompatActivity() {
                 filePathCallback: ValueCallback<Array<Uri>>,
                 fileChooserParams: FileChooserParams
             ): Boolean {
-                if (!isTrustedAppPage) {
+                if (!isTrustedAppPage || !activityResultGate.tryBeginFileChooser()) {
                     filePathCallback.onReceiveValue(null)
                     return false
                 }
@@ -281,6 +308,8 @@ class MainActivity : AppCompatActivity() {
                     true
                 } catch (_: Exception) {
                     pendingFileUpload = null
+                    activityResultGate.finishFileChooser()
+                    filePathCallback.onReceiveValue(null)
                     false
                 }
             }
@@ -390,7 +419,7 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {
-            runtimePermsLauncher.launch(missing.toTypedArray())
+            initialPermsLauncher.launch(missing.toTypedArray())
         }
     }
 
@@ -440,6 +469,12 @@ class MainActivity : AppCompatActivity() {
         isScreenVisible = false
         webView.evaluateJavascript("window.__hcOnAppBackground && window.__hcOnAppBackground();", null)
         super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_WEB_PERMISSION_IN_FLIGHT, activityResultGate.webPermissionRequestInFlight)
+        outState.putBoolean(STATE_FILE_CHOOSER_IN_FLIGHT, activityResultGate.fileChooserInFlight)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onDestroy() {

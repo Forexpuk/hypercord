@@ -115,3 +115,41 @@ class AndroidPermissionPolicyTest {
         )
     }
 }
+
+
+class AndroidActivityResultGateTest {
+    @Test
+    fun webPermissionResultsCannotBeReassignedToConcurrentOrRestoredRequests() {
+        val gate = AndroidActivityResultGate()
+        assertTrue(gate.tryBeginWebPermissionRequest())
+        assertFalse(gate.tryBeginWebPermissionRequest())
+        assertTrue(gate.webPermissionRequestInFlight)
+
+        // The pending WebView callback may be invalidated by navigation, but the
+        // Android permission dialog is still in flight until its result arrives.
+        val restored = AndroidActivityResultGate(
+            webPermissionRequestInFlight = gate.webPermissionRequestInFlight,
+        )
+        assertFalse(restored.tryBeginWebPermissionRequest())
+        restored.finishWebPermissionRequest()
+        assertTrue(restored.tryBeginWebPermissionRequest())
+    }
+
+    @Test
+    fun fileChooserResultsCannotBeReassignedToConcurrentOrRestoredRequests() {
+        val gate = AndroidActivityResultGate()
+        assertTrue(gate.tryBeginFileChooser())
+        assertFalse(gate.tryBeginFileChooser())
+        assertTrue(gate.fileChooserInFlight)
+
+        // Navigation clears the old WebView callback, not the native picker
+        // launch. Persisting the gate prevents a recreated Activity from
+        // attaching the old picker result to a new document's file input.
+        val restored = AndroidActivityResultGate(
+            fileChooserInFlight = gate.fileChooserInFlight,
+        )
+        assertFalse(restored.tryBeginFileChooser())
+        restored.finishFileChooser()
+        assertTrue(restored.tryBeginFileChooser())
+    }
+}
