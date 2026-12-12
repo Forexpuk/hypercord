@@ -41,3 +41,9 @@
 
 - Recover known empty GitHub starter assets left by failed uploads, with fresh identity verification and unchanged stable asset integrity checks. Reject changed or malformed placeholders and incomplete already-published stable releases. Do not mutate release assets concurrently outside the serialized publisher.
 - 25 publication, 120 infrastructure and 21 release automation tests passed; the API tests use synthetic state and no actual release assets were modified.
+
+
+## Reusable candidate provenance gate
+
+- Keep fresh images under distinct run/attempt tags until trusted provenance verification; only then assign the permanent candidate tag. Recheck all permanent aliases and refuse conflicts, preserving prior attempts and the existing attestation policy.
+- Real local registry/Buildx E2E and 22 release automation tests passed. Local testing exercises the exact tag steps, not GitHub attestation authentication. No live registry or release changes.

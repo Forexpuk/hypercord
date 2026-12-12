@@ -46,6 +46,10 @@ extract_step \
   'Verify candidate index and platform source identity' \
   'Attest only newly built immutable OCI candidate' \
   verify-candidate.sh
+extract_step \
+  'Publish verified reusable candidate tag' \
+  'Scan both published image platforms by immutable digest' \
+  publish-candidate.sh
 # Promote scanned digest to version and commit tags is now a separate,
 # protected publication workflow. Exercise its exact implementation.
 cp "$ROOT/deploy/nonproduction/publish-image-aliases.sh" "$WORK/promote-digest.sh"
@@ -103,20 +107,41 @@ printf '%s\n' 'Build candidate using the exact release workflow shell step.'
 bash -euo pipefail "$WORK/build-candidate.sh"
 DIGEST="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
 [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
-RAW_DIGEST="$(docker buildx imagetools inspect --raw "$IMAGE:candidate-$GITHUB_SHA" | sha256sum | awk '{print "sha256:" $1}')"
+FIRST_ATTEMPT_TAG="candidate-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+RAW_DIGEST="$(docker buildx imagetools inspect --raw "$IMAGE:$FIRST_ATTEMPT_TAG" | sha256sum | awk '{print "sha256:" $1}')"
 test "$RAW_DIGEST" = "$DIGEST"
-# Candidate build must not publish stable aliases.
-for tag in "$GITHUB_REF_NAME" "sha-$GITHUB_SHA"; do
+# An interrupted pre-attestation attempt must not publish reusable or stable aliases.
+for tag in "$GITHUB_REF_NAME" "sha-$GITHUB_SHA" "candidate-$GITHUB_SHA"; do
   if docker buildx imagetools inspect --raw "$IMAGE:$tag" >/dev/null 2>&1; then
     echo "Candidate build prematurely published stable alias $tag." >&2; exit 1
   fi
 done
 grep -qx 'fresh=true' "$GITHUB_OUTPUT"
 
+# Model failure before attestation by stopping before the reusable-tag step.
+# A distinct attempt must build again, not adopt the first attempt's bytes.
+FIRST_DIGEST="$DIGEST"
+export GITHUB_RUN_ATTEMPT=2
+export GITHUB_OUTPUT="$WORK/second-attempt.txt"
+bash -euo pipefail "$WORK/build-candidate.sh"
+grep -qx 'fresh=true' "$GITHUB_OUTPUT"
+DIGEST="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
+[[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+[[ "$(docker buildx imagetools inspect --raw "$IMAGE:candidate-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" | sha256sum | awk '{print "sha256:" $1}')" == "$DIGEST" ]]
+[[ "$(docker buildx imagetools inspect --raw "$IMAGE:$FIRST_ATTEMPT_TAG" | sha256sum | awk '{print "sha256:" $1}')" == "$FIRST_DIGEST" ]]
+if docker buildx imagetools inspect --raw "$IMAGE:candidate-$GITHUB_SHA" >/dev/null 2>&1; then
+  echo 'Retry prematurely created reusable candidate tag.' >&2; exit 1
+fi
 export IMAGE_DIGEST="$DIGEST"
 export RELEASE_TAG="$GITHUB_REF_NAME"
 export RELEASE_SHA="$GITHUB_SHA"
 bash "$WORK/verify-candidate.sh"
+# This local registry fixture has no GitHub attestation service. Execute the
+# exact post-verification tag step only after the actual platform checks;
+# hosted provenance authentication remains a separate required workflow step.
+bash "$WORK/publish-candidate.sh"
+[[ "$(docker buildx imagetools inspect --raw "$IMAGE:candidate-$GITHUB_SHA" | sha256sum | awk '{print "sha256:" $1}')" == "$DIGEST" ]]
+bash "$WORK/publish-candidate.sh"
 # Use the actual index/platform manifest outputs to emit the candidate record.
 # The fixture is a scratch image, so this covers identity binding, not app runtime.
 for arch in amd64 arm64; do
@@ -149,7 +174,7 @@ fi
 unset RELEASE_SHA RELEASE_TAG
 
 printf '%s\n' 'Verify retry before promotion reuses the candidate without rebuilding.'
-export GITHUB_RUN_ATTEMPT=2
+export GITHUB_RUN_ATTEMPT=3
 export GITHUB_OUTPUT="$WORK/pre-promotion-retry.txt"
 rm -f "$RUNNER_TEMP/hypercord-image-metadata.json"
 mv "$WORK/Dockerfile" "$WORK/Dockerfile.saved"
@@ -174,7 +199,7 @@ for tag in "$GITHUB_REF_NAME" "sha-$GITHUB_SHA"; do
 done
 
 printf '%s\n' 'Verify reruns reuse the immutable version digest.'
-export GITHUB_RUN_ID="${GITHUB_RUN_ID}-retry"
+export GITHUB_RUN_ATTEMPT=4
 export GITHUB_OUTPUT="$WORK/retry-output.txt"
 bash -euo pipefail "$WORK/build-candidate.sh"
 REUSED="$(sed -n 's/^digest=//p' "$GITHUB_OUTPUT" | tail -n 1)"
@@ -199,6 +224,12 @@ docker buildx build \
   "$WORK/other"
 OTHER_DIGEST="$(jq -r '.["containerimage.digest"] // empty' "$other_metadata")"
 [[ "$OTHER_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+# The post-verification publication step also refuses a conflicting reusable digest.
+if IMAGE_DIGEST="$OTHER_DIGEST" bash "$WORK/publish-candidate.sh" > "$WORK/negative-candidate-publication.log" 2>&1; then
+  echo 'Reusable candidate publication accepted a conflicting digest.' >&2; exit 1
+fi
+grep -q 'Conflicting existing release aliases' "$WORK/negative-candidate-publication.log"
+[[ "$(docker buildx imagetools inspect --raw "$IMAGE:candidate-$GITHUB_SHA" | sha256sum | awk '{print "sha256:" $1}')" == "$DIGEST" ]]
 # An existing candidate/version alias disagreement must fail before any build.
 docker buildx imagetools create --tag "$IMAGE:candidate-$GITHUB_SHA" "$IMAGE@$OTHER_DIGEST"
 if bash -euo pipefail "$WORK/build-candidate.sh" > "$WORK/negative-reuse.log" 2>&1; then

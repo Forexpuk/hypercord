@@ -249,6 +249,18 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertLess(runtime.index('Record verified candidate evidence'), runtime.index('Upload immutable candidate evidence'))
         self.assertIn('release-candidate-${{ github.run_id }}-${{ github.run_attempt }}', runtime)
 
+    def test_reusable_candidate_tag_is_created_after_provenance(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        build = workflow.split('      - name: Build and publish immutable release image\n', 1)[1].split('      - name: Verify candidate index', 1)[0]
+        self.assertIn('attempt_tag="candidate-$release_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"', build)
+        self.assertIn('--tag "$IMAGE:$attempt_tag"', build)
+        self.assertNotIn('--tag "$IMAGE:$candidate_tag"', build)
+        verified = workflow.index('      - name: Verify trusted OCI build provenance including reuse')
+        reusable = workflow.index('      - name: Publish verified reusable candidate tag')
+        scan = workflow.index('      - name: Scan both published image platforms by immutable digest')
+        self.assertLess(verified, reusable)
+        self.assertLess(reusable, scan)
+
     def test_release_workflow_builds_only_candidates_and_requires_provenance(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
         publication = (ROOT / '.github/workflows/release-publication.yml').read_text(encoding='utf-8')

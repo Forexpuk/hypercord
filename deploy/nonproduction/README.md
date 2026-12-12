@@ -650,10 +650,16 @@ digest, before the security scan. Reused images are never re-attested as
 fresh builds. Both fresh and reused digests must verify against the canonical
 repository, exact release source SHA, main ref, exact signer workflow and
 signer SHA, SLSA provenance predicate, and GitHub-hosted runner policy using
-`gh attestation verify`. A candidate pushed before its attestation succeeds
-requires authorized quarantine/reconciliation; do not manufacture a new
-attestation for an existing unverified build. A later scan failure can be
-retried using the same already attested digest. The runtime lab and protected
+`gh attestation verify`. Fresh builds are pushed only under a distinct
+`candidate-<source-sha>-<run-id>-<attempt>` tag. The reusable `candidate-<source-sha>`
+tag is created only after successful provenance verification and permanent-alias
+conflict checks. If attestation fails, a new attempt builds under a new tag;
+it never adopts or re-attests the unverified attempt. Keep the failed attempt
+for diagnosis under the registry retention policy. An older unverified reusable
+tag created before this change still requires authorized reconciliation; it
+is never overwritten. Later scan failures can be retried using the same
+already attested digest. Do not edit registry aliases concurrently with the
+serialized release/promotion workflows. The runtime lab and protected
 DEV/STAGE/PROD jobs reverify provenance before consuming the digest. The host
 operator path still relies on authenticated import of the candidate record
 and trusted private custody; it does not independently query GitHub.

@@ -620,10 +620,13 @@ jobs:
           release_sha="${RELEASE_SHA:-$GITHUB_SHA}"
           [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$release_sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
           candidate_tag="candidate-$release_sha"
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          attempt_tag="candidate-$release_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           digest=''
           fresh=false
-          # Reuse a candidate even if a previous attempt stopped before scanning
-          # or promotion. Check every existing alias before accepting any of them.
+          # Only a previously verified candidate can occupy the reusable tag.
+          # Attempt-specific builds are never reused without trusted provenance.
+          # Check every existing alias before accepting any of them.
           for tag in "$release_tag" "sha-$release_sha" "$candidate_tag"; do
             manifest="$RUNNER_TEMP/hypercord-existing-$tag.json"
             inspect_error="$RUNNER_TEMP/hypercord-existing-$tag.err"
@@ -649,14 +652,14 @@ jobs:
               --pull \
               --provenance=true \
               --sbom=true \
-              --tag "$IMAGE:$candidate_tag" \
+              --tag "$IMAGE:$attempt_tag" \
               --metadata-file "$RUNNER_TEMP/hypercord-image-metadata.json" \
               .
             digest="$(jq -r '.["containerimage.digest"] // empty' "$RUNNER_TEMP/hypercord-image-metadata.json")"
-            published_digest="$(docker buildx imagetools inspect --raw "$IMAGE:$candidate_tag" | sha256sum | awk '{print "sha256:" $1}')"
+            published_digest="$(docker buildx imagetools inspect --raw "$IMAGE:$attempt_tag" | sha256sum | awk '{print "sha256:" $1}')"
             [[ "$published_digest" == "$digest" ]] || { echo '::error::Published candidate digest mismatch.'; exit 1; }
             fresh=true
-            echo "Published isolated candidate $IMAGE:$candidate_tag."
+            echo "Published isolated build attempt $IMAGE:$attempt_tag."
           fi
           if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
             echo '::error::Could not resolve a valid OCI image digest.'
@@ -710,6 +713,40 @@ jobs:
           IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
           RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
         run: bash deploy/nonproduction/verify-release-provenance.sh "oci://ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST" "$RELEASE_SHA"
+
+      - name: Publish verified reusable candidate tag
+        env:
+          IMAGE: ghcr.io/nexxrt/hypercord
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          candidate_tag="candidate-$RELEASE_SHA"
+          [[ "$(docker buildx imagetools inspect --raw "$IMAGE@$IMAGE_DIGEST" | sha256sum | awk '{print "sha256:" $1}')" == "$IMAGE_DIGEST" ]]
+          candidate_present=false
+          # The workflow is serialized. Recheck all permanent aliases after
+          # provenance verification; never replace an existing differing digest.
+          for tag in "$RELEASE_TAG" "sha-$RELEASE_SHA" "$candidate_tag"; do
+            manifest="$RUNNER_TEMP/hypercord-verified-$tag.json"
+            inspect_error="$RUNNER_TEMP/hypercord-verified-$tag.err"
+            if docker buildx imagetools inspect --raw "$IMAGE:$tag" > "$manifest" 2> "$inspect_error"; then
+              [[ "$(sha256sum "$manifest" | awk '{print "sha256:" $1}')" == "$IMAGE_DIGEST" ]] || {
+                echo "::error::Conflicting existing release aliases for $RELEASE_SHA; refusing reusable candidate publication."; exit 1;
+              }
+              if [[ "$tag" == "$candidate_tag" ]]; then candidate_present=true; fi
+            elif ! grep -Eiq 'manifest unknown|no such manifest|not found|404' "$inspect_error"; then
+              cat "$inspect_error" >&2
+              echo '::error::Could not safely determine whether a release alias exists.'; exit 1
+            fi
+          done
+          if [[ "$candidate_present" == false ]]; then
+            docker buildx imagetools create --tag "$IMAGE:$candidate_tag" "$IMAGE@$IMAGE_DIGEST"
+          fi
+          [[ "$(docker buildx imagetools inspect --raw "$IMAGE:$candidate_tag" | sha256sum | awk '{print "sha256:" $1}')" == "$IMAGE_DIGEST" ]]
+          echo "Verified reusable candidate $IMAGE:$candidate_tag at $IMAGE_DIGEST."
 
       - name: Scan both published image platforms by immutable digest
         env:
