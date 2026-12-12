@@ -18,6 +18,7 @@ import tempfile
 import time
 import uuid
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal
 from datetime import datetime, timedelta, timezone
@@ -28,6 +29,39 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 SHA = re.compile(r"[0-9a-f]{40}")
 COMPOSE = Path(__file__).resolve().with_name("compose.vps.yml")
 MAX_STAGE_LEASE_HOURS = 48
+# Production has a cooperative command deadline and a distinct recovery reserve.
+PROMOTION_WORK_SECONDS = 40 * 60
+PROMOTION_RECOVERY_SECONDS = 10 * 60
+BACKUP_CLEANUP_RESERVE_SECONDS = 180
+_COMMAND_DEADLINE = ContextVar("command_deadline", default=None)
+
+
+@contextmanager
+def command_deadline(deadline):
+    token = _COMMAND_DEADLINE.set(deadline)
+    try:
+        yield
+    finally:
+        _COMMAND_DEADLINE.reset(token)
+
+
+def bounded_timeout(maximum):
+    deadline = _COMMAND_DEADLINE.get()
+    if deadline is None:
+        return maximum
+    remaining = deadline - time.monotonic()
+    require(remaining > 0, "Production transaction budget exhausted")
+    return min(maximum, remaining)
+
+
+def reserve_deadline(seconds):
+    deadline = _COMMAND_DEADLINE.get()
+    return None if deadline is None else deadline - seconds
+
+
+def check_deadline():
+    bounded_timeout(1)
+
 
 
 class Refusal(RuntimeError):
@@ -46,7 +80,7 @@ def docker(*args, env=None, stdout=subprocess.PIPE, timeout=120):
         clean.update(env)
     result = subprocess.run(
         ["docker", "--host", "unix:///var/run/docker.sock", *args],
-        env=clean, stdout=stdout, stderr=subprocess.PIPE, timeout=timeout, check=False,
+        env=clean, stdout=stdout, stderr=subprocess.PIPE, timeout=bounded_timeout(timeout), check=False,
     )
     if result.returncode:
         # Docker/Compose diagnostics can contain runtime environment values.
@@ -54,8 +88,8 @@ def docker(*args, env=None, stdout=subprocess.PIPE, timeout=120):
     return result.stdout.decode().strip() if stdout == subprocess.PIPE else None
 
 
-def inspect(kind, target):
-    values = json.loads(docker(kind, "inspect", target))
+def inspect(kind, target, *, timeout=120):
+    values = json.loads(docker(kind, "inspect", target, timeout=timeout))
     require(isinstance(values, list) and len(values) == 1, "Ambiguous Docker identity")
     return values[0]
 
@@ -283,18 +317,18 @@ def remove_backup_container(name, volume, token):
     # The create request may have completed even if its CLI did not return.
     # Identify only this attempt's container; never remove a foreign attachment.
     def matching():
-        return docker("ps", "-aq", "--no-trunc", "--filter", f"name=^/{name}$").splitlines()
+        return docker("ps", "-aq", "--no-trunc", "--filter", f"name=^/{name}$", timeout=30).splitlines()
     ids = matching()
     require(len(ids) <= 1, "Ambiguous backup container identity")
     if ids:
-        container = inspect("container", ids[0])
+        container = inspect("container", ids[0], timeout=30)
         require(container["Id"] == ids[0] and container["Name"] == "/" + name
                 and (container["Config"].get("Labels") or {}).get("hypercord.backup-attempt") == token
                 and len(container["Mounts"]) == 1
                 and container["Mounts"][0].get("Name") == volume
                 and container["Mounts"][0].get("RW") is False,
                 "Backup container identity changed; operator reconciliation required")
-        docker("rm", "-f", ids[0])
+        docker("rm", "-f", ids[0], timeout=30)
     require(not matching(), "Backup container cleanup not confirmed")
 
 
@@ -313,15 +347,18 @@ def backup(target, *, pull_policy="missing"):
             token = uuid.uuid4().hex
             container_name = "hc-offline-backup-" + token
             try:
-                container_id = docker("create", "--name", container_name,
-                       "--label", "hypercord.backup-attempt=" + token,
-                       "--pull=" + pull_policy, "--network", "none", "--read-only",
-                       "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt",
-                       "no-new-privileges", "--mount",
-                       f"type=volume,src={target.volume},dst=/data,readonly",
-                       BACKUP_IMAGE, "tar", "-czf", "-", "-C", "/data", ".", timeout=300)
-                require(re.fullmatch(r"[0-9a-f]{64}", container_id), "Invalid backup container ID")
-                docker("start", "--attach", container_id, stdout=out, timeout=300)
+                # Retain time for the four bounded cleanup calls even when
+                # the capture exhausts its part of the production budget.
+                with command_deadline(reserve_deadline(BACKUP_CLEANUP_RESERVE_SECONDS)):
+                    container_id = docker("create", "--name", container_name,
+                           "--label", "hypercord.backup-attempt=" + token,
+                           "--pull=" + pull_policy, "--network", "none", "--read-only",
+                           "--cap-drop", "ALL", "--cap-add", "DAC_OVERRIDE", "--security-opt",
+                           "no-new-privileges", "--mount",
+                           f"type=volume,src={target.volume},dst=/data,readonly",
+                           BACKUP_IMAGE, "tar", "-czf", "-", "-C", "/data", ".", timeout=300)
+                    require(re.fullmatch(r"[0-9a-f]{64}", container_id), "Invalid backup container ID")
+                    docker("start", "--attach", container_id, stdout=out, timeout=300)
             finally:
                 remove_backup_container(container_name, target.volume, token)
             out.flush()
@@ -331,18 +368,24 @@ def backup(target, *, pull_policy="missing"):
             require(archive.next() is not None, "Empty backup archive")
         with tarfile.open(path, "r:gz") as archive:
             for member in archive:
+                check_deadline()
                 if member.isfile():
                     stream = archive.extractfile(member)
                     require(stream is not None, "Unreadable backup member")
                     with stream:
                         while stream.read(1024 * 1024):
-                            pass
+                            check_deadline()
         # Consume the gzip trailer as well, including its CRC.
         with gzip.open(path, "rb") as stream:
             while stream.read(1024 * 1024):
-                pass
+                check_deadline()
+        checksum_state = hashlib.sha256()
         with path.open("rb") as stream:
-            checksum = hashlib.file_digest(stream, "sha256").hexdigest()
+            while chunk := stream.read(1024 * 1024):
+                check_deadline()
+                checksum_state.update(chunk)
+        checksum = checksum_state.hexdigest()
+        check_deadline()
         fd = os.open(directory, os.O_DIRECTORY)
         try:
             os.fsync(fd)

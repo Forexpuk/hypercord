@@ -482,6 +482,21 @@ digest without rebuild or Compose pull. It checks observed image, same
 volume and runtime shape, actual health endpoint, and fresh signed
 acceptance/approval before recording success.
 
+Production promotion uses a 40-minute monotonic work budget, followed by
+at most 10 minutes for recovery within the 50-minute total host budget.
+Docker and signature subprocess timeouts are capped by the remaining
+budget. Archive validation and evidence hashing check it between chunks;
+backup container creation/capture reserves three minutes of the work
+budget for identity-checked cleanup. Recovery polling stops when its
+reserve is exhausted and the recovery fence is persisted. The runner SSH
+exchange has a 55-minute timeout, and the protected promotion job has a
+70-minute timeout (including its runner preflight and receipt upload).
+These limits are a provisional engineering budget, not measured VPS RTO.
+Blocking filesystem I/O, daemon operations continuing after client exit,
+network loss or runner termination can still defeat a wall-clock deadline;
+never treat timeout as proof of completed rollback. The durable pending
+or recovery-required record remains authoritative and requires reconciliation.
+
 If a failure occurs before candidate execution, restart only the exact
 previous container if its policy and identity remain compatible. This
 changes its start timestamp; a retry requires a fresh approval subject.

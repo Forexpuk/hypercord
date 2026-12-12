@@ -19,7 +19,9 @@ import uuid
 
 from candidate_evidence import Invalid
 from rollout import (BACKUP_IMAGE, DIGEST, IMAGE, Refusal, backup, docker, inspect, load_target,
-                     owned, private_record, require, retain_deployment_record, save, stage_lease, target_lock)
+                     owned, private_record, require, retain_deployment_record, save, stage_lease, target_lock,
+                     PROMOTION_WORK_SECONDS, PROMOTION_RECOVERY_SECONDS, command_deadline,
+                     bounded_timeout, check_deadline)
 from stage_acceptance import PRINCIPAL, sha256_file, verify_review_locked
 
 NAMESPACE = "hypercord-production-promotion"
@@ -327,7 +329,7 @@ def require_separate_signing_key(signature, other_policy):
     # allowed-signers entry uses a different principal or signature namespace.
     result = subprocess.run(
         ["/usr/bin/ssh-keygen", "-Y", "find-principals", "-f", str(other_policy),
-         "-s", str(signature)], capture_output=True, timeout=10, check=False,
+         "-s", str(signature)], capture_output=True, timeout=bounded_timeout(10), check=False,
         env={"PATH": "/usr/bin:/bin", "HOME": "/root", "LC_ALL": "C"})
     require(result.returncode != 0 and not result.stdout
             and result.stderr.strip() == b"No principal matched.",
@@ -357,7 +359,7 @@ def signed_approval(stage, prod, subject):
         result = subprocess.run(
             ["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(signers),
              "-I", approval["reviewer"], "-n", NAMESPACE, "-s", str(signature)],
-            stdin=message, capture_output=True, timeout=10, check=False,
+            stdin=message, capture_output=True, timeout=bounded_timeout(10), check=False,
             env={"PATH": "/usr/bin:/bin", "HOME": "/root", "LC_ALL": "C"})
     require(result.returncode == 0, "Production reviewer signature not trusted")
     require_separate_signing_key(signature, stage.directory / "reviewer-allowed-signers")
@@ -410,6 +412,14 @@ def retry_ready_receipt(stage, prod, lease_id, predecessor, request):
 
 
 def promote(stage, prod, lease_id, predecessor, *, wait=180, expected_request=None):
+    work_deadline = time.monotonic() + PROMOTION_WORK_SECONDS
+    with command_deadline(work_deadline):
+        return _promote(stage, prod, lease_id, predecessor, wait=wait,
+                        expected_request=expected_request,
+                        recovery_deadline=work_deadline + PROMOTION_RECOVERY_SECONDS)
+
+
+def _promote(stage, prod, lease_id, predecessor, *, wait, expected_request, recovery_deadline):
     stage.validate()
     prod.validate()
     # Fixed order on every path: STAGE then PROD. Never release STAGE during
@@ -456,15 +466,19 @@ def promote(stage, prod, lease_id, predecessor, *, wait=180, expected_request=No
                   "subject": subject, "approval_sha256": approval_digest, "backup": None}
         if prod.state_path.exists() or prod.state_path.is_symlink():
             record["prior_record_id"] = retain_deployment_record(prod.control, private_record(prod.state_path))
+        check_deadline()
         save(prod.state_path, record)
         candidate_started = False
         try:
+            check_deadline()
             prod.compose("stop", "server")
             fresh(healthy=False)
             record["backup"] = backup(prod, pull_policy="never")
             save(prod.state_path, record)
             fresh(healthy=False)
+            check_deadline()
             write_image_env(prod.image_env, reference)
+            check_deadline()
             candidate_started = True
             prod.compose("up", "-d", "--no-deps", "--pull", "never", "--wait",
                          "--wait-timeout", str(wait), "server", timeout=wait + 30)
@@ -477,49 +491,54 @@ def promote(stage, prod, lease_id, predecessor, *, wait=180, expected_request=No
                     {key: value for key, value in subject.items() if key != "production"},
                     "STAGE acceptance changed during production promotion")
             require(signed_approval(stage, prod, subject) == approval_digest, "Production approval changed")
+            check_deadline()
             record.update(phase="ready", observed=observed)
             save(prod.state_path, record)
             return record
         except BaseException:
-            record["phase"] = "recovery-required"
-            if candidate_started:
-                # A candidate may have migrated data. Keep the candidate ref
-                # and archive; no previous-binary restart or data restore.
-                try:
-                    prod.compose("stop", "server")
-                finally:
-                    save(prod.state_path, record)
-            else:
-                try:
-                    if prod.image_digest() != predecessor:
-                        write_image_env(prod.image_env, prod.reference(predecessor))
-                    current = prod.container()
-                    require(current["Id"] == previous["container_id"] and current["Image"] == previous["image_id"]
-                            and prod.policy_generation() == previous["policy_generation"],
-                            "Previous container or policy changed")
-                    if not current["State"]["Running"]:
-                        # A failed backup must not leave a foreign attachment
-                        # when the previous writer resumes.
-                        prod.observe(predecessor, healthy=False, expected_image=previous["image_id"])
-                        docker("start", current["Id"])
-                    # Poll the exact existing container; never recreate it.
-                    deadline = time.monotonic() + wait
-                    while True:
-                        try:
-                            observed = prod.observe(predecessor, healthy=True,
-                                                    expected_image=previous["image_id"])
-                            break
-                        except Refusal:
-                            if time.monotonic() >= deadline:
-                                raise
-                            time.sleep(0.5)
-                    require(observed["container_id"] == previous["container_id"]
-                            and observed["runtime_shape"] == previous["runtime_shape"]
-                            and observed["policy_generation"] == previous["policy_generation"],
-                            "Previous runtime identity changed")
-                    record.update(phase="aborted", observed=observed)
-                finally:
-                    save(prod.state_path, record)
+            # Recovery gets its own bounded window even if normal work
+            # consumed the full budget. Never asynchronously interrupt state saves.
+            with command_deadline(min(recovery_deadline, time.monotonic() + PROMOTION_RECOVERY_SECONDS)):
+                record["phase"] = "recovery-required"
+                if candidate_started:
+                    # A candidate may have migrated data. Keep the candidate ref
+                    # and archive; no previous-binary restart or data restore.
+                    try:
+                        prod.compose("stop", "server")
+                    finally:
+                        save(prod.state_path, record)
+                else:
+                    try:
+                        if prod.image_digest() != predecessor:
+                            write_image_env(prod.image_env, prod.reference(predecessor))
+                        current = prod.container()
+                        require(current["Id"] == previous["container_id"] and current["Image"] == previous["image_id"]
+                                and prod.policy_generation() == previous["policy_generation"],
+                                "Previous container or policy changed")
+                        if not current["State"]["Running"]:
+                            # A failed backup must not leave a foreign attachment
+                            # when the previous writer resumes.
+                            prod.observe(predecessor, healthy=False, expected_image=previous["image_id"])
+                            docker("start", current["Id"])
+                        # Poll the exact existing container; never recreate it.
+                        deadline = time.monotonic() + wait
+                        while True:
+                            try:
+                                observed = prod.observe(predecessor, healthy=True,
+                                                        expected_image=previous["image_id"])
+                                break
+                            except Refusal:
+                                check_deadline()
+                                if time.monotonic() >= deadline:
+                                    raise
+                                time.sleep(bounded_timeout(0.5))
+                        require(observed["container_id"] == previous["container_id"]
+                                and observed["runtime_shape"] == previous["runtime_shape"]
+                                and observed["policy_generation"] == previous["policy_generation"],
+                                "Previous runtime identity changed")
+                        record.update(phase="aborted", observed=observed)
+                    finally:
+                        save(prod.state_path, record)
             raise
 
 

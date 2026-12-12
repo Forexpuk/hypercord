@@ -17,7 +17,8 @@ from pathlib import Path
 
 from candidate_evidence import Invalid, validate_record
 from rollout import (DIGEST, SHA, MAX_STAGE_LEASE_HOURS, Refusal, lease_active, load_target,
-                     owned, private_record, private_record_snapshot, require, save, stage_lease, target_lock)
+                     owned, private_record, private_record_snapshot, require, save, stage_lease, target_lock,
+                     bounded_timeout, check_deadline)
 
 NAMESPACE = "hypercord-stage-acceptance"
 PRINCIPAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}")
@@ -227,7 +228,11 @@ def sha256_file(path, maximum=MAX_EVIDENCE_BYTES):
     with path.open("rb") as stream:
         require(0 < os.fstat(stream.fileno()).st_size <= maximum,
                 "Empty or oversized acceptance evidence")
-        return "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+        digest = hashlib.sha256()
+        while chunk := stream.read(1024 * 1024):
+            check_deadline()
+            digest.update(chunk)
+        return "sha256:" + digest.hexdigest()
 
 
 def custody_generation(target):
@@ -426,7 +431,7 @@ def verify_review_locked(target, lease_id, predecessor, *, now=None):
     result = subprocess.run(
         ["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(signers),
          "-I", review["reviewer"], "-n", NAMESPACE, "-s", str(signature_path)],
-        input=review_bytes, capture_output=True, timeout=10, check=False,
+        input=review_bytes, capture_output=True, timeout=bounded_timeout(10), check=False,
         env={"PATH": "/usr/bin:/bin", "HOME": "/root", "LC_ALL": "C"})
     require(result.returncode == 0, "Reviewer signature not trusted")
     for check in sorted(CHECKS):

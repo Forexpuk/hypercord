@@ -71,3 +71,9 @@
 
 - Explicitly create and run the pinned backup utility as an identified disposable container; verify the attempt identity before removal and confirm cleanup. Recheck exclusive PROD volume attachment before restarting the stopped writer.
 - Real timeout reproduction, cleanup and subsequent successful capture passed after correction, as did 124 infrastructure tests. Daemon outage and delayed create completion are not fully tested; overall transaction deadline and full exact-head E2E remain pending. No live data or service changed.
+
+
+## Production transaction deadline and recovery reserve
+
+- Bound production command execution and streamed evidence checks by a monotonic 40-minute work budget, preserve a distinct recovery window within the 50-minute host budget, and place the 55-minute SSH and 70-minute job deadlines outside it. Reserve time for backup cleanup. Persist recovery-required if recovery expires; no asynchronous interruption of state writes.
+- 127 infrastructure, 22 release automation, 24 root-container STAGE tests, actual isolated SSH boundary and disposable Docker shared-budget backup cleanup passed. The limits are provisional, not measured production RTO or a hard guarantee against stalled kernel/daemon operations. Full exact-head production E2E remains pending.

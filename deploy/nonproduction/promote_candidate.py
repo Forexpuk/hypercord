@@ -9,6 +9,10 @@ import sys
 
 from candidate_evidence import DIGEST, SHA, REPO, Invalid, number, object_json, require, validate_record
 from deploy_candidate import ssh_exchange
+from rollout import PROMOTION_WORK_SECONDS, PROMOTION_RECOVERY_SECONDS
+
+# Leave five minutes outside the host work/recovery budget for request and receipt.
+PROMOTION_SSH_TIMEOUT = PROMOTION_WORK_SECONDS + PROMOTION_RECOVERY_SECONDS + 5 * 60
 
 FIELDS = {"phase", "promotion_id", "digest", "image_id", "source_sha",
           "lease_id", "approval_sha256", "client_artifacts_digest"}
@@ -55,7 +59,7 @@ def main():
                            env["PROD_APPROVAL_SHA256"])
     receipt = ssh_exchange("prod", request, env["PROD_PROMOTION_HOST"],
                            env["PROD_PROMOTION_SSH_KEY"], env["PROD_PROMOTION_KNOWN_HOSTS"],
-                           timeout=1200)
+                           timeout=PROMOTION_SSH_TIMEOUT)
     verify_receipt(receipt, request)
     record = publication_record(candidate, receipt, env)
     path = Path(env["RUNNER_TEMP"]) / "publication.json"

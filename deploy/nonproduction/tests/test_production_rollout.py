@@ -84,5 +84,84 @@ class ProductionBackupPreflightTests(unittest.TestCase):
             self.assertEqual(events[1], ("inspect", "image", BACKUP_IMAGE))
 
 
+class PromotionBudgetTests(unittest.TestCase):
+    def test_deadlines_order_and_subprocess_cap(self):
+        import rollout
+        from promote_candidate import PROMOTION_SSH_TIMEOUT
+        self.assertGreater(PROMOTION_SSH_TIMEOUT, rollout.PROMOTION_WORK_SECONDS + rollout.PROMOTION_RECOVERY_SECONDS)
+        import re
+        workflow = (Path(__file__).resolve().parents[3] / ".github/workflows/production-promotion.yml").read_text()
+        job = workflow.split("  promote-production:", 1)[1]
+        job_seconds = int(re.search(r"timeout-minutes: (\d+)", job).group(1)) * 60
+        self.assertGreaterEqual(PROMOTION_SSH_TIMEOUT - rollout.PROMOTION_WORK_SECONDS - rollout.PROMOTION_RECOVERY_SECONDS, 300)
+        self.assertGreaterEqual(job_seconds - PROMOTION_SSH_TIMEOUT, 900)
+        with patch.object(rollout.time, "monotonic", return_value=100), \
+                rollout.command_deadline(105), \
+                patch.object(rollout.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=b"ok")) as run:
+            self.assertEqual(rollout.docker("ps", timeout=120), "ok")
+            self.assertEqual(run.call_args.kwargs["timeout"], 5)
+        with patch.object(rollout.time, "monotonic", return_value=105), \
+                rollout.command_deadline(105), patch.object(rollout.subprocess, "run") as run:
+            with self.assertRaisesRegex(Refusal, "budget exhausted"):
+                rollout.docker("ps")
+            run.assert_not_called()
+        self.assertEqual(rollout.bounded_timeout(120), 120)
+
+    def test_recovery_has_separate_budget_after_work_expires(self):
+        self.exercise_recovery_budget(expire_recovery=False)
+
+    def test_exhausted_recovery_budget_persists_fence(self):
+        self.exercise_recovery_budget(expire_recovery=True)
+
+    def exercise_recovery_budget(self, *, expire_recovery):
+        import rollout
+        from contextlib import nullcontext
+        from unittest.mock import Mock
+        clock = [100.0]
+        previous = {"container_id": "a" * 64, "image_id": "sha256:" + "b" * 64,
+                    "policy_generation": {}, "runtime_shape": {}}
+        predecessor = "sha256:" + "c" * 64
+        subject = {"production": previous, "candidate_digest": "sha256:" + "d" * 64,
+                   "candidate_image": "sha256:" + "e" * 64}
+        with tempfile.TemporaryDirectory() as directory:
+            prod = Mock()
+            prod.lab = True
+            prod.state_path = Path(directory) / "promotion.json"
+            prod.control = Path(directory)
+            prod.deploy_dir = Path(directory)
+            prod.image_digest.return_value = predecessor
+            prod.container.return_value = {"Id": previous["container_id"], "Image": previous["image_id"], "State": {"Running": False}}
+            prod.policy_generation.return_value = previous["policy_generation"]
+            def observe(*args, **kwargs):
+                if kwargs["healthy"] and expire_recovery:
+                    clock[0] += rollout.PROMOTION_RECOVERY_SECONDS
+                    rollout.check_deadline()
+                return previous
+            prod.observe.side_effect = observe
+            def stop(*args, **kwargs):
+                if args[0] == "stop":
+                    clock[0] += rollout.PROMOTION_WORK_SECONDS
+                    rollout.bounded_timeout(120)
+            prod.compose.side_effect = stop
+            def docker(*args, **kwargs):
+                self.assertEqual(args, ("start", previous["container_id"]))
+                self.assertEqual(rollout.bounded_timeout(10000), rollout.PROMOTION_RECOVERY_SECONDS)
+            with patch.object(rollout.time, "monotonic", side_effect=lambda: clock[0]), \
+                    patch.object(transaction, "target_lock", side_effect=lambda _: nullcontext()), \
+                    patch.object(transaction, "full_subject", return_value=subject), \
+                    patch.object(transaction, "signed_approval", return_value="approved"), \
+                    patch.object(transaction, "preflight_backup"), \
+                    patch.object(transaction, "inspect", return_value={"Id": subject["candidate_image"]}), \
+                    patch.object(transaction, "docker", side_effect=docker) as start, \
+                    patch.object(transaction.time, "sleep") as sleep:
+                with self.assertRaisesRegex(Refusal, "budget exhausted"):
+                    transaction.promote(Mock(), prod, "fixture", predecessor)
+                start.assert_called_once()
+                sleep.assert_not_called()
+            self.assertEqual(rollout.private_record(prod.state_path)["phase"],
+                             "recovery-required" if expire_recovery else "aborted")
+            self.assertEqual(rollout.bounded_timeout(120), 120)
+
+
 if __name__ == "__main__":
     unittest.main()
