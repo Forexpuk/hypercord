@@ -13,8 +13,10 @@ SITE = "{$DOMAIN} {"
 # Reject every other customized installed configuration.
 LEGACY_TEMPLATE_SHA256 = "052b91ddf2910293c6e156bd4b72e4f6746a5832ae29710cdebe2cbd48f45a82"
 # Exact live VPS Caddyfile baseline with gazenwagen and orch site blocks.
-# Adapter activates only on this exact hash; any drift fails closed.
+# Only the two exact byte representations of the reviewed fixture are accepted.
+# Mixed line endings and all other drift fail closed.
 LIVE_VPS_CADDYFILE_SHA256 = "4a53188681caf1c33199f9d1bb76c30116f7e4499445c44f50d50bb97186323b"
+LIVE_VPS_CADDYFILE_CRLF_SHA256 = "a9bb0252c600ebed4225405a48ec97d3eee200a8b8c337b2e130373fd8f7eff8"
 PROXY = """    reverse_proxy server:8080 {
         flush_interval -1
     }
@@ -65,7 +67,7 @@ def render(template, production, production_host, dev_host, stage_host,
     # A custom installed production config requires a separate reviewed adapter.
     # Do not silently drop site blocks, global options or local hardening.
     production_hash = hashlib.sha256(production.encode("utf-8")).hexdigest()
-    is_live_vps = production_hash == LIVE_VPS_CADDYFILE_SHA256
+    is_live_vps = production_hash in (LIVE_VPS_CADDYFILE_SHA256, LIVE_VPS_CADDYFILE_CRLF_SHA256)
     is_legacy = production_hash == LEGACY_TEMPLATE_SHA256
     if production != template and not is_live_vps and not is_legacy:
         raise ValueError("Installed production Caddyfile differs from the reviewed template")

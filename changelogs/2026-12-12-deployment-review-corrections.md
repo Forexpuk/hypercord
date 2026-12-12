@@ -47,3 +47,9 @@
 
 - Keep fresh images under distinct run/attempt tags until trusted provenance verification; only then assign the permanent candidate tag. Recheck all permanent aliases and refuse conflicts, preserving prior attempts and the existing attestation policy.
 - Real local registry/Buildx E2E and 22 release automation tests passed. Local testing exercises the exact tag steps, not GitHub attestation authentication. No live registry or release changes.
+
+
+## Exact ingress baseline byte identities
+
+- Admit only the enumerated LF and exact CRLF equivalent of the reviewed live-baseline fixture. Remove test-time hash substitution; refuse mixed line endings and changed bytes.
+- All 120 infrastructure tests passed, including 10 ingress tests. Both CLI outputs matched byte-for-byte; pinned Caddy accepted the generated configuration in an isolated container. No live ingress changes or live routing acceptance claimed.

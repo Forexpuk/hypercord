@@ -540,7 +540,8 @@ Before applying anything on the VPS:
    unrestricted allowlists and allowlists overlapping the edge networks.
    The exact previous stock template is also accepted for migration to the
    current response-header hardening policy. The exact live VPS Caddyfile
-   baseline (SHA-256 `4a53188681caf1c33199f9d1bb76c30116f7e4499445c44f50d50bb97186323b`)
+   baseline (LF SHA-256 `4a53188681caf1c33199f9d1bb76c30116f7e4499445c44f50d50bb97186323b`;
+   exact CRLF equivalent `a9bb0252c600ebed4225405a48ec97d3eee200a8b8c337b2e130373fd8f7eff8`)
    with its existing `gazenwagen.nexxrt.com` and `orch.nexxrt.com` site blocks
    is now supported by a dedicated fail-closed adapter; the renderer extracts
    and preserves those two non-HyperCord site blocks, injects the header
@@ -548,10 +549,11 @@ Before applying anything on the VPS:
    alongside the hardened production, DEV, and STAGE routes. Any change to
    that live baseline causes fail-closed refusal and requires a new review.
    The renderer hashes the exact input bytes before normalizing CRLF to LF for
-   block extraction, so the installed CRLF file is accepted without weakening
-   the byte-identity check. **This adapter has not been applied to the live VPS.**
+   block extraction. Both enumerated byte identities are supported; mixed
+   endings and all other changes are refused. This does not establish that the
+   current installed file still matches either identity. **This adapter has not been applied to the live VPS.**
    A customized
-   installed Caddyfile outside the two accepted baselines requires a separately
+   installed Caddyfile outside the explicitly accepted baselines requires a separately
    reviewed adapter.
 4. Verify the generated configuration with the pinned Caddy image, the
    resolved Compose overlay, actual subnet identities and team access.

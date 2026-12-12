@@ -78,14 +78,9 @@ class IngressTests(unittest.TestCase):
         self.assertIn("remote_ip fd00:1::/64 fd00:2::/64", config)
 
     def test_live_vps_adapter_preserves_existing_sites(self):
-        # Patch the live VPS hash constant to the fixture's hash for this test.
-        original_hash = ingress.LIVE_VPS_CADDYFILE_SHA256
-        ingress.LIVE_VPS_CADDYFILE_SHA256 = LIVE_VPS_FIXTURE_HASH
-        try:
-            live_vps_config = LIVE_VPS_FIXTURE.read_text()
-            config = self.render(production=live_vps_config)
-        finally:
-            ingress.LIVE_VPS_CADDYFILE_SHA256 = original_hash
+        self.assertEqual(LIVE_VPS_FIXTURE_HASH, ingress.LIVE_VPS_CADDYFILE_SHA256)
+        live_vps_config = ingress.read_production_config(LIVE_VPS_FIXTURE)
+        config = self.render(production=live_vps_config)
 
         # Verify production, dev, stage sites are present with correct upstreams.
         self.assertIn("prod.example.test {", config)
@@ -142,29 +137,22 @@ class IngressTests(unittest.TestCase):
             production = ingress.read_production_config(path)
 
         self.assertIn("\r\n", production)
-        original_hash = ingress.LIVE_VPS_CADDYFILE_SHA256
-        ingress.LIVE_VPS_CADDYFILE_SHA256 = crlf_hash
-        try:
-            config = self.render(production=production)
-        finally:
-            ingress.LIVE_VPS_CADDYFILE_SHA256 = original_hash
+        self.assertEqual(crlf_hash, "a9bb0252c600ebed4225405a48ec97d3eee200a8b8c337b2e130373fd8f7eff8")
+        config = self.render(production=production)
+        self.assertEqual(config, self.render(production=ingress.read_production_config(LIVE_VPS_FIXTURE)))
 
         self.assertIn("gazenwagen.nexxrt.com {", config)
         self.assertIn("orch.nexxrt.com {", config)
         self.assertNotIn("\r", config)
 
     def test_live_vps_adapter_rejects_modified_baseline(self):
-        # Patch the live VPS hash constant to the fixture's hash for this test.
-        original_hash = ingress.LIVE_VPS_CADDYFILE_SHA256
-        ingress.LIVE_VPS_CADDYFILE_SHA256 = LIVE_VPS_FIXTURE_HASH
-        try:
-            live_vps_config = LIVE_VPS_FIXTURE.read_text()
-            # One-byte modification: flip a bit in a comment/whitespace area.
-            modified = live_vps_config[:-1] + ("\n" if live_vps_config[-1] != "\n" else " ")
-            with self.assertRaises(ValueError):
+        live_vps_config = ingress.read_production_config(LIVE_VPS_FIXTURE)
+        crlf = live_vps_config.replace("\n", "\r\n")
+        for modified in (live_vps_config + " ", crlf + " ",
+                         crlf.replace("\r\n", "\n", 1),
+                         live_vps_config.replace("\n", "\r\n", 1)):
+            with self.subTest(digest=hashlib.sha256(modified.encode()).hexdigest()), self.assertRaises(ValueError):
                 self.render(production=modified)
-        finally:
-            ingress.LIVE_VPS_CADDYFILE_SHA256 = original_hash
 
 
 if __name__ == "__main__":
