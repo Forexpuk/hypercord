@@ -294,23 +294,25 @@ class MainActivity : AppCompatActivity() {
                 fileChooserParams: FileChooserParams
             ): Boolean {
                 if (!isTrustedAppPage || !activityResultGate.tryBeginFileChooser()) {
+                    // We completed this callback ourselves; returning false would
+                    // ask WebView to perform its default completion as well.
                     filePathCallback.onReceiveValue(null)
-                    return false
+                    return true
                 }
                 pendingFileUpload?.callback?.onReceiveValue(null)
                 pendingFileUpload = PendingFileUpload(
                     callback = filePathCallback,
                     documentGeneration = documentGeneration,
                 )
-                val intent = fileChooserParams.createIntent()
                 return try {
+                    val intent = fileChooserParams.createIntent()
                     fileChooserLauncher.launch(intent)
                     true
                 } catch (_: Exception) {
                     pendingFileUpload = null
                     activityResultGate.finishFileChooser()
                     filePathCallback.onReceiveValue(null)
-                    false
+                    true
                 }
             }
         }
