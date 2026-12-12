@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -410,7 +411,8 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
                 target.compose(previous["image_id"], "stop", "nonprod-app")
                 stopped = target.container(previous["image_id"])
                 target.verify(stopped, previous["image_id"], healthy=False)
-                require(not stopped["State"]["Running"], "Previous application still running")
+                require(stopped["Id"] == current["Id"] and not stopped["State"]["Running"],
+                        "Previous application changed or is still running")
                 record["backup"] = backup(target)
                 save(state_path, record)
                 if authorize is not None:
@@ -436,10 +438,26 @@ def rollout(target, image_ref, source_sha, expected_previous, *, lab=False, wait
                     save(state_path, record)
             elif previous:
                 try:
-                    target.compose(previous["image_id"], "up", "-d", "--no-deps", "--pull", "never",
-                                   "--wait", "--wait-timeout", str(wait), "nonprod-app", timeout=wait + 30)
-                    observed = target.container(previous["image_id"])
-                    target.verify(observed, previous["image_id"], healthy=True)
+                    # Resume the captured container, not the current Compose
+                    # configuration, which may contain the candidate settings.
+                    previous_id = current["Id"]
+                    observed = inspect("container", previous_id)
+                    require(observed["Id"] == previous_id, "Previous container identity changed")
+                    target.verify(observed, previous["image_id"], healthy=False)
+                    if not observed["State"]["Running"]:
+                        docker("start", previous_id)
+                    deadline = time.monotonic() + wait
+                    while True:
+                        observed = inspect("container", previous_id)
+                        require(observed["Id"] == previous_id, "Previous container identity changed")
+                        target.verify(observed, previous["image_id"], healthy=False)
+                        try:
+                            target.verify(observed, previous["image_id"], healthy=True)
+                            break
+                        except Refusal:
+                            if time.monotonic() >= deadline:
+                                raise
+                            time.sleep(0.5)
                     require(previous.get("application_policy") == target.application_policy(),
                             "Previous application policy changed; operator reconciliation required")
                     bind_observed_instance(previous, observed)

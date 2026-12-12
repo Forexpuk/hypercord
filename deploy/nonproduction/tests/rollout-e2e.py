@@ -27,6 +27,33 @@ def rejected(fn, message):
         raise AssertionError("Unexpected successful deployment")
 
 
+def exercise_prestart_recovery(target, previous, candidate):
+    """Real Docker fixture: retain the old instance when a new runtime file exists."""
+    before = target.container(previous)
+    runtime = target.directory / "runtime.env"
+    with runtime.open("a") as out:
+        out.write("MAX_USERS=19\n")
+    backups = target.directory / "backups"
+    # The caller supplies an empty backup directory or an absent one.
+    if backups.exists():
+        raise AssertionError("Expected a fresh backup fixture")
+    backups.write_text("synthetic backup obstruction")
+    try:
+        rejected(lambda: rollout(target, candidate, "f" * 40, previous, lab=True),
+                 "Previous application policy changed")
+    finally:
+        backups.unlink()
+    after = target.container(previous)
+    assert after["Id"] == before["Id"], "Pre-start recovery recreated the previous container"
+    assert after["Image"] == before["Image"]
+    assert after["Config"]["Env"] == before["Config"]["Env"], "Previous runtime settings changed"
+    assert after["State"]["Running"] and after["State"]["Health"]["Status"] == "healthy"
+    state = json.loads((target.directory / "deployment.json").read_text())
+    assert state["phase"] == "recovery-required"
+    rejected(lambda: rollout(target, candidate, "f" * 40, previous, lab=True), "Unresolved deployment")
+    print("PASS: pre-start backup failure preserves exact old container and runtime settings; policy drift fenced")
+
+
 def main():
     image = sys.argv[1]
     assert DIGEST.fullmatch(image)
@@ -133,6 +160,7 @@ def main():
                 backups.unlink()
             assert json.loads((dev.directory / "deployment.json").read_text())["digest"] == image
             assert dev.container(image)["Image"] == image
+            assert dev.container(image)["Id"] == old_id
             assert dev.container(image)["State"]["Health"]["Status"] == "healthy"
             old_id = dev.container(image)["Id"]
             result = rollout(dev, updated, candidate_source, image, lab=True)
@@ -215,6 +243,17 @@ def main():
                      "Unresolved deployment")
             print("PASS: failed application fenced, recovery record and backup retained, other contour unchanged")
             exercise_stage_acceptance(stage, image, updated, candidate_source)
+            project = f"hypercord-dev-lab-{secrets.token_hex(8)}"
+            directory = root / "prestart-recovery"
+            directory.mkdir(mode=0o700)
+            runtime = directory / "runtime.env"
+            runtime.write_text(f"SETUP_TOKEN={secrets.token_hex(32)}\nMCP_ENABLED=false\n")
+            runtime.chmod(0o600)
+            network_id = docker("network", "create", "--internal", project + "_edge")
+            recovery = Target("dev", directory, project, network_id, "0.5", "256m")
+            targets.append(recovery)
+            rollout(recovery, image, source, "none", lab=True)
+            exercise_prestart_recovery(recovery, image, updated)
         finally:
             # Only resources created by this disposable test are removed.
             for target in targets:

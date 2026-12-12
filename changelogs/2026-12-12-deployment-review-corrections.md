@@ -59,3 +59,9 @@
 
 - Parse, verify and hash the same bounded review bytes, use the same parsed evidence bytes for digest validation, and bind the STAGE policy digest to its parsed snapshot. Check private file metadata on the open descriptor and reject symlinks.
 - Genuine OpenSSH fixture signature and single-read regression passed, together with 24 STAGE tests in both local and disposable root environments and 122 infrastructure tests. Synthetic application state; no live deployment acceptance claimed.
+
+
+## Exact pre-start recovery
+
+- Resume the captured DEV/STAGE container without Compose recreation after a pre-start failure. Verify identity and health; retain recovery-required on policy drift. Preserve existing post-start failure fencing.
+- Real disposable Docker red/green regression and unchanged-policy recovery passed after correction; all 122 infrastructure tests passed. Cached application image and synthetic data only; full exact-head hosted E2E remains pending.
