@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import re
@@ -168,10 +169,23 @@ CODEQL_REPORTS = {"go": "go.sarif", "javascript-typescript": "javascript.sarif",
                   "java-kotlin": "java.sarif", "csharp": "csharp.sarif"}
 
 
-def require_codeql_set(root: Path, release_attempt: str | None = None) -> list[Path]:
+IDENTITY_FIELDS = ("source_sha", "source_tree", "workflow_sha", "workflow_tree", "run_id", "attempt")
+
+
+def require_codeql_set(root: Path, release_attempt: str | None = None, *,
+                       release_identity: dict[str, str] | None = None) -> list[Path]:
     """Require exactly one successfully completed report for each expected language."""
     if release_attempt is not None and not re.fullmatch(r"[1-9][0-9]{0,18}", release_attempt):
         raise ValueError("Invalid CodeQL release attempt")
+    if release_attempt is not None:
+        if (not isinstance(release_identity, dict) or set(release_identity) != set(IDENTITY_FIELDS)
+                or any(not isinstance(value, str) for value in release_identity.values())
+                or any(not re.fullmatch(r"[0-9a-f]{40}", release_identity[key]) for key in IDENTITY_FIELDS[:4])
+                or not re.fullmatch(r"[1-9][0-9]{0,18}", release_identity["run_id"])
+                or release_identity["attempt"] != release_attempt):
+            raise ValueError("Missing or invalid CodeQL release identity")
+    elif release_identity is not None:
+        raise ValueError("CodeQL release identity requires an attempt")
     suffix = f"-attempt-{release_attempt}" if release_attempt is not None else ""
     expected = {root / f"codeql-{lang}-sarif{suffix}" / name: lang for lang, name in CODEQL_REPORTS.items()}
     if not root.is_dir() or root.is_symlink():
@@ -179,11 +193,22 @@ def require_codeql_set(root: Path, release_attempt: str | None = None) -> list[P
     entries = list(root.rglob("*"))
     if any(path.is_symlink() or not (path.is_file() or path.is_dir()) for path in entries):
         raise ValueError("Unexpected entry in CodeQL report set")
-    if set(path for path in entries if path.is_file()) != set(expected):
+    expected_files = set(expected)
+    if release_identity is not None:
+        expected_files.update(path.parent / "source-identity.json" for path in expected)
+    if set(path for path in entries if path.is_file()) != expected_files:
         raise ValueError("Incomplete or unexpected CodeQL report set")
     if set(path for path in entries if path.is_dir()) != {path.parent for path in expected}:
         raise ValueError("Unexpected CodeQL report directory")
     for path, lang in expected.items():
+        if release_identity is not None:
+            sidecar = read_sarif(path.parent / "source-identity.json")
+            with path.open("rb") as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            expected_record = dict(release_identity, schema=1, language=lang,
+                                   report=path.name, sha256=digest)
+            if type(sidecar.get("schema")) is not int or sidecar != expected_record:
+                raise ValueError("CodeQL report source identity or digest mismatch")
         doc = read_sarif(path)
         runs = _array(doc.get("runs"), "runs")
         if len(runs) != 1:
@@ -212,10 +237,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--threshold", type=float, default=7.0, help="Minimum security-severity to fail (default: 7.0)")
     parser.add_argument("--require-codeql-set", action="store_true", help="Require all four complete CodeQL language reports")
     parser.add_argument("--release-attempt", help="Require attempt-qualified CodeQL artifacts for a release")
+    parser.add_argument("--source-sha")
+    parser.add_argument("--source-tree")
+    parser.add_argument("--workflow-sha")
+    parser.add_argument("--workflow-tree")
+    parser.add_argument("--run-id")
     parser.add_argument("--summary-only", action="store_true", help="Keep detailed findings in the SARIF artifact, not console logs")
     args = parser.parse_args(argv)
     if args.release_attempt is not None and not args.require_codeql_set:
         parser.error("--release-attempt requires --require-codeql-set")
+
+    identity = dict(source_sha=args.source_sha, source_tree=args.source_tree,
+                    workflow_sha=args.workflow_sha, workflow_tree=args.workflow_tree,
+                    run_id=args.run_id, attempt=args.release_attempt)
+    if args.release_attempt is None:
+        if any(value is not None for value in identity.values()):
+            parser.error("Release identity requires --release-attempt")
+        identity = None
 
     if not math.isfinite(args.threshold) or not 0 <= args.threshold <= 10:
         parser.error("--threshold must be between zero and ten")
@@ -233,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.require_codeql_set:
-            paths = require_codeql_set(args.sarif_path, args.release_attempt)
+            paths = require_codeql_set(args.sarif_path, args.release_attempt, release_identity=identity)
         findings = load_findings(paths, args.threshold)
     except ValueError as error:
         print(f"ERROR: {error}", file=sys.stderr)

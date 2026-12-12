@@ -98,7 +98,8 @@ class SarifSecurityGateTests(unittest.TestCase):
             for folder in list(root.iterdir()):
                 folder.rename(folder.with_name(folder.name+'-attempt-2'))
             with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-                self.assertEqual(main([str(root),'--require-codeql-set','--release-attempt','2']),0)
+                # Old attempt-qualified artifacts lack required source custody.
+                self.assertEqual(main([str(root),'--require-codeql-set','--release-attempt','2']),2)
                 self.assertEqual(main([str(root),'--require-codeql-set','--release-attempt','1']),2)
                 self.assertEqual(main([str(root),'--require-codeql-set','--release-attempt','02']),2)
             stale=root/'codeql-go-sarif-attempt-1'; stale.mkdir()
@@ -119,6 +120,91 @@ class SarifSecurityGateTests(unittest.TestCase):
         self.assertIn('digest-mismatch: error',gate)
         self.assertIn('args+=(--release-attempt "$GITHUB_RUN_ATTEMPT")',gate)
         self.assertIn('--require-codeql-set --summary-only',gate)
+
+    def test_release_reports_require_exact_source_workflow_attempt_and_bytes(self):
+        import hashlib
+        from scripts.check_sarif_security import CODEQL_REPORTS, require_codeql_set
+        source, tree, workflow, workflow_tree = ('a'*40, 'b'*40, 'c'*40, 'd'*40)
+        identity = dict(source_sha=source, source_tree=tree, workflow_sha=workflow,
+                        workflow_tree=workflow_tree, run_id='123', attempt='2')
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            for lang,name in CODEQL_REPORTS.items():
+                doc=make_sarif('6.0', []); run=doc['runs'][0]
+                run['tool']['driver']['name']='CodeQL'
+                run['automationDetails']={'id':f'/language:{lang}/'}
+                run['invocations']=[{'executionSuccessful':True}]
+                folder=root/f'codeql-{lang}-sarif-attempt-2'; folder.mkdir()
+                report=folder/name; report.write_text(json.dumps(doc))
+                sidecar=dict(identity, schema=1, language=lang, report=name,
+                             sha256=hashlib.sha256(report.read_bytes()).hexdigest())
+                (folder/'source-identity.json').write_text(json.dumps(sidecar))
+            def check(): return require_codeql_set(root, '2', release_identity=identity)
+            self.assertEqual(len(check()),4)
+            cli=[str(root),'--require-codeql-set','--release-attempt','2','--source-sha',source,
+                 '--source-tree',tree,'--workflow-sha',workflow,'--workflow-tree',workflow_tree,'--run-id','123']
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                self.assertEqual(main(cli),0)
+                self.assertEqual(main(cli[:-2]),2)
+                self.assertEqual(main(cli[:-1]+['124']),2)
+
+            sidecar=root/'codeql-go-sarif-attempt-2/source-identity.json'
+            good=sidecar.read_text()
+            for key in ('source_sha','source_tree','workflow_sha','workflow_tree','run_id','attempt','language','report','sha256','schema'):
+                with self.subTest(key=key):
+                    value=json.loads(good); value[key]='wrong'; sidecar.write_text(json.dumps(value))
+                    with self.assertRaises(ValueError): check()
+            sidecar.write_text(good); sidecar.unlink()
+            with self.assertRaises(ValueError): check()
+            sidecar.write_text(good); report=sidecar.parent/'go.sarif'
+            report.write_text(report.read_text()+' ')
+            with self.assertRaises(ValueError): check()
+            report.write_text(report.read_text()[:-1]); self.assertEqual(len(check()),4)
+            stale=root/'codeql-go-sarif-attempt-1'; stale.mkdir()
+            (stale/'go.sarif').write_bytes(report.read_bytes())
+            with self.assertRaises(ValueError): check()
+            (stale/'go.sarif').unlink(); stale.rmdir()
+            value=json.loads(good); value['schema']=True; sidecar.write_text(json.dumps(value))
+            with self.assertRaises(ValueError): check()
+            sidecar.write_text(good[:-1]+', "schema": 1}')
+            with self.assertRaises(ValueError): check()
+
+    def test_exact_workflow_report_binding_step_refuses_wrong_checkout_and_extra_files(self):
+        import os
+        import subprocess
+        import sys
+        import textwrap
+        workflow=(Path(__file__).resolve().parents[2]/'.github/workflows/security.yml').read_text()
+        marker='      - name: Bind release SARIF to selected source and workflow attempt\n'
+        blocks=workflow.split(marker)[1:]
+        self.assertEqual(len(blocks),2)
+        bodies=[textwrap.dedent(b.split('        run: |\n',1)[1].split('\n\n      - name:',1)[0]) for b in blocks]
+        self.assertEqual(bodies[0],bodies[1])
+        with tempfile.TemporaryDirectory() as directory:
+            repo=Path(directory)
+            def git(*args):
+                return subprocess.check_output(['git',*args],cwd=repo,text=True,stderr=subprocess.DEVNULL).strip()
+            git('init','-q'); (repo/'source').write_text('fixture'); git('add','source')
+            git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','source')
+            source=git('rev-parse','HEAD'); tree=git('rev-parse','HEAD^{tree}')
+            git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','--allow-empty','-qm','workflow')
+            workflow_sha=git('rev-parse','HEAD'); git('checkout','--detach',source)
+            out=repo/'sarif-results'; out.mkdir(); report=out/'go.sarif'; report.write_text(json.dumps(make_sarif('6.0', [])))
+            base=dict(os.environ,SOURCE_SHA=source,SOURCE_TREE=tree,WORKFLOW_SHA=workflow_sha,WORKFLOW_TREE=tree,
+                      GITHUB_SHA=workflow_sha,GITHUB_WORKFLOW_SHA=workflow_sha,GITHUB_RUN_ID='123',GITHUB_RUN_ATTEMPT='2',CODEQL_LANGUAGE='go')
+            sidecar=out/'source-identity.json'
+            def check(accepted=False,**changes):
+                result=subprocess.run([sys.executable,'-c',bodies[0]],cwd=repo,env=dict(base,**changes),capture_output=True,text=True)
+                self.assertEqual(result.returncode==0,accepted,result.stderr)
+                self.assertEqual(sidecar.exists(),accepted)
+                if accepted: sidecar.unlink()
+            check(accepted=True)
+            for field,value in (('SOURCE_SHA',workflow_sha),('SOURCE_TREE','a'*40),('WORKFLOW_SHA',source),
+                                ('GITHUB_RUN_ATTEMPT','02'),('GITHUB_RUN_ID','invalid')):
+                with self.subTest(field=field): check(**{field:value})
+            (repo/'source').write_text('modified'); check(); git('restore','source')
+            (out/'extra.sarif').write_text('fixture'); check(); (out/'extra.sarif').unlink()
+            check(accepted=True)
 
     def test_summary_only_retains_failure_without_logging_finding_details(self):
         with tempfile.TemporaryDirectory() as directory:

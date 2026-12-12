@@ -218,3 +218,7 @@
 ## CI OCI selected-source revision
 - Both CI container builds now use the selected source revision, check exact HEAD and tracked source integrity, and verify revision labels in both platform configs and the loaded image. Historical admission remains closed.
 - 176 infrastructure, 47 release, 18 OCI platform, 35 licensing, 12 SARIF and seven Gitleaks tests passed. Actual isolated dual-platform build/reload and rejection cases passed; final repeat exit 0 with verified cleanup. Full application and hosted release builds remain unverified.
+
+## CodeQL release report custody
+- Require exact source/workflow SHA and tree, run/attempt, language and SHA-256 report identity for each release SARIF artifact. Preserve raw report bytes and existing severity threshold; reject legacy or mismatched evidence. Ordinary CI unchanged; historical admission still refused.
+- 14 SARIF, 176 infrastructure, 47 release, 35 licensing and seven Gitleaks tests passed. Exact producer/gate exercised on copies of actual retained reports; the existing finding remains blocking. Hosted synthetic producer fixture passed on Linux and Windows. No fresh full CodeQL analysis or independent proof of source execution.

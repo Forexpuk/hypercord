@@ -782,12 +782,19 @@ successful analysis metadata, and consistent rule references. It resolves
 both driver rules and query-pack extension rules; malformed or unresolved
 security metadata fails closed. Release artifact names are qualified by the
 current run attempt and the download action requires matching archive
-digests. Partial release reruns without all four current-attempt results
-are refused. Ordinary artifact names are unchanged. CI logs report aggregate
-finding counts; detailed results remain in the original SARIF artifacts.
-This verifies custody and completeness, not an independently authenticated
-historical source revision; the observed CodeQL reports lack source-revision
-provenance metadata. All newly recognized high-severity findings must be
+digests. Each release report also carries an exact schema-1 source identity
+record with the selected source SHA/tree, workflow SHA/tree, run ID, attempt,
+language, filename and SHA-256 of the unchanged SARIF bytes. The workflow-owned
+producer rechecks HEAD, tree and tracked source integrity after analysis;
+the gate requires the exact four report/identity pairs and independently
+matches every field against admitted inputs. Missing, stale or mismatched
+identity records fail closed. Partial release reruns without all four
+current-attempt results are refused. Ordinary artifact names and format
+are unchanged. CI logs report aggregate finding counts; detailed results
+remain in the original SARIF artifacts. This verifies report custody and
+consistency, not independently authenticated execution: the observed raw
+CodeQL reports lack source-revision provenance metadata, and source build
+tools still execute on the analyzer runner. All newly recognized high-severity findings must be
 reviewed and resolved before promotion; no severity exception is introduced.
 The current admission and all job guards still require the selected source
 and workflow identities, including trees, to be equal. Remaining mixed

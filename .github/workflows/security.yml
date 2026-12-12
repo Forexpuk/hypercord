@@ -709,6 +709,44 @@ jobs:
           output: sarif-results
           upload: never
 
+      - name: Bind release SARIF to selected source and workflow attempt
+        if: ${{ inputs.release_sha != '' }}
+        shell: python
+        env:
+          SOURCE_SHA: ${{ inputs.release_sha }}
+          SOURCE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CODEQL_LANGUAGE: ${{ matrix.language }}
+        run: |
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+          env = os.environ
+          identity = {key.lower(): env[key] for key in ('SOURCE_SHA', 'SOURCE_TREE', 'WORKFLOW_SHA', 'WORKFLOW_TREE')}
+          identity.update(run_id=env['GITHUB_RUN_ID'], attempt=env['GITHUB_RUN_ATTEMPT'])
+          if not all(re.fullmatch(r'[0-9a-f]{40}', identity[k]) for k in ('source_sha', 'source_tree', 'workflow_sha', 'workflow_tree')):
+              raise SystemExit('Invalid CodeQL source or workflow identity')
+          if not all(re.fullmatch(r'[1-9][0-9]{0,18}', identity[k]) for k in ('run_id', 'attempt')):
+              raise SystemExit('Invalid CodeQL attempt identity')
+          if identity['workflow_sha'] != env['GITHUB_WORKFLOW_SHA'] or identity['workflow_sha'] != env['GITHUB_SHA']:
+              raise SystemExit('Unexpected CodeQL workflow identity')
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+          if git('rev-parse', '--verify', 'HEAD') != identity['source_sha'] or git('rev-parse', '--verify', 'HEAD^{tree}') != identity['source_tree']:
+              raise SystemExit('Unexpected CodeQL source checkout')
+          subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'], check=True)
+          names = {'go': 'go.sarif', 'javascript-typescript': 'javascript.sarif', 'java-kotlin': 'java.sarif', 'csharp': 'csharp.sarif'}
+          language = env['CODEQL_LANGUAGE']
+          report = Path('sarif-results') / names[language]
+          if report.parent.is_symlink() or report.is_symlink() or not report.is_file() or set(report.parent.iterdir()) != {report}:
+              raise SystemExit('Unexpected CodeQL report output')
+          with report.open('rb') as stream:
+              digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+          record = dict(identity, schema=1, language=language, report=report.name, sha256=digest)
+          with (report.parent / 'source-identity.json').open('x', encoding='utf-8') as stream:
+              json.dump(record, stream, sort_keys=True)
+              stream.write('\n')
+
       - name: Upload CodeQL SARIF
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -782,6 +820,44 @@ jobs:
           output: sarif-results
           upload: never
 
+      - name: Bind release SARIF to selected source and workflow attempt
+        if: ${{ inputs.release_sha != '' }}
+        shell: python
+        env:
+          SOURCE_SHA: ${{ inputs.release_sha }}
+          SOURCE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CODEQL_LANGUAGE: csharp
+        run: |
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+          env = os.environ
+          identity = {key.lower(): env[key] for key in ('SOURCE_SHA', 'SOURCE_TREE', 'WORKFLOW_SHA', 'WORKFLOW_TREE')}
+          identity.update(run_id=env['GITHUB_RUN_ID'], attempt=env['GITHUB_RUN_ATTEMPT'])
+          if not all(re.fullmatch(r'[0-9a-f]{40}', identity[k]) for k in ('source_sha', 'source_tree', 'workflow_sha', 'workflow_tree')):
+              raise SystemExit('Invalid CodeQL source or workflow identity')
+          if not all(re.fullmatch(r'[1-9][0-9]{0,18}', identity[k]) for k in ('run_id', 'attempt')):
+              raise SystemExit('Invalid CodeQL attempt identity')
+          if identity['workflow_sha'] != env['GITHUB_WORKFLOW_SHA'] or identity['workflow_sha'] != env['GITHUB_SHA']:
+              raise SystemExit('Unexpected CodeQL workflow identity')
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+          if git('rev-parse', '--verify', 'HEAD') != identity['source_sha'] or git('rev-parse', '--verify', 'HEAD^{tree}') != identity['source_tree']:
+              raise SystemExit('Unexpected CodeQL source checkout')
+          subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'], check=True)
+          names = {'go': 'go.sarif', 'javascript-typescript': 'javascript.sarif', 'java-kotlin': 'java.sarif', 'csharp': 'csharp.sarif'}
+          language = env['CODEQL_LANGUAGE']
+          report = Path('sarif-results') / names[language]
+          if report.parent.is_symlink() or report.is_symlink() or not report.is_file() or set(report.parent.iterdir()) != {report}:
+              raise SystemExit('Unexpected CodeQL report output')
+          with report.open('rb') as stream:
+              digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+          record = dict(identity, schema=1, language=language, report=report.name, sha256=digest)
+          with (report.parent / 'source-identity.json').open('x', encoding='utf-8') as stream:
+              json.dump(record, stream, sort_keys=True)
+              stream.write('\n')
+
       - name: Upload CodeQL SARIF
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -838,12 +914,18 @@ jobs:
       - name: Fail on CodeQL High/Critical security findings
         env:
           RELEASE_SCAN: ${{ inputs.release_sha != '' }}
+          SOURCE_SHA: ${{ inputs.release_sha }}
+          SOURCE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
         shell: bash
         run: |
           set -euo pipefail
           args=()
           if [[ "$RELEASE_SCAN" == true ]]; then
             args+=(--release-attempt "$GITHUB_RUN_ATTEMPT")
+            args+=(--source-sha "$SOURCE_SHA" --source-tree "$SOURCE_TREE"
+                   --workflow-sha "$WORKFLOW_SHA" --workflow-tree "$WORKFLOW_TREE" --run-id "$GITHUB_RUN_ID")
           fi
           python3 scripts/check_sarif_security.py "$RUNNER_TEMP/sarif-results" --require-codeql-set --summary-only "${args[@]}"
 
