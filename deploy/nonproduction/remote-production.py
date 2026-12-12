@@ -27,7 +27,8 @@ def verify_install():
         require(stat.S_ISDIR(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022,
                 "Untrusted promotion installation")
     for name in ("remote-production.py", "production_rollout.py", "stage_acceptance.py",
-                 "candidate_evidence.py", "rollout.py", "compose.vps.yml", "legacy-probe-only.sh"):
+                 "candidate_evidence.py", "rollout.py", "compose.vps.yml", "legacy-probe-only.sh",
+                 "operations_readiness.py", "periodic_backup.py"):
         st = (INSTALL / name).lstat()
         require(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022,
                 "Untrusted promotion implementation")

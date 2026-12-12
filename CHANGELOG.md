@@ -400,3 +400,9 @@ See [deployment backup retention details](changelogs/2026-12-12-deployment-backu
 
 - Preserve upstream licence notice packaging within the separately approved release bundle and maintain the immutable promotion flow.
 - See [integration details](changelogs/2026-12-12-infrastructure-upstream-reconciliation.md).
+
+
+## 2026-12-12 — Deployment review corrections
+
+- Correct legacy cached-image startup, verified pre-start recovery completion and production backup dependency installation checks.
+- See [review correction details](changelogs/2026-12-12-deployment-review-corrections.md).

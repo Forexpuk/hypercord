@@ -120,6 +120,15 @@ cleanup() {
 image_env_changed=0
 server_stopped=0
 candidate_started=0
+fence_identity=''
+expected_image_id=''
+clear_prestart_fence() {
+  # The deployment lock is still held. Only remove the exact marker installed
+  # by this attempt, and only after verified previous-image recovery.
+  [[ -n "$fence_identity" && -f "$RECOVERY_FENCE" && ! -L "$RECOVERY_FENCE" ]] || return 1
+  [[ "$(stat -c '%d:%i' "$RECOVERY_FENCE")" == "$fence_identity" ]] || return 1
+  rm -f -- "$RECOVERY_FENCE" && sync -f "$APP_DIR/deploy"
+}
 rollback() {
   local status=$?
   trap - EXIT
@@ -137,7 +146,7 @@ rollback() {
     log 'Deployment failed before candidate execution; attempting to recover previous application.'
     if [[ -n "$previous_image" ]]; then
       rollback_image_restored=1
-      if (( image_env_changed )) && ! write_image_env "$previous_image"; then
+      if { (( image_env_changed )) || { (( server_stopped )) && [[ ! -e "$IMAGE_ENV" ]]; }; } && ! write_image_env "$previous_image"; then
         log 'Could not restore the previous image reference; automatic restart is unsafe.'
         rollback_image_restored=0
       fi
@@ -149,8 +158,20 @@ rollback() {
           else
             log 'Using the retained local bootstrap image for rollback.'
           fi
-          compose up -d --no-deps --pull never server || log 'Could not restart previous image from the local cache.'
-          wait_for_healthy || log 'Previous image did not become healthy; inspect logs and restore the data backup if required.'
+          if compose up -d --no-deps --pull never server && wait_for_healthy; then
+            if recovered_id="$(compose ps -q server)" &&
+               [[ -n "$expected_image_id" && -n "$recovered_id" && "$recovered_id" != *$'\n'* ]] &&
+               recovered_image_id="$("$DOCKER_BIN" inspect --format '{{.Image}}' "$recovered_id")" &&
+               [[ "$recovered_image_id" == "$expected_image_id" ]]; then
+              if [[ -e "$RECOVERY_FENCE" || -L "$RECOVERY_FENCE" ]]; then
+                clear_prestart_fence || log 'Could not clear the verified pre-start recovery fence; reconcile operator state.'
+              fi
+            else
+              log 'Previous image identity could not be verified; retaining recovery evidence.'
+            fi
+          else
+            log 'Previous image did not restart or become healthy; inspect logs and restore the data backup if required.'
+          fi
         else
           log 'Previous service remains stopped because its image reference could not be restored.'
         fi
@@ -293,6 +314,7 @@ fence_tmp="$(mktemp "$APP_DIR/deploy/.recovery-required.XXXXXX")"
 printf 'previous_image=%s\ncandidate_image=%s\nbackup=%s\n' \
   "$previous_image" "$new_image" "${backup_name:-none}" > "$fence_tmp"
 sync -f "$fence_tmp"
+fence_identity="$(stat -c '%d:%i' "$fence_tmp")"
 mv -T "$fence_tmp" "$RECOVERY_FENCE"
 sync -f "$APP_DIR/deploy"
 # Keep the previous image.env intact until the data backup is complete.
@@ -306,7 +328,7 @@ log "Starting $new_image."
 # still have created or partially replaced a container and must trigger rollback.
 server_stopped=1
 candidate_started=1
-compose up -d --no-deps server
+compose up -d --no-deps --pull never server
 if ! wait_for_healthy; then
   die 'New container failed its health check or did not become healthy within 180 seconds.'
 fi

@@ -395,8 +395,8 @@ ingress, media, dependency, or signed-client acceptance matrix.
 During an explicitly authorized cutover, install the reviewed root-owned
 code into the trusted implementation directory with non-writable ancestors:
 `production_rollout.py`, `stage_acceptance.py`, `candidate_evidence.py`,
-`rollout.py`, `compose.vps.yml`, `remote-production.py`, and
-`legacy-probe-only.sh`. Replace the old installed
+`rollout.py`, `compose.vps.yml`, `remote-production.py`,
+`operations_readiness.py`, `periodic_backup.py`, and `legacy-probe-only.sh`. Replace the old installed
 `/usr/local/sbin/hypercord-deploy` with the exact reviewed
 `legacy-probe-only.sh` (root-owned, executable), and remove or revoke any
 other legacy mutating sudo rule or deployment credentials after checking

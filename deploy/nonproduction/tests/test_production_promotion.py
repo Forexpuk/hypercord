@@ -3,6 +3,9 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import stat
+from types import SimpleNamespace
+from unittest.mock import patch
 import sys
 import unittest
 
@@ -16,6 +19,22 @@ from test_candidate_evidence import candidate, digest
 spec = importlib.util.spec_from_file_location("remote_production", ROOT / "remote-production.py")
 gateway = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gateway)
+
+
+class PromotionInstallTests(unittest.TestCase):
+    def test_backup_dependencies_require_trusted_regular_files(self):
+        for name in ("operations_readiness.py", "periodic_backup.py"):
+            for mode, uid in ((stat.S_IFREG | 0o666, 0), (stat.S_IFREG | 0o644, 1000),
+                              (stat.S_IFLNK | 0o777, 0)):
+                def metadata(path):
+                    if path.name == name:
+                        return SimpleNamespace(st_mode=mode, st_uid=uid)
+                    return SimpleNamespace(st_mode=(stat.S_IFDIR | 0o755) if path in
+                                           (Path("/opt"), gateway.INSTALL.parent, gateway.INSTALL)
+                                           else (stat.S_IFREG | 0o644), st_uid=0)
+                with self.subTest(name=name, mode=mode, uid=uid), patch.object(Path, "lstat", metadata):
+                    with self.assertRaises(gateway.Denied):
+                        gateway.verify_install()
 
 
 class PromotionRequestTests(unittest.TestCase):

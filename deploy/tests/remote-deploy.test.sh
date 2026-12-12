@@ -75,6 +75,8 @@ case "${1:-}" in
       exit 0
     fi
     if [[ "$args" == *" up -d --no-deps "* ]]; then
+      if [[ "${FAKE_REGISTRY_AFTER_PULL:-false}" == true && "$args" != *" --pull never "* ]]; then exit 1; fi
+      if [[ "${FAKE_RESTART_FAIL:-false}" == true ]]; then exit 1; fi
       rm -f "$state/server-stopped"
       touch "$state/server-running"
       exit 0
@@ -84,7 +86,14 @@ case "${1:-}" in
   inspect)
     format="${3:-}"
     if [[ "$format" == *'.Config.Image'* ]]; then printf '%s\n' "$FAKE_RUNNING_IMAGE"; exit 0; fi
-    if [[ "$format" == *'.Image'* ]]; then printf '%s\n' "$FAKE_RUNNING_IMAGE_ID"; exit 0; fi
+    if [[ "$format" == *'.Image'* ]]; then
+      if [[ -f "$state/server-running" && "${FAKE_RECOVERED_IMAGE_MISMATCH:-false}" == true ]]; then
+        printf 'sha256:%064d\n' 0
+      else
+        printf '%s\n' "$FAKE_RUNNING_IMAGE_ID"
+      fi
+      exit 0
+    fi
     if [[ "$format" == *'.Mounts'* ]]; then printf 'deploy_app_data\n'; exit 0; fi
     if [[ "$format" == *'.State.Health'* ]]; then
       count=0
@@ -210,6 +219,50 @@ if grep -q 'synthetic-ghcr-token' "$state/commands.log"; then
 fi
 [[ "$(stat -c %a "$app/deploy/image.env")" == '600' ]] || fail 'image.env must be owner-readable only'
 grep -Fq 'alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2' "$state/commands.log" || fail 'backup container did not use the pinned utility image'
+
+# The candidate was fetched before downtime; a later registry failure must not stop rollout.
+app="$(make_fixture offline-registry-start)"
+state="$TMP/offline-registry-start-state"
+FAKE_REGISTRY_AFTER_PULL=true run_deploy "$app" "$state" healthy || fail 'cached candidate startup depended on registry availability'
+assert_eq "$(grep -c 'pull server' "$state/commands.log")" 1 'candidate pulled more than once'
+[[ ! -e "$app/deploy/recovery-required" ]] || fail 'successful cached startup left a recovery fence'
+
+# Inject a one-shot sync failure after the fence rename. All other syncs use the real tool.
+mkdir "$TMP/fault-bin"
+real_sync="$(command -v sync)"
+cat > "$TMP/fault-bin/sync" <<'SYNC'
+#!/usr/bin/env bash
+set -eu
+if [[ "$*" == "-f $HYPERCORD_DEPLOY_DIR/deploy" && -f "$HYPERCORD_DEPLOY_DIR/deploy/recovery-required" && ! -e "$FAKE_DOCKER_STATE/sync-fault" ]]; then
+  touch "$FAKE_DOCKER_STATE/sync-fault"
+  exit 1
+fi
+exec "$REAL_SYNC" "$@"
+SYNC
+chmod 755 "$TMP/fault-bin/sync"
+app="$(make_fixture prestart-fence-sync)"
+state="$TMP/prestart-fence-sync-state"
+if PATH="$TMP/fault-bin:$PATH" REAL_SYNC="$real_sync" run_deploy "$app" "$state" healthy; then fail 'injected sync failure unexpectedly succeeded'; fi
+[[ -f "$state/sync-fault" && -f "$state/server-running" ]] || fail 'previous service not recovered after sync failure'
+[[ ! -e "$app/deploy/recovery-required" ]] || fail 'healthy pre-start recovery left fence'
+assert_eq "$(grep -c 'up -d --no-deps' "$state/commands.log")" 1 'unexpected candidate execution'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'previous image reference not preserved'
+
+app="$(make_fixture prestart-recovery-fails)"
+state="$TMP/prestart-recovery-fails-state"
+if PATH="$TMP/fault-bin:$PATH" REAL_SYNC="$real_sync" FAKE_RESTART_FAIL=true run_deploy "$app" "$state" healthy; then fail 'failed recovery unexpectedly succeeded'; fi
+[[ -s "$app/deploy/recovery-required" ]] || fail 'failed recovery removed fence'
+[[ -f "$state/server-stopped" ]] || fail 'failed recovery reported server running'
+
+app="$(make_fixture prestart-wrong-recovery-image)"
+state="$TMP/prestart-wrong-recovery-image-state"
+if PATH="$TMP/fault-bin:$PATH" REAL_SYNC="$real_sync" FAKE_RECOVERED_IMAGE_MISMATCH=true run_deploy "$app" "$state" healthy; then fail 'wrong recovered image unexpectedly succeeded'; fi
+[[ -s "$app/deploy/recovery-required" && -f "$state/server-running" ]] || fail 'unverified recovered image removed fence'
+
+app="$(make_fixture prestart-unhealthy-recovery)"
+state="$TMP/prestart-unhealthy-recovery-state"
+if PATH="$TMP/fault-bin:$PATH" REAL_SYNC="$real_sync" run_deploy "$app" "$state" unhealthy-then-healthy; then fail 'unhealthy recovery unexpectedly succeeded'; fi
+[[ -s "$app/deploy/recovery-required" ]] || fail 'unhealthy recovery removed fence'
 
 # Once a candidate may have migrated data, do not restart an old binary.
 app="$(make_fixture rollback)"

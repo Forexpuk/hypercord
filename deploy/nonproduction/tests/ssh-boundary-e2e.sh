@@ -15,7 +15,7 @@ cleanup() {
 }
 trap cleanup EXIT
 install -d -m 755 /opt/hypercord /opt/hypercord/nonproduction /etc/hypercord
-install -m 644 "$src"/{remote-rollout.py,rollout.py,compose.vps.yml,remote-production.py,production_rollout.py,stage_acceptance.py,candidate_evidence.py,legacy-probe-only.sh} /opt/hypercord/nonproduction/
+install -m 644 "$src"/{remote-rollout.py,rollout.py,compose.vps.yml,remote-production.py,production_rollout.py,stage_acceptance.py,candidate_evidence.py,legacy-probe-only.sh,operations_readiness.py,periodic_backup.py} /opt/hypercord/nonproduction/
 install -d -m 700 /etc/hypercord/nonproduction /run/sshd
 install -m 440 "$src/hypercord-nonproduction.sudoers" /etc/sudoers.d/hypercord-nonproduction
 install -m 440 "$src/hypercord-production-promotion.sudoers" /etc/sudoers.d/hypercord-production-promotion
@@ -167,6 +167,18 @@ done
 # Valid request must reach root-only production configuration, not start Docker.
 denied 'PROD valid shape reaches missing trusted configuration' 'Promotion refused: FileNotFoundError' \
   ssh_run prod prod promote < "$work/prod.json"
+# Both backup dependencies must be present and trusted before promotion begins.
+for module in operations_readiness.py periodic_backup.py; do
+  module_path="/opt/hypercord/nonproduction/$module"
+  chmod 666 "$module_path"
+  denied "PROD rejects writable $module" 'Untrusted promotion implementation' \
+    ssh_run prod prod promote < "$work/prod.json"
+  chmod 644 "$module_path"
+  mv "$module_path" "$module_path.saved"
+  denied "PROD rejects absent $module" 'Promotion refused: FileNotFoundError' \
+    ssh_run prod prod promote < "$work/prod.json"
+  mv "$module_path.saved" "$module_path"
+done
 denied 'PROD cannot invoke deploy' 'Only promote is permitted' ssh_run prod prod deploy < "$work/prod.json"
 denied 'PROD cannot invoke shell' 'Only promote is permitted' ssh_run prod prod id </dev/null
 denied 'PROD rejects DEV request' 'Invalid promotion request' ssh_run prod prod promote < "$work/dev.json"
