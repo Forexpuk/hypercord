@@ -365,11 +365,20 @@ jobs:
 
       - name: Install locked Web dependencies
         working-directory: web
-        run: npm ci
+        run: npm ci --ignore-scripts --include=dev
 
       - name: Audit Web dependency tree
         working-directory: web
         run: npm audit --audit-level=high
+
+      - name: Verify resolved dependency source integrity
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.release_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse --verify HEAD)" == "$SOURCE_SHA" ]] || { echo '::error::Dependency inventory checkout differs from the selected source.'; exit 1; }
+          git diff --quiet HEAD -- || { echo '::error::Dependency resolution changed tracked source.'; exit 1; }
 
       - name: Scan all source and development dependencies with Trivy
         shell: bash
@@ -464,7 +473,7 @@ jobs:
 
       - name: Install locked Web dependencies
         working-directory: web
-        run: npm ci
+        run: npm ci --ignore-scripts --include=dev
 
       - name: Set up Java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -512,6 +521,15 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/license-reports"
           cargo license --all-features --json --manifest-path linux/Cargo.toml --color never > "$RUNNER_TEMP/license-reports/cargo-license-report.json"
+
+      - name: Verify resolved dependency source integrity
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.release_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse --verify HEAD)" == "$SOURCE_SHA" ]] || { echo '::error::Dependency inventory checkout differs from the selected source.'; exit 1; }
+          git diff --quiet HEAD -- || { echo '::error::Dependency resolution changed tracked source.'; exit 1; }
 
       - name: Scan Go, npm, Gradle, NuGet and OS package licences with Trivy
         shell: bash

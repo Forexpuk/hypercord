@@ -774,9 +774,15 @@ mount source read-only and keep generated reports outside the checkout;
 license inventory retains access to its resolved read-only dependency caches.
 The release SBOM also disables implicit source policy. This adds a separate
 clean-source scan to preserve independent evidence, not a replacement for
-resolved-dependency coverage. Resolved dependency and CodeQL jobs still run
-source build tools; their remaining policy/execution isolation and historical
-source attribution require separate migration.
+resolved-dependency coverage. Dependency and licence inventory jobs install
+locked npm dependencies with lifecycle scripts disabled and development
+packages explicitly included; the Web build/test job retains normal npm
+installation. Both inventory jobs verify the selected HEAD and tracked file
+integrity again after dependency resolution, before their Trivy scans.
+Other dependency resolution and CodeQL jobs still run source build tools;
+these checks are not a sandbox and do not authenticate generated inputs.
+Their remaining execution isolation and historical source attribution
+require separate migration.
 The CodeQL severity gate requires the exact four language artifacts, valid
 successful analysis metadata, and consistent rule references. It resolves
 both driver rules and query-pack extension rules; malformed or unresolved

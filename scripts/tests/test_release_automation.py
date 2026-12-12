@@ -301,6 +301,43 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         sbom = release.split('  source-sbom:\n',1)[1].split('  prepare-publication:',1)[0]
         self.assertIn('fs --config "" --ignorefile ""', sbom)
 
+    def test_security_dependency_resolution_does_not_run_npm_lifecycle_scripts(self):
+        import textwrap
+        workflow = (ROOT / '.github/workflows/security.yml').read_text()
+        jobs = dict(re.findall(r'^  ([a-z][a-z0-9-]+):\n(.*?)(?=^  [a-z][a-z0-9-]+:\n|\Z)',
+                               workflow.split('jobs:\n',1)[1], re.M | re.S))
+        for name in ('dependencies', 'licenses'):
+            body=jobs[name]
+            self.assertIn('run: npm ci --ignore-scripts --include=dev',body)
+            self.assertIn('SOURCE_SHA: ${{ inputs.release_sha || github.sha }}',body)
+            self.assertIn('git diff --quiet HEAD --',body)
+            self.assertIn('"$(git rev-parse --verify HEAD)" == "$SOURCE_SHA"',body)
+            self.assertLess(body.index('Install locked Web dependencies'),body.index('Verify resolved dependency source integrity'))
+            scan='Scan all source and development dependencies with Trivy' if name=='dependencies' else 'Scan Go, npm, Gradle, NuGet and OS package licences with Trivy'
+            self.assertLess(body.index('Verify resolved dependency source integrity'),body.index(scan))
+        ci=(ROOT/'.github/workflows/ci.yml').read_text()
+        self.assertIn('run: npm ci\n',ci)
+        guards=[]
+        for name in ('dependencies','licenses'):
+            step=jobs[name].split('      - name: Verify resolved dependency source integrity\n',1)[1].split('\n\n      - name:',1)[0]
+            guards.append(textwrap.dedent(step.split('        run: |\n',1)[1]))
+        self.assertEqual(guards[0],guards[1])
+        with tempfile.TemporaryDirectory() as temp:
+            repo=Path(temp)
+            def git(*args):
+                return subprocess.check_output(['git',*args],cwd=repo,text=True,stderr=subprocess.DEVNULL).strip()
+            git('init','-q'); (repo/'source').write_text('fixture'); git('add','source')
+            git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','source')
+            sha=git('rev-parse','HEAD')
+            def check(accepted, expected=sha):
+                result=subprocess.run(['bash','-c',guards[0]],cwd=repo,env=dict(os.environ,SOURCE_SHA=expected),capture_output=True,timeout=5)
+                self.assertEqual(result.returncode==0,accepted,result.stderr)
+            check(True)
+            check(False,'a'*40)
+            (repo/'source').write_text('modified'); check(False); git('restore','source')
+            git('rm','source'); check(False); git('restore','--staged','--worktree','source')
+            check(True)
+
     def test_security_gate_requires_clean_source_scan_success(self):
         workflow = (ROOT / '.github/workflows/security.yml').read_text()
         gate = workflow.split('  security-gate:\n',1)[1]

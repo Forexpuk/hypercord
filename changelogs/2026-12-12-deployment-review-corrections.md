@@ -222,3 +222,7 @@
 ## CodeQL release report custody
 - Require exact source/workflow SHA and tree, run/attempt, language and SHA-256 report identity for each release SARIF artifact. Preserve raw report bytes and existing severity threshold; reject legacy or mismatched evidence. Ordinary CI unchanged; historical admission still refused.
 - 14 SARIF, 176 infrastructure, 47 release, 35 licensing and seven Gitleaks tests passed. Exact producer/gate exercised on copies of actual retained reports; the existing finding remains blocking. Hosted synthetic producer fixture passed on Linux and Windows. No fresh full CodeQL analysis or independent proof of source execution.
+
+## Security dependency inventory lifecycle boundary
+- Disable npm lifecycle execution only in dependency and licence inventory jobs, explicitly retain development dependencies, and recheck selected HEAD and tracked source integrity before Trivy scans. Application build/test unchanged.
+- 176 infrastructure, 48 release, 14 SARIF, 35 licensing and seven Gitleaks tests passed. Actual isolated npm lifecycle regression, identical package graph and 123 manifest digests, identical 180 Web licence records and npm audit exit 0 confirmed. Remaining source-tool execution isolation and historical admission are not complete.
