@@ -49,6 +49,10 @@ func main() {
 		os.Exit(1)
 	}
 	defer func() { _ = st.Close() }()
+	if err := cleanupInterruptedChunkStaging(st.DataDir); err != nil {
+		log.Error("recover interrupted chunk staging failed", "err", err)
+		os.Exit(1)
+	}
 	recovered, err := st.RecoverInterruptedBlobCompletions()
 	if err != nil {
 		log.Error("recover interrupted uploads failed", "err", err)
@@ -115,6 +119,52 @@ func main() {
 	shCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(shCtx)
+}
+
+// Called only before the HTTP listener starts, under the single-server
+// storage ownership contract. Never remove live request staging files.
+func cleanupInterruptedChunkStaging(dataDir string) error {
+	root := filepath.Join(dataDir, "uploads")
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || !strings.HasPrefix(name, ".staging-") || !strings.HasSuffix(name, ".part") {
+			continue
+		}
+		rest := strings.TrimSuffix(strings.TrimPrefix(name, ".staging-"), ".part")
+		if len(rest) < 39 || rest[36] != '-' {
+			continue
+		}
+		id, err := uuid.Parse(rest[:36])
+		if err != nil || id.String() != rest[:36] {
+			continue
+		}
+		index, random, ok := strings.Cut(rest[37:], "-")
+		if !ok || index == "" || random == "" {
+			continue
+		}
+		digits := func(value string) bool {
+			for _, c := range value {
+				if c < '0' || c > '9' {
+					return false
+				}
+			}
+			return true
+		}
+		if !digits(index) || !digits(random) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(root, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 func runExpiredCleanup(st *store.Store, log *slog.Logger) {
