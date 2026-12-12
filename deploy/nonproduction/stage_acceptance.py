@@ -435,7 +435,9 @@ def verify_review_locked(target, lease_id, predecessor, *, now=None):
         verify_check_evidence(directory, check, review["checks"][check], lease, review["lease_sha256"])
     # Re-observe after evidence verification. A separate production transaction
     # must retain the lock across promotion preflight; this CLI is not that gate.
-    current_lease(target, lease_id, clock())
+    confirmed = current_lease(target, lease_id, clock())
+    require(confirmed == lease, "STAGE lease changed during review")
+    require(lease_active(confirmed, clock()), "STAGE lease expired during review")
     return {"lease_id": lease_id, "digest": lease["candidate"]["index_digest"],
             "deployment_id": lease["deployment"]["deployment_id"],
             "review_sha256": review_digest,

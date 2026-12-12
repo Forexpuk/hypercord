@@ -699,15 +699,18 @@ signer SHA, SLSA provenance predicate, and GitHub-hosted runner policy using
 `candidate-<source-sha>-<run-id>-<attempt>` tag. The reusable
 `candidate-verified-<source-sha>` tag is created only after provenance
 verification, both amd64/arm64 vulnerability scans and permanent-alias
-conflict checks. If attestation or either scan fails, no reusable tag is
-created and a new attempt builds under a new tag; it never adopts or re-attests
-the failed attempt. The legacy `candidate-<source-sha>` namespace from older
-workflow versions is ignored and never consumed or overwritten. Keep failed
-attempt tags for diagnosis under the registry retention policy. Once a verified
-candidate tag exists, reruns reverify provenance and rescan its exact digest.
+conflict checks. If a fresh build fails attestation or either scan before
+creating any permanent alias, the next attempt builds under a distinct tag;
+it never adopts or re-attests the failed attempt. The legacy
+`candidate-<source-sha>` namespace from older workflow versions is ignored
+and never consumed or overwritten. Keep failed attempt tags for diagnosis
+under the registry retention policy. When any verified-candidate, version
+or commit alias already exists, all existing aliases must agree. Reruns
+reverify provenance and rescan their exact digest, even after a failed scan;
+they do not rebuild or overwrite that digest. A persistent failure requires
+operator reconciliation without changing immutable release aliases.
 Do not edit registry aliases concurrently with the serialized release/promotion
-workflows. Do not edit registry aliases concurrently with the
-serialized release/promotion workflows. The runtime lab and protected
+workflows. The runtime lab and protected
 DEV/STAGE/PROD jobs reverify provenance before consuming the digest. The host
 operator path still relies on authenticated import of the candidate record
 and trusted private custody; it does not independently query GitHub.

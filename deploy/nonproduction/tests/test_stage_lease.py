@@ -188,6 +188,40 @@ class StageLeaseHistoryTests(unittest.TestCase):
         self.assertEqual(verified["review_sha256"], stage_acceptance.sha256_file(evidence / "review.json"))
         self.assertEqual(reads, Counter({path: 1 for path in expected}))
 
+    def test_review_checks_expiration_at_completion(self):
+        from stage_acceptance_lab import create_key, write_evidence, write_review
+        self._setup_minimal_stage()
+        target = self.target("stage")
+        key = self.directory / "fixture-reviewer"
+        create_key(key)
+        signers = self.directory / "reviewer-allowed-signers"
+        signers.write_text("reviewer " + key.with_suffix(".pub").read_text())
+        predecessor = "sha256:" + "e" * 64
+        lease = stage_acceptance.acquire(target, "d" * 32, predecessor, 1)
+        lease_path = self.directory / "acceptance-lease.json"
+        evidence = self.directory / "acceptance-evidence" / lease["lease_id"]
+        evidence.parent.mkdir(mode=0o700)
+        evidence.mkdir(mode=0o700)
+        write_evidence(evidence, lease_path, lease)
+        write_review(evidence, lease_path, key)
+        expiry = datetime.fromisoformat(lease["expires_at"])
+        valid = expiry - timedelta(microseconds=1)
+        for completion, allowed in ((valid, True), (expiry, False),
+                                    (expiry + timedelta(seconds=1), False)):
+            with self.subTest(completion=completion):
+                times = iter((valid, valid, completion))
+                class Clock(datetime):
+                    @classmethod
+                    def now(cls, tz=None):
+                        return next(times)
+                with unittest.mock.patch.object(stage_acceptance, "datetime", Clock):
+                    if allowed:
+                        result = stage_acceptance.verify_review(target, lease["lease_id"], predecessor)
+                        self.assertEqual(result["lease_id"], lease["lease_id"])
+                    else:
+                        with self.assertRaisesRegex(Refusal, "expired"):
+                            stage_acceptance.verify_review(target, lease["lease_id"], predecessor)
+
     def test_refused_replacement_does_not_archive_current_lease(self):
         expired = dict(self.base_record,
                        issued_at=(self.now - timedelta(hours=2)).isoformat(),

@@ -125,3 +125,5 @@
 - 144 infrastructure tests and 25 release automation tests passed. Real isolated signed promotion and PROD maintenance confirmed retained evidence, same-container restart and old-receipt refusal; later full maintenance/restore E2E remains pending.
 
 - Sync the STAGE history parent directory on both initial creation and retry before replacing an expired or revoked lease. Regression confirms two successive injected sync failures preserve the previous lease and a subsequent successful retry retains exact old bytes. 145 infrastructure, 26 root-container STAGE and 25 release automation tests passed.
+
+- Recheck the STAGE lease identity and expiration after the final observation before returning review acceptance. Clarify immutable alias retry behavior: existing agreed aliases are rescanned, not rebuilt. 146 infrastructure, 27 root-container STAGE and 25 release automation tests passed.
