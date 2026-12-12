@@ -621,20 +621,34 @@ func validSafeID(value string) bool {
 	return true
 }
 
-func removeBlobFiles(dataDir, blobID string, log *slog.Logger) {
+func removeBlobFiles(dataDir, blobID string, log *slog.Logger) bool {
 	parsed, err := uuid.Parse(blobID)
 	if err != nil || parsed.String() != strings.ToLower(blobID) {
 		if log != nil {
 			log.Warn("skip blob cleanup for invalid identifier", "blob_id", blobID)
 		}
-		return
+		return false
 	}
 	blobPath := filepath.Join(dataDir, "blobs", blobID[:2], blobID)
-	if err := os.Remove(blobPath); err != nil && !errors.Is(err, os.ErrNotExist) && log != nil {
-		log.Warn("remove blob file failed", "blob_id", blobID, "err", err)
+	blobRemoved := true
+	if err := os.Remove(blobPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if log != nil {
+			log.Warn("remove blob file failed", "blob_id", blobID, "err", err)
+		}
+		blobRemoved = false
 	}
-	_ = os.RemoveAll(filepath.Join(dataDir, "uploads", blobID))
-	_ = os.Remove(filepath.Dir(blobPath))
+	uploadsRemoved := true
+	if err := os.RemoveAll(filepath.Join(dataDir, "uploads", blobID)); err != nil {
+		if log != nil {
+			log.Warn("remove upload chunks failed", "blob_id", blobID, "err", err)
+		}
+		uploadsRemoved = false
+	}
+	if blobRemoved && uploadsRemoved {
+		_ = os.Remove(filepath.Dir(blobPath))
+		return true
+	}
+	return false
 }
 
 // CanSubscribeWebSocket is the shared admission policy for both ticket routes
