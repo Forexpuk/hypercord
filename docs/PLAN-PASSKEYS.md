@@ -16,13 +16,16 @@ Provide a single standards-based WebAuthn flow for external FIDO2 security keys 
 - Keep external authenticators eligible: no `authenticatorAttachment=platform` restriction. Request `userVerification=required`, `residentKey=preferred`, and `attestation=none`.
 - Validate browser options before invoking WebAuthn and reject malformed/non-canonical base64url values, wrong RP IDs, missing allow-lists and unsupported algorithms.
 - Add AndroidX WebKit + Credential Manager dependencies, enable only `WEB_AUTHENTICATION_SUPPORT_FOR_APP`, and expose a native feature capability to the web client.
+- Refresh the Android third-party-notice supplements for the new runtime dependency graph: remove stale locked coordinates and add five Apache-2.0 POM declarations with recorded POM SHA-256 and Gradle-pinned artifact hashes for dependencies without embedded notice files.
 - Document Android Digital Asset Links requirements and the still-missing production/staging associations.
 
 ## Automated verification completed
 
-- Go: `go test ./internal/auth ./internal/api` (focused WebAuthn tests included).
-- Web: `npm run typecheck`, `npm test`.
-- Android: `./gradlew --write-locks --write-verification-metadata sha256 :app:lintDebug :app:testDebugUnitTest :app:assembleDebug --no-daemon` with Android SDK 35.
+- Go: `go test ./internal/auth ./internal/api`; race-enabled auth tests and the WebAuthn API lifecycle test; `go vet ./internal/auth ./internal/api`; server binary build.
+- Web: `npm run typecheck`, `npm test`, `npm run build`, `npm run test:license`, `npm run license:collect`.
+- Android: dependency-verification-strict debug lint/unit/build and release lint/build with Android SDK 35; exported debug/release runtime notice inventories; `collect_android_notices.py verify` passed for both APKs.
+- Repository policy: `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` passed, including Android notice manifest/verification checks.
+- The full Go module suite (`go test ./...`) was not completed in this pass; the complete affected `internal/auth` and `internal/api` package suites, focused race tests, vet and server build passed.
 
 ## Remaining acceptance work / blockers
 
