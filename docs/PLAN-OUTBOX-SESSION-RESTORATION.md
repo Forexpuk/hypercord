@@ -32,6 +32,7 @@ The WebSocket effect restores the persisted outbox synchronously before starting
 - [x] Confirmed the destructive filter can discard ciphertext before reconciliation.
 - [x] Remove key-availability filtering and require an exact active user/device match before reading or mutating persisted outbox state.
 - [x] Add helper-level and hook-level regression coverage for unavailable epochs, stale session requests, and cross-device sends.
+- [x] Clarify verification scope: missing-epoch restoration is covered; the subsequent key-arrival transition is not exercised by the targeted tests. Full Web tests and production build passed on `f8f0b41` ([evidence](https://github.com/Forexpuk/hypercord/pull/184#issuecomment-7655546005)). Fresh hosted gates on the final head remain required.
 - [x] Run `npm run typecheck`, `npm test` (83 Vitest files / 606 tests and 57 Node security tests), and `npm run build`.
 - [x] Open follow-up PR #184 against protected `main`.
 - [ ] Confirm required remote CI and Security gates pass on the final PR head.
