@@ -2,9 +2,12 @@ import React from "react";
 import { BUILTIN_MODULE_IDS, type ClientModuleAdapter, type ModuleWidgetSnapshot } from "./contracts";
 import { normalizeVersionStr, isServerVersionNewer } from "@/module-sdk/version-display";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
-import { createCoreMessageLookup, formatCoreMessage, LEGACY_RUSSIAN, type CoreMessageLookup } from "@/lib/localization/core-messages";
+import { formatCoreMessage, type CoreMessageLookup } from "@/lib/localization/core-messages";
 
-const LEGACY_MONITOR_LOOKUP = createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN });
+function LegacyMonitorMobileLabel() {
+  const t = useCoreMessages();
+  return <>{t("monitor.button.mobileLabel")}</>;
+}
 
 // Compatibility navigation only. No pet artwork, package loader or new
 // telemetry authority. Each adapter is bound to the exact discovered owner.
@@ -36,7 +39,7 @@ export function LegacyMonitorButton({snapshot,onOpen,compact=true,moduleId}:{
 
 export function createLegacyMonitorAdapter(openMonitor:()=>void,
   id:typeof BUILTIN_MODULE_IDS.TAMAGOTCHI|typeof BUILTIN_MODULE_IDS.SERVER_MONITOR=BUILTIN_MODULE_IDS.TAMAGOTCHI,
-  t: CoreMessageLookup = LEGACY_MONITOR_LOOKUP):ClientModuleAdapter {
+  t?: CoreMessageLookup):ClientModuleAdapter {
   return {
     id,
     catalogVisibility: "hidden",
@@ -47,7 +50,7 @@ export function createLegacyMonitorAdapter(openMonitor:()=>void,
         moduleId:state.module_id,
         widgets:[{
           id:"monitor",moduleId:state.module_id,slot:"rail-footer",
-          onOpen:openMonitor,mobile:{label:t("monitor.button.mobileLabel"),icon:"activity"},
+          onOpen:openMonitor,mobile:{label:t ? t("monitor.button.mobileLabel") : <LegacyMonitorMobileLabel/>,icon:"activity"},
           render:onOpen=><LegacyMonitorButton snapshot={snapshot} onOpen={onOpen} moduleId={state.module_id}/>,
         }],
       };

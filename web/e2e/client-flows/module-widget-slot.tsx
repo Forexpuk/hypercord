@@ -56,6 +56,13 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
   }];
   let runtime: ReturnType<typeof useModules> | undefined;
   let updateConnection: (connected: boolean) => void = () => {};
+  let chooseLocale: (locale: string) => void = () => {};
+  const catalogs = {ru: LEGACY_RUSSIAN, ja: {"monitor.button.mobileLabel": "モニター"}};
+  function LocalizedFixture() {
+    const [locale, setLocale] = useState("en");
+    chooseLocale = setLocale;
+    return <CoreMessageProvider value={createCoreMessageLookup(locale, catalogs)}><Fixture /></CoreMessageProvider>;
+  }
   let serverRows = [generic,pet];
   const apiFetch = async (path: string) => path.split("?")[0] === "/api/modules" ? {modules:[...serverRows,hostNav]} : {};
   const props = makeWorkspaceProps();
@@ -84,7 +91,7 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
   const priorPreference = JSON.stringify([pet.module_id,"community.unrelated-disabled"]);
   localStorage.setItem(prefKey,priorPreference);
   try {
-    root.render(<CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}><Fixture /></CoreMessageProvider>);
+    root.render(<LocalizedFixture />);
     await waitFor(() => runtime?.registryState === "ready", "loaded old preference");
     if(widget() || localStorage.getItem(prefKey)!==priorPreference)
       throw new Error("Old monitor disable preference not preserved read-only");
@@ -98,6 +105,15 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     fail = false;
     await runtime!.refreshModules();
     await waitFor(() => Boolean(widget() && mobile()), "registered widget surfaces");
+    const legacyMobile = mobile()!;
+    const legacyDesktop = widget()!;
+    if (legacyMobile.textContent?.trim() !== "Monitor") throw new Error("Default mobile monitor label is not English");
+    chooseLocale("ja");
+    await waitFor(() => mobile()?.textContent?.trim() === "モニター", "live Japanese mobile monitor label");
+    if (mobile() !== legacyMobile || widget() !== legacyDesktop) throw new Error("Locale replaced monitor navigation");
+    chooseLocale("ru");
+    await waitFor(() => mobile()?.textContent?.trim() === "Монитор", "live Russian mobile monitor label");
+    if (mobile() !== legacyMobile || widget() !== legacyDesktop) throw new Error("Locale replaced legacy monitor navigation");
     if (widget()!.nextElementSibling?.getAttribute("aria-label") !== "Настройки") throw new Error("Monitor moved from original footer position");
     if(host.querySelector('[data-testid="tamagotchi-pet"]')) throw new Error("Compiled pet still present");
     widget()!.click();
@@ -128,6 +144,16 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     await waitFor(()=>widget()?.dataset.monitorOwner===canonicalId &&
       Boolean(host.querySelector('.mobile-account [data-module-widget="builtin.server-monitor:monitor"]')),"canonical desktop/mobile");
     if(mobile())throw new Error("Legacy mobile duplicate");
+    const canonicalMobile = host.querySelector<HTMLButtonElement>('.mobile-account [data-module-widget="builtin.server-monitor:monitor"]')!;
+    const canonicalDesktop = widget()!;
+    chooseLocale("en");
+    await waitFor(() => canonicalMobile.textContent?.trim() === "Monitor", "canonical English monitor label");
+    chooseLocale("ja");
+    await waitFor(() => canonicalMobile.textContent?.trim() === "モニター", "canonical Japanese monitor label");
+    chooseLocale("ru");
+    await waitFor(() => canonicalMobile.textContent?.trim() === "Монитор", "canonical Russian monitor label");
+    if (widget() !== canonicalDesktop || host.querySelector('.mobile-account [data-module-widget="builtin.server-monitor:monitor"]') !== canonicalMobile)
+      throw new Error("Locale replaced canonical monitor navigation");
     oldWidget.click();
     if(Number(opens)!==3)throw new Error("Stale legacy action dispatched after transition");
     widget()!.click();
@@ -210,7 +236,7 @@ export async function runModuleWidgetSlotFlow(): Promise<string[]> {
     await waitFor(() => Boolean(dataWidget() && dataMobile()), "declarative enabled");
     await runtime!.uninstallModule(id);
     await waitFor(() => !dataWidget() && !dataMobile(), "declarative removed");
-    return ["module-widget-failed-hidden", "module-widget-desktop-mobile", "module-widget-live-state", "module-widget-disable-reenable", "module-generic-widget","monitor-canonical-preference-transition","monitor-conflicting-identities-denied","trusted-catalog-projection",
+    return ["module-widget-failed-hidden", "module-widget-desktop-mobile", "module-widget-mobile-live-locale", "module-widget-live-state", "module-widget-disable-reenable", "module-generic-widget","monitor-canonical-preference-transition","monitor-conflicting-identities-denied","trusted-catalog-projection",
       "declarative-widget-install", "declarative-widget-own-view", "declarative-widget-mobile-view", "declarative-widget-pin", "declarative-widget-disable-reenable", "declarative-widget-remove"];
   } finally {
     root.unmount(); host.remove();

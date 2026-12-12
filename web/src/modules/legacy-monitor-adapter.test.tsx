@@ -43,6 +43,21 @@ describe("Legacy monitor compatibility without compiled pet",()=>{
     result.widgets![0].onOpen();
     expect(open).toHaveBeenCalledTimes(1);
   });
+  it("renders default mobile contributions in the active locale without recreating either adapter",()=>{
+    const catalogs = {ru: LEGACY_RUSSIAN, ja: {"monitor.button.mobileLabel": "モニター"}};
+    for (const id of [BUILTIN_MODULE_IDS.TAMAGOTCHI, BUILTIN_MODULE_IDS.SERVER_MONITOR]) {
+      const adapter = createLegacyMonitorAdapter(vi.fn(), id);
+      const m = {module_id: id} as ModuleState;
+      const mobile = adapter.getContributions!(m, {isAdmin: false, widgetSnapshot: snapshot}).widgets![0].mobile!;
+      const renderLabel = (locale: string) => renderToStaticMarkup(
+        <CoreMessageProvider value={createCoreMessageLookup(locale, catalogs)}><span>{mobile.label}</span></CoreMessageProvider>,
+      );
+      expect(renderLabel("en")).toBe("<span>Monitor</span>");
+      expect(renderLabel("ja")).toBe("<span>モニター</span>");
+      expect(renderLabel("ru")).toBe("<span>Монитор</span>");
+      expect(renderLabel("fr")).toBe("<span>Monitor</span>");
+    }
+  });
   it("renders localized English and partial Japanese labels when provided via CoreMessageProvider",()=>{
     const enHtml=renderToStaticMarkup(
       <CoreMessageProvider value={createCoreMessageLookup("en")}>
