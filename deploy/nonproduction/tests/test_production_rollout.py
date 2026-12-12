@@ -124,9 +124,10 @@ class PromotionBudgetTests(unittest.TestCase):
         clock = [100.0]
         predecessor = "sha256:" + "a" * 64
         candidate = "sha256:" + "b" * 64
+        candidate_image = "sha256:" + "d" * 64
         previous = {"container_id": "c" * 64, "image_id": predecessor,
                     "policy_generation": {}, "runtime_shape": {}}
-        subject = {"production": previous, "candidate_digest": candidate, "candidate_image": candidate}
+        subject = {"production": previous, "candidate_digest": candidate, "candidate_image": candidate_image}
         with tempfile.TemporaryDirectory() as directory:
             prod = Mock()
             prod.lab = True
@@ -164,7 +165,7 @@ class PromotionBudgetTests(unittest.TestCase):
                     patch.object(transaction, "preflight_backup"), \
                     patch.object(transaction, "backup", return_value={"fixture": True}), \
                     patch.object(transaction, "require_forward_version"), \
-                    patch.object(transaction, "inspect", return_value={"Id": candidate}):
+                    patch.object(transaction, "inspect", return_value={"Id": candidate_image}):
                 if public_failure:
                     with self.assertRaisesRegex(Refusal, "Public production health"):
                         transaction.promote(Mock(), prod, "fixture", predecessor)
@@ -174,6 +175,10 @@ class PromotionBudgetTests(unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(Refusal, "budget exhausted"):
                         transaction.promote(Mock(), prod, "fixture", predecessor)
+            if public_failure:
+                prod.verify_public_health.assert_called_once_with(candidate_image)
+            else:
+                prod.verify_public_health.assert_not_called()
             self.assertEqual(sum("up" in cmd for cmd in launched), int(submitted))
             self.assertEqual(sum("stop" in cmd for cmd in launched), 2 if submitted else 1)
             self.assertEqual(sum(cmd[-2:] == ["start", previous["container_id"]] for cmd in launched),

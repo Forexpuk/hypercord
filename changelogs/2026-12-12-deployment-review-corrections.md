@@ -138,3 +138,7 @@
 - Preserve the original production reference and recovery-required fence after an unconfirmed predecessor stop; do not automatically restart or begin backup/promotion while the daemon outcome is uncertain. Distinguish confirmed stop and pre-submission refusal from an ambiguous failure. All 153 infrastructure and 25 release automation tests passed; the new isolated Docker scenario uses a real completed stop with injected lost acknowledgement, and is included in CI. Full exact-head E2E and real daemon late-completion timing remain unverified.
 
 - Refuse a known main/tag mismatch before candidate dispatch; independently verify the actual release checkout and canonical tag at admission. Record the returned run ID for diagnostics while retaining strict post-dispatch identity checks. Five regression failures reproduced on old code; 153 infrastructure and 25 release automation tests and Actionlint passed. Historical source selection is still unsupported; the source/workflow binding migration remains open.
+
+## Public health verifier argument regression
+- Assert exact candidate platform image ID (distinct from the OCI index and predecessor), no verifier call before candidate execution, and exact target/image on receipt retry. No runtime changes.
+- 153 infrastructure tests and 25 release automation tests passed; both isolated incorrect-input mutations failed as expected. Full disposable Docker promotion and restore E2E passed on the cached 1.1.0 fixture image, with named resources removed. Hosted exact-head and VPS acceptance remain pending.
