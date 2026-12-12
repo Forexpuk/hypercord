@@ -162,11 +162,16 @@ export async function runRC9LatestHistoryFlow(): Promise<string[]> {
     await frame(); await frame();
     if (feed().scrollTop !== 0 || chat.isAtBottomRef.current || button()?.disabled || Number(chat.unreadBelow)!==0 || button()?.textContent?.includes("New messages: 11")) throw new Error("Stale navigation or unread count touched new channel");
     chat.setHasNewerByChannel(prev => ({...prev,general:false}));
-    await frame();
-    // The off profile completes synchronously even within the restore suppression interval.
-    await wait(() => !!button(), "cached latest action visible");
+    // Resume before the React commit is guaranteed. The button also exists
+    // while hasNewer is true, so neither its presence nor one animation frame
+    // establishes that the cached navigation branch is ready.
+    await Promise.resolve();
+    await wait(() => chat.hasNewerByChannel.general === false && !!button() &&
+      !button().disabled && !bottom() && !chat.isAtBottomRef.current, "committed cached latest action visible");
+    // The off profile completes synchronously even within restore suppression.
     const count = requests.length;
     button().click();
+    if (requests.length !== count) throw Error("Cached latest action unexpectedly requested network history");
     await wait(() => bottom() && chat.isAtBottomRef.current && !button(), "cached jump updates parent under restore suppression");
     if (requests.length !== count || JSON.parse(localStorage.getItem("hc_scroll_general") || "{}").atBottom !== true) throw new Error("Cached path requested history or failed to persist actual position");
     // Reproduce review 4899471187 with a genuinely full 500-message
