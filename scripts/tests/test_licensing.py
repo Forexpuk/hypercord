@@ -9,6 +9,31 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def normalized_paragraphs(text: str) -> list[str]:
+    return [" ".join(block.split()) for block in text.strip().split("\n\n") if block.strip()]
+
+
+DRAFT_NOTICE = (
+    "DRAFT FOR REVIEW — NOT EFFECTIVE. All rights reserved in first-party HyperCord "
+    "material by the respective copyright holders, except for existing valid licences, "
+    "other permissions, applicable law and the GitHub Terms of Service. Third-party "
+    "material remains governed by its own terms."
+)
+README_DERIVATIVE_NOTICE = (
+    "Attribution to HyperCord, Forexpuk and nexxrt is mandatory. Distributed forks "
+    "and other covered derivative works must remain under the same licence and "
+    "make their complete corresponding source code publicly available for free."
+)
+EXCLUDED_ASSETS_NOTICE = (
+    "The following repository assets are explicitly outside the HNCL grant in this draft "
+    "and must not be redistributed under HNCL alone: `hypercord_banner.png`, "
+    "`linux/icons/icon.ico`, `linux/icons/icon.png`, `web/public/favicon.svg`, "
+    "`web/public/fonts/geist-local.woff2`, and `web/public/fonts/geist-mono-local.woff2`. "
+    "Their copyright and licence provenance must be confirmed, and any required separate "
+    "notices or permissions must accompany a release that includes them."
+)
+
+
 class LicensingMetadataTests(unittest.TestCase):
     def test_noncommercial_share_alike_and_joint_relicensing(self) -> None:
         text = (ROOT / "LICENSE").read_text(encoding="utf-8")
@@ -38,12 +63,9 @@ class LicensingMetadataTests(unittest.TestCase):
 
     def test_draft_does_not_activate_or_revoke_rights(self) -> None:
         license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
-        draft = [line for line in license_text.splitlines() if line.startswith("DRAFT FOR REVIEW")]
-        self.assertEqual(len(draft), 1)
-        self.assertIn("All rights reserved in first-party HyperCord material", draft[0])
-        self.assertIn("existing valid licences", draft[0])
-        self.assertIn("GitHub Terms of Service", draft[0])
-        self.assertIn("Third-party material remains governed by its own terms", draft[0])
+        draft = [paragraph for paragraph in normalized_paragraphs(license_text)
+                 if paragraph.startswith("DRAFT FOR REVIEW")]
+        self.assertEqual(draft, [DRAFT_NOTICE])
         adoption = license_text.split("7. Adoption", 1)[1]
         for phrase in ("grants no new rights", "both project authors expressly", "approve its exact text in writing", "necessary permissions for the exact", "without the draft-status line", "Uncleared material must be excluded", "Existing valid rights and third-party licences remain unaffected"):
             self.assertIn(phrase, adoption)
@@ -71,7 +93,8 @@ class LicensingMetadataTests(unittest.TestCase):
         share_alike = text.split("4. Same licence and source", 1)[1].split("5. Project licence changes", 1)[0]
         for phrase in ("a fork or a work", "same version of this License", "Do not remove or", "No additional restrictions", "complete corresponding source code", "publicly available, free of charge", "while you distribute", "unrelated independent works", "Separate third-party components keep their"):
             self.assertIn(phrase, share_alike)
-        self.assertIn("same licence", (ROOT / "README.md").read_text())
+        self.assertIn(README_DERIVATIVE_NOTICE,
+                      normalized_paragraphs((ROOT / "README.md").read_text(encoding="utf-8")))
 
     def test_joint_relicensing_requires_affirmative_contributor_permission(self) -> None:
         text = (ROOT / "LICENSE").read_text(encoding="utf-8")
@@ -90,8 +113,8 @@ class LicensingMetadataTests(unittest.TestCase):
         for phrase in ("Third-party material, independently licensed material, fonts, media, logos and", "No rights are granted in material the licensor does not own or control", "Separate third-party components keep their"):
             self.assertIn(phrase, text)
         notice = (ROOT / "NOTICE.md").read_text()
-        for phrase in ("automated licence scan alone", "web/public/fonts/geist-local.woff2", "hypercord_banner.png", "outside the HNCL grant"):
-            self.assertIn(phrase, notice)
+        self.assertIn("automated licence scan alone", notice)
+        self.assertIn(EXCLUDED_ASSETS_NOTICE, normalized_paragraphs(notice))
         plugins = (ROOT / "plugins/README.md").read_text()
         self.assertIn("There is no new MIT grant", plugins)
         self.assertIn("Independent plugins may be commercial or proprietary", plugins)
@@ -129,7 +152,13 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertEqual(hashlib.sha1(blob).hexdigest(), "04e95fc550855eb44416b9db1f6722f5cb7342db")
         notice = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
         self.assertIn("web/public/fonts/OFL.txt", notice)
-        self.assertIn("outside the HNCL grant", notice)
+        self.assertIn(EXCLUDED_ASSETS_NOTICE, normalized_paragraphs(notice))
+        self.assertIn(
+            "The upstream v1.9.0 licence text is preserved verbatim in "
+            "[web/public/fonts/OFL.txt](web/public/fonts/OFL.txt), outside the HNCL grant, "
+            "and is included in the static web distribution.",
+            " ".join(notice.split()),
+        )
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("cmp web/public/fonts/OFL.txt web/out/fonts/OFL.txt", ci)
 
