@@ -2326,3 +2326,54 @@ html #files-dialog .attachment-sort select:focus-visible{outline:none}
  html #files-dialog .attachment-sort{color:CanvasText;border:1px solid CanvasText}
  html #files-dialog .attachment-sort:has(select:focus-visible){outline-color:Highlight}
 }
+
+/* RC9 command palette and pinned-message reference surfaces. */
+html dialog.studio-window.example-dialog:is(#palette-dialog,#ctx-sheet:has(.rc9-pins-modal)){
+ background:rgb(31 31 31/.92);color:#f4f4f4;border-radius:23px;
+ backdrop-filter:blur(32px) saturate(25%);-webkit-backdrop-filter:blur(32px) saturate(25%)
+}
+html dialog.studio-window.example-dialog:is(#palette-dialog,#ctx-sheet:has(.rc9-pins-modal))>.modal{
+ border:1px solid #ffffff19;border-top-color:#ffffff30;border-radius:inherit;background:transparent;
+ box-shadow:none;backdrop-filter:none;display:flex;flex-direction:column;min-height:0;overflow:hidden
+}
+html dialog.studio-window.example-dialog:is(#palette-dialog,#ctx-sheet:has(.rc9-pins-modal))::backdrop{background:#00000032;backdrop-filter:none}
+html #palette-dialog .palette-search{flex:none}
+html #palette-dialog .palette-search .x{width:36px;height:36px;border-radius:8px;background:transparent;color:#c9c9c9;flex:none}
+html #ctx-sheet .rc9-pins-modal .modal-head .x{width:30px;height:30px;border-radius:50%;background:#ffffff0a;color:#c9c9c9;flex:none}
+html #palette-dialog .palette-search .x svg,html #ctx-sheet .rc9-pins-modal .modal-head .x svg{width:14px;height:14px;stroke-width:1.7}
+html #palette-dialog .palette-search .x:hover,html #ctx-sheet .rc9-pins-modal .modal-head .x:hover{color:#fff;background:#ffffff19}
+html #palette-dialog .palette-rows{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+html #palette-dialog[data-layout-height] .palette-rows{max-height:none}
+html #palette-dialog .palette-row[aria-selected=true]{background:#ffffff13}
+html #palette-dialog .palette-row .item-icon{background:transparent;color:#c5c6cb}
+html #palette-dialog .palette-foot,html #ctx-sheet .rc9-pins-modal .modal-foot{flex:none;background:transparent;border:0}
+html dialog#ctx-sheet.studio-window.example-dialog:has(.rc9-pins-modal){border-radius:18px}
+html dialog#ctx-sheet.studio-window.example-dialog:has(.rc9-pins-modal):not([data-layout-width]){width:min(470px,calc(100% - 24px))}
+html #ctx-sheet .rc9-pins-modal .modal-body{min-height:0;overflow:auto;max-height:min(365px,48dvh);overscroll-behavior:contain}
+html #ctx-sheet[data-layout-height] .rc9-pins-modal .modal-body{max-height:none}
+html #ctx-sheet .rc9-pins-modal .ctx-sheet-list{max-height:none;overflow:visible;gap:2px}
+html #ctx-sheet .rc9-pins-modal .message-ref-open{display:flex;width:100%;min-width:0;gap:7px;align-items:flex-start;text-align:left;background:none;border:0;border-radius:8px;padding:7px 8px;color:#f4f4f4}
+html #ctx-sheet .rc9-pins-modal .message-ref-open:is(:hover,:focus-visible){background:#ffffff0b}
+html #ctx-sheet .rc9-pins-modal .message-ref-body{display:grid;min-width:0;gap:2px;flex:1}
+html #ctx-sheet .rc9-pins-modal .message-ref-meta{display:flex;align-items:baseline;gap:4px 8px;min-width:0;flex-wrap:wrap;font-size:11px;color:#b1b1b5;overflow-wrap:anywhere}
+html #ctx-sheet .rc9-pins-modal .message-ref-meta strong{font-size:12px;font-weight:620;color:#f4f4f4;overflow-wrap:anywhere}
+html #ctx-sheet .rc9-pins-modal .message-ref-excerpt{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:1.45}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active){
+ html dialog.studio-window.example-dialog:is(#palette-dialog,#ctx-sheet:has(.rc9-pins-modal)){background:#202020;backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+@media(forced-colors:active){
+ html dialog.studio-window.example-dialog:is(#palette-dialog,#ctx-sheet:has(.rc9-pins-modal)){background:Canvas;color:CanvasText;border:1px solid CanvasText}
+ html #palette-dialog .palette-row[aria-selected=true]{background:Highlight;color:HighlightText}
+ html #palette-dialog .palette-row[aria-selected=true] :is(.palette-detail,.item-icon){color:HighlightText}
+ html #ctx-sheet .rc9-pins-modal :is(.message-ref-open,.message-ref-meta,.message-ref-meta strong){color:CanvasText}
+}
+html #ctx-sheet .rc9-pins-modal .pin-row{display:flex;align-items:flex-start;gap:4px;min-width:0}
+html #ctx-sheet .rc9-pins-modal .pin-row>.message-ref-open{flex:1}
+html #ctx-sheet .rc9-pins-modal .pin-actions{margin-top:5px;flex:none}
+html #ctx-sheet .rc9-pins-modal .pin-actions summary{display:grid;place-items:center;width:26px;height:26px;border-radius:6px;cursor:pointer;list-style:none;color:inherit}
+html #ctx-sheet .rc9-pins-modal .pin-actions summary::-webkit-details-marker{display:none}
+html #ctx-sheet .rc9-pins-modal .pin-actions summary:hover{background:#ffffff0b}
+html #ctx-sheet .rc9-pins-modal .pin-actions summary svg{width:16px;height:16px}
+html #ctx-sheet .rc9-pins-modal .pin-actions[open]{display:flex;gap:3px;align-items:flex-start}
+html #ctx-sheet .rc9-pins-modal .pin-actions .secondary{padding:7px;font-size:11px}
+html #ctx-sheet .rc9-pins-modal .pin-actions :is(summary,button):focus-visible{outline:2px solid #9dbbe1;outline-offset:-2px}

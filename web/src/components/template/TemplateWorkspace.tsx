@@ -4291,10 +4291,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
       {/* Pinned messages Studio dialog */}
       <StudioDialog id="ctx-sheet" open={pinsOpen} onClose={() => setPinsOpen(false)} compact labelledBy="ctx-sheet-title">
-        <section className="modal">
+        <section className="modal rc9-pins-modal">
           <header className="modal-head">
             <div className="modal-heading">
-              <span className="item-icon"><TIcon id="pin" /></span>
               <div>
                 <h3 id="ctx-sheet-title">{t("workspace.context.pins")}</h3>
                 <p>{formatCoreMessage(t, "dialogs.pins.count", {count: pinnedMessages.length})}</p>
@@ -4304,24 +4303,58 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               <TIcon id="studio-x" />
             </button>
           </header>
-          <div className="modal-body">
-            <div className="ctx-sheet-list">
+          <div className="modal-body" id="ctx-sheet-body">
+            <div className="ctx-sheet-list rc9-pins-list">
               {pinnedMessages.length === 0 && <p className="empty">{t("dialogs.pins.empty")}</p>}
               {pinnedMessages.map((pm) => (
-                <button
-                  key={pm.message_id}
-                  type="button"
-                  className="ctx-sheet-item"
-                  onClick={() => {
-                    setPinsOpen(false);
-                    jumpToMessage(pm);
-                  }}
-                >
-                  <div>{formatMessagePreview(pm, members, t)}</div>
-                  <small>
-                    {memberDisplayName(members.find((u) => u.user_id === pm.sender_user_id), t("dialogs.search.member"))}
-                  </small>
-                </button>
+                <div key={pm.message_id} className="pin-row">
+                  <button
+                    type="button"
+                    className="message-ref-open"
+                    onClick={() => {
+                      setPinsOpen(false);
+                      jumpToMessage(pm);
+                    }}
+                  >
+                    <span className="message-ref-body">
+                      <span className="message-ref-meta">
+                        <strong>{memberDisplayName(members.find((u) => u.user_id === pm.sender_user_id), t("dialogs.search.member"))}</strong>
+                        <span className="message-ref-source">{isDMChannel ? displayPeerTitle : `#${displayPeerTitle}`}</span>
+                        <span>{new Date(pm.created_at * 1000).toLocaleString(historyLocale, {
+                          day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+                        })}</span>
+                      </span>
+                      <span className="message-ref-excerpt">{formatMessagePreview(pm, members, t)}</span>
+                    </span>
+                  </button>
+                  {!(
+                    pm.is_system || !pm.sender_user_id || pm.sender_user_id === "system" ||
+                    getChatMessageContent(pm).kind === "call"
+                  ) && (
+                    <details className="pin-actions">
+                      <summary aria-label={t("workspace.context.actions")} title={t("workspace.context.actions")}
+                        onClick={event => {
+                          const details = event.currentTarget.closest("details");
+                          details?.closest(".rc9-pins-list")?.querySelectorAll<HTMLDetailsElement>("details[open]").forEach(other => {
+                            if (other !== details) other.open = false;
+                          });
+                        }}>
+                        <TIcon id="dots" />
+                      </summary>
+                      <button type="button" className="secondary"
+                        onClick={event => {
+                          // The list remains authoritative: the existing pin
+                          // event handler will update messages after server ack.
+                          const details = event.currentTarget.closest("details");
+                          details?.closest(".rc9-pins-modal")?.querySelector<HTMLButtonElement>(".modal-head .x")?.focus({preventScroll:true});
+                          if (details) details.open = false;
+                          onPinMessage(pm.message_id, false);
+                        }}>
+                        {t("workspace.context.unpin")}
+                      </button>
+                    </details>
+                  )}
+                </div>
               ))}
             </div>
           </div>

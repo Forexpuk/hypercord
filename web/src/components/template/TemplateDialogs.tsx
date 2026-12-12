@@ -1841,12 +1841,14 @@ export function PaletteDialog({
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const rowsRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (open) {
       setQuery("");
       setSelectedId(null);
-      setTimeout(() => inputRef.current?.focus(), 20);
+      const timer = setTimeout(() => inputRef.current?.focus({preventScroll: true}), 20);
+      return () => clearTimeout(timer);
     }
   }, [open]);
 
@@ -1859,30 +1861,44 @@ export function PaletteDialog({
     });
   }, [commands, query]);
 
-  // A changed result set must not silently retarget an already selected command.
-  const selectedIdx = selectedId === null ? (filtered.length ? 0 : -1) : filtered.findIndex(cmd => cmd.id === selectedId);
+  // Keyboard order follows the rendered groups, not the interleaved
+  // source array. Preserve identity across locale/availability changes.
+  const grouped = useMemo(() => {
+    const map = new Map<string, PaletteCommand[]>();
+    for (const cmd of filtered) {
+      const list = map.get(cmd.group) || [];
+      list.push(cmd);
+      map.set(cmd.group, list);
+    }
+    let flatIdx = 0;
+    return Array.from(map.entries(), ([group, list]) => [group, list.map(cmd => ({cmd, flatIdx: flatIdx++}))] as const);
+  }, [filtered]);
+  const ordered = useMemo(() => grouped.flatMap(([, entries]) => entries.map(({cmd}) => cmd)), [grouped]);
+  const selectedIdx = selectedId === null ? (ordered.length ? 0 : -1) : ordered.findIndex(cmd => cmd.id === selectedId);
   useEffect(() => {
-    if (selectedId === null && filtered[0]) setSelectedId(filtered[0].id);
-  }, [filtered, selectedId]);
+    if (selectedId === null && ordered[0]) setSelectedId(ordered[0].id);
+  }, [ordered, selectedId]);
+
+  useEffect(() => {
+    if (open) rowsRef.current?.scrollTo({top: 0, behavior: "instant"});
+  }, [open, query]);
+  useEffect(() => {
+    const rows = rowsRef.current;
+    const selected = rows?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!open || !rows || !selected) return;
+    const r = rows.getBoundingClientRect(), item = selected.getBoundingClientRect();
+    const delta = item.top < r.top ? item.top - r.top : item.bottom > r.bottom ? item.bottom - r.bottom : 0;
+    if (delta) rows.scrollTo({top: rows.scrollTop + delta, behavior: "instant"});
+  }, [open, ordered, selectedIdx]);
 
   const moveSelection = (direction: -1 | 1) => {
-    if (!filtered.length) return;
+    if (!ordered.length) return;
     setSelectedId(previous => {
-      const index = previous === null ? 0 : filtered.findIndex(cmd => cmd.id === previous);
-      const next = index < 0 ? (direction === 1 ? 0 : filtered.length - 1) : (index + direction + filtered.length) % filtered.length;
-      return filtered[next].id;
+      const index = previous === null ? 0 : ordered.findIndex(cmd => cmd.id === previous);
+      const next = index < 0 ? (direction === 1 ? 0 : ordered.length - 1) : (index + direction + ordered.length) % ordered.length;
+      return ordered[next].id;
     });
   };
-
-  const grouped = useMemo(() => {
-    const map = new Map<string, Array<{ cmd: PaletteCommand; flatIdx: number }>>();
-    filtered.forEach((cmd, flatIdx) => {
-      const list = map.get(cmd.group) || [];
-      list.push({ cmd, flatIdx });
-      map.set(cmd.group, list);
-    });
-    return Array.from(map.entries());
-  }, [filtered]);
 
   return (
     <StudioDialog id="palette-dialog" open={open} onClose={onClose} labelledBy="palette-title">
@@ -1898,20 +1914,25 @@ export function PaletteDialog({
             aria-controls="palette-rows"
             aria-expanded={filtered.length > 0}
             aria-autocomplete="list"
+            aria-activedescendant={selectedIdx >= 0 ? `palette-result-${selectedIdx}` : undefined}
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
             aria-label={t("dialogs.palette.query")}
             placeholder={t("dialogs.palette.placeholder")}
             value={query}
             onChange={(e) => { setSelectedId(null); setQuery(e.target.value); }}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               if (e.key === "ArrowDown") {
                 e.preventDefault();
                 moveSelection(1);
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
                 moveSelection(-1);
-              } else if (e.key === "Enter" && filtered[selectedIdx]) {
+              } else if (e.key === "Enter" && ordered[selectedIdx]) {
                 e.preventDefault();
-                const cmd = filtered[selectedIdx];
+                const cmd = ordered[selectedIdx];
                 onClose();
                 cmd.run();
               }
@@ -1921,17 +1942,20 @@ export function PaletteDialog({
             <TIcon id="studio-x" />
           </button>
         </div>
-        <div className="palette-rows" id="palette-rows" role="listbox" aria-label={t("dialogs.palette.results")}>
+        <div ref={rowsRef} className="palette-rows" id="palette-rows" role="listbox" aria-label={t("dialogs.palette.results")}>
           {grouped.map(([group, entries]) => (
             <div key={group} className="palette-group" role="group" aria-label={entries[0].cmd.groupLabel ?? group}>
               <span className="group-caption">{entries[0].cmd.groupLabel ?? group}</span>
               {entries.map(({ cmd, flatIdx }) => (
                 <div
                   key={cmd.id}
+                  id={`palette-result-${flatIdx}`}
                   className="palette-row"
                   role="option"
                   aria-selected={flatIdx === selectedIdx}
-                  onMouseEnter={() => setSelectedId(cmd.id)}
+                  onPointerMove={event => {
+                    if (event.pointerType === "mouse" && cmd.id !== selectedId) setSelectedId(cmd.id);
+                  }}
                   onClick={() => {
                     onClose();
                     cmd.run();

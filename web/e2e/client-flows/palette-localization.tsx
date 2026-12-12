@@ -11,8 +11,8 @@ export async function runPaletteLocalizationFlow(): Promise<string[]> {
   const calls: string[] = [];
   const commands: PaletteCommand[] = [
     {id: "one", group: "Fixture {group}", title: "Проект 日本語", detail: "First detail", icon: "hash", keys: "find shared", run: () => calls.push("one")},
-    {id: "two", group: "Fixture {group}", title: "Second command", detail: "Second detail", icon: "hash", keys: "find shared", run: () => calls.push("two")},
     {id: "three", group: "Plugin group", title: "Third command", detail: "Third detail", icon: "puzzle", keys: "other", run: () => calls.push("three")},
+    {id: "two", group: "Fixture {group}", title: "Second command", detail: "Second detail", icon: "hash", keys: "find shared", run: () => calls.push("two")},
   ];
   const catalogs = {ru: LEGACY_RUSSIAN, ja: {"dialogs.palette.title": "コマンドパレット", "dialogs.palette.count": "{count} 件", "dialogs.palette.close": "閉じる"}};
   let choose: (locale: string) => void = () => {};
@@ -52,6 +52,16 @@ export async function runPaletteLocalizationFlow(): Promise<string[]> {
     await wait(() => dialog()?.open === true, "dialog opens");
     if (title() !== "Command palette" || input()?.placeholder !== "Action, channel, voice or module…" || input()?.getAttribute("aria-label") !== "Search actions, channels and modules" || count() !== "Found: 3") throw new Error("English palette chrome missing");
     const original = input()!;
+    if (original.getAttribute("aria-activedescendant")!==rows()[0].id) throw Error("Initial active descendant missing");
+    key("ArrowDown");
+    await wait(()=>selected()===1,"interleaved groups follow visual order");
+    if (rows()[1].querySelector(".palette-title")?.textContent!=="Second command" ||
+        original.getAttribute("aria-activedescendant")!==rows()[1].id) throw Error("Wrong visual command selection");
+    key("ArrowDown");
+    await wait(()=>selected()===2,"next visible group");
+    key("ArrowDown");
+    await wait(()=>selected()===0,"wrap in visual order");
+
     setQuery("FIND shared");
     await wait(() => rows().length === 2 && count() === "Found: 2", "multi-token matching");
     key("ArrowDown"); await wait(() => selected() === 1, "keyboard selection");
