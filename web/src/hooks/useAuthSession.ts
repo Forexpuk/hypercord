@@ -34,6 +34,7 @@ import {
 import { clearPersistedWebSession, persistTabDeviceId, retirePersistedWebSession, sanitizeLegacyChatStorage } from "@/lib/session-storage";
 import { shouldAcceptSyncedRoomKey } from "@/lib/p2p-signal-guard";
 import { getAndroidBridge } from "@/lib/sound";
+import { isWebAuthnAvailable, parsePasskeyRequestOptions } from "@/lib/webauthn";
 import { clearDecryptedImageCache } from "@/lib/decrypted-image-cache";
 import { clearSessionClientStorage } from "@/lib/session-cleanup";
 import type { SessionData } from "@/lib/app-types";
@@ -654,7 +655,7 @@ export function useAuthSession({
   const handlePasskeyLogin = useCallback(
     async (username: string, encryptionPassword: string, confirmEncryptionPassword: string) => {
       setAuthError(null);
-      if (typeof window === "undefined" || !window.PublicKeyCredential || !navigator.credentials) {
+      if (!isWebAuthnAvailable()) {
         const msg = "WebAuthn / Passkeys не поддерживаются этим браузером.";
         setAuthError(msg);
         throw new Error(msg);
@@ -671,21 +672,8 @@ export function useAuthSession({
           { method: "POST", body: JSON.stringify({ username: cleanUser }) },
           "",
         );
-        const allowCredentials = Array.isArray(begin.allowCredentials)
-          ? (begin.allowCredentials as Array<{ id: string; type?: string }>).map((c) => ({
-              type: "public-key" as const,
-              id: b64uDecode(c.id) as unknown as BufferSource,
-            }))
-          : undefined;
-        const assertion = (await navigator.credentials.get({
-          publicKey: {
-            challenge: b64uDecode(String(begin.challenge || "")) as unknown as BufferSource,
-            rpId: typeof begin.rpId === "string" ? begin.rpId : undefined,
-            allowCredentials,
-            userVerification: "required",
-            timeout: Number(begin.timeout || 120000),
-          },
-        })) as PublicKeyCredential | null;
+        const publicKey = parsePasskeyRequestOptions(begin);
+        const assertion = (await navigator.credentials.get({ publicKey })) as PublicKeyCredential | null;
         if (!assertion) throw new Error("Вход через Passkey отменён.");
         const resp = assertion.response as AuthenticatorAssertionResponse;
         const deviceId = getTabDeviceId();
@@ -695,7 +683,7 @@ export function useAuthSession({
             method: "POST",
             body: JSON.stringify({
               challenge: begin.challenge,
-              cred_id: assertion.id,
+              cred_id: b64uEncode(new Uint8Array(assertion.rawId)),
               device_id: deviceId,
               device_name: "Web Browser (Passkey)",
               client_data_json: b64uEncode(new Uint8Array(resp.clientDataJSON)),
