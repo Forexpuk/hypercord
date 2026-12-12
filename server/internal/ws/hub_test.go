@@ -19,6 +19,34 @@ import (
 	"hypercord/server/internal/store"
 )
 
+func seedWSTestPrincipal(t *testing.T, st *store.Store, userID, username, role, deviceID string) {
+	t.Helper()
+	if _, err := st.GetUserByID(userID); errors.Is(err, store.ErrNotFound) {
+		if err := st.CreateUserByAdmin(100, store.User{
+			UserID:         userID,
+			Username:       username,
+			Role:           role,
+			Permissions:    store.DefaultUserPermissions(role),
+			KdfSalt:        "salt-" + username,
+			AuthPubkey:     make([]byte, 32),
+			IdentityPubkey: make([]byte, 32),
+			BundleVersion:  2,
+			EncKeyBundle:   "{}",
+		}, store.Device{
+			DeviceID: deviceID,
+			UserID:   userID,
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
+		return
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertDevice(store.Device{DeviceID: deviceID, UserID: userID}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestClientInboundRateLimitUsesBurstAndRefill(t *testing.T) {
 	client := &Client{}
 	now := time.Now()
@@ -275,6 +303,7 @@ func TestMessageRetryAcknowledgesExistingCommitWithoutDuplicateBroadcast(t *test
 	defer st.Close()
 
 	hub := NewHub(st, slog.Default())
+	seedWSTestPrincipal(t, st, "user-1", "user-1", "member", "device-1")
 	client := &Client{UserID: "user-1", DeviceID: "device-1", Send: make(chan outboundFrame, 8)}
 	hub.mu.Lock()
 	hub.clients[client.DeviceID] = client
@@ -331,6 +360,7 @@ func TestMessageStorageFailureReturnsUncertainNotRejected(t *testing.T) {
 	}
 
 	hub := NewHub(st, slog.Default())
+	seedWSTestPrincipal(t, st, "user-1", "user-1", "member", "device-1")
 	client := &Client{UserID: "user-1", DeviceID: "device-1", Send: make(chan outboundFrame, 2)}
 	hub.mu.Lock()
 	hub.clients[client.DeviceID] = client
@@ -407,6 +437,10 @@ func TestPrivateChannelWebSocketAccessAndBroadcastIsolation(t *testing.T) {
 	}, "member"); err != nil {
 		t.Fatal(err)
 	}
+
+	seedWSTestPrincipal(t, st, "allowed-user", "allowed-user", "member", "allowed-device")
+	seedWSTestPrincipal(t, st, "outsider-user", "outsider-user", "member", "outsider-device")
+	seedWSTestPrincipal(t, st, "admin-user", "admin-user", "admin", "admin-device")
 
 	hub := NewHub(st, slog.Default())
 	RegisterWhiteboardWSModule(hub)
@@ -816,11 +850,17 @@ func TestPendingSignalQueueIsBoundedDeduplicatedAndReclaimsCapacity(t *testing.T
 }
 
 func TestSignalCancelCannotRemoveAnotherDevicesPendingCall(t *testing.T) {
-	hub := NewHub(nil, slog.Default())
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub := NewHub(st, slog.Default())
 	now := time.Now()
 	recipient := "550e8400-e29b-41d4-a716-446655440000"
 	firstSender := "550e8400-e29b-41d4-a716-446655440001"
 	secondSender := "550e8400-e29b-41d4-a716-446655440002"
+	seedWSTestPrincipal(t, st, "550e8400-e29b-41d4-a716-446655440003", "sender-2", "member", secondSender)
 	for _, sender := range []string{firstSender, secondSender} {
 		payload := map[string]any{
 			"from_device_id": sender,
@@ -884,6 +924,8 @@ func newRateLimitWebSocketTestClient(t *testing.T) (*websocket.Conn, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	seedWSTestPrincipal(t, st, "rate-test-user", "rate-test-user", "member", "rate-test-device")
+
 	hub := NewHub(st, slog.Default())
 	RegisterWhiteboardWSModule(hub)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
