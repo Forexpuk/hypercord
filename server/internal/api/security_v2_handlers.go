@@ -321,12 +321,18 @@ func parseCanonicalOrigin(raw string) (origin, rpID string, ok bool) {
 		return "", "", false
 	}
 	u, err := url.Parse(trimmed)
-	if err != nil || u.User != nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+	if err != nil || u.User != nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" || u.Path != "" || u.ForceQuery || u.RawQuery != "" || strings.Contains(trimmed, "#") {
 		return "", "", false
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
 		return "", "", false
+	}
+	if port := u.Port(); port != "" || strings.HasSuffix(u.Host, ":") {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return "", "", false
+		}
 	}
 	host := strings.ToLower(u.Host)
 	rpID = strings.ToLower(u.Hostname())

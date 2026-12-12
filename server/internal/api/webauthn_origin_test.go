@@ -246,6 +246,16 @@ func TestWebAuthnOriginCanonicalPorts(t *testing.T) {
 	}
 }
 
+func TestWebAuthnOriginRejectsMalformedAuthority(t *testing.T) {
+	for _, raw := range []string{"https://:443", "https://example.test?", "https://example.test#", "https://example.test:", "https://example.test:0", "https://example.test:65536", "https://example.test:9999999999999999999999"} {
+		t.Run(raw, func(t *testing.T) {
+			if _, _, ok := parseCanonicalOrigin(raw); ok {
+				t.Fatal("invalid origin accepted")
+			}
+		})
+	}
+}
+
 func FuzzParseCanonicalOrigin(f *testing.F) {
 	for _, seed := range []string{"https://example.test", "https://example.test:443", "http://localhost:80", "http://localhost:8080", "https://[::1]:443", "https://example.test/path", "https://", "", "not an origin"} {
 		f.Add(seed)
