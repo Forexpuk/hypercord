@@ -10,7 +10,7 @@ export type DirectPreviewMessage = Pick<ChatMessage,
 export type DirectPreview =
   | { status: "ready"; message: DirectPreviewMessage }
   | { status: "empty" | "unavailable" | "denied" };
-export type PreviewInvalidation = { channelId: string; messageId?: never } | { messageId: string; channelId?: string } | { message: ChatMessage } | { revalidateChannelId: string };
+export type PreviewInvalidation = { channelId: string; messageId?: never } | { messageId: string; channelId?: string; deleted?: true } | { message: ChatMessage } | { revalidateChannelId: string };
 
 export function directPreviewChannelIds(channels: readonly Channel[], self: string): string[] {
   return [...new Set(channels.filter(c => {

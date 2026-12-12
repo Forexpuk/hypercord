@@ -63,7 +63,8 @@ func TestMessageHistoryQueryUsesChannelSequenceIndex(t *testing.T) {
 	if _, err := db.Exec(`CREATE TABLE messages (
 		seq INTEGER PRIMARY KEY AUTOINCREMENT,
 		channel_id TEXT NOT NULL DEFAULT 'general',
-		deleted INTEGER NOT NULL DEFAULT 0
+		deleted INTEGER NOT NULL DEFAULT 0,
+		expires_at INTEGER
 	);
 	CREATE INDEX idx_messages_seq ON messages(seq);`); err != nil {
 		t.Fatal(err)
@@ -80,8 +81,8 @@ func TestMessageHistoryQueryUsesChannelSequenceIndex(t *testing.T) {
 
 	rows, err := st.DB.Query(`EXPLAIN QUERY PLAN
 		SELECT seq FROM messages
-		WHERE channel_id = ? AND seq < ? AND deleted = 0
-		ORDER BY seq DESC LIMIT ?`, "general", int64(100), 51)
+		WHERE channel_id = ? AND seq < ? AND deleted = 0 AND (expires_at IS NULL OR expires_at > ?)
+		ORDER BY seq DESC LIMIT ?`, "general", int64(100), time.Now().Unix(), 51)
 	if err != nil {
 		t.Fatal(err)
 	}

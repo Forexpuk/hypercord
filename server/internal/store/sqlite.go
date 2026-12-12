@@ -2683,8 +2683,8 @@ func listMessagesAfterChannelWith(queryer messageQueryExecutor, channelID string
 	}
 	rows, err := queryer.Query(
 		`SELECT seq, message_id, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, created_at, edited_at, deleted, pinned, is_system, system_type, expires_at
-		 FROM messages WHERE channel_id = ? AND seq > ? AND deleted = 0 ORDER BY seq ASC LIMIT ?`,
-		channelID, afterSeq, limit+1,
+		 FROM messages WHERE channel_id = ? AND seq > ? AND deleted = 0 AND (expires_at IS NULL OR expires_at > ?) ORDER BY seq ASC LIMIT ?`,
+		channelID, afterSeq, time.Now().Unix(), limit+1,
 	)
 	if err != nil {
 		return nil, false, err
@@ -2890,29 +2890,30 @@ func listMessagesBeforeWith(queryer messageQueryExecutor, channelID string, befo
 	var rows *sql.Rows
 	var err error
 	fetchLimit := limit + 1
+	now := time.Now().Unix()
 	if channelID != "" && beforeSeq > 0 {
 		rows, err = queryer.Query(
 			`SELECT seq, message_id, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, created_at, edited_at, deleted, pinned, is_system, system_type, expires_at
-			 FROM messages WHERE channel_id = ? AND seq < ? AND deleted = 0 ORDER BY seq DESC LIMIT ?`,
-			channelID, beforeSeq, fetchLimit,
+			 FROM messages WHERE channel_id = ? AND seq < ? AND deleted = 0 AND (expires_at IS NULL OR expires_at > ?) ORDER BY seq DESC LIMIT ?`,
+			channelID, beforeSeq, now, fetchLimit,
 		)
 	} else if channelID != "" {
 		rows, err = queryer.Query(
 			`SELECT seq, message_id, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, created_at, edited_at, deleted, pinned, is_system, system_type, expires_at
-			 FROM messages WHERE channel_id = ? AND deleted = 0 ORDER BY seq DESC LIMIT ?`,
-			channelID, fetchLimit,
+			 FROM messages WHERE channel_id = ? AND deleted = 0 AND (expires_at IS NULL OR expires_at > ?) ORDER BY seq DESC LIMIT ?`,
+			channelID, now, fetchLimit,
 		)
 	} else if beforeSeq > 0 {
 		rows, err = queryer.Query(
 			`SELECT seq, message_id, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, created_at, edited_at, deleted, pinned, is_system, system_type, expires_at
-			 FROM messages WHERE seq < ? AND deleted = 0 ORDER BY seq DESC LIMIT ?`,
-			beforeSeq, fetchLimit,
+			 FROM messages WHERE seq < ? AND deleted = 0 AND (expires_at IS NULL OR expires_at > ?) ORDER BY seq DESC LIMIT ?`,
+			beforeSeq, now, fetchLimit,
 		)
 	} else {
 		rows, err = queryer.Query(
 			`SELECT seq, message_id, channel_id, sender_user_id, sender_device_id, key_epoch, ciphertext, nonce, created_at, edited_at, deleted, pinned, is_system, system_type, expires_at
-			 FROM messages WHERE deleted = 0 ORDER BY seq DESC LIMIT ?`,
-			fetchLimit,
+			 FROM messages WHERE deleted = 0 AND (expires_at IS NULL OR expires_at > ?) ORDER BY seq DESC LIMIT ?`,
+			now, fetchLimit,
 		)
 	}
 	if err != nil {

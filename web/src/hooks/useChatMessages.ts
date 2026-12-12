@@ -14,7 +14,7 @@ import {
 import { getAndroidBridge } from "@/lib/sound";
 import type { ChatMessage, Member, PollData, PollVote, Reaction, TodoCheck } from "@/lib/chat-types";
 import { useDirectMessagePreviews } from "@/hooks/useDirectMessagePreviews";
-import { decodeDirectPreviewResponse } from "@/lib/direct-message-previews";
+import { decodeDirectPreviewResponse, type PreviewInvalidation } from "@/lib/direct-message-previews";
 import { parseMessageExpiry } from "@/lib/message-expiry";
 import { useBoundedChatMessages } from "@/lib/use-bounded-chat-messages";
 import { mergeChatHistoryWindow, replaceLatestChatHistoryWindow, MAX_CHAT_MESSAGES_PER_CHANNEL } from "@/lib/chat-message-window";
@@ -258,6 +258,8 @@ export function useChatMessages({
     pagination: boolean;
     explicitLatest: boolean;
     restoreViewport: boolean;
+    deletedWhileLoading: Set<string>;
+    deletionOverflow: boolean;
   };
   const historyLoadsRef = useRef(new Map<string, HistoryLoad>());
   const historyViewportRevisionRef = useRef(0);
@@ -639,9 +641,31 @@ export function useChatMessages({
     };
   }, []);
 
-  const { directMessagePreviews, invalidateDirectPreview, beginDirectPreviewHistory } = useDirectMessagePreviews({
+  const { directMessagePreviews, invalidateDirectPreview: invalidatePreview, beginDirectPreviewHistory } = useDirectMessagePreviews({
     session, sessionRef, channels, wsConnected, apiFetch, decodeWireMessage,
   });
+
+  // Keep deletion information only for the lifetime of a history read
+  // that could have observed the message before its deletion. An unknown
+  // channel is possible when the deleted row has not reached our cache.
+  const invalidateDirectPreview = useCallback((event: PreviewInvalidation) => {
+    if ("deleted" in event && event.deleted && event.messageId) {
+      const current = sessionRef.current;
+      for (const load of historyLoadsRef.current.values()) {
+        if (!current || load.token !== current.token || load.userId !== current.userId ||
+            load.deviceId !== current.deviceId || load.controller.signal.aborted ||
+            (event.channelId && event.channelId !== load.channelId) || load.deletionOverflow) continue;
+        load.deletedWhileLoading.add(event.messageId);
+        // Bound memory if a history response is unusually slow. Never
+        // accept a partially tracked response after exhausting the bound.
+        if (load.deletedWhileLoading.size > MAX_CHAT_MESSAGES_PER_CHANNEL * 4) {
+          load.deletionOverflow = true;
+          load.deletedWhileLoading.clear();
+        }
+      }
+    }
+    invalidatePreview(event);
+  }, [invalidatePreview, sessionRef]);
 
   const toggleTodoItem = useCallback(
     (messageId: string, itemIndex: number, done: boolean) => {
@@ -689,6 +713,7 @@ export function useChatMessages({
       const request: HistoryLoad = {
         channelId, token: sess.token, userId: sess.userId, deviceId: sess.deviceId,
         controller, direction: requestDirection, pagination: isPagination, explicitLatest, restoreViewport: true,
+        deletedWhileLoading: new Set(), deletionOverflow: false,
       };
       loads.set(loadKey, request);
       const release = () => {
@@ -717,7 +742,7 @@ export function useChatMessages({
           tok,
         );
         const current = sessionRef.current;
-        if (controller.signal.aborted || loads.get(loadKey) !== request || !current || !sameSession() ||
+        if (controller.signal.aborted || request.deletionOverflow || loads.get(loadKey) !== request || !current || !sameSession() ||
             (explicitLatest && (activeChannelRef.current !== channelId || historyMutationRef.current !== startMutation))) return false;
         if (explicitLatest && (!Array.isArray(res.messages) || res.messages.some(raw =>
           !raw || typeof raw !== "object" || raw.channel_id !== channelId ||
@@ -725,7 +750,9 @@ export function useChatMessages({
           typeof raw.message_id !== "string" || !raw.message_id))) return false;
         const arr = (res.messages || []) as Record<string, unknown>[];
         // A key reconciliation can complete while the history request is in flight.
-        const decoded = arr.map((r) => decodeWireMessage(r, current.bundle)).filter(Boolean) as ChatMessage[];
+        const decoded = arr
+          .filter(r => !request.deletedWhileLoading.has(String(r?.message_id ?? "")))
+          .map((r) => decodeWireMessage(r, current.bundle)).filter(Boolean) as ChatMessage[];
         const mode = isPagination ? requestDirection : "latest";
         const existingChannelMessages = messagesRef.current.filter((message) => message.channel_id === channelId);
         const initialCacheDisjoint =

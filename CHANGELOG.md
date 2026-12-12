@@ -1,5 +1,7 @@
 # Changelog
 
+Chat: [RC9 expiry-aware history and concurrent deletion reconciliation](changelogs/2026-12-12-design-system-rc9-review-history.md).
+
 UI: [RC9 preview continuity and corner persistence review fixes](changelogs/2026-12-12-design-system-rc9-review-preview-resize.md).
 
 UI: [RC9 command palette and pinned messages](changelogs/2026-12-12-design-system-rc9-palette-pins.md).

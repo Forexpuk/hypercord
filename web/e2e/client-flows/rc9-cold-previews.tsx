@@ -9,6 +9,7 @@ import { useChatMessages } from "../../src/hooks/useChatMessages";
 import { encryptMessage, b64uDecode } from "../../src/lib/crypto";
 import type { Channel, SessionData } from "../../src/lib/app-types";
 import type { ChatMessage } from "../../src/lib/chat-types";
+import { MAX_CHAT_MESSAGES_PER_CHANNEL } from "../../src/lib/chat-message-window";
 import { createDirectPreviewLoader, DIRECT_PREVIEW_REQUEST_TIMEOUT_MS, type DirectPreview } from "../../src/lib/direct-message-previews";
 
 const noop = () => {};
@@ -165,6 +166,49 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     if(!chat.messages.some(m=>m.message_id===cacheOnly.message_id && m.expires_at===cacheExpiry))throw Error("Sidebar expiry unexpectedly changed the main history cache");
     chat.setMessages(prev=>prev.filter(m=>m.channel_id!=="cold-bob"));
     await wait(()=>!chat.messages.some(m=>m.channel_id==="cold-bob"),"cache fixture cleanup");
+    // A deletion arrives after a history snapshot was read but before its
+    // response reaches the client. A failed preview refresh cannot make
+    // the deleted row reappear through the ordinary history cache.
+    const raceHistory = chat.loadChannelMessages("cold-bob");
+    await wait(() => !!pending("cold-bob") && pending("cold-bob")!.path.endsWith("limit=50"), "deletion-race history read");
+    const staleHistory = pending("cold-bob")!;
+    // This is the same callback path used by the message-delete handler.
+    chat.invalidateDirectPreview({messageId:"cold-bob-15", channelId:"cold-bob", deleted:true});
+    chat.invalidateDirectPreview({messageId:"cold-bob-16", deleted:true});
+    chat.invalidateDirectPreview({messageId:"cold-empty-99", channelId:"cold-empty", deleted:true});
+    chat.setMessages(prev => prev.filter(m => !["cold-bob-15","cold-bob-16"].includes(m.message_id)));
+    await wait(() => requests.some(r => !r.done && r.path.includes("channel_id=cold-bob&") && r.path.endsWith("limit=1")), "deletion-race preview read");
+    answer(staleHistory, { messages: [wire("cold-bob",14,"u-bob","UNAFFECTED_HISTORY_ROW"),
+      wire("cold-bob",15,"u-bob","DELETED_HISTORY_MUST_NOT_RENDER"),
+      wire("cold-bob",16,"u-bob","DELETED_UNKNOWN_CHANNEL_MUST_NOT_RENDER")],has_more:false });
+    if(!await raceHistory) throw Error("Deletion race lost unaffected history");
+    // The full-history conflict may requeue the first preview request.
+    for(let i=0;i<2;i++){
+      await wait(()=>!!pending("cold-bob"),"deletion-race replacement request");
+      answer(pending("cold-bob")!,{error:"temporarily unavailable"},503);
+      await nextFrame();await nextFrame();
+    }
+    await wait(()=>chat.directMessagePreviews.get("cold-bob")?.status==="unavailable","failed refresh");
+    await wait(()=>chat.messages.some(m=>m.message_id==="cold-bob-14"),"unaffected cached message retained");
+    if(chat.messages.some(m=>["cold-bob-15","cold-bob-16"].includes(m.message_id)) || subtitle("u-bob")?.textContent!=="UNAFFECTED_HISTORY_ROW" ||
+      host.textContent?.includes("DELETED_HISTORY_MUST_NOT_RENDER") || host.textContent?.includes("DELETED_UNKNOWN_CHANNEL_MUST_NOT_RENDER"))throw Error("Deleted history row reappeared after concurrent deletion");
+    chat.setMessages(prev=>prev.filter(m=>m.channel_id!=="cold-bob"));
+    await wait(()=>!chat.messages.some(m=>m.channel_id==="cold-bob"),"deletion race fixture cleanup");
+    // A pathological burst of delete events must not retain an unbounded
+    // set or silently admit a response after the tracking bound is exceeded.
+    const overflowHistory = chat.loadChannelMessages("general");
+    await wait(()=>!!pending("general"),"deletion tracking bound history");
+    for(let i=0;i<=MAX_CHAT_MESSAGES_PER_CHANNEL*4;i++){
+      chat.invalidateDirectPreview({messageId:"general-deleted-"+i, channelId:"general", deleted:true});
+    }
+    answer(pending("general")!,{messages:[wire("general",20,"u-bob","OVERFLOW_HISTORY_MUST_NOT_RENDER")],has_more:false});
+    if(await overflowHistory)throw Error("Incomplete deletion tracking accepted a history response");
+    await nextFrame();
+    if(chat.messages.some(m=>m.channel_id==="general"))throw Error("Overflow response entered cache");
+    const freshHistory=chat.loadChannelMessages("general");
+    await wait(()=>!!pending("general"),"fresh read after deletion tracking bound");
+    answer(pending("general")!,{messages:[],has_more:false});
+    if(!await freshHistory)throw Error("Deletion tracking bound blocked a fresh read");
     const beforeHistory = requests.length;
     const historyLoad = chat.loadChannelMessages("cold-bob");
     await wait(() => !!pending("cold-bob") && pending("cold-bob")!.path.endsWith("limit=50"), "full HTTP history read");
@@ -220,7 +264,7 @@ export async function runRC9ColdPreviewFlow(): Promise<string[]> {
     await current401;
     await wait(() => !!query('[data-testid="rc9-logged-out"]') && auth.sessionRef.current === null && chat.directMessagePreviews.size === 0, "active 401 clears previews");
     if (Number(cleanupCalls) !== 1) throw new Error("Logout cleanup contract changed");
-    return ["rc9-cold-dm-authorized-decryption-and-empty", "rc9-cold-dm-inflight-invalidation-and-denied-cache", "rc9-cold-dm-reconnect-and-account-switch", "rc9-preview-stale-and-current-401-authority", "rc9-preview-retention-and-live-event-deduplication", "rc9-preview-wire-and-cached-expiry"];
+    return ["rc9-cold-dm-authorized-decryption-and-empty", "rc9-cold-dm-inflight-invalidation-and-denied-cache", "rc9-cold-dm-reconnect-and-account-switch", "rc9-preview-stale-and-current-401-authority", "rc9-preview-retention-and-live-event-deduplication", "rc9-preview-wire-and-cached-expiry", "rc9-preview-concurrent-history-deletion"];
   } finally {
     root.unmount(); host.remove(); style.remove(); window.fetch = originalFetch;
     localStorage.clear(); for (const [k,v] of savedLocal) localStorage.setItem(k,v);

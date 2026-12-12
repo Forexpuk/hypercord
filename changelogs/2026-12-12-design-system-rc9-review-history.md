@@ -1,0 +1,5 @@
+# RC9 expiry-aware history and concurrent deletion reconciliation
+
+- Exclude expired rows before history pagination limits, keeping authorization and the channel-sequence index. The latest DM preview can recover the newest valid message before the cleanup job runs.
+- Prevent a delayed history response from reinserting a concurrently deleted message. Preserve unaffected rows, bound tracking to the lifetime of the request, and reject responses after tracking overflow.
+- Verification: both original defects reproduced before fixes; targeted real HTTP/SQLite/API/MCP tests, 682 Vitest tests, 57 Node security tests, production build, npm audit (0 findings), Firefox 222 client-flow checks with real Go/browser exchange, Chromium peer/DM/history/scroll and real preview request deadline. Full server package regression exceeded the synchronous execution budget and remains unconfirmed. Live WebSocket deletion delivery and native acceptance remain open. See [integration ledger](../docs/PLAN-DESIGN-SYSTEM-RC9.md).
