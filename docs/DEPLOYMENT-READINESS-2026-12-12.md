@@ -2,7 +2,7 @@
 
 ## Scope
 
-Read-only GitHub configuration and artifact inventory, local disposable infrastructure tests, and a read-only SSH inspection of the existing production VPS. No secret values were accessed, no GitHub artifact/package was deleted, no deployment was dispatched, and no production configuration or data was changed. The VPS endpoint and pinned host identity were verified from the operator's existing SSH configuration; public IP and key fingerprints are intentionally omitted from this repository.
+GitHub configuration and artifact inventory, local disposable infrastructure tests, and a read-only SSH inspection of the existing production VPS. The deployment branch policies for `development`, `staging`, `production-promotion`, and `release-publication` were changed from **Protected branches only** to **Selected branches and tags** with exactly one `main` branch rule, matching the fail-closed candidate verifier. No secret values were accessed, no GitHub artifact/package was deleted, no workflow or deployment was dispatched, and no production configuration or data was changed. The VPS endpoint and pinned host identity were verified from the operator's existing SSH configuration; public IP and key fingerprints are intentionally omitted from this repository.
 
 ## GitHub Environments
 
@@ -10,17 +10,17 @@ All nine environments referenced by the current workflows now exist:
 
 | Environment | Protection | Branch/tag policy |
 |---|---|---|
-| `development` | Required reviewer set `Forexpuk`, `nexxrt`; self-review disabled; administrator bypass disabled | Protected branches only (`main`) |
-| `staging` | Same as development | Protected branches only (`main`) |
-| `production-promotion` | Same as development | Protected branches only (`main`) |
+| `development` | Required reviewer set `Forexpuk`, `nexxrt`; self-review disabled; administrator bypass disabled | Selected branches and tags: exactly `main` |
+| `staging` | Same as development | Selected branches and tags: exactly `main` |
+| `production-promotion` | Same as development | Selected branches and tags: exactly `main` |
 | `production` | Same reviewer and bypass controls | Tag `v*` only (production SSH smoke) |
-| `release-publication` | Same reviewer and bypass controls | Protected branches only (`main`) |
+| `release-publication` | Same reviewer and bypass controls | Selected branches and tags: exactly `main` |
 | `android-signing` | Same reviewer and bypass controls | Protected branches only (`main`) |
 | `windows-signing` | Same reviewer and bypass controls | Protected branches only (`main`) |
 | `release-management` | No manual reviewer gate; administrator bypass disabled | Protected branches only (`main`) |
 | `release-candidate` | No manual reviewer gate; administrator bypass disabled | Protected branches only (`main`) |
 
-GitHub API readback confirmed the reviewers, `prevent_self_review=true`, `can_admins_bypass=false`, and deployment branch policies. `main` is protected by the repository ruleset. The `production` environment has a custom tag policy restricted to `v*`.
+GitHub API readback confirmed the reviewers, `prevent_self_review=true`, `can_admins_bypass=false`, and exact branch policies for all four deployment/publication Environments. The repository `main-protection` ruleset is active. The live `candidate_evidence.py environment` check passed independently for `development`, `staging`, `production-promotion`, and `release-publication`. The `production` environment has a separate custom tag policy restricted to `v*`.
 
 ## Credentials and activation
 
@@ -51,7 +51,9 @@ GHCR package-version enumeration was unavailable because the authenticated token
 - Public network registration and the matching resource profile indicate Hosting-VDS, but the exact customer service ID and supported provider API are still unconfirmed. The current `infra/terraform/inventory` module validates logical contour identity and resource budgets only; it does not provision or resize a VPS. Do not configure a Selectel Terraform provider based only on BGP origin ASN.
 - Privileged container and host-state inspection, backup verification and reconciliation of the existing production deployment remain incomplete. The existing STAGE deployment has not yet been verified against the required independent application/database model. Do not deploy or promote until these acceptance gates pass.
 - No production configuration, containers, volumes, secrets, firewall rules or data were modified during this inspection.
-- The installed production Caddyfile at `/opt/hypercord/deploy/Caddyfile` (SHA-256 `4a53188681caf1c33199f9d1bb76c30116f7e4499445c44f50d50bb97186323b`) contains three site blocks: the production `{$DOMAIN}` site proxying to `server:8080`, an existing `gazenwagen.nexxrt.com` site with static root `/srv/gazenwagen-staging/web`, API route to `server:8080`, and `X-Robots-Tag: noindex, nofollow`, backend matcher paths `/api/*`, `/ws`, `/mcp`, `/healthz` and `/captcha`, plus the SPA `try_files`/`file_server` fallback; and an existing `orch.nexxrt.com` site with backend matcher paths `/api/*`, `/health/*` and `/metrics`, API proxy to `hyper-orch-api:8080`, and web proxy to `hyper-orch-web:80`. Existing HSTS headers and proxy flush settings are also preserved. The ingress renderer now accepts this exact baseline via a dedicated fail-closed adapter that preserves the `gazenwagen` and `orch` site blocks, injects the header stripping import into each, and appends them to the generated configuration. **This adapter has not been applied to the live VPS**; the live Caddyfile remains unchanged. As of 2026-12-12 02:54 MSK, public DNS queries for both `dev.hc.nexxrt.com` and `stage.hc.nexxrt.com` returned `NXDOMAIN` from Cloudflare `1.1.1.1` and Google `8.8.8.8`; the VPS resolver also returned no result. Subsequent owner provisioning was confirmed on 2026-12-12: the configured local resolver returned the same VPS address for DEV, STAGE and PROD. VPS-side and external resolution and TLS remain to be verified. No host configuration was modified.
+- The installed production Caddyfile at `/opt/hypercord/deploy/Caddyfile` (SHA-256 `4a53188681caf1c33199f9d1bb76c30116f7e4499445c44f50d50bb97186323b`) contains three site blocks: the production `{$DOMAIN}` site proxying to `server:8080`, an existing `gazenwagen.nexxrt.com` site with static root `/srv/gazenwagen-staging/web`, API route to `server:8080`, and `X-Robots-Tag: noindex, nofollow`, backend matcher paths `/api/*`, `/ws`, `/mcp`, `/healthz` and `/captcha`, plus the SPA `try_files`/`file_server` fallback; and an existing `orch.nexxrt.com` site with backend matcher paths `/api/*`, `/health/*` and `/metrics`, API proxy to `hyper-orch-api:8080`, and web proxy to `hyper-orch-web:80`. Existing HSTS headers and proxy flush settings are also preserved. The ingress renderer now accepts this exact baseline via a dedicated fail-closed adapter that preserves the `gazenwagen` and `orch` site blocks, injects the header stripping import into each, and appends them to the generated configuration. **This adapter has not been applied to the live VPS**; the live Caddyfile remains unchanged. At 2026-12-12 16:01 UTC, Cloudflare `1.1.1.1`, Google `8.8.8.8`, and the VPS resolver all returned the same A record for both `dev.hc.nexxrt.com` and `stage.hc.nexxrt.com` (TTL approximately 3,580 seconds). HTTP requests to both names return Caddy's `308` redirect to HTTPS, but TLS handshakes fail with `tlsv1 alert internal error`. In contrast, `hc.nexxrt.com` and `orch.nexxrt.com` return HTTP/2 `200` with TLS 1.3 and valid certificate verification. This is consistent with the unchanged live Caddyfile: it has no DEV/STAGE site blocks and the reviewed ingress overlay has not been installed. No host configuration was modified.
+
+An unprivileged SSH inspection confirms the VPS remains at 1 vCPU, 1,967 MiB RAM and 7.2 GiB free on the root filesystem. The system-level isolated-backup verification unit is failed with exit status 1; the reason is not visible to the unprivileged account. The Docker socket denies `hcadmin`, and the configured local Secret Service helper reports that no sudo credential is stored. Root-only Docker, backup, filesystem and journal evidence therefore remains unavailable. Do not treat backup acceptance, current container inventory or recovery readiness as passed.
 
 ## Automated deletion status
 
@@ -76,11 +78,11 @@ This statement does **not** apply to GitHub Actions artifact TTLs: their configu
 
 ## Remaining gates
 
-1. Obtain owner-authorized privileged read-only access to inspect Docker, actual resource usage, filesystem mountpoints, root-only backup inventory and the failed backup-verification journal; diagnose and pass an isolated restore before deployment.
+1. Restore the authorized root-read-only inspection path without exposing a password: the pinned `hcadmin` SSH access works, but the configured local Secret Service helper currently has no stored sudo credential. Inspect Docker, filesystem mountpoints, root-only backup inventory and the failed backup-verification journal; diagnose and pass an isolated restore before deployment.
 2. Measure actual guest capacity, backup/log growth and available headroom; perform bounded DEV/STAGE load acceptance with PROD priority. Resize only if measured constraints require it.
 3. Confirm the provider service ID and supported API. Keep Terraform provider-free until that is proven; add Ansible for repeatable guest configuration and retain the current production configuration as the import baseline.
 4. Reconcile the root-owned, locally modified production deployment tree without overwriting its changes; confirm existing Docker projects, volumes, ingress and current immutable production digest.
-5. Verify authoritative DNS for `dev.hc.nexxrt.com` and `stage.hc.nexxrt.com`; verify resolution from both the VPS and external clients before requesting certificates.
+5. Provision the reviewed shared Caddy ingress overlay for DEV/STAGE, then obtain and verify their public TLS certificates and HTTPS/WebSocket critical endpoints. DNS resolution is now confirmed; TLS and live routing are not.
 6. Provision separate DEV/STAGE root-owned configuration, restricted deploy identities, pinned known_hosts, independent approval records and environment-scoped secrets. Keep activation variables absent until the preceding host and DNS gates pass.
 7. Obtain exact-head hosted CI/Security success and perform DEV, then STAGE acceptance, recovery, load, media and browser checks.
 8. Only then enable separately approved production promotion and release publication.

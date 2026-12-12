@@ -102,3 +102,14 @@
 
 - Use the returned GitHub dispatch run ID and explicit reserved source SHA, verify the trusted workflow identity and successful initial attempt before accepting completion. Run reusable CI/Security only after tag admission.
 - 24 release automation, 138 infrastructure and 32 licensing tests and actionlint passed. Historical source selection remains incomplete; the existing source/signer equality contract continues to fail closed. No live release dispatch or deployment.
+
+
+## Upstream and live readiness reconciliation
+
+- Merged current upstream `main` into an isolated PR worktree and passed targeted WebSocket regressions, 138 deployment tests, 24 release automation tests, 32 licensing tests, 8 Terraform import tests and Actionlint. The full local WebSocket package exceeded its 10-minute test timeout during SQLite WAL fsync; no assertion failure was observed. Hosted CI on the merged SHA is still required.
+- Corrected the four GitHub deployment/publication Environment branch policies to Selected branches and tags with exactly `main`; preserved reviewers, no-self-review and no-admin-bypass. The code's live Environment verifier passed for all four.
+- Public DNS now resolves DEV/STAGE through two public resolvers and the VPS resolver. HTTPS is still broken for both new names (TLS internal alert); the live Caddyfile is unchanged and does not contain DEV/STAGE routes. Production and orchestration TLS remain healthy.
+- VPS unprivileged SSH confirms 1 vCPU, 1,967 MiB RAM, 7.2 GiB free; isolated backup verification remains failed and Docker/root logs are inaccessible because no sudo credential is currently stored in the local Secret Service helper. No host mutation, deployment or release activation.
+
+- Require literal lowercase release-management opt-in. Assign the new reusable candidate alias only after provenance and both platform scans; leave the legacy alias untouched. Local registry E2E confirms fresh retry bytes and immutable alias conflict rejection; hosted scan and attestation remain required.
+- Bind the STAGE acquisition receipt to the exact serialized, durably saved lease bytes rather than rereading the file after installation. 139 infrastructure, 25 release automation and 32 licensing tests passed.
