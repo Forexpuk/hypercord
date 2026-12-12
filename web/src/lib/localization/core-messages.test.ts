@@ -3,8 +3,15 @@ import { describe, expect, it } from "vitest";
 import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderNames, matchingCorePlaceholders, formatCoreDateTime, formatCoreBytes, describeCoreSlashCommand, formatCoreMessage, formatNumberedDeviceLabel, type CoreMessageKey } from "./core-messages";
 
 describe("Embedded Core settings catalog", () => {
+  it("formats the filtered roster count without conflating it with the total", () => {
+    const en = createCoreMessageLookup("en", {});
+    const ru = createCoreMessageLookup("ru", {ru: LEGACY_RUSSIAN});
+    expect(formatCoreMessage(en, "workspace.roster.filteredTotal", {count: 1, total: 15})).toBe("1 of 15");
+    expect(formatCoreMessage(ru, "workspace.roster.filteredTotal", {count: 0, total: 15})).toBe("0 из 15");
+  });
+
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(698);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(699);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
       "call.common.decline",
       "call.common.hide",
@@ -279,6 +286,7 @@ describe("Embedded Core settings catalog", () => {
       "workspace.roster.call",
       "workspace.roster.description",
       "workspace.roster.empty",
+      "workspace.roster.filteredTotal",
       "workspace.roster.group",
       "workspace.roster.heading",
       "workspace.roster.hide",

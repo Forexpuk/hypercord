@@ -2516,3 +2516,57 @@ html #files-dialog .attachment-list button:focus-visible{outline:2px solid #9dbb
  html #files-dialog .attachment-image .attachment-row-actions{background:Canvas;backdrop-filter:none}
  html #files-dialog :is(.attachment-jump,.attachment-download){color:ButtonText;background:ButtonFace;border:1px solid ButtonText}
 }
+
+/* RC9 compact people dialogs. Keep live roster and call actions, and
+   avoid a second scrolling container around the actual participant list. */
+html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog){
+ color:#f4f4f4;background:rgb(31 31 31/.92);border-radius:18px;
+ backdrop-filter:blur(32px) saturate(25%);-webkit-backdrop-filter:blur(32px) saturate(25%);
+}
+html dialog#members-dialog.studio-window.example-dialog:not([data-layout-width]){width:min(420px,calc(100% - 24px))}
+html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog)>.modal{
+ border:1px solid #ffffff19;border-top-color:#ffffff30;border-radius:inherit;
+ background:transparent;backdrop-filter:none;box-shadow:none;
+ display:flex;flex-direction:column;min-height:0;overflow:hidden
+}
+html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog)::backdrop{background:#00000032;backdrop-filter:none}
+html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog) .modal-head h3{font-weight:600;letter-spacing:-.4px}
+html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog) .modal-head .x{width:30px;height:30px;border-radius:50%;background:#ffffff0a;color:#c9c9c9;flex:none}
+html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog) .modal-head .x svg{width:14px;height:14px;stroke-width:1.7}
+html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog) .modal-head .x:hover{color:#fff;background:#ffffff19}
+html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog) .modal-foot{flex:none;background:transparent;border:0}
+html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog) .modal-foot .secondary{background:transparent;color:#c5c6cb;border:0;border-radius:9px}
+html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog) .modal-foot .secondary:hover{background:#ffffff13;color:#f4f4f4}
+html #voice-dialog .modal-foot .primary{background:#d5d5d5;color:#202020;border:0;border-radius:9px}
+html #voice-dialog .modal-foot .primary:hover{background:#ebebeb}
+html dialog#members-dialog.studio-window.example-dialog .modal-head{align-items:center;padding:11px 13px 4px;flex:none}
+html dialog#members-dialog.studio-window.example-dialog .modal-head h3{font-size:16px;margin:0}
+html dialog#members-dialog.studio-window.example-dialog .drawer-search{margin:4px 13px 9px;padding:5px 8px;flex:none;background:#ffffff06;border:1px solid #ffffff1b;border-radius:8px;box-shadow:none}
+html dialog#members-dialog.studio-window.example-dialog .drawer-search:focus-within{background:#ffffff09;outline:2px solid #9dbbe1;outline-offset:1px}
+html dialog#members-dialog.studio-window.example-dialog .drawer-search input{font-size:13px;width:100%;min-width:0;background:transparent;outline:none}
+html dialog#members-dialog.studio-window.example-dialog .modal-body{min-height:0;overflow:hidden;padding:0 10px 6px}
+html dialog#members-dialog.studio-window.example-dialog #members-drawer{max-height:min(403px,56dvh);min-height:0;overflow:auto;overscroll-behavior:contain}
+html dialog#members-dialog.studio-window.example-dialog[data-layout-height] #members-drawer{max-height:none;height:100%}
+html #members-dialog #drawer-members{padding:0}
+html #members-dialog #members-drawer .roster-list{max-height:none;overflow:visible;height:auto;padding-bottom:0}
+html dialog#members-dialog.studio-window.example-dialog #members-drawer .roster-list h3{margin:7px 5px 3px;font-size:11px;letter-spacing:0;text-transform:none;color:#b1b1b5}
+html #members-dialog .roster-member{flex:1;min-width:0;height:auto;min-height:39px;padding:4px 5px;gap:8px;background:transparent}
+html #members-dialog .roster-member:is(:hover,:focus-visible){background:#ffffff0b}
+html #members-dialog .roster-member :is(.member-avatar,.avatar-letter){width:28px;height:28px;font-size:10.5px}
+html #members-dialog .drawer-member-copy{display:grid;min-width:0;flex:1;text-align:left;gap:1px}
+html #members-dialog .drawer-member-name{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html #members-dialog .drawer-member-status{font-size:11px;color:#b1b1b5;font-weight:400}
+html #members-dialog .modal-foot{padding:4px 13px 9px;min-height:0}
+html #voice-dialog .modal-body,html #dm-panel-dialog .modal-body{min-height:0;overflow:auto;overscroll-behavior:contain}
+html #voice-dialog .modal-body #voice-dialog-list{max-height:none;overflow:visible;height:auto}
+html #voice-dialog #voice-dialog-list li{padding:6px;border-radius:7px;color:#f4f4f4;font-size:13px}
+html #voice-dialog #voice-dialog-list li:is(:hover,:focus-visible){background:#ffffff0b}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active){
+ html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog){background:#202020;backdrop-filter:none;-webkit-backdrop-filter:none}
+}
+@media(forced-colors:active){
+ html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog){background:Canvas;color:CanvasText;border:1px solid CanvasText}
+ html dialog.studio-window.example-dialog:is(#members-dialog,#dm-panel-dialog,#voice-dialog) .modal-foot button{background:ButtonFace;color:ButtonText;border:1px solid ButtonText}
+ html #members-dialog .drawer-search:focus-within{outline-color:Highlight}
+ html #members-dialog :is(.drawer-member-name,.drawer-member-status),html #voice-dialog #voice-dialog-list li{color:CanvasText}
+}

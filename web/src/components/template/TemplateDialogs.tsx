@@ -2199,7 +2199,7 @@ export function VoiceRoomDialog({
 }) {
   const t = useCoreMessages();
   return (
-    <StudioDialog id="voice-dialog" open={Boolean(room)} onClose={onClose} compact labelledBy="voice-dialog-heading">
+    <StudioDialog id="voice-dialog" open={Boolean(room)} onClose={onClose} compact labelledBy="voice-dialog-heading" initialFocus=".modal-head .x">
       {room && (
         <section className="modal">
           <header className="modal-head">
@@ -2238,7 +2238,7 @@ export function VoiceRoomDialog({
           <footer className="modal-foot">
             <p>{t("dialogs.voiceRoom.footer")}</p>
             <div className="actions">
-              <button type="button" className="secondary modal-close-mobile" onClick={onClose}>
+              <button type="button" className="secondary" onClick={onClose}>
                 {t("dialogs.voiceRoom.dismiss")}
               </button>
               <button

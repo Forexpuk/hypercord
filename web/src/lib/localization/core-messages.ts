@@ -264,6 +264,7 @@ export const CORE_ENGLISH = Object.freeze({
   "workspace.roster.heading": "Members",
   "workspace.roster.description": "Workspace member list.",
   "workspace.roster.total": "Total: {count}",
+  "workspace.roster.filteredTotal": "{count} of {total}",
   "workspace.slash.pee": "Start yellow rain for 3 seconds for everyone",
   "workspace.slash.doodoo": "Start a poop rain 💩 for 4 seconds for everyone",
   "workspace.slash.megadoodoo": "Throw a giant poop 💩 onto everyone’s screen",
@@ -971,6 +972,7 @@ export const LEGACY_RUSSIAN = Object.freeze({
   "workspace.roster.heading": "Участники",
   "workspace.roster.description": "Список участников рабочего пространства.",
   "workspace.roster.total": "Всего: {count}",
+  "workspace.roster.filteredTotal": "{count} из {total}",
   "workspace.slash.pee": "Запустить жёлтый дождь на 3 секунды для всех участников",
   "workspace.slash.doodoo": "Запустить дождь из какашек 💩 на 4 секунды для всех",
   "workspace.slash.megadoodoo": "Бросить гигантскую какашку 💩 в экран всех участников",
@@ -1458,6 +1460,7 @@ type CoreMessageParams = Record<NumberedDeviceKey, {number: number}> & {
   "workspace.roster.group": {status: string; count: number};
   "workspace.roster.call": {name: string};
   "workspace.roster.total": {count: number};
+  "workspace.roster.filteredTotal": {count: number; total: number};
   "workspace.dm.files": {count: number};
   "workspace.composer.edit": {preview: string};
   "workspace.composer.reply": {name: string; preview: string};

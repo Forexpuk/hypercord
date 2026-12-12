@@ -62,6 +62,7 @@ export async function mountRC9VisualWorkspace(withPins = false) {
         typingUserIds={typing.getActiveTypingUserIds(active,ADMIN_SESSION.userId)}
         voiceRooms={{"voice-0":voicePeople.slice(0,voiceCount)}}
         onJoinVoiceChannel={id=>actions.push("join:"+id)}
+        onStartP2PCall={(id,video)=>actions.push("call:"+id+":"+video)}
         onSelectChannel={id=>{actions.push("select:"+id);setActive(id);}}
         onOpenOrCreateDM={async id=>{actions.push("create:"+id);}}/>
     </CoreMessageProvider>;

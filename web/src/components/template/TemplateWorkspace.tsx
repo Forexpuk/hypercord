@@ -1827,9 +1827,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     return () => contextPortal.removeEventListener("close", close);
   }, [contextPortal, closeCtxMenu]);
 
-  const renderRosterContent = () => (
-    <section className="nav-group" id="members">
-      <div className="roster-head">
+  const renderRosterContent = (drawer = false) => (
+    <section className="nav-group" id={drawer ? "drawer-members" : "members"}>
+      {!drawer && <div className="roster-head">
         <div className="roster-title-row">
           <h2 id="roster-title">{formatCoreMessage(t, "workspace.roster.title", {count: members.length})}</h2>
           <button
@@ -1849,7 +1849,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           value={rosterQuery}
           onChange={(e) => setRosterQuery(e.target.value)}
         />
-      </div>
+      </div>}
       <div className="roster-list">
         {[true, false].map((isOnline) => {
           const group = rosterFiltered.filter((m) => Boolean(m.online) === isOnline);
@@ -1872,9 +1872,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       }}
                     >
                       <TemplateAvatar member={m} className="member-avatar" showStatus />
-                      <span>
-                        {isSelf ? formatCoreMessage(t, "dialogs.voiceRoom.self", {name: memberDisplayName(m)}) : memberDisplayName(m)}
-                      </span>
+                      {drawer ? <span className="drawer-member-copy">
+                        <span className="drawer-member-name">{isSelf ? formatCoreMessage(t, "dialogs.voiceRoom.self", {name: memberDisplayName(m)}) : memberDisplayName(m)}</span>
+                        <small className="drawer-member-status">{describeMemberPresenceStatus(resolveMemberPresenceStatus(m), t)}</small>
+                      </span> : <span>{isSelf ? formatCoreMessage(t, "dialogs.voiceRoom.self", {name: memberDisplayName(m)}) : memberDisplayName(m)}</span>}
                       {m.is_bot && <b className="bot-label">BOT</b>}
                     </button>
                     {!isSelf && !m.is_bot && (
@@ -4380,27 +4381,34 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         onClose={() => setMembersDrawerOpen(false)}
         compact
         labelledBy="members-dialog-heading"
+        initialFocus="#members-query"
       >
         <section className="modal">
           <header className="modal-head">
-            <div className="modal-heading">
-              <span className="item-icon"><TIcon id="people" /></span>
-              <div>
-                <h3 id="members-dialog-heading">{t("workspace.roster.heading")}</h3>
-                <p>{t("workspace.roster.description")}</p>
-              </div>
-            </div>
+            <h3 id="members-dialog-heading">{t("workspace.roster.heading")}</h3>
             <button type="button" className="x" aria-label={t("workspace.dm.close")} onClick={() => setMembersDrawerOpen(false)}>
               <TIcon id="studio-x" />
             </button>
           </header>
+          <label className="pattern drawer-search">
+            <TIcon id="search" />
+            <input id="members-query" type="search" value={rosterQuery}
+              placeholder={t("workspace.roster.search")} aria-label={t("workspace.roster.search")}
+              onChange={e => {
+                setRosterQuery(e.target.value);
+                const list = e.currentTarget.closest("dialog")?.querySelector("#members-drawer");
+                if (list) list.scrollTop = 0;
+              }}/>
+          </label>
           <div className="modal-body">
-            <div id="members-drawer">{renderRosterContent()}</div>
+            <div id="members-drawer">{renderRosterContent(true)}</div>
           </div>
           <footer className="modal-foot">
-            <p id="members-dialog-count">{formatCoreMessage(t, "workspace.roster.total", {count: members.length})}</p>
+            <p id="members-dialog-count" role="status">{rosterQuery.trim()
+                ? formatCoreMessage(t, "workspace.roster.filteredTotal", {count: rosterFiltered.length, total: members.length})
+                : formatCoreMessage(t, "workspace.roster.total", {count: members.length})}</p>
             <div className="actions">
-              <button type="button" className="secondary modal-close-mobile" onClick={() => setMembersDrawerOpen(false)}>
+              <button type="button" className="secondary" onClick={() => setMembersDrawerOpen(false)}>
                 {t("workspace.dm.dismiss")}
               </button>
             </div>
@@ -4415,6 +4423,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         onClose={() => setDmDrawerOpen(false)}
         compact
         labelledBy="dm-panel-dialog-heading"
+        initialFocus=".modal-head .x"
       >
         <section className="modal">
           <header className="modal-head">
@@ -4435,7 +4444,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
           <footer className="modal-foot">
             <p>{t("workspace.dm.direct")}</p>
             <div className="actions">
-              <button type="button" className="secondary modal-close-mobile" onClick={() => setDmDrawerOpen(false)}>
+              <button type="button" className="secondary" onClick={() => setDmDrawerOpen(false)}>
                 {t("workspace.dm.dismiss")}
               </button>
             </div>
