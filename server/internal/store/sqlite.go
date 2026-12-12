@@ -3602,10 +3602,11 @@ func (s *Store) CleanupExpired(now int64) ([]string, error) {
 }
 
 type PushToken struct {
-	DeviceID string
-	UserID   string
-	FCMToken string
-	Platform string
+	DeviceID  string
+	UserID    string
+	FCMToken  string
+	Platform  string
+	UpdatedAt int64
 }
 
 func (s *Store) UpsertPushToken(deviceID, userID, fcmToken, platform string) error {
@@ -3654,7 +3655,7 @@ func (s *Store) DeletePushToken(deviceID string) error {
 
 func (s *Store) ListPushTokens() ([]PushToken, error) {
 	rows, err := s.DB.Query(`
-		SELECT p.device_id, p.user_id, p.fcm_token, p.platform
+		SELECT p.device_id, p.user_id, p.fcm_token, p.platform, p.updated_at
 		FROM push_tokens p
 		JOIN devices d ON d.device_id = p.device_id AND d.user_id = p.user_id
 		JOIN users u ON u.user_id = p.user_id
@@ -3666,11 +3667,60 @@ func (s *Store) ListPushTokens() ([]PushToken, error) {
 	var out []PushToken
 	for rows.Next() {
 		var pt PushToken
-		if err := rows.Scan(&pt.DeviceID, &pt.UserID, &pt.FCMToken, &pt.Platform); err == nil {
+		if err := rows.Scan(&pt.DeviceID, &pt.UserID, &pt.FCMToken, &pt.Platform, &pt.UpdatedAt); err == nil {
 			out = append(out, pt)
 		}
 	}
 	return out, nil
+}
+
+// HasActivePushToken verifies that the exact device, user, token, and optional registration timestamp
+// still belong to a non-revoked device and non-disabled user at push handoff time.
+func (s *Store) HasActivePushToken(deviceID, userID, fcmToken string, updatedAt int64) (bool, error) {
+	var count int
+	var err error
+	if updatedAt > 0 {
+		err = s.DB.QueryRow(`
+			SELECT COUNT(*)
+			FROM push_tokens p
+			JOIN devices d ON d.device_id = p.device_id AND d.user_id = p.user_id
+			JOIN users u ON u.user_id = p.user_id
+			WHERE p.device_id = ? AND p.user_id = ? AND p.fcm_token = ? AND p.updated_at = ?
+			  AND d.revoked = 0 AND u.disabled = 0`,
+			deviceID, userID, fcmToken, updatedAt,
+		).Scan(&count)
+	} else {
+		err = s.DB.QueryRow(`
+			SELECT COUNT(*)
+			FROM push_tokens p
+			JOIN devices d ON d.device_id = p.device_id AND d.user_id = p.user_id
+			JOIN users u ON u.user_id = p.user_id
+			WHERE p.device_id = ? AND p.user_id = ? AND p.fcm_token = ?
+			  AND d.revoked = 0 AND u.disabled = 0`,
+			deviceID, userID, fcmToken,
+		).Scan(&count)
+	}
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+// DeletePushTokenIfMatch removes only the exact observed registration generation so
+// provider rejection errors never delete a newer or different device's push token.
+func (s *Store) DeletePushTokenIfMatch(deviceID, userID, fcmToken string, updatedAt int64) error {
+	if updatedAt > 0 {
+		_, err := s.DB.Exec(
+			`DELETE FROM push_tokens WHERE device_id = ? AND user_id = ? AND fcm_token = ? AND updated_at = ?`,
+			deviceID, userID, fcmToken, updatedAt,
+		)
+		return err
+	}
+	_, err := s.DB.Exec(
+		`DELETE FROM push_tokens WHERE device_id = ? AND user_id = ? AND fcm_token = ?`,
+		deviceID, userID, fcmToken,
+	)
+	return err
 }
 
 func (s *Store) SetTempTotpCode(userID, code string) error {
