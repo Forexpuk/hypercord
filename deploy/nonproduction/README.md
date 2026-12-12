@@ -706,7 +706,13 @@ rolling channels. The stable manifest is included as a release asset. Rolling
 Git tags move atomically with exact old-ref leases; mutable rolling assets
 may be replaced only under their known names, with readback verification.
 GitHub Release assets, Git refs and registry tags are not a single atomic
-transaction; retry only the same accepted evidence after partial publication.
+transaction; retry only the same accepted evidence after partial publication. A failed GitHub asset upload can leave an empty `starter` placeholder.
+The publisher checks the release identity and exact placeholder again before
+removing only that known empty record, then verifies the completed assets.
+Unexpected, nonempty or changed placeholders and incomplete published stable
+releases are refused. Do not edit release assets manually or run another
+publisher concurrently with this serialized workflow; the GitHub DELETE
+endpoint does not offer a conditional asset-state check.
 Unexpected stable bytes, immutable rolling releases or ambiguous state
 require operator reconciliation, not automatic deletion. GHCR alias safety
 relies on exclusive trusted publication writers and registry policy; the

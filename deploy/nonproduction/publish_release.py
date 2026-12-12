@@ -112,7 +112,11 @@ class GitHubReleases:
         if body is not None:
             args += ["--input", "-"]
             data = json.dumps(body).encode()
-        return json.loads(execute(args, data=data))
+        raw = execute(args, data=data)
+        if method == "DELETE":
+            require(not raw.strip(), "Unexpected asset deletion response")
+            return None
+        return json.loads(raw)
 
     def pages(self, path):
         output = []
@@ -135,6 +139,10 @@ class GitHubReleases:
 
     def assets(self, release_id):
         return self.pages(f"releases/{release_id}/assets")
+
+    def delete_asset(self, asset_id):
+        require(type(asset_id) is int and asset_id > 0, "Invalid release asset identity")
+        self.api(f"releases/assets/{asset_id}", method="DELETE")
 
     def upload(self, tag, path, *, replace=False):
         args = ["gh", "release", "upload", tag, str(path), "--repo", REPO]
@@ -164,11 +172,18 @@ def releases_by_tag(items, candidate):
     return result
 
 
-def assets_by_name(items, expected, *, rolling=False, complete=False):
+def assets_by_name(items, expected, *, rolling=False, complete=False, allow_starter=False):
     found = {}
     for item in items:
         name = item["name"]
-        require(name in expected and name not in found and item["state"] == "uploaded"
+        require(name in expected and name not in found, "Unexpected or duplicate release asset")
+        if item["state"] == "starter":
+            require(allow_starter and not complete and type(item.get("id")) is int
+                    and item["id"] > 0 and type(item.get("size")) is int and item["size"] == 0
+                    and item.get("digest") in (None, ""), "Unexpected or incomplete release asset")
+            found[name] = item
+            continue
+        require(item["state"] == "uploaded"
                 and isinstance(item["digest"], str) and DIGEST.fullmatch(item["digest"])
                 and type(item["size"]) is int and item["size"] > 0,
                 "Unexpected or incomplete release asset")
@@ -199,8 +214,35 @@ def stable_state(api, release_id, tag, notes, expected):
         require(item["immutable"] is False, "Reserved draft is immutable")
     else:
         require(item["name"] == stable_title(tag), "Published release metadata differs")
-    assets = assets_by_name(api.assets(release_id), expected, complete=not item["draft"])
+    assets = assets_by_name(api.assets(release_id), expected, complete=not item["draft"],
+                            allow_starter=item["draft"] is True)
     return item, assets
+
+
+def remove_starters(api, release_id, tag, expected, assets, *, rolling=False, notes=None):
+    """Recover only known empty failed uploads, never a completed stable asset.
+
+    The publication workflow serializes publishers. Recheck release and asset
+    identity immediately before deletion; concurrent external mutation is not
+    supported by the GitHub asset API's unconditional DELETE operation.
+    """
+    for name, starter in assets.items():
+        if starter["state"] != "starter":
+            continue
+        if rolling:
+            item = api.release(release_id)
+            require(item["id"] == release_id and item["tag_name"] == tag
+                    and item["immutable"] is False and item["prerelease"] is False,
+                    "Rolling release identity changed")
+            fresh = assets_by_name(api.assets(release_id), expected, rolling=True, allow_starter=True)
+        else:
+            item, fresh = stable_state(api, release_id, tag, notes, expected)
+            require(item["draft"] is True, "Reserved draft was published externally")
+        require(fresh.get(name) == starter, "Failed upload placeholder changed; retry publication")
+        require(sum(asset.get("id") == starter["id"] for asset in fresh.values()) == 1,
+                "Ambiguous failed upload identity")
+        api.delete_asset(starter["id"])
+    return assets_by_name(api.assets(release_id), expected, rolling=rolling)
 
 
 def publish(api, refs, directory, evidence):
@@ -222,8 +264,9 @@ def publish(api, refs, directory, evidence):
             require(item["immutable"] is False and item["prerelease"] is False,
                     "Rolling release is immutable or incompatible")
             assets_by_name(api.assets(item["id"]), {name: expected[name] for name in
-                           channel_files(alias)}, rolling=True)
+                           channel_files(alias)}, rolling=True, allow_starter=True)
     if stable["draft"]:
+        assets = remove_starters(api, stable_id, tag, expected, assets, notes=notes)
         for name in sorted(set(expected) - set(assets)):
             # No --clobber on the reserved version. A conflicting retry fails.
             api.upload(tag, directory / name)
@@ -253,7 +296,8 @@ def publish(api, refs, directory, evidence):
         release_id = current["id"]
         require(current["tag_name"] == alias and current["immutable"] is False
                 and current["prerelease"] is False, "Rolling release identity changed")
-        present = assets_by_name(api.assets(release_id), allowed, rolling=True)
+        present = assets_by_name(api.assets(release_id), allowed, rolling=True, allow_starter=True)
+        present = remove_starters(api, release_id, alias, allowed, present, rolling=True)
         for name, identity in allowed.items():
             if not matching(present.get(name), identity):
                 api.upload(alias, directory / name, replace=name in present)

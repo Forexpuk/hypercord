@@ -373,6 +373,16 @@ class FakeReleases:
                             "size": identity["size"], "digest": identity["sha256"]}
         self.writes.append(("upload", tag, path.name, replace))
 
+    def delete_asset(self, asset_id):
+        for release_id, assets in self.files.items():
+            for name, asset in list(assets.items()):
+                if asset.get("id") == asset_id:
+                    assert asset["state"] == "starter" and asset["size"] == 0
+                    del assets[name]
+                    self.writes.append(("delete-starter", release_id, name))
+                    return
+        raise AssertionError("Unknown asset")
+
     def update(self, release_id, values):
         assert self.items[release_id]["draft"] or self.items[release_id]["tag_name"] in pr.CHANNELS
         self.items[release_id].update({k: v for k, v in values.items() if k != "make_latest"})
@@ -429,6 +439,79 @@ class PublicationTests(unittest.TestCase):
         writes = list(self.api.writes)
         self.publish()
         self.assertEqual(self.api.writes, writes)
+
+    def test_retry_empty_starter_in_draft_and_rolling_release(self):
+        name = "HyperCord-win-x64.exe"
+        self.api.fail_upload = name
+        with self.assertRaises(OSError):
+            self.publish()
+        original = copy.deepcopy(self.api.files[1])
+        self.api.files[1][name] = {"id": 71, "name": name, "state": "starter",
+                                   "size": 0, "digest": None}
+        alias = "android-latest"
+        filename = pr.CHANNELS[alias][1]
+        self.api.items[2] = dict(self.api.items[1], id=2, tag_name=alias, draft=False)
+        self.api.files[2] = {filename: {"id": 72, "name": filename, "state": "starter",
+                                        "size": 0, "digest": None}}
+        self.api.fail_upload = None
+        self.publish()
+        self.assertEqual([x for x in self.api.writes if x[0] == "delete-starter"],
+                         [("delete-starter", 1, name), ("delete-starter", 2, filename)])
+        self.assertEqual({key: self.api.files[1][key] for key in original}, original)
+        self.assertFalse(self.api.items[1]["draft"])
+        writes = list(self.api.writes)
+        self.publish()
+        self.assertEqual(self.api.writes, writes)
+
+    def test_starter_changed_on_readback_is_not_deleted(self):
+        from unittest.mock import patch
+        name = "HyperCord-win-x64.exe"
+        self.api.files[1][name] = {"id": 71, "name": name, "state": "starter",
+                                   "size": 0, "digest": None}
+        original_assets = self.api.assets
+        count = 0
+
+        def changed(release_id):
+            nonlocal count
+            count += 1
+            if release_id == 1 and count == 2:
+                identity = rb.file_identity(self.directory / name)
+                self.api.files[1][name].update(state="uploaded", size=identity["size"],
+                                               digest=identity["sha256"])
+            return original_assets(release_id)
+
+        with patch.object(self.api, "assets", side_effect=changed), self.assertRaisesRegex(
+                ce.Invalid, "placeholder changed"):
+            self.publish()
+        self.assertFalse(self.api.writes)
+        self.assertEqual(self.api.files[1][name]["state"], "uploaded")
+        self.publish()
+        self.assertFalse(any(x[0] == "delete-starter" for x in self.api.writes))
+
+    def test_delete_asset_accepts_empty_response_only(self):
+        from unittest.mock import patch
+        api = pr.GitHubReleases()
+        with patch.object(pr, "execute", return_value=b"") as execute:
+            api.delete_asset(71)
+        self.assertIn("DELETE", execute.call_args.args[0])
+        self.assertEqual(execute.call_args.args[0][-1], f"repos/{ce.REPO}/releases/assets/71")
+        with patch.object(pr, "execute", return_value=b"unexpected"), self.assertRaises(ce.Invalid):
+            api.delete_asset(71)
+
+    def test_invalid_starter_and_completed_stable_release_never_deleted(self):
+        name = "HyperCord-win-x64.exe"
+        starter = {"id": 71, "name": name, "state": "starter", "size": 0, "digest": None}
+        for fields in ({"id": True}, {"size": 1}, {"digest": digest("a")}, {"state": "unknown"}):
+            with self.subTest(fields=fields):
+                self.api.files[1][name] = dict(starter, **fields)
+                with self.assertRaises(ce.Invalid):
+                    self.publish()
+                self.assertFalse(self.api.writes)
+        self.api.files[1][name] = starter
+        self.api.items[1].update(draft=False, name=pr.stable_title("v1.2.3"))
+        with self.assertRaises(ce.Invalid):
+            self.publish()
+        self.assertFalse(self.api.writes)
 
     def test_conflicting_stable_asset_and_newer_release_deny_without_writes(self):
         self.api.files[1]["HyperCord-win-x64.exe"] = {

@@ -35,3 +35,9 @@
 
 - Extend independent cleanup to periodic restore fixtures and explicitly close SQLite verification connections. The regression uses actual SQLite/archive bytes and synthetic Docker failures.
 - Full local infrastructure suite: 116 tests passed; root-container STAGE suite: 22 passed; four cleanup tests passed with ResourceWarning treated as an error. Real Docker E2E remains pending.
+
+
+## Incomplete upload retry
+
+- Recover known empty GitHub starter assets left by failed uploads, with fresh identity verification and unchanged stable asset integrity checks. Reject changed or malformed placeholders and incomplete already-published stable releases. Do not mutate release assets concurrently outside the serialized publisher.
+- 25 publication, 120 infrastructure and 21 release automation tests passed; the API tests use synthetic state and no actual release assets were modified.
