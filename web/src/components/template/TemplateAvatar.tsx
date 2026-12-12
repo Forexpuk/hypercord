@@ -27,7 +27,7 @@ function hashString(input: string): number {
 
 export function memberDisplayName(member?: Partial<Member> | null, fallback = "Пользователь"): string {
   if (!member) return fallback;
-  return (member.display_name || member.username || fallback).trim();
+  return member.display_name?.trim() || member.username?.trim() || fallback.trim();
 }
 
 export function memberInitials(name: string): string {

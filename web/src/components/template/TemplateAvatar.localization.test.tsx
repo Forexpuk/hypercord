@@ -23,6 +23,23 @@ describe("TemplateAvatar fallback localization", () => {
     expect(ja.match(/background:[^;]+/)?.[0]).toBe(en.match(/background:[^;]+/)?.[0]);
   });
 
+  it("uses the first nonblank name and the localized fallback for blank members", () => {
+    expect(memberDisplayName({ display_name: "  ", username: " Alice " }, "User")).toBe("Alice");
+    expect(memberDisplayName({ display_name: " Alice ", username: "other" }, "User")).toBe("Alice");
+    expect(memberDisplayName({ display_name: "", username: "Alice" }, "User")).toBe("Alice");
+    expect(memberDisplayName({ display_name: " \t ", username: "  " }, "User")).toBe("User");
+    const member = { display_name: "  ", username: "  " };
+    const en = renderToStaticMarkup(<TemplateAvatar member={member} />);
+    const ja = renderToStaticMarkup(
+      <CoreMessageProvider value={createCoreMessageLookup("ja", { ja: { "workspace.roster.fallback": "利用者" } })}>
+        <TemplateAvatar member={member} />
+      </CoreMessageProvider>,
+    );
+    expect(en).toContain(">US</span>");
+    expect(ja).toContain(">利用</span>");
+    expect(ja.match(/background:[^;]+/)?.[0]).toBe(en.match(/background:[^;]+/)?.[0]);
+  });
+
   it("keeps explicit names and legacy display-name behavior literal", () => {
     expect(memberDisplayName(undefined)).toBe("Пользователь");
     const en = renderToStaticMarkup(<TemplateAvatar name="Alice" />);
