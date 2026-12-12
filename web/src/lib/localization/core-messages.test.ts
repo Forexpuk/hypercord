@@ -4,7 +4,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(693);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(696);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("call.")).sort()).toEqual([
       "call.common.decline",
       "call.common.hide",
@@ -164,8 +164,11 @@ describe("Embedded Core settings catalog", () => {
       "dialogs.pins.count",
       "dialogs.pins.empty",
       "dialogs.pins.footer",
+      "workspace.header.actions",
+      "workspace.header.chatTools",
       "workspace.header.closeMenu",
       "workspace.header.general",
+      "workspace.header.more",
       "workspace.header.openMenu",
       "workspace.header.rightPane",
       "workspace.header.searchChannel",

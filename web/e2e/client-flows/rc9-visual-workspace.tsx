@@ -3,7 +3,8 @@ import { createRoot } from "react-dom/client";
 import { TemplateWorkspace } from "../../src/components/template/TemplateWorkspace";
 import { ADMIN_SESSION, makeWorkspaceProps } from "../../src/components/template/__tests__/workspace-fixture";
 import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
-import { createCoreMessageLookup } from "../../src/lib/localization/core-messages";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "../../src/lib/localization/core-messages";
+import { useTypingIndicator } from "../../src/hooks/useTypingIndicator";
 import type { ChatMessage, Member } from "../../src/lib/chat-types";
 import type { Channel } from "../../src/lib/app-types";
 
@@ -36,12 +37,20 @@ export async function mountRC9VisualWorkspace() {
   const dmMessages: ChatMessage[] = [0,1].map(i=>({...messages[0],message_id:"visual-dm-"+i,channel_id:"dm-"+i,sender_user_id:"visual-"+(i+1),text:i===0?"Чек-лист.txt":"Отчёт прогона.txt"}));
   const props = makeWorkspaceProps({session:{...ADMIN_SESSION,username:"forex"},members,channels,cachedMessages:[...messages,...dmMessages],soundpadEnabled:true});
   const root = createRoot(host);
+  let dispatchTyping: (channel: string, user: string, active: boolean) => void = () => {};
+  let select: (channel: string) => void = () => {};
   function Fixture() {
     const [active,setActive]=useState("general");
-    return <CoreMessageProvider value={createCoreMessageLookup("ru",{})}>
+    const typing = useTypingIndicator();
+    dispatchTyping = typing.handleIncomingTyping;
+    select = setActive;
+    return <CoreMessageProvider value={createCoreMessageLookup("ru",{ru:LEGACY_RUSSIAN})}>
       <TemplateWorkspace {...props} activeChannelId={active} messages={active==="general"?messages:dmMessages.filter(m=>m.channel_id===active)}
+        typingUserIds={typing.getActiveTypingUserIds(active,ADMIN_SESSION.userId)}
         onSelectChannel={setActive} onOpenOrCreateDM={async id=>setActive("dm-"+(id==="visual-1"?0:1))}/>
     </CoreMessageProvider>;
   }
   root.render(<Fixture/>);
+  return { typing: (channel: string, user: string, active: boolean) => dispatchTyping(channel,user,active),
+    select: (channel: string) => select(channel) };
 }

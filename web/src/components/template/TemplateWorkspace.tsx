@@ -581,7 +581,56 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const [filesSelectedMsgId, setFilesSelectedMsgId] = useState<string | null>(null);
   const [pluginsOpen, setPluginsOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const typingNames = [...new Set(typingUserIds)].filter(uid => uid && uid !== session.userId)
+    .map(uid => memberDisplayName(members.find(m => m.user_id === uid), t("dialogs.search.member")));
+  const typingText = typingNames.length ? formatCoreMessage(t, "workspace.history.typing", { names: typingNames.join(", ") }) : "";
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [compactHeader, setCompactHeader] = useState(false);
+  const moreToolsRef = useRef<HTMLDetailsElement | null>(null);
+  const pinsButtonRef = useRef<HTMLButtonElement | null>(null);
+  const closeMoreTools = useCallback((restoreFocus = false) => {
+    const details = moreToolsRef.current;
+    if (!details) return;
+    if (restoreFocus) details.querySelector("summary")?.focus({ preventScroll: true });
+    details.open = false;
+  }, []);
+  useLayoutEffect(() => {
+    const mq = window.matchMedia("(max-width:440px)");
+    const update = () => {
+      const focused = document.activeElement;
+      const details = moreToolsRef.current;
+      if (focused === pinsButtonRef.current || (focused && details?.contains(focused))) {
+        closeMoreTools(true);
+      } else closeMoreTools();
+      setCompactHeader(mq.matches);
+    };
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, [closeMoreTools]);
+  useLayoutEffect(() => {
+    const details = moreToolsRef.current;
+    closeMoreTools(Boolean(details?.open && details.contains(document.activeElement)));
+  }, [activeChannelId, session.userId, session.deviceId, session.token, uiPrefs.layout, closeMoreTools]);
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      const details = moreToolsRef.current;
+      if (details?.open && event.target instanceof Node && !details.contains(event.target)) closeMoreTools();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && moreToolsRef.current?.open) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMoreTools(true);
+      }
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [closeMoreTools]);
   const [gifOpen, setGifOpen] = useState(false);
   const [pinsOpen, setPinsOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -1032,6 +1081,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && !e.repeat && (e.code === "KeyK" || e.key.toLowerCase() === "k")) {
         e.preventDefault();
+        if (moreToolsRef.current?.open) closeMoreTools(true);
         setPaletteOpen((v) => !v);
         return;
       }
@@ -1075,7 +1125,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       window.removeEventListener("resize", onResize);
       window.removeEventListener("hc-native-share-text", onNativeShare);
     };
-  }, [closeCtxMenu, setDraft]);
+  }, [closeCtxMenu, setDraft, closeMoreTools]);
 
   // Derived collections
   const selfMember = useMemo(
@@ -2665,52 +2715,51 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 {displayPeerTitle}
               </span>
             </div>
-            {/* A2 / HC-05 / HC-17: Canonical order люди -> закрепы -> поиск, zero duplicate DM phone button, dynamic aria-expanded */}
-            <div className="tools">
-              <button
-                id="members-toggle"
-                type="button"
-                className="icon"
-                aria-expanded={membersToggleExpanded}
-                aria-controls={
-                  isWideDesktop && uiPrefs.layout === "team"
-                    ? "team-pane"
-                    : isDMChannel
-                      ? "dm-panel-dialog"
-                      : "members-dialog"
-                }
-                aria-label={
-                  isDMChannel
-                    ? membersToggleExpanded
-                      ? t("workspace.dm.hide")
-                      : t("workspace.dm.show")
-                    : membersToggleExpanded
-                      ? t("workspace.roster.hide")
-                      : t("workspace.roster.show")
-                }
-                title={
-                  isDMChannel
-                    ? membersToggleExpanded
-                      ? t("workspace.dm.hide")
-                      : t("workspace.dm.show")
-                    : membersToggleExpanded
-                      ? t("workspace.roster.hide")
-                      : t("workspace.roster.show")
-                }
-                onClick={handleMembersToggle}
-              >
-                <TIcon id="people" />
-              </button>
-              <button
-                type="button"
-                className="icon"
-                aria-label={t("workspace.context.pins")}
-                title={t("workspace.context.pins")}
-                id="ctx-pins-button"
-                onClick={() => setPinsOpen(true)}
-              >
-                <TIcon id="pin" />
-              </button>
+            {/* RC9: group participants and pins, with a disclosure for compact actions. */}
+            <div className="tools" role="group" aria-label={t("workspace.header.actions")}>
+              <div id="chat-tools-group" className="chat-tools-group" role="group" aria-label={t("workspace.header.chatTools")}>
+                <button
+                  id="members-toggle"
+                  type="button"
+                  className="icon"
+                  aria-expanded={membersToggleExpanded}
+                  aria-controls={
+                    isWideDesktop && uiPrefs.layout === "team"
+                      ? "team-pane"
+                      : isDMChannel
+                        ? "dm-panel-dialog"
+                        : "members-dialog"
+                  }
+                  aria-label={
+                    isDMChannel
+                      ? membersToggleExpanded
+                        ? t("workspace.dm.hide")
+                        : t("workspace.dm.show")
+                      : membersToggleExpanded
+                        ? t("workspace.roster.hide")
+                        : t("workspace.roster.show")
+                  }
+                  title={
+                    isDMChannel
+                      ? membersToggleExpanded
+                        ? t("workspace.dm.hide")
+                        : t("workspace.dm.show")
+                      : membersToggleExpanded
+                        ? t("workspace.roster.hide")
+                        : t("workspace.roster.show")
+                  }
+                  onClick={handleMembersToggle}
+                >
+                  <TIcon id="people" />
+                </button>
+                {!compactHeader && (
+                  <button ref={pinsButtonRef} type="button" className="icon"
+                    aria-label={t("workspace.context.pins")} title={t("workspace.context.pins")}
+                    id="ctx-pins-button" onClick={() => setPinsOpen(true)}>
+                    <TIcon id="pin" />
+                  </button>
+                )}
+              </div>
               <button
                 className="icon"
                 type="button"
@@ -2721,6 +2770,24 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
               >
                 <TIcon id="search" />
               </button>
+              <details id="more-tools" ref={moreToolsRef}>
+                <summary className="icon" aria-label={t("workspace.header.more")} title={t("workspace.header.more")}>
+                  <TIcon id="dots" />
+                </summary>
+                <div id="more-menu" role="group" aria-label={t("workspace.header.more")}>
+                  {compactHeader && (
+                    <button ref={pinsButtonRef} type="button" className="icon" id="ctx-pins-button"
+                      aria-label={t("workspace.context.pins")} title={t("workspace.context.pins")}
+                      onClick={() => { closeMoreTools(true); setPinsOpen(true); }}>
+                      <TIcon id="pin" /><span>{t("workspace.context.pins")}</span>
+                    </button>
+                  )}
+                  <button type="button" className="icon" id="chat-more-palette"
+                    onClick={() => { closeMoreTools(true); setPaletteOpen(true); }}>
+                    <TIcon id="pane" /><span>{t("workspace.rail.commands")}</span><kbd aria-hidden="true">Ctrl K</kbd>
+                  </button>
+                </div>
+              </details>
             </div>
           </header>
 
@@ -3265,16 +3332,6 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                   {t("workspace.history.empty")}
                 </div>
               )}
-
-              {typingUserIds.length > 0 && (
-                <div className="date" style={{ margin: "4px 0 0" }}>
-                  {formatCoreMessage(t, "workspace.history.typing", {
-                    names: typingUserIds
-                      .map((uid) => memberDisplayName(members.find((m) => m.user_id === uid), t("dialogs.search.member")))
-                      .join(", "),
-                  })}
-                </div>
-              )}
             </div>
           </div>
 
@@ -3404,6 +3461,12 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                 ))}
               </div>
             )}
+
+            <div id="hc-typing-strip" className={typingText ? "is-visible" : undefined} aria-hidden="true">
+              <span className="typing-dots"><i /><i /><i /></span>
+              <span id="hc-typing-text" title={typingText}>{typingText}</span>
+            </div>
+            <span id="hc-typing-live" role="status" aria-live="polite" aria-atomic="true">{typingText}</span>
 
             <form className="composer" id="composer" onSubmit={(e) => void handleSubmitComposer(e)}>
               {(replyingTo || editingMsg) && (

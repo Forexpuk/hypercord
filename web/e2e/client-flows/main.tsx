@@ -89,7 +89,7 @@ declare global {
     runRC9ComposerLayoutE2E?: (fallback?: boolean, noDynamicViewport?: boolean) => Promise<string[]>;
     runRC9PresentationE2E?: (pointerFixture?: boolean) => Promise<string[]>;
     runRC9StudioLayoutE2E?: (savedHeight?: boolean) => Promise<string[]>;
-    mountRC9VisualWorkspace?: () => Promise<void>;
+    mountRC9VisualWorkspace?: typeof mountRC9VisualWorkspace;
     mountRC9StudioResizeFixture?: () => Promise<void>;
     mountRC9IslandDragFixture?: (accountId?: string, team?: boolean) => Promise<void>;
     unmountClientFlowsFixture?: () => void;
