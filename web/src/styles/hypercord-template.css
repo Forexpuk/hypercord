@@ -362,6 +362,41 @@ html :is(.shell .scroll,.shell .nav-scroll,.roster-list,#team-pane,dialog,dialog
 @media(prefers-reduced-motion:reduce){
  html :is(.shell .scroll,.shell .nav-scroll,.roster-list,#team-pane,dialog,dialog #file-list,dialog .file-preview pre,dialog textarea,.shell .composer textarea,#voice-dialog ul,#message-search-results,#channel-strip){transition:none!important}
 }
+/* RC9: Chromium standard scrollbar properties otherwise override the
+   WebKit pseudo-elements. Keep native thin bars outside this engine and
+   in forced-colors mode. Preserve the existing active/idle thumb palette. */
+@supports selector(::-webkit-scrollbar) {
+ @media (forced-colors:none) {
+  :is(.shell,.shell *,dialog.studio-window,dialog.studio-window *,dialog.media-viewer,dialog.media-viewer *) {
+   scrollbar-width:auto!important;
+   scrollbar-color:auto!important;
+   --hc-scrollbar-size:10px;
+  }
+  :is(.shell,.shell *,dialog.studio-window,dialog.studio-window *,dialog.media-viewer,dialog.media-viewer *)::-webkit-scrollbar {
+   width:calc(var(--hc-scrollbar-size,7px) / 2)!important;
+   height:calc(var(--hc-scrollbar-size,7px) / 2)!important;
+  }
+  :is(.shell,.shell *,dialog.studio-window,dialog.studio-window *,dialog.media-viewer,dialog.media-viewer *)::-webkit-scrollbar-button {
+   display:none!important;
+   width:0!important;
+   height:0!important;
+   min-width:0!important;
+   min-height:0!important;
+  }
+  /* --active-thumb is registered as non-inheriting; bridge its animated
+     value on the scroll container to an inheriting pseudo-element token. */
+  html :is(.shell .scroll,.shell .nav-scroll,.roster-list,#team-pane,dialog,dialog #file-list,dialog .file-preview pre,dialog textarea,.shell .composer textarea,#voice-dialog ul,#message-search-results,#channel-strip,dialog.studio-window[data-layout-window]>.modal) {
+   --hc-active-scrollbar-thumb:var(--active-thumb,transparent);
+  }
+  html :is(.shell .scroll,.shell .nav-scroll,.roster-list,#team-pane,dialog,dialog #file-list,dialog .file-preview pre,dialog textarea,.shell .composer textarea,#voice-dialog ul,#message-search-results,#channel-strip,dialog.studio-window[data-layout-window]>.modal)::-webkit-scrollbar-thumb {
+   background-color:var(--hc-active-scrollbar-thumb,transparent);
+  }
+  dialog.studio-window[data-layout-window]>.modal::-webkit-scrollbar-track {
+   background:transparent;
+  }
+ }
+}
+
 #message-search-dialog{width:min(580px,calc(100% - 24px))}
 #search-scope{color:#b0b0b0;font-size:12px}
 #message-search-form{padding:10px 14px 0}
