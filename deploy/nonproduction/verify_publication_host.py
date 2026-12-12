@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Trusted publication runner: require exact current authorization over pinned SSH."""
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -25,8 +26,15 @@ def make_request(publication, purpose, env):
 
 
 def verify_receipt(receipt, request):
-    require(isinstance(receipt, dict) and type(receipt.get('schema')) is int
-            and receipt == request['request'], 'Current publication receipt mismatch')
+    # Python equality conflates booleans, integers and equal floats. Compare
+    # the complete decoded JSON contract without that numeric coercion.
+    require(isinstance(receipt, dict), 'Current publication receipt mismatch')
+    try:
+        canonical = json.dumps(receipt, sort_keys=True, separators=(',', ':'), allow_nan=False)
+        expected = json.dumps(request['request'], sort_keys=True, separators=(',', ':'), allow_nan=False)
+    except (TypeError, ValueError) as exc:
+        raise Invalid('Invalid publication receipt JSON') from exc
+    require(canonical == expected, 'Current publication receipt mismatch')
 
 
 def verify_host(publication, purpose, env):

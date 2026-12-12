@@ -3,6 +3,8 @@
 # no Docker socket or host networking. Tests real sshd + sudo authorization.
 set -euo pipefail
 [[ -f /.dockerenv && $EUID == 0 && ! -S /var/run/docker.sock ]]
+# Default SSH port is safe only in a dedicated loopback-only namespace.
+[[ "$(ls /sys/class/net)" == lo ]]
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 [[ ! -e /opt/hypercord && ! -e /etc/hypercord ]]
 umask 077
@@ -22,7 +24,9 @@ install -m 440 "$src/hypercord-production-promotion.sudoers" /etc/sudoers.d/hype
 install -m 440 "$src/hypercord-publication-verification.sudoers" /etc/sudoers.d/hypercord-publication-verification
 visudo -c >/dev/null
 ssh-keygen -q -t ed25519 -N '' -f "$work/host"
-printf '[127.0.0.1]:22222 %s\n' "$(cat "$work/host.pub")" > "$work/known_hosts"
+# The disposable network namespace exposes no host port. Use the same
+# default port as the production runner client.
+printf '127.0.0.1 %s\n' "$(cat "$work/host.pub")" > "$work/known_hosts"
 for contour in dev stage; do
   user="hypercord-$contour-deploy"
   useradd --no-create-home --home-dir "/var/lib/$user" --shell /bin/sh "$user"
@@ -100,7 +104,7 @@ with open(sys.argv[2], 'w') as out:
     json.dump(dict(request=request, approval_sha256='sha256:'+'a'*64),out)
 PYTHON
 cat > "$work/sshd_config" <<EOF
-Port 22222
+Port 22
 ListenAddress 127.0.0.1
 HostKey $work/host
 PidFile $work/sshd.pid
@@ -126,7 +130,7 @@ ssh_run() {
   shift 3
   local account="hypercord-$user-deploy"
   if [[ $user == publication ]]; then account=hypercord-publication-verify; fi
-  ssh -F /dev/null -p 22222 -i "$work/$key" -o BatchMode=yes \
+  ssh -F /dev/null -p 22 -i "$work/$key" -o BatchMode=yes \
     -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
     -o UserKnownHostsFile="$work/known_hosts" -o GlobalKnownHostsFile=/dev/null \
     -o ConnectTimeout=2 -o LogLevel=ERROR "$@" "$account@127.0.0.1" "$command"
@@ -257,5 +261,9 @@ denied 'Publication cannot sudo PROD' 'not allowed|a password is required' \
   runuser -u hypercord-publication-verify -- sudo -n /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-production.py </dev/null
 denied 'Publication cannot sudo arbitrary root shell' 'not allowed|a password is required' \
   runuser -u hypercord-publication-verify -- sudo -n /bin/sh -c id
+# Exercise the exact publication runner transport with real sshd, rather
+# than only invoking the gateway manually. The fixture has no Docker daemon;
+# successful authentication must reach the real missing-config refusal.
+python3 -B "$src/tests/publication-runner-ssh-lab.py" "$work" "$src"
 printf 'PASS: actual separate publication SSH identity, fixed observation command and scoped sudo boundaries\n'
 printf 'PASS: actual DEV/STAGE/PROD SSH forced commands, separate keys, scoped sudo and approval denials; approved-shaped requests reach isolated configuration/Docker boundaries\n'

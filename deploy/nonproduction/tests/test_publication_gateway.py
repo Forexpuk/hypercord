@@ -47,6 +47,25 @@ class PublicationGatewayTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(Invalid):
                 verify_receipt(dict(self.receipt, **change), self.request)
 
+    def test_receipt_requires_exact_json_scalar_types(self):
+        import copy
+        for path in (('publication_run_attempt',), ('publication_run_id',),
+                     ('publication','promotion_run_id'), ('publication','schema'),
+                     ('publication','candidate','run_attempt')):
+            with self.subTest(path=path):
+                receipt=copy.deepcopy(self.receipt)
+                parent=receipt
+                for key in path[:-1]:
+                    parent=parent[key]
+                key=path[-1]
+                parent[key]=float(parent[key])
+                with self.assertRaises(Invalid):
+                    verify_receipt(receipt,self.request)
+        receipt=copy.deepcopy(self.receipt)
+        receipt['publication']['schema']=True
+        with self.assertRaises(Invalid):
+            verify_receipt(receipt,self.request)
+
     def test_refuses_wrong_context_and_request(self):
         for field,value in [('GITHUB_WORKFLOW_SHA','b'*40), ('GITHUB_EVENT_NAME','push'), ('GITHUB_WORKFLOW_REF','other'),
                             ('GITHUB_REF','refs/heads/feature'), ('GITHUB_REPOSITORY','other/repo'), ('PUBLICATION_APPROVAL_SHA256','')]:

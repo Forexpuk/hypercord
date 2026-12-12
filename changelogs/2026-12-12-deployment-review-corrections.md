@@ -238,3 +238,7 @@
 ## Restricted publication verification and persistent hold
 - Require fresh independently signed current production authorization through a separate observation-only SSH boundary before both publication jobs. Persistent operator-owned hold fences supported production promotion and maintenance until explicit reconciliation; recreation invalidates previous signatures. No live provisioning or activation.
 - 185 infrastructure, 49 release, 15 version, 14 SARIF, 35 licensing and seven Gitleaks tests passed; actual isolated sshd/sudo suite and complete three-contour Docker E2E passed. Actual configured host/remote publication acceptance remains outstanding.
+
+## Exact publication receipts and runner SSH refusal coverage
+- Refuse JSON scalar-type substitutions in the publication receipt, including nested invocation identities. Extend the isolated SSH suite with the actual runner transport for both publication purposes, host-key and client-identity failures, and pre-transport context refusals.
+- 186 infrastructure and 49 release tests passed; the actual isolated SSH refusal suite passed. Successful integrated verification against running production-like infrastructure remains untested.
