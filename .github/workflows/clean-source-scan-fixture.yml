@@ -1,0 +1,105 @@
+name: Nonrelease clean source scanner fixture
+
+on:
+  push:
+    branches: [test/provenance-fixture-20261212]
+    paths: [.github/workflows/clean-source-scan-fixture.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout actual selected tracked source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 816746fe5f7bc2733cee3e39bace58fcc48904cd
+          persist-credentials: false
+      - name: Confirm exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == 816746fe5f7bc2733cee3e39bace58fcc48904cd && -z "$(git status --porcelain)" ]]
+          mkdir -p "$HOME/go/pkg/mod"
+
+      - name: Scan clean selected source and development dependencies with Trivy
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-cache,dst=/cache" \
+            -w /work \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            fs --config "" --ignorefile "" --cache-dir /cache/trivy --no-progress --include-dev-deps --scanners vuln,misconfig \
+            --pkg-types os,library --severity CRITICAL,HIGH \
+            --ignore-unfixed --exit-code 1 /work
+
+      - name: Generate CycloneDX SBOM including development dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dependency-reports"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-cache,dst=/cache" \
+            --mount "type=bind,src=$RUNNER_TEMP/dependency-reports,dst=/reports" \
+            -w /work \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            fs --config "" --ignorefile "" --cache-dir /cache/trivy --no-progress --include-dev-deps --scanners vuln --pkg-types os,library \
+            --format cyclonedx --output /reports/hypercord-sbom.cdx.json /work
+
+      - name: Generate source SBOM including development dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trivy-cache" "$RUNNER_TEMP/source-sbom"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-cache,dst=/cache" \
+            --mount "type=bind,src=$RUNNER_TEMP/source-sbom,dst=/reports" \
+            -w /work \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            fs --config "" --ignorefile "" --cache-dir /cache/trivy --no-progress --include-dev-deps --scanners vuln --pkg-types os,library \
+            --format cyclonedx --output /reports/hypercord-sbom.cdx.json /work
+
+      - name: Scan Go, npm, Gradle, NuGet and OS package licences with Trivy
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trivy-license-cache" "$RUNNER_TEMP/license-reports" "$HOME/.gradle/caches" "$HOME/.nuget/packages"
+          docker run --rm \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$HOME/go/pkg/mod,dst=/root/go/pkg/mod,readonly" \
+            --mount "type=bind,src=$HOME/.gradle/caches,dst=/root/.gradle/caches,readonly" \
+            --mount "type=bind,src=$HOME/.nuget/packages,dst=/root/.nuget/packages,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-license-cache,dst=/root/.cache" \
+            --mount "type=bind,src=$RUNNER_TEMP/license-reports,dst=/reports" \
+            -w /work \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            fs --config "" --ignorefile "" --no-progress --scanners license --include-dev-deps --pkg-types os,library \
+            --format json --output /reports/trivy-license-report.json /work
+
+      - name: Confirm reports and unchanged source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -z "$(git status --porcelain)" ]]
+          python3 - "$RUNNER_TEMP" <<'PYCODE'
+          import json, sys
+          from pathlib import Path
+          root=Path(sys.argv[1])
+          for name in ('dependency-reports/hypercord-sbom.cdx.json','source-sbom/hypercord-sbom.cdx.json'):
+              doc=json.loads((root/name).read_bytes()); assert doc['bomFormat']=='CycloneDX' and doc['components']
+              print(name, len(doc['components']), 'components')
+          doc=json.loads((root/'license-reports/trivy-license-report.json').read_bytes())
+          assert isinstance(doc,dict) and isinstance(doc.get('Results'),list)
+          print('PASS: actual clean source gate, SBOMs and source-only license report, unchanged checkout')
+          PYCODE
