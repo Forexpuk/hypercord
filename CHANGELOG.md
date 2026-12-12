@@ -98,6 +98,8 @@ Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-1
 - **Web session isolation:** Outbox restoration requires an exact active user/device match; pending entries from another user or device are not restored. The existing send-time ownership check remains in place.
 - No product version bump or release is included.
 
+Storage maintenance: [Durable blob deletion queue, atomic ID reuse and bounded retry behavior](changelogs/2026-12-12-durable-blob-deletion-retries.md) (no product release).
+
 Architecture maintenance: [Stage 0 boundary specification and import guard](changelogs/2026-12-07-architecture-boundaries-stage0.md) (no product release).
 
 ## [2.3.0](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/compare/v2.2.1...v2.3.0) (2026-12-07)
