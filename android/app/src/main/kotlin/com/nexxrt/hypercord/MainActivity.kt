@@ -43,6 +43,9 @@ class MainActivity : AppCompatActivity() {
     companion object {
         @Volatile
         var isScreenVisible = false
+
+        private const val STATE_WEB_PERMISSION_IN_FLIGHT = "hc.web_permission_in_flight"
+        private const val STATE_FILE_CHOOSER_IN_FLIGHT = "hc.file_chooser_in_flight"
     }
 
     private lateinit var webView: WebView
@@ -62,17 +65,44 @@ class MainActivity : AppCompatActivity() {
     private var nativeDownloadToken: String? = null
     @Volatile
     private var inCallActive = false
+    private class PendingWebPermission(
+        val request: PermissionRequest,
+        val approvedResources: Array<String>,
+        val origin: String?,
+        val documentGeneration: Long,
+    )
+
+    private class PendingFileUpload(
+        val callback: ValueCallback<Array<Uri>>,
+        val documentGeneration: Long,
+    )
+
     @Volatile
     private var pendingSharedText: String? = null
-    private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
-    private var pendingWebPermission: PermissionRequest? = null
+    @Volatile
+    private var documentGeneration: Long = 0L
+    private var pendingFileUpload: PendingFileUpload? = null
+    private var pendingWebPermission: PendingWebPermission? = null
+    private var activityResultGate = AndroidActivityResultGate()
+
+    private fun invalidatePendingWebCallbacks() {
+        pendingWebPermission?.request?.deny()
+        pendingWebPermission = null
+        pendingFileUpload?.callback?.onReceiveValue(null)
+        pendingFileUpload = null
+    }
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val cb = fileUploadCallback
-        fileUploadCallback = null
-        if (cb == null) return@registerForActivityResult
+        activityResultGate.finishFileChooser()
+        val pending = pendingFileUpload
+        pendingFileUpload = null
+        if (pending == null) return@registerForActivityResult
+        if (pending.documentGeneration != documentGeneration || !isTrustedAppPage) {
+            pending.callback.onReceiveValue(null)
+            return@registerForActivityResult
+        }
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val data = result.data!!
             val uris = mutableListOf<Uri>()
@@ -81,28 +111,63 @@ class MainActivity : AppCompatActivity() {
                     uris.add(clip.getItemAt(i).uri)
                 }
             } ?: data.data?.let { uris.add(it) }
-            cb.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+            pending.callback.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
         } else {
-            cb.onReceiveValue(null)
+            pending.callback.onReceiveValue(null)
         }
     }
 
+    // Initial app permissions and WebView-originated permission requests must not
+    // share an ActivityResultLauncher: their results have different authorization
+    // contexts and must never consume each other's pending WebView request.
+    private val initialPermsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { }
+
     private val runtimePermsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { grantResults ->
-        pendingWebPermission?.let { req ->
-            pendingWebPermission = null
-            if (grantResults.isNotEmpty() && grantResults.values.all { it }) {
-                req.grant(req.resources)
-            } else {
-                req.deny()
-            }
+    ) {
+        activityResultGate.finishWebPermissionRequest()
+        val pending = pendingWebPermission ?: return@registerForActivityResult
+        pendingWebPermission = null
+        if (!AndroidPermissionPolicy.isCallbackContextValid(
+                expectedGeneration = pending.documentGeneration,
+                currentGeneration = documentGeneration,
+                isTrustedAppPage = isTrustedAppPage,
+                origin = pending.origin,
+                configuredServerUrl = configuredServerUrl,
+            )
+        ) {
+            pending.request.deny()
+            return@registerForActivityResult
+        }
+        val hasAudio = ContextCompat.checkSelfPermission(
+            this@MainActivity,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCamera = ContextCompat.checkSelfPermission(
+            this@MainActivity,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        val grantable = AndroidPermissionPolicy.filterGrantedResources(
+            approvedResources = pending.approvedResources,
+            hasAudioPermission = hasAudio,
+            hasCameraPermission = hasCamera,
+        )
+        if (grantable.isNotEmpty()) {
+            pending.request.grant(grantable)
+        } else {
+            pending.request.deny()
         }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activityResultGate = AndroidActivityResultGate(
+            webPermissionRequestInFlight = savedInstanceState?.getBoolean(STATE_WEB_PERMISSION_IN_FLIGHT) ?: false,
+            fileChooserInFlight = savedInstanceState?.getBoolean(STATE_FILE_CHOOSER_IN_FLIGHT) ?: false,
+        )
         isScreenVisible = true
         CallNotificationService.dismiss(this)
         NotificationHelper.ensureChannels(this)
@@ -133,6 +198,8 @@ class MainActivity : AppCompatActivity() {
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                documentGeneration++
+                invalidatePendingWebCallbacks()
                 // JavascriptInterface calls run on a background thread. Keep this state
                 // updated on the WebView thread instead of reading WebView.url in the bridge.
                 webAuthnAssociationGeneration++
@@ -181,26 +248,64 @@ class MainActivity : AppCompatActivity() {
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread {
-                    if (!AndroidUrlPolicy.isTrustedAppPage(request.origin?.toString(), configuredServerUrl)) {
+                    val originStr = request.origin?.toString()
+                    if (!isTrustedAppPage ||
+                        !AndroidUrlPolicy.isTrustedAppPage(originStr, configuredServerUrl)
+                    ) {
+                        request.deny()
+                        return@runOnUiThread
+                    }
+                    val approved = AndroidPermissionPolicy.filterAllowedResources(request.resources)
+                    if (approved.isEmpty()) {
                         request.deny()
                         return@runOnUiThread
                     }
                     val needed = mutableListOf<String>()
-                    if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
-                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                    if (approved.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) != PackageManager.PERMISSION_GRANTED
                     ) {
                         needed.add(Manifest.permission.RECORD_AUDIO)
                     }
-                    if (request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
-                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+                    if (approved.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.CAMERA,
+                        ) != PackageManager.PERMISSION_GRANTED
                     ) {
                         needed.add(Manifest.permission.CAMERA)
                     }
                     if (needed.isEmpty()) {
-                        request.grant(request.resources)
+                        request.grant(approved)
                     } else {
-                        pendingWebPermission = request
-                        runtimePermsLauncher.launch(needed.toTypedArray())
+                        if (!activityResultGate.tryBeginWebPermissionRequest()) {
+                            request.deny()
+                            return@runOnUiThread
+                        }
+                        pendingWebPermission?.request?.deny()
+                        pendingWebPermission = PendingWebPermission(
+                            request = request,
+                            approvedResources = approved,
+                            origin = originStr,
+                            documentGeneration = documentGeneration,
+                        )
+                        try {
+                            runtimePermsLauncher.launch(needed.toTypedArray())
+                        } catch (_: Exception) {
+                            pendingWebPermission = null
+                            activityResultGate.finishWebPermissionRequest()
+                            request.deny()
+                        }
+                    }
+                }
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                runOnUiThread {
+                    if (request == null || pendingWebPermission?.request === request) {
+                        pendingWebPermission = null
                     }
                 }
             }
@@ -210,15 +315,26 @@ class MainActivity : AppCompatActivity() {
                 filePathCallback: ValueCallback<Array<Uri>>,
                 fileChooserParams: FileChooserParams
             ): Boolean {
-                fileUploadCallback?.onReceiveValue(null)
-                fileUploadCallback = filePathCallback
-                val intent = fileChooserParams.createIntent()
+                if (!isTrustedAppPage || !activityResultGate.tryBeginFileChooser()) {
+                    // We completed this callback ourselves; returning false would
+                    // ask WebView to perform its default completion as well.
+                    filePathCallback.onReceiveValue(null)
+                    return true
+                }
+                pendingFileUpload?.callback?.onReceiveValue(null)
+                pendingFileUpload = PendingFileUpload(
+                    callback = filePathCallback,
+                    documentGeneration = documentGeneration,
+                )
                 return try {
+                    val intent = fileChooserParams.createIntent()
                     fileChooserLauncher.launch(intent)
                     true
                 } catch (_: Exception) {
-                    fileUploadCallback = null
-                    false
+                    pendingFileUpload = null
+                    activityResultGate.finishFileChooser()
+                    filePathCallback.onReceiveValue(null)
+                    true
                 }
             }
         }
@@ -439,7 +555,7 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {
-            runtimePermsLauncher.launch(missing.toTypedArray())
+            initialPermsLauncher.launch(missing.toTypedArray())
         }
     }
 
@@ -491,7 +607,15 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_WEB_PERMISSION_IN_FLIGHT, activityResultGate.webPermissionRequestInFlight)
+        outState.putBoolean(STATE_FILE_CHOOSER_IN_FLIGHT, activityResultGate.fileChooserInFlight)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
+        documentGeneration++
+        invalidatePendingWebCallbacks()
         webAuthnAssociationGeneration++
         isScreenVisible = false
         isTrustedAppPage = false
