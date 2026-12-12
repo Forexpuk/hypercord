@@ -11,7 +11,7 @@ export function inventoryCyrillicCandidates(root) {
     for (const entry of readdirSync(directory, {withFileTypes: true})) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) { walk(path); continue; }
-      if (!entry.isFile() || !/\.(?:[cm]?[jt]sx?|css|json)$/u.test(entry.name) || /\.(?:test|spec)\.|\.d\.ts$/u.test(entry.name)) continue;
+      if (!entry.isFile() || !/\.(?:[cm]?[jt]sx?|css|json)$/u.test(entry.name) || (entry.name.includes(".test.") || entry.name.includes(".spec.") || entry.name.endsWith(".d.ts"))) continue;
       const name = relative(root, path).split(sep).join("/");
       if (name === "lib/localization/core-messages.ts") continue;
       const lines = [];

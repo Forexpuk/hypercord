@@ -198,3 +198,7 @@
 ## CodeQL SARIF gate correctness
 - Correct query-pack extension rule resolution and fail-closed report validation. Require all four successful language reports, strict archive digest verification and exact release-attempt artifacts; log counts without duplicating finding details. Existing threshold, queries and scanner unchanged.
 - 12 SARIF, 171 infrastructure, 45 release/signing/OCI, 35 licensing and seven Gitleaks tests passed. Reprocessing two actual hosted SARIF sets exposes six previously uncounted high-severity scanner findings per run. Review and remediation required before merge. No historical admission or real release.
+
+## Web CodeQL remediation
+- Harden package notice/manifest file custody; preserve localization filename selection without ambiguous regex; parse media-preview URL components and restrict provider-specific classification. Four web results addressed in code, no findings suppressed. Android findings remain open.
+- Nine license inventory, 630 web unit, 57 Node security, 35 licensing policy tests, typecheck, production build, real license collection and 178 Firefox client-flow checks passed. Exact-head CodeQL clearance remains pending.

@@ -14,6 +14,8 @@ describe("Core localization candidate inventory", () => {
       write("modules/widget.ts", "const label = 'Привет';\n");
       write("components/z.test.tsx", "Привет");
       write("components/z.spec.ts", "Привет");
+      write("components/z.spec.extra.ts", "Привет");
+      write("components/z.test.extra.tsx", "Привет");
       write("components/z.d.ts", "Привет");
       write("lib/localization/core-messages.ts", "Привет");
       write("components/README.md", "Привет");

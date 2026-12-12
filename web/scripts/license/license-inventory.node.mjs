@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -63,6 +63,21 @@ test("manifest mismatch and symlinked notice are rejected", (t) => {
   const outside = path.join(data.root, "outside.txt"); writeFileSync(outside, "outside");
   symlinkSync(outside, license);
   assert.throws(() => collect(data), /symlinked notice/);
+});
+
+test("oversized notice and symlinked package manifest are refused", (t) => {
+  const data = fixture(); t.after(() => rmSync(data.root, { recursive: true, force: true }));
+  const dir = path.join(data.root, "node_modules/next");
+  const notice = path.join(dir, "LICENSE");
+  truncateSync(notice, 16 * 1024 * 1024 + 1);
+  assert.throws(() => collect(data), /oversized notice/);
+  writeFileSync(notice, "MIT notice");
+  const manifest = path.join(dir, "package.json");
+  const outside = path.join(data.root, "outside-manifest.json");
+  writeFileSync(outside, readFileSync(manifest));
+  rmSync(manifest);
+  symlinkSync(outside, manifest);
+  assert.throws(() => collect(data), /unsafe package manifest|ELOOP/);
 });
 
 test("licence metadata disagreement is rejected", (t) => {

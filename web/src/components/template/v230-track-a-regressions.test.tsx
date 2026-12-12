@@ -333,6 +333,31 @@ describe("v2.3.0 Track A regressions (permissions & immutable system call-ended 
     expect(previewSlice).not.toContain("100%");
   });
 
+  it("does not classify ordinary links by media-provider text in their path", () => {
+    const url = "https://example.invalid/media.giphy.com/media/fixture";
+    const html = renderToStaticMarkup(<MarkdownMessage text={url} token="" />);
+    expect(html).toContain(`href="${url}"`);
+    expect(html).not.toContain(`src="${url}"`);
+  });
+
+  it("preserves supported provider previews and GIF paths", () => {
+    for (const url of ["https://media3.giphy.com/media/fixture", "https://media.tenor.com/fixture", "https://example.invalid/fixture.GIF?size=small"]) {
+      const html = renderToStaticMarkup(<MarkdownMessage text={url} token="" />);
+      expect(html).toContain(`src="${url}"`);
+    }
+  });
+
+  it("requires a supported YouTube host and a complete video identifier", () => {
+    for (const url of ["https://example.invalid/youtube.com/watch?v=dQw4w9WgXcQ", "https://youtu.be/dQw4w9WgXcQextra"]) {
+      const html = renderToStaticMarkup(<MarkdownMessage text={url} token="" />);
+      expect(html).not.toContain("img.youtube.com/vi/");
+    }
+    for (const url of ["https://youtu.be/dQw4w9WgXcQ", "https://www.youtube.com/shorts/dQw4w9WgXcQ", "https://m.youtube.com/watch?feature=share&v=dQw4w9WgXcQ"]) {
+      const html = renderToStaticMarkup(<MarkdownMessage text={url} token="" />);
+      expect(html).toContain("https://img.youtube.com/vi/dQw4w9WgXcQ/hqdefault.jpg");
+    }
+  });
+
   it("renders YouTube preview card cleanly in MarkdownMessage", () => {
     const html = renderToStaticMarkup(
       <MarkdownMessage text="https://www.youtube.com/watch?v=dQw4w9WgXcQ" token="tok" />,
