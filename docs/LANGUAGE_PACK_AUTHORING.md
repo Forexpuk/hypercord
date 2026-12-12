@@ -4,7 +4,7 @@ HyperCord ships with embedded **English (`en`)** as the built-in fallback locale
 
 ## 1. Schema (v1)
 
-A language pack is a single UTF-8 JSON file (no BOM, maximum 512 KiB) with the following fields:
+A language pack is a single UTF-8 JSON file (no BOM) with the following fields. Both the uploaded file and its canonical serialized UTF-8 representation must fit within 512 KiB (524,288 bytes). The validator checks both sizes; locale normalization and JSON escaping can change the serialized size.
 
 ```json
 {

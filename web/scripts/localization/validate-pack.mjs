@@ -573,6 +573,9 @@ export function validateLanguagePackBuffer(rawBytes, opts = {}) {
     messages: sortedMessages,
   };
   const canonicalJson = marshalCanonicalJSON(canonicalDoc);
+  if (Buffer.byteLength(canonicalJson, "utf8") > MAX_PACK_BYTES) {
+    return { ok: false, errors: [`canonical language pack exceeds maximum size of ${MAX_PACK_BYTES} bytes`] };
+  }
   const contentDigest = crypto.createHash("sha256").update(canonicalJson, "utf8").digest("hex");
   const translatedKeys = Object.keys(sortedMessages).length;
   const referenceKeys = reference ? Object.keys(reference).length : 0;

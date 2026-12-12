@@ -17,7 +17,7 @@ import (
 const (
 	// PackSchemaVersion is the v1 data-only language-pack schema version.
 	PackSchemaVersion = 1
-	// MaxPackBytes caps raw language-pack JSON uploads at 512 KiB.
+	// MaxPackBytes caps both raw and canonical language-pack JSON at 512 KiB.
 	MaxPackBytes = 512 * 1024
 	// MaxMessageCount caps the number of message entries in a single catalog.
 	MaxMessageCount = 5000
@@ -253,6 +253,9 @@ func ParseAndValidatePack(raw []byte, reference map[string]string, requiredCoreS
 	canonicalJSON, err := json.Marshal(canonicalDoc)
 	if err != nil {
 		return nil, fmt.Errorf("marshal canonical pack: %w", err)
+	}
+	if len(canonicalJSON) > MaxPackBytes {
+		return nil, fmt.Errorf("canonical language pack exceeds maximum size of %d bytes", MaxPackBytes)
 	}
 	sum := sha256.Sum256(canonicalJSON)
 

@@ -12,6 +12,14 @@ export const MAX_CACHED_CATALOG_ENTRIES = 4;
 
 const CACHE_PREFIX = "hc_loc_v1:";
 
+// Storage strings use UTF-16 code units, but catalog admission and download
+// use UTF-8 bytes. Avoid allocating for obviously oversized strings first.
+function boundedUtf8(raw: string | null): Uint8Array | null {
+  if (!raw || raw.length > MAX_CACHED_CATALOG_BYTES) return null;
+  const bytes = new TextEncoder().encode(raw);
+  return bytes.byteLength <= MAX_CACHED_CATALOG_BYTES ? bytes : null;
+}
+
 export interface ServerLanguagePackMeta {
   readonly locale: string;
   readonly package_id: string;
@@ -297,7 +305,8 @@ export class LocalizationCatalogClient {
         packs: compatiblePacks,
         active_locale: resolution.effectiveLocale,
         active_digest: activeDigest,
-        active_messages: activeCatalog ? { ...activeCatalog } : null,
+        // Catalog content already lives in the digest-keyed cache.
+        active_messages: null,
         saved_at: Date.now(),
       });
       this.emit(next);
@@ -359,8 +368,9 @@ export class LocalizationCatalogClient {
 
     // 1. Check bounded account/instance-scoped cache and verify digest before use.
     const cachedRaw = this.readStorage(cKey);
-    if (cachedRaw && cachedRaw.length <= MAX_CACHED_CATALOG_BYTES) {
-      const digest = await this.sha256Hex(new TextEncoder().encode(cachedRaw));
+    const cachedBytes = boundedUtf8(cachedRaw);
+    if (cachedRaw && cachedBytes) {
+      const digest = await this.sha256Hex(cachedBytes);
       if (!isCurrent()) return null;
       if (digest === expectedDigest) {
         const msgs = parseVerifiedMessages(cachedRaw);
@@ -402,7 +412,7 @@ export class LocalizationCatalogClient {
   private async applyOfflineFallback(origin: string, account: string, isCurrent: () => boolean): Promise<LocalizationClientState> {
     if (!isCurrent()) return this.state;
     const raw = this.readStorage(scopeKey(origin, account));
-    if (!raw || raw.length > MAX_CACHED_CATALOG_BYTES) return this.state;
+    if (!raw || !boundedUtf8(raw)) return this.state;
     try {
       const snap = JSON.parse(raw) as CachedSnapshotPayload;
       if (typeof snap.revision !== "number" || snap.revision < this.state.revision) {
@@ -426,6 +436,7 @@ export class LocalizationCatalogClient {
         const cachedDigest = typeof snap.active_digest === "string" ? snap.active_digest.toLowerCase() : "";
         const cacheKey = meta && catalogKey(origin, account, meta.locale, expectedDigest);
         const cachedPack = cacheKey ? this.readStorage(cacheKey) : null;
+        const cachedPackBytes = boundedUtf8(cachedPack);
 
         // Never activate the duplicated active_messages snapshot. Re-read the
         // canonical pack bytes from the digest-keyed cache and verify them before
@@ -435,9 +446,9 @@ export class LocalizationCatalogClient {
           snap.active_locale === resolved.effectiveLocale &&
           cachedDigest === expectedDigest &&
           cachedPack &&
-          cachedPack.length <= MAX_CACHED_CATALOG_BYTES
+          cachedPackBytes
         ) {
-          const actualDigest = await this.sha256Hex(new TextEncoder().encode(cachedPack));
+          const actualDigest = await this.sha256Hex(cachedPackBytes);
           if (!isCurrent()) return this.state;
           if (actualDigest === expectedDigest) {
             const messages = parseVerifiedMessages(cachedPack);
@@ -478,7 +489,7 @@ export class LocalizationCatalogClient {
 
   private writeSnapshot(origin: string, account: string, payload: CachedSnapshotPayload): void {
     const raw = JSON.stringify(payload);
-    if (raw.length <= MAX_CACHED_CATALOG_BYTES) {
+    if (boundedUtf8(raw)) {
       this.writeStorage(scopeKey(origin, account), raw);
     }
   }

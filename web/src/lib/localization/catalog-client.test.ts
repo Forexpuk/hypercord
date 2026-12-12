@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
   LocalizationCatalogClient,
+  MAX_CACHED_CATALOG_BYTES,
   type FetchLike,
   type ServerLanguagePackMeta,
   type StorageLike,
@@ -349,6 +350,44 @@ describe("LOC-04 LocalizationCatalogClient", () => {
     await failed;
     expect((await later).resolution.effectiveLocale).toBe("en");
     expect(writes).toEqual(["ja", ""]);
+  });
+
+  it.each(["a", "語"])("keeps an exact-limit catalog cacheable and usable offline (%s)", async (character) => {
+    const storage = new MemoryStorage();
+    const messages = Object.fromEntries(Array.from({ length: 512 }, (_, index) => [`example.entry.${index}`, "Translation"]));
+    let remaining = MAX_CACHED_CATALOG_BYTES - Buffer.byteLength(makePack("ja", messages).raw);
+    const width = Buffer.byteLength(character);
+    for (const key of Object.keys(messages)) {
+      const count = Math.min(1000, Math.floor(remaining / width));
+      messages[key] += character.repeat(count);
+      remaining -= count * width;
+    }
+    expect(remaining).toBeLessThan(width);
+    messages["example.entry.511"] += "a".repeat(remaining);
+    const pack = makePack("ja", messages);
+    expect(Buffer.byteLength(pack.raw)).toBe(MAX_CACHED_CATALOG_BYTES);
+    let online = true;
+    const fetchImpl: FetchLike = async (url) => {
+      if (!online) throw new Error("offline");
+      return new Response(url.endsWith("/inventory")
+        ? JSON.stringify({ revision: 1, server_default: "ja", packs: [pack.meta], user_preference: "" })
+        : pack.raw);
+    };
+    const client = new LocalizationCatalogClient({ fetchImpl, storage, sha256Hex });
+    client.setSession("https://example.test", "alice", "test-session");
+    const state = await client.sync();
+    expect(state.activeCatalog).toEqual(messages);
+    expect(state.activeDigest).toBe(pack.digest);
+    expect(storage.keys().length).toBe(2);
+    const snapshotKey = storage.keys().find((key) => key.includes(":snap:"))!;
+    expect(JSON.parse(storage.getItem(snapshotKey)!).active_messages).toBeNull();
+    online = false;
+    const offline = new LocalizationCatalogClient({ fetchImpl, storage, sha256Hex });
+    offline.setSession("https://example.test", "alice", "test-session");
+    const restored = await offline.sync();
+    expect(restored.offlineFallback).toBe(true);
+    expect(restored.activeDigest).toBe(pack.digest);
+    expect(restored.activeCatalog).toEqual(messages);
   });
 
   it("uses verified offline snapshot on network error and evicts revoked packs on reconnect", async () => {

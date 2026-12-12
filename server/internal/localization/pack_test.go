@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -237,6 +238,53 @@ func TestParseAndValidatePackSuccessAndDigestDeterminism(t *testing.T) {
 	}
 	if got := sha256.Sum256(packA.CanonicalJSON()); hex.EncodeToString(got[:]) != originalDigest {
 		t.Fatal("canonical JSON no longer matches the validated content digest")
+	}
+}
+
+// Exercise byte-size parity using ordinary catalog data and an existing BCP 47 alias.
+func TestCanonicalPackByteLimit(t *testing.T) {
+	doc := PackDocument{SchemaVersion: 1, PackageID: "community.example", Version: "1.0.0", Locale: "sr-Latn", DisplayName: "Srpski", Direction: "ltr", CoreSchemaVersion: 1, LocalOrigin: true, Messages: map[string]string{}}
+	for i := 0; i < 512; i++ {
+		doc.Messages[fmt.Sprintf("example.entry.%03d", i)] = "Primer prevoda."
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remaining := MaxPackBytes - len(raw)
+	for i := 0; i < 512 && remaining > 0; i++ {
+		key := fmt.Sprintf("example.entry.%03d", i)
+		n := min(remaining, 1000)
+		doc.Messages[key] += strings.Repeat("a", n)
+		remaining -= n
+	}
+	if remaining != 0 {
+		t.Fatal("could not construct exact-size fixture")
+	}
+	for _, extra := range []int{0, 1} {
+		t.Run(fmt.Sprintf("extra_%d", extra), func(t *testing.T) {
+			doc.Locale = "sr-Latn"
+			if extra == 1 {
+				doc.Messages["example.entry.511"] += "a"
+			}
+			canonical, err := json.Marshal(doc)
+			if err != nil || len(canonical) != MaxPackBytes+extra {
+				t.Fatalf("fixture canonical length %d: %v", len(canonical), err)
+			}
+			doc.Locale = "sh"
+			raw, err := json.Marshal(doc)
+			if err != nil || len(raw) > MaxPackBytes {
+				t.Fatalf("fixture raw length %d: %v", len(raw), err)
+			}
+			pack, err := ParseAndValidatePack(raw, nil, PackSchemaVersion)
+			if extra == 0 {
+				if err != nil || !bytes.Equal(pack.CanonicalJSON(), canonical) {
+					t.Fatalf("exact-limit catalog rejected or changed: %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), "canonical") {
+				t.Fatalf("expected canonical-size rejection, got %v", err)
+			}
+		})
 	}
 }
 

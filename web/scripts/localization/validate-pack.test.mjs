@@ -28,6 +28,30 @@ describe("LOC-08 language-pack validator CLI & library", () => {
     expect(res2.contentDigest).toBe(res.contentDigest);
   });
 
+  it("enforces the canonical UTF-8 byte limit while preserving the existing alias digest format", () => {
+    const doc = {schema_version: 1, package_id: "community.example", version: "1.0.0", locale: "sr-Latn", display_name: "Srpski", direction: "ltr", core_schema_version: 1, local_origin: true, messages: {}};
+    for (let i=0; i<512; i++) doc.messages[`example.entry.${String(i).padStart(3,"0")}`] = "Primer prevoda.";
+    let remaining = MAX_PACK_BYTES - Buffer.byteLength(JSON.stringify(doc));
+    for (const key of Object.keys(doc.messages)) {
+      const n = Math.min(remaining, 1000);
+      doc.messages[key] += "a".repeat(n);
+      remaining -= n;
+    }
+    expect(remaining).toBe(0);
+    const canonical = JSON.stringify(doc);
+    expect(Buffer.byteLength(canonical)).toBe(MAX_PACK_BYTES);
+    doc.locale = "sh";
+    const accepted = validateLanguagePackBuffer(Buffer.from(JSON.stringify(doc)));
+    expect(accepted.ok).toBe(true);
+    expect(accepted.canonicalJson).toBe(canonical);
+    doc.messages["example.entry.511"] += "a";
+    const raw = Buffer.from(JSON.stringify(doc));
+    expect(raw.byteLength).toBeLessThanOrEqual(MAX_PACK_BYTES);
+    const rejected = validateLanguagePackBuffer(raw);
+    expect(rejected.ok).toBe(false);
+    expect(rejected.errors.join(" ")).toContain("canonical");
+  });
+
   it("rejects UTF-8 BOM, oversize, duplicate keys, en override, bidi injection, and placeholder mismatch", () => {
     const base = JSON.parse(fs.readFileSync(EXAMPLE_PACK, "utf8"));
 
