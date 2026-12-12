@@ -2,6 +2,8 @@
 
 Security maintenance: [WebSocket live client access](changelogs/2026-12-12-ws-live-client-access.md) (no product release).
 
+Security: [Strict server startup configuration validation](changelogs/2026-12-12-strict-startup-config.md).
+
 Android security maintenance: [WebView callback ownership and stale ActivityResult fencing](changelogs/2026-12-12-android-webview-callback-ownership.md) (no product release).
 
 Security: [Offline DM push audience and metadata minimization](changelogs/2026-12-12-offline-dm-push-acl.md).
