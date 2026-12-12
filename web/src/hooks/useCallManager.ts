@@ -51,7 +51,7 @@ import {
 import {
   IncomingFileP2PRateLimiter,
   appendBoundedIceCandidate,
-  trackBoundedRemoteSeq,
+  authenticateAndTrackIncomingSignal,
   validateIncomingFileP2POffer,
   type IncomingFileP2PConsent,
 } from "@/lib/p2p-signal-guard";
@@ -2649,26 +2649,24 @@ export function useCallManager({
 
   const handleIncomingCallSignal = useCallback(
     (p: Record<string, unknown>, sess: SessionData) => {
-      const epochs = Object.keys(sess.bundle.room_keys).map(Number).sort((a, b) => b - a);
-      if (epochs.length === 0) return;
       const callId = String(p.call_id || "");
       const fromDev = String(p.from_device_id || "");
       const fromUser = String(p.from_user_id || "");
       const seq = Number(p.seq || 0);
-      if (fromDev === sess.deviceId) return;
-      const key = `${callId}:${fromDev}`;
-      if (!trackBoundedRemoteSeq(lastRemoteSeqRef.current, key, seq)) return;
-
-      let msg: Record<string, unknown> | null = null;
-      for (const ep of epochs) {
-        try {
-          const rk = b64uDecode(sess.bundle.room_keys[String(ep)]);
-          msg = decryptSignal(rk, callId, fromDev, seq, String(p.blob), String(p.nonce));
-          break;
-        } catch {}
-      }
-      if (!msg) return;
-      const decMsg = msg;
+      const auth = authenticateAndTrackIncomingSignal({
+        roomKeys: sess.bundle.room_keys,
+        selfDeviceId: sess.deviceId,
+        callId,
+        fromDeviceId: fromDev,
+        seq,
+        blob: String(p.blob || ""),
+        nonce: String(p.nonce || ""),
+        seqStore: lastRemoteSeqRef.current,
+        decrypt: (rkB64, cid, fDev, s, blob, nonce) =>
+          decryptSignal(b64uDecode(rkB64), cid, fDev, s, blob, nonce),
+      });
+      if (!auth) return;
+      const decMsg = auth.msg;
 
       signalQueueRef.current = signalQueueRef.current.then(async () => {
         try {
