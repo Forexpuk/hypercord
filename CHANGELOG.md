@@ -20,7 +20,7 @@ Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-1
 
 ## Unreleased
 
-- **modules:** serialize enable transitions, make repeated enable idempotent, reject uninstall during an in-flight enable, and revoke partial EventBus subscriptions on every failed enable path, including persistence failure. Cleanup no longer depends on `OnDisable` succeeding. See [module lifecycle failure cleanup](changelogs/2026-12-12-module-enable-failure-cleanup.md).
+- **modules:** serialize enable transitions, make repeated enable idempotent, reject uninstall during an in-flight enable, and revoke partial EventBus subscriptions on every failed enable path, including persistence failure. Enable-failure cleanup no longer depends on `OnDisable` succeeding; disable revocation, KV and webhook admission checks are also updated. See [module lifecycle failure cleanup](changelogs/2026-12-12-module-enable-failure-cleanup.md).
 
 Architecture maintenance: [Stage 0 boundary specification and import guard](changelogs/2026-12-07-architecture-boundaries-stage0.md) (no product release).
 
