@@ -703,9 +703,14 @@ manager uses the versioned GitHub workflow dispatch API (`2026-03-10`) to
 obtain the exact returned run ID, passes the reserved source SHA and checks
 that run's repository, workflow, branch, source and initial attempt before
 and after waiting for success. It does not discover a release run by scanning
-recent runs. The release validates the tag and optional expected source
-before running its reusable CI/Security jobs. The current provenance contract
-still requires release source SHA to equal the main workflow dispatch SHA.
+recent runs. Before dispatch, the manager checks the authenticated current
+main ref against the reserved commit; a known mismatch stops without sending
+a candidate dispatch. The returned run ID is recorded for diagnosis even
+if subsequent admission fails. The preflight is not atomic with dispatch,
+so the exact run identity checks remain mandatory. The release validates
+its actual checkout, canonical tag and optional expected source before
+running reusable CI/Security jobs. The current provenance contract still
+requires release source SHA to equal the main workflow dispatch SHA.
 If main advances beyond the reserved tag, the release fails closed. Historical
 source support remains a separate protocol migration; never move the immutable
 version tag or weaken the source/signer identity checks to retry it.

@@ -111,6 +111,15 @@ jobs:
             exit 1
           fi
 
+          # Avoid dispatching a known incompatible historical source. This
+          # is only a preflight: main can advance between GET and POST, so
+          # the exact returned run identity and release admission still bind it.
+          main_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main")"
+          jq -e --arg sha "$tag_sha" '.ref == "refs/heads/main" and .object.type == "commit" and .object.sha == $sha' <<<"$main_ref" >/dev/null || {
+            echo '::error::Reserved release commit no longer matches main. Preserve the draft/tag; historical-source admission is not supported by this workflow.'
+            exit 1
+          }
+
           # Ask the versioned dispatch API for the exact run identity rather
           # than discovering an unrelated concurrent run by time or main SHA.
           response="$(jq -nc --arg tag "$RELEASE_TAG" --arg sha "$tag_sha" \
@@ -119,6 +128,7 @@ jobs:
               "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches" --input -)"
           run_id="$(jq -er '.workflow_run_id | select(type == "number" and . > 0 and floor == .)' <<<"$response")"
           [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
+          echo "Dispatched release workflow run $run_id; admission verification pending."
           run=''
           for _ in $(seq 1 60); do
             if run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" 2>/dev/null)" && [[ -n "$run" ]]; then

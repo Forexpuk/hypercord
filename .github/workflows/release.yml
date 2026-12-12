@@ -55,8 +55,9 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::Release workflows must be dispatched from main.'; exit 1; }
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || { echo '::error::Release checkout differs from the trusted dispatch commit.'; exit 1; }
           release_tag="${REQUESTED_TAG:-}"
-          [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Expected a canonical vMAJOR.MINOR.PATCH tag.'; exit 1; }
+          [[ "$release_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo '::error::Expected a canonical vMAJOR.MINOR.PATCH tag.'; exit 1; }
           release_sha="$(git rev-parse "refs/tags/$release_tag^{commit}")"
           if [[ -n "${EXPECTED_SOURCE_SHA:-}" ]]; then
             [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$release_sha" == "$EXPECTED_SOURCE_SHA" ]] || {

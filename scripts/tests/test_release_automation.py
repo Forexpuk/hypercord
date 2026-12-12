@@ -33,6 +33,11 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             later_sha = git('rev-parse', 'HEAD')
             output = repo / 'output'
             env = dict(os.environ, GITHUB_REF='refs/heads/main', REQUESTED_TAG='v1.2.3', GITHUB_OUTPUT=str(output))
+            mismatch = subprocess.run(['bash', '-c', script], cwd=repo,
+                env=dict(env, GITHUB_SHA=release_sha), capture_output=True, text=True)
+            self.assertNotEqual(mismatch.returncode, 0, 'Checkout does not match the trusted dispatch SHA')
+            self.assertFalse(output.exists())
+            git('checkout', '--detach', release_sha)
             good = subprocess.run(['bash', '-c', script], cwd=repo, env=dict(env, GITHUB_SHA=release_sha), capture_output=True, text=True)
             self.assertEqual(good.returncode, 0, good.stderr + good.stdout)
             self.assertIn(f'release_sha={release_sha}', output.read_text())
@@ -48,6 +53,12 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             exact = subprocess.run(['bash', '-c', script], cwd=repo,
                 env=dict(env, GITHUB_SHA=release_sha, EXPECTED_SOURCE_SHA=release_sha), capture_output=True, text=True)
             self.assertEqual(exact.returncode, 0, exact.stderr + exact.stdout)
+            output.unlink()
+            git('tag', 'v01.2.3', release_sha)
+            noncanonical = subprocess.run(['bash', '-c', script], cwd=repo,
+                env=dict(env, GITHUB_SHA=release_sha, REQUESTED_TAG='v01.2.3'), capture_output=True, text=True)
+            self.assertNotEqual(noncanonical.returncode, 0)
+            self.assertFalse(output.exists())
 
     def test_manager_tracks_only_returned_dispatch_run(self):
         workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
@@ -66,6 +77,8 @@ with Path(os.environ['TRACE']).open('a') as out:
 sha = 'a' * 40
 if 'git/ref/tags/v1.2.3' in ' '.join(args):
     print(json.dumps({'object': {'type': 'commit', 'sha': sha}}))
+elif any(arg.endswith('/git/ref/heads/main') for arg in args):
+    print(os.environ['MAIN_REPLY'])
 elif any(arg.endswith('/dispatches') for arg in args):
     assert '-H' in args and 'X-GitHub-Api-Version: 2026-03-10' in args
     body = json.load(sys.stdin)
@@ -92,7 +105,7 @@ else:
             dispatch = {'workflow_run_id': 42}
             env = dict(os.environ, PATH=temp + ':' + os.environ['PATH'], TRACE=str(trace),
                        GITHUB_REPOSITORY='Forexpuk/hypercord', GITHUB_SHA='b'*40,
-                       RELEASE_TAG='v1.2.3', DISPATCH_REPLY=json.dumps(dispatch), RUN_REPLY=json.dumps(run), FINAL_REPLY=json.dumps(run))
+                       RELEASE_TAG='v1.2.3', DISPATCH_REPLY=json.dumps(dispatch), RUN_REPLY=json.dumps(run), FINAL_REPLY=json.dumps(run), MAIN_REPLY=json.dumps({'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': sha}}))
             for reply, metadata, accepted in ((dispatch, run, True), ({}, run, False),
                     ({'workflow_run_id': '42'}, run, False), (dispatch, dict(run, head_sha='b'*40), False),
                     (dispatch, dict(run, id=43), False), (dispatch, dict(run, path='.github/workflows/ci.yml'), False),
@@ -106,6 +119,17 @@ else:
                     calls = [json.loads(line) for line in trace.read_text().splitlines()]
                     self.assertEqual(any(c[:3] == ['run', 'watch', '42'] for c in calls), accepted)
                     self.assertFalse(any(c[:2] == ['run', 'list'] for c in calls))
+            for main in ({'ref': 'refs/heads/main', 'object': {'type': 'commit', 'sha': 'b'*40}},
+                         {'ref': 'refs/heads/other', 'object': {'type': 'commit', 'sha': sha}},
+                         {'ref': 'refs/heads/main', 'object': {'type': 'tag', 'sha': sha}}, {}):
+                with self.subTest(main=main):
+                    trace.write_text('')
+                    result = subprocess.run(['bash', '-c', script], cwd=root,
+                        env=dict(env, MAIN_REPLY=json.dumps(main)), capture_output=True, text=True, timeout=10)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    calls = [json.loads(line) for line in trace.read_text().splitlines()]
+                    self.assertFalse(any(arg.endswith('/dispatches') for c in calls for arg in c))
+                    self.assertFalse(any(c[:2] == ['run', 'watch'] for c in calls))
             for final in (dict(run, run_attempt=2), dict(run, conclusion='failure'), dict(run, status='in_progress')):
                 with self.subTest(final=final):
                     trace.write_text('')
