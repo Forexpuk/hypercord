@@ -1,5 +1,7 @@
 # Changelog
 
+UI: [Bounded RC9 DM preview requests and history authority](changelogs/2026-12-12-design-system-rc9-preview-deadline.md).
+
 UI: [RC9 placement, scroll and legacy composer review follow-ups](changelogs/2026-12-12-design-system-rc9-placement-review.md).
 
 UI: [RC9 screen presentation geometry](changelogs/2026-12-12-design-system-rc9-presentation.md).
