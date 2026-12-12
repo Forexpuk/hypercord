@@ -72,7 +72,10 @@ export async function runRC9LatestHistoryFlow(): Promise<string[]> {
         feedRef={chat.feedRef} feedContentRef={chat.feedContentRef} msgRefs={chat.msgRefs}
         onFeedScroll={chat.handleFeedScroll} unreadBelow={chat.unreadBelow}
         onLoadLatest={signal => chat.loadChannelMessages(active, 0, undefined, "older", true, signal)}
+        onCachedLatestStart={chat.startCachedLatestNavigation}
         onLatestReached={chat.completeLatestNavigation}
+        hasMore={Boolean(chat.hasMoreByChannel[active])} loadingOlder={chat.loadingOlder}
+        onLoadOlder={()=>{void chat.loadChannelMessages(active,chat.channelMsgs[0]?.seq??0).catch(()=>{});}}
       />
     </CoreMessageProvider>;
   }
@@ -166,7 +169,130 @@ export async function runRC9LatestHistoryFlow(): Promise<string[]> {
     button().click();
     await wait(() => bottom() && chat.isAtBottomRef.current && !button(), "cached jump updates parent under restore suppression");
     if (requests.length !== count || JSON.parse(localStorage.getItem("hc_scroll_general") || "{}").atBottom !== true) throw new Error("Cached path requested history or failed to persist actual position");
-    return ["rc9-latest-replaces-window-and-preserves-pending", "rc9-latest-retries-and-rejects-stale-snapshot", "rc9-latest-channel-switch-and-follow-state"];
+    // Reproduce review 4899471187 with a genuinely full 500-message
+    // window. The cached jump must supersede a pending older page.
+    localStorage.setItem(keys[1],JSON.stringify({atBottom:false,scrollTop:0}));
+    chooseChannel("dm-bob");
+    const fullLatest:ChatMessage[]=Array.from({length:500},(_,i)=>({...old[0],message_id:"full-"+(i+51),seq:i+51,created_at:1700000000+(i+51)*120,text:"Cached "+(i+51)}));
+    const olderWire=Array.from({length:50},(_,i)=>{
+      const seq=i+1,message_id="older-page-"+seq;
+      return {...latest[0],message_id,seq,created_at:1700000000+seq*120,...encryptMessage(roomKey,message_id,"dev-2",1,{text:"Older "+seq})};
+    });
+    chat.setMessages([...fullLatest,...general]);
+    chat.setHasNewerByChannel({"dm-bob":false,general:false});
+    chat.setHasMoreByChannel({"dm-bob":true});
+    await wait(()=>chat.channelMsgs.length===500&&!!query('[data-message-id="full-550"]')&&feed().scrollTop===0&&!chat.isAtBottomRef.current,"full cached latest and restored top");
+    await wait(()=>!!button()&&!bottom(),"cached jump visible");
+    const olderIndex=requests.length;
+    const olderRequest=chat.loadChannelMessages("dm-bob",51);
+    const olderResponse=respond!;
+    await wait(()=>chat.loadingOlder,"older page pending");
+    if(requests[olderIndex]!=="/api/messages?channel_id=dm-bob&before_seq=51&limit=50")throw Error("Wrong older cursor");
+    button().click();
+    await wait(()=>bottom()&&!button()&&!chat.loadingOlder&&chat.isAtBottomRef.current,"cached jump supersedes older load");
+    if(!signals[olderIndex]?.aborted||requests.length!==olderIndex+1)throw Error("Cached jump did not cancel older request");
+    olderResponse({messages:olderWire,has_more:false});
+    if(await olderRequest)throw Error("Superseded older page reported success");
+    await frame();await frame();
+    if(chat.channelMsgs.length!==500||!chat.channelMsgs.some(m=>m.seq===550)||chat.channelMsgs.some(m=>m.seq<51)||
+      !bottom()||chat.hasNewerByChannel["dm-bob"]||!chat.isAtBottomRef.current)throw Error("Late older page undid cached latest");
+    // A truncated cache needs a network jump. Both pagination directions
+    // are superseded, but a different channel's read is not.
+    chat.setMessages([...old,...general,pending]);
+    chat.setHasNewerByChannel({"dm-bob":true,general:false});
+    await wait(()=>chat.channelMsgs.some(m=>m.message_id==="old-0")&&!!button(),"truncated cache restored");
+    const otherIndex=requests.length;
+    const otherRequest=chat.loadChannelMessages("general",10);
+    const otherResponse=respond!;
+    const oldIndex=requests.length;
+    const oldRequest=chat.loadChannelMessages("dm-bob",1);
+    const oldResponse=respond!;
+    const newIndex=requests.length;
+    const newRequest=chat.loadChannelMessages("dm-bob",60,undefined,"newer");
+    const newResponse=respond!;
+    await wait(()=>chat.loadingOlder&&chat.loadingNewer,"both pagination directions pending");
+    await load(requests.length+1);
+    const firstLatestIndex=requests.length-1, firstLatestResponse=respond!;
+    if(!signals[oldIndex]?.aborted||!signals[newIndex]?.aborted||signals[otherIndex]?.aborted)throw Error("Latest preemption was not channel-local");
+    await wait(()=>!chat.loadingOlder&&!chat.loadingNewer,"pagination indicators clear");
+    const blockedCount=requests.length;
+    if(await chat.loadChannelMessages("dm-bob",1)||await chat.loadChannelMessages("dm-bob",0)||
+      requests.length!==blockedCount)throw Error("Ordinary history load raced explicit latest");
+    oldResponse({messages:olderWire,has_more:false});
+    newResponse({messages:latest,has_more:false});
+    if(await oldRequest||await newRequest)throw Error("Superseded pagination response accepted");
+    await frame();
+    if(!chat.channelMsgs.some(m=>m.message_id==="old-0")||!chat.hasNewerByChannel["dm-bob"]||!button()?.disabled)throw Error("Late pagination changed pending latest window");
+    // The aborted transport deliberately ignores AbortSignal. A new
+    // explicit navigation must be admitted before it resolves.
+    composer.focus();composer.dispatchEvent(new KeyboardEvent("keydown",{key:"x",bubbles:true}));
+    await wait(()=>signals[firstLatestIndex]?.aborted===true&&!button()?.disabled,"cancel pending network latest");
+    await load(requests.length+1);
+    const retryResponse=respond!;
+    firstLatestResponse({messages:olderWire,has_more:false});
+    otherResponse({messages:[],has_more:false});
+    if(!await otherRequest)throw Error("Unrelated channel load was cancelled");
+    await frame();
+    if(!button()?.disabled||!chat.hasNewerByChannel["dm-bob"])throw Error("Old request released new owner's state");
+    retryResponse({messages:latest,has_more:true});
+    await wait(()=>!!query('[data-message-id="latest-550"]')&&bottom()&&!button()&&chat.isAtBottomRef.current,"latest retry succeeds before old transport matters");
+    if(chat.channelMsgs.some(m=>m.message_id.startsWith("older-page-"))||!chat.channelMsgs.some(m=>m.message_id===pending.message_id))throw Error("Stale history or pending delivery lost");
+    // Ordinary pagination must still work when it is not superseded.
+    localStorage.setItem(keys[2],JSON.stringify({atBottom:false,scrollTop:0}));
+    chooseChannel("general");
+    await wait(()=>!!query('[data-message-id="general-1"]')&&!chat.isAtBottomRef.current,"leave latest");
+    localStorage.setItem(keys[1],JSON.stringify({atBottom:false,scrollTop:0}));
+    chooseChannel("dm-bob");
+    await wait(()=>!!query('[data-message-id="latest-501"]')&&feed().scrollTop===0&&!chat.isAtBottomRef.current&&!!button(),"restore latest window top");
+    const previousPage=olderWire.map((m,i)=>{
+      const seq=451+i,message_id="preceding-"+seq;
+      return {...m,seq,message_id,...encryptMessage(roomKey,message_id,"dev-2",1,{text:"Preceding "+seq})};
+    });
+    const normalOlder=chat.loadChannelMessages("dm-bob",501);
+    await wait(()=>chat.loadingOlder,"normal pagination loading");
+    respond!({messages:previousPage,has_more:true});
+    if(!await normalOlder)throw Error("Unsuperseded older page rejected");
+    await wait(()=>!!query('[data-message-id="preceding-451"]')&&!chat.loadingOlder,"ordinary older page merged");
+    await frame();
+    if(chat.hasNewerByChannel["dm-bob"]||!chat.channelMsgs.some(m=>m.seq===550))throw Error("Normal pagination corrupted a retained newest window");
+    // The response can already have committed a page and queued its
+    // animation frame before the user jumps. The page itself is valid,
+    // but its old anchor is no longer the user's navigation intent.
+    feed().scrollTo({top:0,behavior:"instant"});
+    await wait(()=>!!button()&&!bottom(),"cached jump after ordinary pagination");
+    const earlierPage=olderWire.map((m,i)=>{
+      const seq=401+i,message_id="earlier-"+seq;
+      return {...m,seq,message_id,...encryptMessage(roomKey,message_id,"dev-2",1,{text:"Earlier "+seq})};
+    });
+    const completedOlder=chat.loadChannelMessages("dm-bob",451);
+    await wait(()=>chat.loadingOlder,"page with queued anchor");
+    respond!({messages:earlierPage,has_more:true});
+    if(!await completedOlder)throw Error("Completed older page rejected");
+    // Promise continuation runs before the scheduled animation frame.
+    button().click();
+    await wait(()=>!!query('[data-message-id="earlier-401"]')&&bottom()&&!button()&&chat.isAtBottomRef.current,"completed page and superseded anchor");
+    await frame();await frame();
+    if(!bottom()||button()||!chat.isAtBottomRef.current)throw Error("Old scheduled anchor undid latest navigation");
+    // A cached jump must not cancel an in-progress ordinary newest read.
+    localStorage.setItem(keys[2],JSON.stringify({atBottom:false,scrollTop:0}));
+    chooseChannel("general");
+    await wait(()=>!!query('[data-message-id="general-1"]')&&!chat.isAtBottomRef.current,"leave cached latest again");
+    localStorage.setItem(keys[1],JSON.stringify({atBottom:false,scrollTop:0}));
+    chooseChannel("dm-bob");
+    await wait(()=>!!query('[data-message-id="earlier-401"]')&&!!button()&&!bottom()&&!chat.isAtBottomRef.current,"cached jump before reconciliation");
+    const reconcileIndex=requests.length;
+    const reconcile=chat.loadChannelMessages("dm-bob");
+    const reconcileResponse=respond!;
+    button().click();
+    await wait(()=>bottom()&&!button(),"cached jump while reconciliation pending");
+    if(signals[reconcileIndex]?.aborted)throw Error("Cached jump cancelled useful newest reconciliation");
+    const newMessageId="reconcile-551";
+    const reconciled=[...latest,{...latest[49],seq:551,message_id:newMessageId,...encryptMessage(roomKey,newMessageId,"dev-2",1,{text:"Reconciled 551"})}];
+    reconcileResponse({messages:reconciled,has_more:true});
+    if(!await reconcile)throw Error("Ordinary newest reconciliation rejected");
+    await wait(()=>!!query('[data-message-id="reconcile-551"]')&&bottom()&&chat.isAtBottomRef.current,"reconciled latest and follow preserved");
+    return ["rc9-latest-replaces-window-and-preserves-pending", "rc9-latest-retries-and-rejects-stale-snapshot", "rc9-latest-channel-switch-and-follow-state",
+      "rc9-latest-supersedes-pending-cached-and-network-pagination"];
   } finally {
     root.unmount(); host.remove(); style.remove();
     keys.forEach((key, i) => saved[i] === null ? localStorage.removeItem(key) : localStorage.setItem(key, saved[i]!));

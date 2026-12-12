@@ -180,6 +180,7 @@ export interface TemplateWorkspaceProps {
   onFeedScroll?: () => void;
   unreadBelow?: number;
   onLoadLatest?: (signal: AbortSignal) => Promise<boolean>;
+  onCachedLatestStart?: () => void;
   onLatestReached?: () => void;
   hasMore: boolean;
   loadingOlder: boolean;
@@ -366,6 +367,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     onFeedScroll,
     unreadBelow = 0,
     onLoadLatest,
+    onCachedLatestStart,
     onLatestReached,
     hasMore,
     loadingOlder,
@@ -842,7 +844,11 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const navigateLatest = async () => {
     if (latestLoading || latestPendingRef.current) return;
     setLatestError(false);
-    if (!latestMissing) { startLatestGlide(); return; }
+    if (!latestMissing) {
+      onCachedLatestStart?.();
+      startLatestGlide();
+      return;
+    }
     if (!onLoadLatest) return;
     const request = ++latestRequestRef.current;
     latestCancelRef.current();

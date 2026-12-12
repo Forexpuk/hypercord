@@ -245,9 +245,51 @@ export function useChatMessages({
   const [readUpToByChannelPeer, setReadUpToByChannelPeer] = useState<Record<string, Record<string, number>>>({});
 
   const lastSentReadSeqRef = useRef<Record<string, number>>({});
-  const historyLoadsRef = useRef(new Set<string>());
+  type HistoryLoad = {
+    channelId: string;
+    token: string;
+    userId: string;
+    deviceId: string;
+    controller: AbortController;
+    direction: "older" | "newer";
+    pagination: boolean;
+    explicitLatest: boolean;
+    restoreViewport: boolean;
+  };
+  const historyLoadsRef = useRef(new Map<string, HistoryLoad>());
+  const historyViewportRevisionRef = useRef(0);
+  const refreshHistoryLoading = useCallback(() => {
+    const current = sessionRef.current;
+    const active = [...historyLoadsRef.current.values()].filter(load =>
+      !load.controller.signal.aborted && load.pagination && load.channelId === activeChannelRef.current &&
+      current && load.token === current.token && load.userId === current.userId && load.deviceId === current.deviceId);
+    setLoadingOlder(active.some(load => load.direction === "older"));
+    setLoadingNewer(active.some(load => load.direction === "newer"));
+  }, [activeChannelRef, sessionRef]);
   const needInitialScrollRef = useRef(true);
   const prevChannelIdRef = useRef<string>(activeChannelId);
+  const supersedeHistoryNavigation = useCallback((channelId: string, paginationOnly = false) => {
+    historyViewportRevisionRef.current++;
+    const loads = historyLoadsRef.current;
+    for (const [key, load] of loads) {
+      if (load.channelId !== channelId) continue;
+      if (paginationOnly && !load.pagination) {
+        load.restoreViewport = false;
+        continue;
+      }
+      loads.delete(key);
+      load.controller.abort();
+    }
+    refreshHistoryLoading();
+  }, [refreshHistoryLoading]);
+  const startCachedLatestNavigation = useCallback(() => {
+    // A cached jump has no replacement server read. Keep an ordinary
+    // newest-page reconciliation alive, but invalidate its old scroll intent.
+    supersedeHistoryNavigation(activeChannelRef.current, true);
+    // The user's explicit jump replaces a saved initial anchor as well.
+    needInitialScrollRef.current = false;
+    setInitialLoading(false);
+  }, [activeChannelRef, supersedeHistoryNavigation]);
   const restoringScrollRef = useRef(false);
   const suppressScrollSaveUntilRef = useRef(0);
   const isAtBottomRef = useRef(true);
@@ -255,8 +297,18 @@ export function useChatMessages({
   const feedContentRef = useRef<HTMLDivElement | null>(null);
   useIsomorphicLayoutEffect(() => {
     historyMutationRef.current++;
+    historyViewportRevisionRef.current++;
     setUnreadBelow(0);
-  }, [activeChannelId, session?.token, session?.userId, session?.deviceId]);
+    refreshHistoryLoading();
+  }, [activeChannelId, session?.token, session?.userId, session?.deviceId, refreshHistoryLoading]);
+  useIsomorphicLayoutEffect(() => {
+    const loads = historyLoadsRef.current;
+    return () => {
+      for (const load of loads.values()) load.controller.abort();
+      loads.clear();
+      historyViewportRevisionRef.current++;
+    };
+  }, [session?.token, session?.userId, session?.deviceId]);
   useIsomorphicLayoutEffect(() => {
     if (hasNewerByChannel[activeChannelId]) {
       isAtBottomRef.current = false;
@@ -607,25 +659,57 @@ export function useChatMessages({
       const requestDirection = direction === "newer" && cursorSeq > 0 ? "newer" : "older";
       const isPagination = cursorSeq > 0;
       const loadKey = `${channelId}:${requestDirection}`;
-      if (historyLoadsRef.current.has(loadKey) || (explicitLatest && historyLoadsRef.current.has(`${channelId}:newer`))) return false;
-      historyLoadsRef.current.add(loadKey);
-      const startMutation = historyMutationRef.current;
-      const commitPreview = !isPagination ? beginDirectPreviewHistory(channelId) : null;
-      if (isPagination) {
-        if (requestDirection === "older") setLoadingOlder(true);
-        else setLoadingNewer(true);
+      const loads = historyLoadsRef.current;
+      // Retire aborted owners immediately, even if the transport never settles.
+      for (const [key, load] of loads) {
+        if (load.controller.signal.aborted || load.token !== sess.token ||
+            load.userId !== sess.userId || load.deviceId !== sess.deviceId) {
+          loads.delete(key);
+          load.controller.abort();
+        }
       }
+      const channelLoads = [...loads.entries()].filter(([, load]) => load.channelId === channelId);
+      if (channelLoads.some(([, load]) => load.explicitLatest)) return false;
+      if (explicitLatest) {
+        // Explicit navigation wins over pagination or a reconnect history
+        // read for this channel; never interrupt another channel's load.
+        if (activeChannelRef.current !== channelId) return false;
+        supersedeHistoryNavigation(channelId);
+      } else if (loads.has(loadKey)) return false;
+      const controller = new AbortController();
+      const request: HistoryLoad = {
+        channelId, token: sess.token, userId: sess.userId, deviceId: sess.deviceId,
+        controller, direction: requestDirection, pagination: isPagination, explicitLatest, restoreViewport: true,
+      };
+      loads.set(loadKey, request);
+      const release = () => {
+        if (loads.get(loadKey) !== request) return;
+        loads.delete(loadKey);
+        refreshHistoryLoading();
+      };
+      const cancel = () => { controller.abort(); release(); };
+      signal?.addEventListener("abort", cancel, { once: true });
+      const sameSession = () => {
+        const current = sessionRef.current;
+        return !!current && current.token === sess.token && current.userId === sess.userId && current.deviceId === sess.deviceId;
+      };
+      const startMutation = historyMutationRef.current;
+      const startViewportRevision = historyViewportRevisionRef.current;
+      const startedInActiveChannel = activeChannelRef.current === channelId;
+      const commitPreview = !isPagination ? beginDirectPreviewHistory(channelId) : null;
+      refreshHistoryLoading();
       const feed = feedRef.current;
       const scrollAnchor = requestDirection === "older" ? captureChatScrollAnchor(feed) : null;
       try {
         const cursorParam = requestDirection === "newer" ? "after_seq" : "before_seq";
         const res = await apiFetch(
           `/api/messages?channel_id=${encodeURIComponent(channelId)}&${cursorParam}=${cursorSeq}&limit=50`,
-          { signal },
+          { signal: controller.signal },
           tok,
         );
         const current = sessionRef.current;
-        if (signal?.aborted || !current || current.token !== sess.token || current.userId !== sess.userId || current.deviceId !== sess.deviceId || (explicitLatest && (activeChannelRef.current !== channelId || historyMutationRef.current !== startMutation))) return false;
+        if (controller.signal.aborted || loads.get(loadKey) !== request || !current || !sameSession() ||
+            (explicitLatest && (activeChannelRef.current !== channelId || historyMutationRef.current !== startMutation))) return false;
         if (explicitLatest && (!Array.isArray(res.messages) || res.messages.some(raw =>
           !raw || typeof raw !== "object" || raw.channel_id !== channelId ||
           typeof raw.seq !== "number" || !Number.isSafeInteger(raw.seq) || raw.seq <= 0 ||
@@ -699,6 +783,12 @@ export function useChatMessages({
         setRawMessages((prev) =>
           mergeWindow(prev, decoded.map((message) => ({ ...message, delivery_status: "sent" as const }))).messages,
         );
+        // A frame scheduled by a completed page may run after a new
+        // explicit navigation or a channel/session switch.
+        const viewportRevision = isPagination || startedInActiveChannel
+          ? startViewportRevision : historyViewportRevisionRef.current;
+        const ownsViewport = () => request.restoreViewport && !controller.signal.aborted && sameSession() &&
+          activeChannelRef.current === channelId && historyViewportRevisionRef.current === viewportRevision;
         if (requestDirection === "older" && isPagination) {
           setHasMoreByChannel((prev) => ({ ...prev, [channelId]: Boolean(res.has_more) }));
           if (projectedWindow.trimmedNewer) {
@@ -706,21 +796,22 @@ export function useChatMessages({
               isAtBottomRef.current = false;
               setIsAtBottom(false);
             }
-            setHasNewerByChannel((prev) => ({ ...prev, [channelId]: true }));
+            setHasNewerByChannel((prev) => ({ ...prev, [channelId]: true }), channelId);
           }
           requestAnimationFrame(() => {
-            if (activeChannelRef.current === channelId) restoreChatScrollAnchor(feedRef.current, scrollAnchor, (messageId) => msgRefs.current[messageId]);
+            if (ownsViewport()) restoreChatScrollAnchor(feedRef.current, scrollAnchor, (messageId) => msgRefs.current[messageId]);
           });
         } else if (requestDirection === "newer" && isPagination) {
-          setHasNewerByChannel((prev) => ({ ...prev, [channelId]: Boolean(res.has_more) }));
+          setHasNewerByChannel((prev) => ({ ...prev, [channelId]: Boolean(res.has_more) }), channelId);
           if (projectedWindow.trimmedOlder) {
             setHasMoreByChannel((prev) => ({ ...prev, [channelId]: true }));
           }
           requestAnimationFrame(() => {
-            if (feedRef.current) {
+            if (ownsViewport() && feedRef.current) {
               scrollElementInstant(feedRef.current, feedRef.current.scrollHeight);
-              isAtBottomRef.current = true;
-              setIsAtBottom(true);
+              const atLatest = !res.has_more && !hasNewerRef.current[channelId];
+              isAtBottomRef.current = atLatest;
+              setIsAtBottom(atLatest);
             }
           });
         } else {
@@ -731,9 +822,9 @@ export function useChatMessages({
           setHasNewerByChannel((prev) => ({
             ...prev,
             [channelId]: explicitLatest ? false : initialCacheDisjoint,
-          }));
+          }), channelId);
           if (!explicitLatest) requestAnimationFrame(() => {
-            if (activeChannelRef.current === channelId) {
+            if (ownsViewport()) {
               restoreChannelScrollInstant(channelId);
             }
           });
@@ -750,15 +841,23 @@ export function useChatMessages({
                 raw => decoded.find(item => item.message_id === raw.message_id) ?? null)
             : { status: "unavailable" });
         }
+        if (explicitLatest) {
+          needInitialScrollRef.current = false;
+          setInitialLoading(false);
+        }
         return true;
+      } catch (error) {
+        if (controller.signal.aborted || loads.get(loadKey) !== request) return false;
+        throw error;
       } finally {
-        historyLoadsRef.current.delete(loadKey);
-        if (isPagination && requestDirection === "older") setLoadingOlder(false);
-        if (isPagination && requestDirection === "newer") setLoadingNewer(false);
-        if (!explicitLatest) setInitialLoading(false);
+        signal?.removeEventListener("abort", cancel);
+        if (loads.get(loadKey) === request) {
+          release();
+          if (!explicitLatest && !controller.signal.aborted && sameSession() && activeChannelRef.current === channelId) setInitialLoading(false);
+        }
       }
     },
-    [apiFetch, decodeWireMessage, messagesRef, sessionRef, setRawMessages, setHasNewerByChannel, activeChannelRef, restoreChannelScrollInstant, beginDirectPreviewHistory],
+    [apiFetch, decodeWireMessage, messagesRef, sessionRef, setRawMessages, setHasNewerByChannel, activeChannelRef, restoreChannelScrollInstant, beginDirectPreviewHistory, refreshHistoryLoading, supersedeHistoryNavigation],
   );
 
   const sendTextMessage = useCallback(
@@ -1829,6 +1928,7 @@ export function useChatMessages({
     toggleTodoItem,
     toggleReaction,
     loadChannelMessages,
+    startCachedLatestNavigation,
     completeLatestNavigation,
     loadAllFileMessages,
     handleFeedScroll,
