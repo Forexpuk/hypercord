@@ -41,3 +41,23 @@ export function filterOutboxForUser<T extends { sender_user_id?: string }>(
   if (!userId) return [];
   return items.filter((item) => item.sender_user_id === userId);
 }
+
+/**
+ * Retains pending ciphertext only for the active user and device.
+ *
+ * Key availability is deliberately not a deletion criterion: room-key
+ * reconciliation may restore a historical epoch after the outbox is loaded.
+ * Dropping ciphertext here would permanently lose a pending message.
+ */
+export function filterOutboxForSession<
+  T extends { sender_user_id?: string; sender_device_id?: string },
+>(
+  items: T[],
+  userId: string,
+  deviceId: string,
+): T[] {
+  if (!userId || !deviceId) return [];
+  return items.filter((item) =>
+    item.sender_user_id === userId && item.sender_device_id === deviceId,
+  );
+}

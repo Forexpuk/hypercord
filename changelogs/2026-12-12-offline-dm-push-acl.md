@@ -1,0 +1,5 @@
+# Offline DM push audience and metadata minimization — 2026-12-12
+
+Offline message notification admission now uses the shared channel access policy instead of an independent ACL interpretation. Non-participant administrators do not receive private DM pushes. DM pushes contain a generic notification without sender username or channel ID; non-DM notification text is unchanged. Disabled users and bots are excluded. Missing or invalid channel ACLs suppress delivery.
+
+Verification after integrating main `fb264830e13e8617bda2981784abc8ebc7bb790f`: `go test -count=1 -race ./internal/ws -run 'TestNotifyOfflineMessage|TestPushQueue|TestStopPushWorkers|TestNotifyOfflineCall'`, `go vet ./internal/ws`, and diff checks passed. The admission tests use actual SQLite and drain the production queue jobs deterministically into a recording sender; separate worker tests cover queue concurrency and cancellation. External FCM delivery and physical-device receipt were not tested. Authority revalidation after admission and before deferred send is a separate open scope (PR #168); this change does not claim that guarantee. Hosted gates on the final head remain required.

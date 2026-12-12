@@ -28,4 +28,14 @@
     </ItemGroup>
   </Target>
 
+  <!-- Explicitly enabled only by distribution builds; record actual SDK-selected pack roots. -->
+  <Target Name="ExportWindowsRuntimeNoticeInputs" AfterTargets="Publish"
+          Condition="'$(HyperCordExportLicenseInputs)' == 'true'">
+    <Error Condition="'$(RuntimeIdentifier)' != 'win-x64' Or '$(SelfContained)' != 'true'"
+           Text="Windows notice collection requires self-contained win-x64 publish." />
+    <WriteLinesToFile File="$(MSBuildProjectDirectory)/obj/hypercord-runtime-notice-inputs.txt"
+                      Lines="@(ResolvedRuntimePack->'%(PackageDirectory)');@(ResolvedAppHostPack->'%(PackageDirectory)');@(ResolvedSingleFileHostPack->'%(PackageDirectory)')"
+                      Overwrite="true" Encoding="UTF-8" />
+  </Target>
+
 </Project>

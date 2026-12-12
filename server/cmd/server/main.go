@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -27,13 +28,19 @@ func main() {
 	loadDotEnv(".env")
 	loadDotEnv(filepath.Join("..", ".env"))
 
-	cfg := config.Load()
+	cfg, err := config.LoadValidated()
+	if err != nil {
+		slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelError})).Error("invalid server configuration", "err", err)
+		os.Exit(1)
+	}
 	lvl := slog.LevelInfo
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("LOG_LEVEL"))) {
-	case "production", "warn":
+	switch strings.ToLower(strings.TrimSpace(cfg.LogLevel)) {
+	case "production", "warn", "warning":
 		lvl = slog.LevelWarn
 	case "debug", "verbose":
 		lvl = slog.LevelDebug
+	case "error":
+		lvl = slog.LevelError
 	}
 	log := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: lvl}))
 
@@ -43,6 +50,10 @@ func main() {
 		os.Exit(1)
 	}
 	defer func() { _ = st.Close() }()
+	if err := cleanupInterruptedChunkStaging(st.DataDir); err != nil {
+		log.Error("recover interrupted chunk staging failed", "err", err)
+		os.Exit(1)
+	}
 	recovered, err := st.RecoverInterruptedBlobCompletions()
 	if err != nil {
 		log.Error("recover interrupted uploads failed", "err", err)
@@ -51,7 +62,9 @@ func main() {
 	if recovered > 0 {
 		log.Warn("recovered interrupted uploads", "count", recovered)
 	}
-	runExpiredCleanup(st, log)
+	// Expire metadata before serving requests, but do not drain inherited
+	// physical deletions on the HTTP startup path.
+	runExpiredCleanupWithReconciliation(st, log, false)
 
 	am := auth.NewManager()
 	hub := ws.NewHub(st, log)
@@ -82,9 +95,28 @@ func main() {
 		defer hub.StopPushWorkers()
 	}
 
+	listener, err := net.Listen("tcp", httpServer.Addr)
+	if err != nil {
+		log.Error("http server error", "err", err)
+		os.Exit(1)
+	}
+
+	go func() {
+		log.Info("HyperCord server listening", "addr", cfg.HTTPAddr, "data_dir", cfg.DataDir, "max_users", cfg.MaxUsers)
+		if err := httpServer.Serve(listener); err != nil && err != http.ErrServerClosed {
+			log.Error("http server error", "err", err)
+			os.Exit(1)
+		}
+	}()
+
 	go func() {
 		ticker := time.NewTicker(1 * time.Hour)
 		defer ticker.Stop()
+		// The listener is bound; retry the durable queue immediately, then
+		// continue with the existing periodic cleanup in this same worker.
+		if ctx.Err() == nil {
+			reconcilePendingBlobDeletions(st, log)
+		}
 		for {
 			select {
 			case <-ctx.Done():
@@ -92,14 +124,6 @@ func main() {
 			case <-ticker.C:
 				runExpiredCleanup(st, log)
 			}
-		}
-	}()
-
-	go func() {
-		log.Info("HyperCord server listening", "addr", cfg.HTTPAddr, "data_dir", cfg.DataDir, "max_users", cfg.MaxUsers)
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Error("http server error", "err", err)
-			os.Exit(1)
 		}
 	}()
 
@@ -111,14 +135,65 @@ func main() {
 	_ = httpServer.Shutdown(shCtx)
 }
 
-func runExpiredCleanup(st *store.Store, log *slog.Logger) {
-	now := time.Now().Unix()
-	expired, err := st.CleanupExpired(now)
+// Called only before the HTTP listener starts, under the single-server
+// storage ownership contract. Never remove live request staging files.
+func cleanupInterruptedChunkStaging(dataDir string) error {
+	root := filepath.Join(dataDir, "uploads")
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.Type().IsRegular() || !strings.HasPrefix(name, ".staging-") || !strings.HasSuffix(name, ".part") {
+			continue
+		}
+		rest := strings.TrimSuffix(strings.TrimPrefix(name, ".staging-"), ".part")
+		if len(rest) < 39 || rest[36] != '-' {
+			continue
+		}
+		id, err := uuid.Parse(rest[:36])
+		if err != nil || id.String() != rest[:36] {
+			continue
+		}
+		index, random, ok := strings.Cut(rest[37:], "-")
+		if !ok || index == "" || random == "" {
+			continue
+		}
+		digits := func(value string) bool {
+			for _, c := range value {
+				if c < '0' || c > '9' {
+					return false
+				}
+			}
+			return true
+		}
+		if !digits(index) || !digits(random) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(root, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+func runExpiredCleanup(st *store.Store, log *slog.Logger) {
+	runExpiredCleanupWithReconciliation(st, log, true)
+}
+
+func runExpiredCleanupWithReconciliation(st *store.Store, log *slog.Logger, reconcileBlobs bool) {
+	now := time.Now().Unix()
+	if _, err := st.CleanupExpired(now); err != nil {
 		log.Error("expired data cleanup failed", "err", err)
 		return
 	}
-	cleanupExpiredArtifacts(st.DataDir, expired, log)
+	if reconcileBlobs {
+		reconcilePendingBlobDeletions(st, log)
+	}
 
 	expiredMedia, err := st.ListExpiredSharedMedia(now)
 	if err != nil {
@@ -159,7 +234,34 @@ func cleanupExpiredSharedMediaArtifacts(dataDir string, ids []string, log *slog.
 	return removed
 }
 
-func cleanupExpiredArtifacts(dataDir string, ids []string, log *slog.Logger) {
+func reconcilePendingBlobDeletions(st *store.Store, log *slog.Logger) {
+	for {
+		pending, err := st.ListPendingBlobDeletions(1000)
+		if err != nil {
+			log.Error("pending blob deletion listing failed", "err", err)
+			return
+		}
+		if len(pending) == 0 {
+			return
+		}
+		removed := cleanupExpiredArtifacts(st.DataDir, pending, log)
+		for _, id := range removed {
+			if err := st.CompletePendingBlobDeletion(id); err != nil {
+				log.Warn("complete pending blob deletion failed", "blob_id", id, "err", err)
+				// Do not spin forever on a persistent database error. The durable
+				// queue row remains and will be retried on the next cleanup pass.
+				return
+			}
+		}
+		// Avoid spinning forever when any filesystem unlink failed (e.g. locked file).
+		if len(removed) != len(pending) {
+			return
+		}
+	}
+}
+
+func cleanupExpiredArtifacts(dataDir string, ids []string, log *slog.Logger) []string {
+	removed := make([]string, 0, len(ids))
 	for _, id := range ids {
 		parsed, err := uuid.Parse(id)
 		if err != nil || parsed.String() != strings.ToLower(id) {
@@ -167,15 +269,23 @@ func cleanupExpiredArtifacts(dataDir string, ids []string, log *slog.Logger) {
 			continue
 		}
 		blobPath := filepath.Join(dataDir, "blobs", id[:2], id)
+		blobRemoved := true
 		if err := os.Remove(blobPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Warn("remove expired blob failed", "blob_id", id, "err", err)
+			blobRemoved = false
 		}
 		uploadPath := filepath.Join(dataDir, "uploads", id)
+		uploadsRemoved := true
 		if err := os.RemoveAll(uploadPath); err != nil {
 			log.Warn("remove expired upload chunks failed", "blob_id", id, "err", err)
+			uploadsRemoved = false
 		}
-		_ = os.Remove(filepath.Dir(blobPath))
+		if blobRemoved && uploadsRemoved {
+			_ = os.Remove(filepath.Dir(blobPath))
+			removed = append(removed, id)
+		}
 	}
+	return removed
 }
 
 func loadDotEnv(path string) {

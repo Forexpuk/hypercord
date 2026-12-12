@@ -59,6 +59,12 @@ export interface TemplateSettingsDialogProps {
   onMembersChanged?: () => Promise<void> | void;
   onReissueRoomKey?: () => Promise<void>;
   onRegisterPqcKey?: (seed64: Uint8Array, publicKey: Uint8Array) => Promise<void>;
+  onSignPasskeyRegistrationChallenge?: (
+    challenge: string,
+    credentialId: Uint8Array,
+    clientDataJSON: Uint8Array,
+    registrationPayload: Uint8Array,
+  ) => string;
   pqcSeed?: string;
   onLogout?: () => void;
   // Admin Monitor context
@@ -142,6 +148,7 @@ export function TemplateSettingsDialog({
   onMembersChanged,
   onReissueRoomKey,
   onRegisterPqcKey,
+  onSignPasskeyRegistrationChallenge,
   pqcSeed,
   onLogout,
   wsConnected = true,
@@ -834,7 +841,7 @@ export function TemplateSettingsDialog({
 
                 {token && (
                   <div className="settings-card">
-                    <SecurityV2Panel token={token} role={role} pqcSeed={pqcSeed} onRegisterPqcKey={onRegisterPqcKey} />
+                    <SecurityV2Panel token={token} role={role} pqcSeed={pqcSeed} onRegisterPqcKey={onRegisterPqcKey} onSignPasskeyRegistrationChallenge={onSignPasskeyRegistrationChallenge} />
                   </div>
                 )}
 

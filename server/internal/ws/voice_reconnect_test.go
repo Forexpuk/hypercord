@@ -48,7 +48,8 @@ func openVoiceTestHub(t *testing.T) (*Hub, *store.Store) {
 }
 
 func TestUnregisterReplacedClientDoesNotEvictSFUOrVoiceRoom(t *testing.T) {
-	hub, _ := openVoiceTestHub(t)
+	hub, st := openVoiceTestHub(t)
+	seedWSTestPrincipal(t, st, "u1", "u1", "member", "dev-1")
 	oldClient := &Client{UserID: "u1", DeviceID: "dev-1", Role: "member", Send: make(chan outboundFrame, 32)}
 	newClient := &Client{UserID: "u1", DeviceID: "dev-1", Role: "member", Send: make(chan outboundFrame, 32)}
 
@@ -148,7 +149,9 @@ func TestSFUOfferMissingPeerEmitsRejoinRequired(t *testing.T) {
 }
 
 func TestVoiceJoinEvictsPriorDeviceOfSameUser(t *testing.T) {
-	hub, _ := openVoiceTestHub(t)
+	hub, st := openVoiceTestHub(t)
+	seedWSTestPrincipal(t, st, "u1", "u1", "member", "dev-1")
+	seedWSTestPrincipal(t, st, "u1", "u1", "member", "dev-2")
 	dev1 := &Client{UserID: "u1", DeviceID: "dev-1", Role: "member", Send: make(chan outboundFrame, 32)}
 	dev2 := &Client{UserID: "u1", DeviceID: "dev-2", Role: "member", Send: make(chan outboundFrame, 32)}
 
@@ -227,7 +230,10 @@ func TestCallClaimedRelaysOnlyToOtherDevicesOfSameUser(t *testing.T) {
 }
 
 func TestVoiceKeyRequestRelaysStrictlyWithinVoiceChannel(t *testing.T) {
-	hub, _ := openVoiceTestHub(t)
+	hub, st := openVoiceTestHub(t)
+	seedWSTestPrincipal(t, st, "u1", "u1", "member", "dev-a")
+	seedWSTestPrincipal(t, st, "u2", "u2", "member", "dev-b")
+	seedWSTestPrincipal(t, st, "u3", "u3", "member", "dev-c")
 	leader := &Client{UserID: "u1", DeviceID: "dev-a", Role: "member", Send: make(chan outboundFrame, 32)}
 	joiner := &Client{UserID: "u2", DeviceID: "dev-b", Role: "member", Send: make(chan outboundFrame, 32)}
 	outsider := &Client{UserID: "u3", DeviceID: "dev-c", Role: "member", Send: make(chan outboundFrame, 32)}

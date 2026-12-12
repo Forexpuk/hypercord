@@ -14,11 +14,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/fxamacker/cbor/v2"
 	"github.com/google/uuid"
 
 	"hypercord/server/internal/auth"
@@ -28,7 +30,7 @@ import (
 	"hypercord/server/internal/ws"
 )
 
-func setupV16APIServer(t *testing.T) (*Server, http.Handler, *store.Store, string, string, string, string, ed25519.PrivateKey, []byte) {
+func setupV16APIServer(t *testing.T) (*Server, http.Handler, *store.Store, string, string, string, string, ed25519.PrivateKey, []byte, ed25519.PrivateKey) {
 	t.Helper()
 	st, err := store.Open(t.TempDir())
 	if err != nil {
@@ -76,8 +78,8 @@ func setupV16APIServer(t *testing.T) (*Server, http.Handler, *store.Store, strin
 		return rawTok, authPrivateKey, identityPublicKey
 	}
 	adminTok, adminPrivateKey, adminIdentityPublicKey := createUser(adminID, "alice", "admin", true)
-	memberTok, _, _ := createUser(memberID, "bob", "member", true)
-	return srv, h, st, adminID, adminTok, memberID, memberTok, adminPrivateKey, adminIdentityPublicKey
+	memberTok, memberPrivateKey, _ := createUser(memberID, "bob", "member", true)
+	return srv, h, st, adminID, adminTok, memberID, memberTok, adminPrivateKey, adminIdentityPublicKey, memberPrivateKey
 }
 
 func doJSONReq(h http.Handler, method, path, tok string, body any, headers map[string]string) *httptest.ResponseRecorder {
@@ -98,8 +100,64 @@ func doJSONReq(h http.Handler, method, path, tok string, body any, headers map[s
 	return rr
 }
 
+func v16PasskeyRegistrationBeginBody() map[string]any {
+	return map[string]any{"registration_proof_version": 2}
+}
+
+func buildV16WebAuthnRegistrationData(t *testing.T, rpID string, credentialID []byte, coseKey map[int64]any, signCount uint32) []byte {
+	t.Helper()
+	encodedKey, err := cbor.Marshal(coseKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authData := make([]byte, 55+len(credentialID)+len(encodedKey))
+	rpHash := sha256.Sum256([]byte(rpID))
+	copy(authData[:32], rpHash[:])
+	authData[32] = 0x45 // UP|UV|AT
+	binary.BigEndian.PutUint32(authData[33:37], signCount)
+	binary.BigEndian.PutUint16(authData[53:55], uint16(len(credentialID)))
+	copy(authData[55:55+len(credentialID)], credentialID)
+	copy(authData[55+len(credentialID):], encodedKey)
+	return authData
+}
+
+func v16LegacyPasskeyRegistrationPayload(pubKeySPKI string, alg int, authenticatorData string) []byte {
+	return []byte("legacy\x00" + strings.TrimSpace(pubKeySPKI) + "\x00" + strconv.Itoa(alg) + "\x00" + strings.TrimSpace(authenticatorData))
+}
+
+func signV16PasskeyRegistrationProof(privateKey ed25519.PrivateKey, userID, deviceID, challenge string, credentialID, clientDataJSON, registrationPayload []byte) string {
+	message := auth.WebAuthnRegistrationProofMessage(userID, deviceID, challenge, credentialID, clientDataJSON, registrationPayload)
+	return base64.RawURLEncoding.EncodeToString(ed25519.Sign(privateKey, message))
+}
+
+func buildV16WebAuthnAttestationObject(t *testing.T, authData []byte) []byte {
+	t.Helper()
+	encoded, err := cbor.Marshal(map[string]any{
+		"fmt":      "none",
+		"attStmt":  map[string]any{},
+		"authData": authData,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return encoded
+}
+
+func v16ES256COSEKey(t *testing.T, publicKey *ecdsa.PublicKey) map[int64]any {
+	t.Helper()
+	point, err := publicKey.Bytes()
+	if err != nil || len(point) != 65 || point[0] != 0x04 {
+		t.Fatalf("encode ES256 COSE test key: %v", err)
+	}
+	return map[int64]any{1: int64(2), 3: int64(-7), -1: int64(1), -2: point[1:33], -3: point[33:65]}
+}
+
+func v16Ed25519COSEKey(publicKey ed25519.PublicKey) map[int64]any {
+	return map[int64]any{1: int64(1), 3: int64(-8), -1: int64(6), -2: []byte(publicKey)}
+}
+
 func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
-	_, h, st, _, adminTok, _, memberTok, _, _ := setupV16APIServer(t)
+	_, h, st, adminID, adminTok, memberID, memberTok, adminPrivateKey, _, memberPrivateKey := setupV16APIServer(t)
 	originHdr := map[string]string{"Origin": "https://hc.nexxrt.com"}
 
 	// 0. Disallowed Origin MUST be rejected with 403.
@@ -108,64 +166,259 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	}
 
 	// 1. Register ES256 Passkey for alice.
-	rrBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	rrBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
 	if rrBegin.Code != http.StatusOK {
 		t.Fatalf("register/begin failed: %d %s", rrBegin.Code, rrBegin.Body.String())
 	}
 	var beginResp struct {
 		Challenge string `json:"challenge"`
+		RP        struct {
+			ID string `json:"id"`
+		} `json:"rp"`
+		ExcludeCredentials []struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		} `json:"excludeCredentials"`
+		AuthenticatorSelection struct {
+			UserVerification string `json:"userVerification"`
+			ResidentKey      string `json:"residentKey"`
+		} `json:"authenticatorSelection"`
+		Attestation               string   `json:"attestation"`
+		RegistrationProofRequired bool     `json:"registration_proof_required"`
+		LegacyExcludeCredentials  []string `json:"exclude_credentials"`
 	}
-	_ = json.Unmarshal(rrBegin.Body.Bytes(), &beginResp)
+	if err := json.Unmarshal(rrBegin.Body.Bytes(), &beginResp); err != nil {
+		t.Fatal(err)
+	}
+	if beginResp.RP.ID != "hc.nexxrt.com" || len(beginResp.ExcludeCredentials) != 0 || len(beginResp.LegacyExcludeCredentials) != 0 || beginResp.AuthenticatorSelection.UserVerification != "required" || beginResp.AuthenticatorSelection.ResidentKey != "discouraged" || beginResp.Attestation != "none" || !beginResp.RegistrationProofRequired {
+		t.Fatalf("registration options do not follow the WebAuthn contract: %+v", beginResp)
+	}
 
 	ecPriv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	spki, _ := x509.MarshalPKIXPublicKey(&ecPriv.PublicKey)
+	credAliceBytes := []byte("cred-alice-1")
+	credAliceID := base64.RawURLEncoding.EncodeToString(credAliceBytes)
+	rpHash := sha256.Sum256([]byte("hc.nexxrt.com"))
 
 	clientDataCreate, _ := json.Marshal(map[string]any{
 		"type":      "webauthn.create",
 		"challenge": beginResp.Challenge,
 		"origin":    "https://hc.nexxrt.com",
 	})
-	rpHash := sha256.Sum256([]byte("hc.nexxrt.com"))
-	regAuthData := make([]byte, 37)
-	copy(regAuthData[:32], rpHash[:])
-	regAuthData[32] = 0x05 // UP|UV
+	regAuthData := buildV16WebAuthnRegistrationData(t, "hc.nexxrt.com", credAliceBytes, v16ES256COSEKey(t, &ecPriv.PublicKey), 0)
 
-	// Malformed pubkey_spki must be rejected (400).
+	// Malformed pubkey_spki must be rejected (400), even when the authenticator data is valid.
+	badCredentialBytes := []byte("cred-bad")
+	badRegAuthData := buildV16WebAuthnRegistrationData(t, "hc.nexxrt.com", badCredentialBytes, v16ES256COSEKey(t, &ecPriv.PublicKey), 0)
+	badPubSPKI := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0xab}, 64))
+	badAuthDataB64 := base64.RawURLEncoding.EncodeToString(badRegAuthData)
 	rrBadPub := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", adminTok, map[string]any{
 		"challenge":          beginResp.Challenge,
-		"cred_id":            "cred-bad",
-		"pubkey_spki":        base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0xab}, 64)),
+		"auth_signature":     signV16PasskeyRegistrationProof(adminPrivateKey, adminID, "dev-alice", beginResp.Challenge, badCredentialBytes, clientDataCreate, v16LegacyPasskeyRegistrationPayload(badPubSPKI, -7, badAuthDataB64)),
+		"cred_id":            base64.RawURLEncoding.EncodeToString(badCredentialBytes),
+		"pubkey_spki":        badPubSPKI,
 		"alg":                -7,
 		"client_data_json":   base64.RawURLEncoding.EncodeToString(clientDataCreate),
-		"authenticator_data": base64.RawURLEncoding.EncodeToString(regAuthData),
+		"authenticator_data": badAuthDataB64,
 	}, originHdr)
 	if rrBadPub.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid pubkey_spki, got %d: %s", rrBadPub.Code, rrBadPub.Body.String())
 	}
 
+	// Registration without authenticator proof must fail closed; authenticator data is not optional.
+	rrMissingBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	var missingBegin struct {
+		Challenge string `json:"challenge"`
+	}
+	if rrMissingBegin.Code != http.StatusOK || json.Unmarshal(rrMissingBegin.Body.Bytes(), &missingBegin) != nil {
+		t.Fatalf("register/begin for missing-data test failed: %d %s", rrMissingBegin.Code, rrMissingBegin.Body.String())
+	}
+	missingClientData, _ := json.Marshal(map[string]any{
+		"type": "webauthn.create", "challenge": missingBegin.Challenge, "origin": "https://hc.nexxrt.com",
+	})
+	missingCredentialBytes := []byte("missing-authenticator")
+	missingPubKeySPKIBytes, err := x509.MarshalPKIXPublicKey(&ecPriv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingPubKeySPKI := base64.RawURLEncoding.EncodeToString(missingPubKeySPKIBytes)
+	rrMissingData := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", adminTok, map[string]any{
+		"challenge":          missingBegin.Challenge,
+		"auth_signature":     signV16PasskeyRegistrationProof(adminPrivateKey, adminID, "dev-alice", missingBegin.Challenge, missingCredentialBytes, missingClientData, v16LegacyPasskeyRegistrationPayload(missingPubKeySPKI, -7, "")),
+		"cred_id":            base64.RawURLEncoding.EncodeToString(missingCredentialBytes),
+		"pubkey_spki":        missingPubKeySPKI,
+		"alg":                -7,
+		"authenticator_data": "",
+		"client_data_json":   base64.RawURLEncoding.EncodeToString(missingClientData),
+	}, originHdr)
+	if rrMissingData.Code != http.StatusBadRequest {
+		t.Fatalf("registration without authenticator proof must return 400, got %d: %s", rrMissingData.Code, rrMissingData.Body.String())
+	}
+
 	// Re-issue challenge (prior was single-use consumed) and register valid ES256 credential.
-	rrBegin = doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
-	_ = json.Unmarshal(rrBegin.Body.Bytes(), &beginResp)
+	rrBegin = doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	if rrBegin.Code != http.StatusOK {
+		t.Fatalf("register/begin retry failed: %d %s", rrBegin.Code, rrBegin.Body.String())
+	}
+	if err := json.Unmarshal(rrBegin.Body.Bytes(), &beginResp); err != nil {
+		t.Fatal(err)
+	}
+	// The unauthenticated login endpoint must not consume an enrollment challenge.
+	rrWrongPurpose := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/login/finish", "", map[string]any{
+		"challenge": beginResp.Challenge,
+	}, originHdr)
+	if rrWrongPurpose.Code != http.StatusUnauthorized {
+		t.Fatalf("login finish must reject a registration challenge: %d %s", rrWrongPurpose.Code, rrWrongPurpose.Body.String())
+	}
 	clientDataCreate, _ = json.Marshal(map[string]any{
 		"type":      "webauthn.create",
 		"challenge": beginResp.Challenge,
 		"origin":    "https://hc.nexxrt.com",
 	})
+	regAttestationObject := buildV16WebAuthnAttestationObject(t, regAuthData)
 	rrReg := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", adminTok, map[string]any{
 		"challenge":          beginResp.Challenge,
-		"cred_id":            "cred-alice-1",
+		"auth_signature":     signV16PasskeyRegistrationProof(adminPrivateKey, adminID, "dev-alice", beginResp.Challenge, credAliceBytes, clientDataCreate, regAttestationObject),
+		"cred_id":            credAliceID,
 		"name":               "YubiKey 5",
-		"pubkey_spki":        base64.RawURLEncoding.EncodeToString(spki),
-		"alg":                -7,
 		"client_data_json":   base64.RawURLEncoding.EncodeToString(clientDataCreate),
-		"authenticator_data": base64.RawURLEncoding.EncodeToString(regAuthData),
+		"attestation_object": base64.RawURLEncoding.EncodeToString(regAttestationObject),
 	}, originHdr)
 	if rrReg.Code != http.StatusCreated {
 		t.Fatalf("register/finish failed: %d %s", rrReg.Code, rrReg.Body.String())
 	}
 
+	// CBOR null is not the empty map required by fmt=none and must never be persisted.
+	rrNullBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	var nullBegin struct {
+		Challenge string `json:"challenge"`
+	}
+	if rrNullBegin.Code != http.StatusOK || json.Unmarshal(rrNullBegin.Body.Bytes(), &nullBegin) != nil {
+		t.Fatalf("null-attestation registration begin failed: %d %s", rrNullBegin.Code, rrNullBegin.Body.String())
+	}
+	nullCredentialID := []byte("null-attstmt-credential")
+	nullClientData, _ := json.Marshal(map[string]any{
+		"type": "webauthn.create", "challenge": nullBegin.Challenge, "origin": "https://hc.nexxrt.com",
+	})
+	nullAuthData := buildV16WebAuthnRegistrationData(t, "hc.nexxrt.com", nullCredentialID, v16ES256COSEKey(t, &ecPriv.PublicKey), 0)
+	nullAttestation, err := cbor.Marshal(map[string]any{
+		"fmt": "none", "attStmt": nil, "authData": nullAuthData,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rrNullFinish := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", adminTok, map[string]any{
+		"challenge":          nullBegin.Challenge,
+		"auth_signature":     signV16PasskeyRegistrationProof(adminPrivateKey, adminID, "dev-alice", nullBegin.Challenge, nullCredentialID, nullClientData, nullAttestation),
+		"cred_id":            base64.RawURLEncoding.EncodeToString(nullCredentialID),
+		"client_data_json":   base64.RawURLEncoding.EncodeToString(nullClientData),
+		"attestation_object": base64.RawURLEncoding.EncodeToString(nullAttestation),
+	}, originHdr)
+	if rrNullFinish.Code != http.StatusBadRequest {
+		t.Fatalf("null attStmt must be rejected at the API boundary, got %d: %s", rrNullFinish.Code, rrNullFinish.Body.String())
+	}
+	if _, err := st.GetWebAuthnCredentialByID(base64.RawURLEncoding.EncodeToString(nullCredentialID)); err == nil {
+		t.Fatal("passkey with null attStmt was persisted")
+	}
+
+	// A stolen bearer token alone must not be sufficient to enroll an attacker-controlled key.
+	rrStolenBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	var stolenBegin struct {
+		Challenge string `json:"challenge"`
+	}
+	if rrStolenBegin.Code != http.StatusOK || json.Unmarshal(rrStolenBegin.Body.Bytes(), &stolenBegin) != nil {
+		t.Fatalf("stolen-session registration begin failed: %d %s", rrStolenBegin.Code, rrStolenBegin.Body.String())
+	}
+	stolenCredentialID := base64.RawURLEncoding.EncodeToString([]byte("attacker-key-with-stolen-session"))
+	stolenClientData, _ := json.Marshal(map[string]any{
+		"type": "webauthn.create", "challenge": stolenBegin.Challenge, "origin": "https://hc.nexxrt.com",
+	})
+	stolenAuthData := buildV16WebAuthnRegistrationData(t, "hc.nexxrt.com", []byte("attacker-key-with-stolen-session"), v16ES256COSEKey(t, &ecPriv.PublicKey), 0)
+	rrStolenFinish := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", adminTok, map[string]any{
+		"challenge":          stolenBegin.Challenge,
+		"cred_id":            stolenCredentialID,
+		"client_data_json":   base64.RawURLEncoding.EncodeToString(stolenClientData),
+		"attestation_object": base64.RawURLEncoding.EncodeToString(buildV16WebAuthnAttestationObject(t, stolenAuthData)),
+	}, originHdr)
+	if rrStolenFinish.Code != http.StatusUnauthorized {
+		t.Fatalf("a bearer token without the account authentication-key proof must not enroll a passkey: %d %s", rrStolenFinish.Code, rrStolenFinish.Body.String())
+	}
+	if _, err := st.GetWebAuthnCredentialByID(stolenCredentialID); err == nil {
+		t.Fatal("passkey was persisted without the account authentication-key proof")
+	}
+
+	// A valid proof from another account must not authorize enrollment on this account.
+	rrWrongKeyBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	var wrongKeyBegin struct {
+		Challenge string `json:"challenge"`
+	}
+	if rrWrongKeyBegin.Code != http.StatusOK || json.Unmarshal(rrWrongKeyBegin.Body.Bytes(), &wrongKeyBegin) != nil {
+		t.Fatalf("wrong-key registration begin failed: %d %s", rrWrongKeyBegin.Code, rrWrongKeyBegin.Body.String())
+	}
+	wrongKeyCredential := []byte("other-account-auth-key")
+	wrongKeyClientData, _ := json.Marshal(map[string]any{
+		"type": "webauthn.create", "challenge": wrongKeyBegin.Challenge, "origin": "https://hc.nexxrt.com",
+	})
+	wrongKeyAuthData := buildV16WebAuthnRegistrationData(t, "hc.nexxrt.com", wrongKeyCredential, v16ES256COSEKey(t, &ecPriv.PublicKey), 0)
+	wrongKeyAttestationObject := buildV16WebAuthnAttestationObject(t, wrongKeyAuthData)
+	rrWrongKeyFinish := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", adminTok, map[string]any{
+		"challenge":          wrongKeyBegin.Challenge,
+		"auth_signature":     signV16PasskeyRegistrationProof(memberPrivateKey, adminID, "dev-alice", wrongKeyBegin.Challenge, wrongKeyCredential, wrongKeyClientData, wrongKeyAttestationObject),
+		"cred_id":            base64.RawURLEncoding.EncodeToString(wrongKeyCredential),
+		"client_data_json":   base64.RawURLEncoding.EncodeToString(wrongKeyClientData),
+		"attestation_object": base64.RawURLEncoding.EncodeToString(wrongKeyAttestationObject),
+	}, originHdr)
+	if rrWrongKeyFinish.Code != http.StatusUnauthorized {
+		t.Fatalf("another account's authentication key must not authorize enrollment: %d %s", rrWrongKeyFinish.Code, rrWrongKeyFinish.Body.String())
+	}
+	if _, err := st.GetWebAuthnCredentialByID(base64.RawURLEncoding.EncodeToString(wrongKeyCredential)); err == nil {
+		t.Fatal("passkey was persisted with another account's authentication-key proof")
+	}
+
+	// The account-key proof must bind the exact attestation bytes, not just the challenge.
+	rrSubstitutionBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	var substitutionBegin struct {
+		Challenge string `json:"challenge"`
+	}
+	if rrSubstitutionBegin.Code != http.StatusOK || json.Unmarshal(rrSubstitutionBegin.Body.Bytes(), &substitutionBegin) != nil {
+		t.Fatalf("substitution registration begin failed: %d %s", rrSubstitutionBegin.Code, rrSubstitutionBegin.Body.String())
+	}
+	substitutionCredential := []byte("attestation-substitution")
+	substitutionClientData, _ := json.Marshal(map[string]any{
+		"type": "webauthn.create", "challenge": substitutionBegin.Challenge, "origin": "https://hc.nexxrt.com",
+	})
+	substitutionAuthData := buildV16WebAuthnRegistrationData(t, "hc.nexxrt.com", substitutionCredential, v16ES256COSEKey(t, &ecPriv.PublicKey), 0)
+	originalAttestation := buildV16WebAuthnAttestationObject(t, substitutionAuthData)
+	proofForOriginalAttestation := signV16PasskeyRegistrationProof(adminPrivateKey, adminID, "dev-alice", substitutionBegin.Challenge, substitutionCredential, substitutionClientData, originalAttestation)
+	substitutedAttestation := append([]byte(nil), originalAttestation...)
+	substitutedAttestation[len(substitutedAttestation)-1] ^= 0x01
+	rrSubstitutionFinish := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", adminTok, map[string]any{
+		"challenge":          substitutionBegin.Challenge,
+		"auth_signature":     proofForOriginalAttestation,
+		"cred_id":            base64.RawURLEncoding.EncodeToString(substitutionCredential),
+		"client_data_json":   base64.RawURLEncoding.EncodeToString(substitutionClientData),
+		"attestation_object": base64.RawURLEncoding.EncodeToString(substitutedAttestation),
+	}, originHdr)
+	if rrSubstitutionFinish.Code != http.StatusUnauthorized {
+		t.Fatalf("registration payload substitution was not rejected by the account-key proof: %d %s", rrSubstitutionFinish.Code, rrSubstitutionFinish.Body.String())
+	}
+	if _, err := st.GetWebAuthnCredentialByID(base64.RawURLEncoding.EncodeToString(substitutionCredential)); err == nil {
+		t.Fatal("passkey was persisted after attestation payload substitution")
+	}
+
+	// 1a. A second registration challenge must exclude the already enrolled credential.
+	rrExclude := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	var excludeResp struct {
+		ExcludeCredentials []struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		} `json:"excludeCredentials"`
+	}
+	if rrExclude.Code != http.StatusOK || json.Unmarshal(rrExclude.Body.Bytes(), &excludeResp) != nil || len(excludeResp.ExcludeCredentials) != 1 || excludeResp.ExcludeCredentials[0].Type != "public-key" || excludeResp.ExcludeCredentials[0].ID != credAliceID {
+		t.Fatalf("registered credential was not returned in standard excludeCredentials: status=%d body=%s parsed=%+v", rrExclude.Code, rrExclude.Body.String(), excludeResp)
+	}
+
 	// 2. Cross-user DELETE MUST fail (404).
-	if rrDelCross := doJSONReq(h, http.MethodDelete, "/api/auth/passkeys/cred-alice-1", memberTok, nil, nil); rrDelCross.Code != http.StatusNotFound {
+	if rrDelCross := doJSONReq(h, http.MethodDelete, "/api/auth/passkeys/"+credAliceID, memberTok, nil, nil); rrDelCross.Code != http.StatusNotFound {
 		t.Fatalf("bob deleted alice's passkey! status=%d", rrDelCross.Code)
 	}
 
@@ -182,9 +435,22 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 		t.Fatalf("login/begin failed: %d %s", rrLoginBegin.Code, rrLoginBegin.Body.String())
 	}
 	var loginBegin struct {
-		Challenge string `json:"challenge"`
+		Challenge        string   `json:"challenge"`
+		RPID             string   `json:"rpId"`
+		LegacyRPID       string   `json:"rp_id"`
+		LegacyAllowIDs   []string `json:"allow_credentials"`
+		AllowCredentials []struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		} `json:"allowCredentials"`
+		UserVerification string `json:"userVerification"`
 	}
-	_ = json.Unmarshal(rrLoginBegin.Body.Bytes(), &loginBegin)
+	if err := json.Unmarshal(rrLoginBegin.Body.Bytes(), &loginBegin); err != nil {
+		t.Fatal(err)
+	}
+	if loginBegin.RPID != "hc.nexxrt.com" || loginBegin.LegacyRPID != loginBegin.RPID || loginBegin.UserVerification != "required" || len(loginBegin.AllowCredentials) != 1 || loginBegin.AllowCredentials[0].Type != "public-key" || loginBegin.AllowCredentials[0].ID != credAliceID || len(loginBegin.LegacyAllowIDs) != 1 || loginBegin.LegacyAllowIDs[0] != credAliceID {
+		t.Fatalf("login options do not follow the WebAuthn contract: %+v", loginBegin)
+	}
 
 	signLogin := func(challenge string, flags byte, signCount uint32) (adB64, cdB64, sigB64 string) {
 		cd, _ := json.Marshal(map[string]any{
@@ -206,7 +472,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	ad5, cd5, sig5 := signLogin(loginBegin.Challenge, 0x05, 5)
 	rrLoginFin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/login/finish", "", map[string]any{
 		"challenge":          loginBegin.Challenge,
-		"cred_id":            "cred-alice-1",
+		"cred_id":            credAliceID,
 		"authenticator_data": ad5,
 		"client_data_json":   cd5,
 		"signature":          sig5,
@@ -223,7 +489,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	ad0, cd0, sig0 := signLogin(loginBegin.Challenge, 0x05, 0)
 	rrRollback := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/login/finish", "", map[string]any{
 		"challenge":          loginBegin.Challenge,
-		"cred_id":            "cred-alice-1",
+		"cred_id":            credAliceID,
 		"authenticator_data": ad0,
 		"client_data_json":   cd0,
 		"signature":          sig0,
@@ -231,24 +497,32 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	if rrRollback.Code != http.StatusUnauthorized {
 		t.Fatalf("signCount=0 rollback MUST return 401, got %d", rrRollback.Code)
 	}
-	credAfter, err := st.GetWebAuthnCredentialByID("cred-alice-1")
+	credAfter, err := st.GetWebAuthnCredentialByID(credAliceID)
 	if err != nil || credAfter.SignCount != 5 {
 		t.Fatalf("expected DB sign_count to remain 5 after blocked rollback, got %+v err=%v", credAfter, err)
 	}
 
 	// 6. Register & login with Ed25519 (alg=-8) passkey as well.
 	edPub, edPriv, _ := ed25519.GenerateKey(rand.Reader)
-	edSPKI, _ := x509.MarshalPKIXPublicKey(edPub)
-	rrEdBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", memberTok, nil, originHdr)
-	_ = json.Unmarshal(rrEdBegin.Body.Bytes(), &beginResp)
+	edCredentialBytes := []byte("cred-bob-ed")
+	edCredentialID := base64.RawURLEncoding.EncodeToString(edCredentialBytes)
+	rrEdBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", memberTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	if rrEdBegin.Code != http.StatusOK {
+		t.Fatalf("Ed25519 register/begin failed: %d %s", rrEdBegin.Code, rrEdBegin.Body.String())
+	}
+	if err := json.Unmarshal(rrEdBegin.Body.Bytes(), &beginResp); err != nil {
+		t.Fatal(err)
+	}
 	cdEdCreate, _ := json.Marshal(map[string]any{"type": "webauthn.create", "challenge": beginResp.Challenge, "origin": "https://hc.nexxrt.com"})
+	edRegAuthData := buildV16WebAuthnRegistrationData(t, "hc.nexxrt.com", edCredentialBytes, v16Ed25519COSEKey(edPub), 0)
+	edAttestationObject := buildV16WebAuthnAttestationObject(t, edRegAuthData)
 	rrEdReg := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", memberTok, map[string]any{
-		"challenge":        beginResp.Challenge,
-		"cred_id":          "cred-bob-ed",
-		"name":             "Ed25519 Key",
-		"pubkey_spki":      base64.RawURLEncoding.EncodeToString(edSPKI),
-		"alg":              -8,
-		"client_data_json": base64.RawURLEncoding.EncodeToString(cdEdCreate),
+		"challenge":          beginResp.Challenge,
+		"auth_signature":     signV16PasskeyRegistrationProof(memberPrivateKey, memberID, "dev-bob", beginResp.Challenge, edCredentialBytes, cdEdCreate, edAttestationObject),
+		"cred_id":            edCredentialID,
+		"name":               "Ed25519 Key",
+		"client_data_json":   base64.RawURLEncoding.EncodeToString(cdEdCreate),
+		"attestation_object": base64.RawURLEncoding.EncodeToString(edAttestationObject),
 	}, originHdr)
 	if rrEdReg.Code != http.StatusCreated {
 		t.Fatalf("Ed25519 register failed: %d %s", rrEdReg.Code, rrEdReg.Body.String())
@@ -264,7 +538,7 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	sigEd := ed25519.Sign(edPriv, append(append([]byte{}, adEd...), cHashEd[:]...))
 	rrEdLoginFin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/login/finish", "", map[string]any{
 		"challenge":          loginBegin.Challenge,
-		"cred_id":            "cred-bob-ed",
+		"cred_id":            edCredentialID,
 		"authenticator_data": base64.RawURLEncoding.EncodeToString(adEd),
 		"client_data_json":   base64.RawURLEncoding.EncodeToString(cdEdGet),
 		"signature":          base64.RawURLEncoding.EncodeToString(sigEd),
@@ -274,8 +548,115 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 	}
 }
 
+func TestV16PasskeyLegacyCredentialIDEncodingCompatibility(t *testing.T) {
+	_, h, st, adminID, adminTok, _, _, adminPrivateKey, _, _ := setupV16APIServer(t)
+	originHdr := map[string]string{"Origin": "https://hc.nexxrt.com"}
+
+	// The old handler accepted RawURLEncoding strings with non-zero unused trailing bits.
+	// "AB" and canonical "AA" both decode to the same one-byte credential ID.
+	legacyRawID, err := base64.RawURLEncoding.DecodeString("AB")
+	if err != nil || !bytes.Equal(legacyRawID, []byte{0}) {
+		t.Fatalf("test legacy credential ID is not a valid old-server encoding: %x err=%v", legacyRawID, err)
+	}
+	legacyKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacySPKI, err := x509.MarshalPKIXPublicKey(&legacyKey.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateWebAuthnCredential(store.WebAuthnCredential{
+		CredID: "AB", UserID: adminID, Name: "Legacy non-canonical ID", PubKeySPKI: legacySPKI,
+		Alg: -7, SignCount: 0, CreatedAt: time.Now().Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	loginBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/login/begin", "", map[string]any{"username": "alice"}, originHdr)
+	var loginOptions struct {
+		Challenge        string `json:"challenge"`
+		AllowCredentials []struct {
+			ID string `json:"id"`
+		} `json:"allowCredentials"`
+	}
+	if loginBegin.Code != http.StatusOK || json.Unmarshal(loginBegin.Body.Bytes(), &loginOptions) != nil || len(loginOptions.AllowCredentials) != 1 || loginOptions.AllowCredentials[0].ID != "AB" {
+		t.Fatalf("legacy passkey was not exposed in login options: %d %s", loginBegin.Code, loginBegin.Body.String())
+	}
+	clientData, _ := json.Marshal(map[string]any{
+		"type": "webauthn.get", "challenge": loginOptions.Challenge, "origin": "https://hc.nexxrt.com",
+	})
+	rpHash := sha256.Sum256([]byte("hc.nexxrt.com"))
+	authData := make([]byte, 37)
+	copy(authData[:32], rpHash[:])
+	authData[32] = 0x05 // UP | UV
+	binary.BigEndian.PutUint32(authData[33:37], 1)
+	clientDataHash := sha256.Sum256(clientData)
+	signedData := append(append([]byte{}, authData...), clientDataHash[:]...)
+	digest := sha256.Sum256(signedData)
+	signature, err := ecdsa.SignASN1(rand.Reader, legacyKey, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginFinish := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/login/finish", "", map[string]any{
+		"challenge": loginOptions.Challenge,
+		// The browser returns the canonical base64url form even though the DB row is legacy.
+		"cred_id":            "AA",
+		"authenticator_data": base64.RawURLEncoding.EncodeToString(authData),
+		"client_data_json":   base64.RawURLEncoding.EncodeToString(clientData),
+		"signature":          base64.RawURLEncoding.EncodeToString(signature),
+		"device_id":          "legacy-passkey-device", "device_name": "Legacy Passkey",
+	}, originHdr)
+	if loginFinish.Code != http.StatusOK {
+		t.Fatalf("canonical browser ID did not resolve the legacy stored credential: %d %s", loginFinish.Code, loginFinish.Body.String())
+	}
+	stored, err := st.GetWebAuthnCredentialByID("AB")
+	if err != nil || stored.SignCount != 1 {
+		t.Fatalf("legacy credential sign counter was not updated: %+v err=%v", stored, err)
+	}
+
+	// Registration must also reject a canonical alias of an existing legacy ID.
+	registerBegin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	var registerOptions struct {
+		Challenge string `json:"challenge"`
+	}
+	if registerBegin.Code != http.StatusOK || json.Unmarshal(registerBegin.Body.Bytes(), &registerOptions) != nil {
+		t.Fatalf("legacy duplicate registration begin failed: %d %s", registerBegin.Code, registerBegin.Body.String())
+	}
+	newKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newClientData, _ := json.Marshal(map[string]any{
+		"type": "webauthn.create", "challenge": registerOptions.Challenge, "origin": "https://hc.nexxrt.com",
+	})
+	newAuthData := buildV16WebAuthnRegistrationData(t, "hc.nexxrt.com", []byte{0}, v16ES256COSEKey(t, &newKey.PublicKey), 0)
+	newAttestation := buildV16WebAuthnAttestationObject(t, newAuthData)
+	duplicateFinish := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", adminTok, map[string]any{
+		"challenge":      registerOptions.Challenge,
+		"auth_signature": signV16PasskeyRegistrationProof(adminPrivateKey, adminID, "dev-alice", registerOptions.Challenge, []byte{0}, newClientData, newAttestation),
+		"cred_id":        "AA", "client_data_json": base64.RawURLEncoding.EncodeToString(newClientData),
+		"attestation_object": base64.RawURLEncoding.EncodeToString(newAttestation),
+	}, originHdr)
+	if duplicateFinish.Code != http.StatusConflict {
+		t.Fatalf("canonical alias of an existing legacy credential must be rejected: %d %s", duplicateFinish.Code, duplicateFinish.Body.String())
+	}
+	credentials, err := st.ListWebAuthnCredentials(adminID)
+	if err != nil || len(credentials) != 1 {
+		t.Fatalf("duplicate legacy credential was persisted: count=%d err=%v", len(credentials), err)
+	}
+
+	// Padded standard base64 is another encoding accepted by the old API; ambiguous rows fail closed.
+	if found, err := findWebAuthnCredentialByRawID([]store.WebAuthnCredential{{CredID: "AA=="}}, []byte{0}); err != nil || found.CredID != "AA==" {
+		t.Fatalf("padded legacy standard-base64 credential was not normalized: %+v err=%v", found, err)
+	}
+	if _, err := findWebAuthnCredentialByRawID([]store.WebAuthnCredential{{CredID: "AA"}, {CredID: "AB"}}, []byte{0}); err == nil {
+		t.Fatal("ambiguous legacy credential-ID aliases must fail closed")
+	}
+}
+
 func TestV16SecurityControlsPQCValidationCSPAndConcurrency(t *testing.T) {
-	_, h, st, adminID, adminTok, _, memberTok, adminPrivateKey, adminIdentityPublicKey := setupV16APIServer(t)
+	_, h, st, adminID, adminTok, _, memberTok, adminPrivateKey, adminIdentityPublicKey, _ := setupV16APIServer(t)
 
 	// 1. Non-admin gets 403 on audit-logs and Prometheus metrics.
 	if rr := doJSONReq(h, http.MethodGet, "/api/admin/audit-logs", memberTok, nil, nil); rr.Code != http.StatusForbidden {
@@ -372,7 +753,7 @@ func TestV16SecurityControlsPQCValidationCSPAndConcurrency(t *testing.T) {
 }
 
 func TestV16KanbanV2AttachmentsPollVotesAndPushInstallationIsolation(t *testing.T) {
-	_, h, st, adminID, adminTok, memberID, memberTok, _, _ := setupV16APIServer(t)
+	_, h, st, adminID, adminTok, memberID, memberTok, _, _, _ := setupV16APIServer(t)
 
 	// 1. Kanban v2: invalid attachment blob_id rejected (400), valid E2EE attachment round-trips cleanly.
 	rrBadAtt := doJSONReq(h, http.MethodPost, "/api/kanban", adminTok, map[string]any{
@@ -496,5 +877,138 @@ func TestV16KanbanV2AttachmentsPollVotesAndPushInstallationIsolation(t *testing.
 	}
 	if !foundAlice || !foundBob {
 		t.Fatalf("cross-user installation_id hijack! alice=%v bob=%v toks=%+v", foundAlice, foundBob, toks)
+	}
+}
+
+func TestV16PasskeyRegistrationBeginRequiresProofCapableClient(t *testing.T) {
+	_, h, _, _, adminTok, _, _, _, _, _ := setupV16APIServer(t)
+	originHdr := map[string]string{"Origin": "https://hc.nexxrt.com"}
+
+	// A cached client that does not understand the account-key proof protocol must be
+	// rejected before it receives a challenge or calls navigator.credentials.create.
+	legacyClient := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, nil, originHdr)
+	if legacyClient.Code != http.StatusUpgradeRequired {
+		t.Fatalf("legacy client without proof capability must receive 426 before registration: %d %s", legacyClient.Code, legacyClient.Body.String())
+	}
+	unsupportedVersion := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, map[string]any{"registration_proof_version": 1}, originHdr)
+	if unsupportedVersion.Code != http.StatusUpgradeRequired {
+		t.Fatalf("unsupported proof version must receive 426 before registration: %d %s", unsupportedVersion.Code, unsupportedVersion.Body.String())
+	}
+
+	currentClient := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	if currentClient.Code != http.StatusOK {
+		t.Fatalf("proof-capable client registration begin failed: %d %s", currentClient.Code, currentClient.Body.String())
+	}
+	var response struct {
+		RegistrationProofRequired bool `json:"registration_proof_required"`
+	}
+	if err := json.Unmarshal(currentClient.Body.Bytes(), &response); err != nil || !response.RegistrationProofRequired {
+		t.Fatalf("proof-capable client must receive proof-required options: %+v err=%v", response, err)
+	}
+}
+
+func TestV16PasswordLoginChallengeBudgetDoesNotConsumePasskeyRegistrationBudget(t *testing.T) {
+	_, h, _, _, adminTok, _, _, _, _, _ := setupV16APIServer(t)
+	originHdr := map[string]string{"Origin": "https://hc.nexxrt.com"}
+	const loginPerIPLimit = 10
+	for i := 0; i < loginPerIPLimit; i++ {
+		response := doJSONReq(h, http.MethodPost, "/api/auth/challenge", "", map[string]any{
+			"username": "alice", "device_id": "dev-alice",
+		}, nil)
+		if response.Code != http.StatusOK {
+			t.Fatalf("password-login challenge %d unexpectedly failed: %d %s", i+1, response.Code, response.Body.String())
+		}
+	}
+	registration := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	if registration.Code != http.StatusOK {
+		t.Fatalf("password-login challenge traffic must not exhaust the independent passkey-registration budget: %d %s", registration.Code, registration.Body.String())
+	}
+}
+
+func TestV16PasskeyRegistrationBudgetDoesNotConsumePasswordLoginChallengeBudget(t *testing.T) {
+	_, h, _, _, adminTok, _, _, _, _, _ := setupV16APIServer(t)
+	originHdr := map[string]string{"Origin": "https://hc.nexxrt.com"}
+	const registrationPerIPLimit = 10
+	for i := 0; i < registrationPerIPLimit; i++ {
+		response := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+		if response.Code != http.StatusOK {
+			t.Fatalf("passkey registration challenge %d unexpectedly failed: %d %s", i+1, response.Code, response.Body.String())
+		}
+	}
+	blocked := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	if blocked.Code != http.StatusTooManyRequests {
+		t.Fatalf("registration budget must reject request over per-IP limit: %d %s", blocked.Code, blocked.Body.String())
+	}
+
+	// Registration traffic must not consume AllowChallenge's independent login budget.
+	loginChallenge := doJSONReq(h, http.MethodPost, "/api/auth/challenge", "", map[string]any{
+		"username": "alice", "device_id": "dev-alice",
+	}, nil)
+	if loginChallenge.Code != http.StatusOK {
+		t.Fatalf("successful passkey registrations must not exhaust the password-login challenge budget: %d %s", loginChallenge.Code, loginChallenge.Body.String())
+	}
+}
+
+func TestV16PasskeyRegistrationChallengeIsBoundToExactSession(t *testing.T) {
+	_, h, st, adminID, adminTok, _, _, adminPrivateKey, _, _ := setupV16APIServer(t)
+	secondSessionToken, secondSessionHash, err := auth.NewToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateSession(secondSessionHash, adminID, "dev-alice", time.Now().Add(time.Hour).Unix()); err != nil {
+		t.Fatal(err)
+	}
+	originHdr := map[string]string{"Origin": "https://hc.nexxrt.com"}
+	begin := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/begin", adminTok, v16PasskeyRegistrationBeginBody(), originHdr)
+	var options struct {
+		Challenge string `json:"challenge"`
+	}
+	if begin.Code != http.StatusOK || json.Unmarshal(begin.Body.Bytes(), &options) != nil {
+		t.Fatalf("registration begin failed: %d %s", begin.Code, begin.Body.String())
+	}
+
+	credentialID := []byte("same-device-different-session")
+	clientData, err := json.Marshal(map[string]string{
+		"type": "webauthn.create", "challenge": options.Challenge, "origin": "https://hc.nexxrt.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentialKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authData := buildV16WebAuthnRegistrationData(t, "hc.nexxrt.com", credentialID, v16ES256COSEKey(t, &credentialKey.PublicKey), 0)
+	attestation := buildV16WebAuthnAttestationObject(t, authData)
+	proof := signV16PasskeyRegistrationProof(
+		adminPrivateKey, adminID, "dev-alice", options.Challenge, credentialID, clientData, attestation,
+	)
+	finish := doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", secondSessionToken, map[string]any{
+		"challenge":          options.Challenge,
+		"auth_signature":     proof,
+		"cred_id":            base64.RawURLEncoding.EncodeToString(credentialID),
+		"client_data_json":   base64.RawURLEncoding.EncodeToString(clientData),
+		"attestation_object": base64.RawURLEncoding.EncodeToString(attestation),
+	}, originHdr)
+	if finish.Code != http.StatusUnauthorized {
+		t.Fatalf("a different session on the same account/device must not complete this registration challenge: %d %s", finish.Code, finish.Body.String())
+	}
+	if _, err := st.GetWebAuthnCredentialByID(base64.RawURLEncoding.EncodeToString(credentialID)); err == nil {
+		t.Fatal("passkey was persisted from a different session than the one that began registration")
+	}
+
+	// A rejected cross-session attempt must not consume the legitimate session's challenge.
+	finish = doJSONReq(h, http.MethodPost, "/api/auth/passkeys/register/finish", adminTok, map[string]any{
+		"challenge":          options.Challenge,
+		"auth_signature":     proof,
+		"cred_id":            base64.RawURLEncoding.EncodeToString(credentialID),
+		"client_data_json":   base64.RawURLEncoding.EncodeToString(clientData),
+		"attestation_object": base64.RawURLEncoding.EncodeToString(attestation),
+	}, originHdr)
+	if finish.Code != http.StatusCreated {
+		t.Fatalf("the originating session must still be able to complete its unconsumed challenge: %d %s", finish.Code, finish.Body.String())
+	}
+	if _, err := st.GetWebAuthnCredentialByID(base64.RawURLEncoding.EncodeToString(credentialID)); err != nil {
+		t.Fatalf("the originating session could not persist its passkey: %v", err)
 	}
 }

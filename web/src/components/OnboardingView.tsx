@@ -5,6 +5,7 @@ import { Check, Copy, Fingerprint } from "lucide-react";
 import { copyToClipboard } from "@/lib/sound";
 import { useCoreMessages } from "@/lib/localization/core-message-context";
 import type { CoreMessageKey } from "@/lib/localization/core-messages";
+import { isWebAuthnAvailable } from "@/lib/webauthn";
 
 interface OnboardingProps {
   error: string | null;
@@ -141,12 +142,10 @@ export function OnboardingView({
   const [passkeySupported, setPasskeySupported] = useState<boolean | null>(null);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const supported =
-      Boolean(window.isSecureContext) &&
-      typeof window.PublicKeyCredential !== "undefined" &&
-      typeof navigator.credentials?.get === "function";
-    setPasskeySupported(supported);
+    const refreshSupport = () => setPasskeySupported(isWebAuthnAvailable());
+    refreshSupport();
+    window.addEventListener("hc-webauthn-support-changed", refreshSupport);
+    return () => window.removeEventListener("hc-webauthn-support-changed", refreshSupport);
   }, []);
 
   const copySecret = async () => {
@@ -411,7 +410,7 @@ export function OnboardingView({
                   <button
                     type="button"
                     data-testid="passkey-login-btn"
-                    disabled={busy || !username.trim() || !password || passkeySupported === false}
+                    disabled={busy || !username.trim() || !password || passkeySupported !== true}
                     title={
                       passkeySupported === false
                         ? t("auth.passkey.unsupportedTitle")

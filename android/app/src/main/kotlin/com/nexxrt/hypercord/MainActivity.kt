@@ -9,10 +9,15 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import java.io.ByteArrayOutputStream
+import java.net.URL
+import java.security.MessageDigest
+import javax.net.ssl.HttpsURLConnection
 import android.util.Rational
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
@@ -28,6 +33,8 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewFeature
 import com.google.firebase.installations.FirebaseInstallations
 import com.google.firebase.messaging.FirebaseMessaging
 import org.json.JSONObject
@@ -36,6 +43,9 @@ class MainActivity : AppCompatActivity() {
     companion object {
         @Volatile
         var isScreenVisible = false
+
+        private const val STATE_WEB_PERMISSION_IN_FLIGHT = "hc.web_permission_in_flight"
+        private const val STATE_FILE_CHOOSER_IN_FLIGHT = "hc.file_chooser_in_flight"
     }
 
     private lateinit var webView: WebView
@@ -44,20 +54,55 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var isTrustedAppPage = false
     @Volatile
+    private var webAuthnEnabled = false
+    @Volatile
+    private var webAuthnAssociationOrigin: String? = null
+    @Volatile
+    private var webAuthnAssociationVerified = false
+    // Mutated on the WebView/UI thread; async DAL results must match the latest page generation.
+    private var webAuthnAssociationGeneration = 0L
+    @Volatile
     private var nativeDownloadToken: String? = null
     @Volatile
     private var inCallActive = false
+    private class PendingWebPermission(
+        val request: PermissionRequest,
+        val approvedResources: Array<String>,
+        val origin: String?,
+        val documentGeneration: Long,
+    )
+
+    private class PendingFileUpload(
+        val callback: ValueCallback<Array<Uri>>,
+        val documentGeneration: Long,
+    )
+
     @Volatile
     private var pendingSharedText: String? = null
-    private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
-    private var pendingWebPermission: PermissionRequest? = null
+    @Volatile
+    private var documentGeneration: Long = 0L
+    private var pendingFileUpload: PendingFileUpload? = null
+    private var pendingWebPermission: PendingWebPermission? = null
+    private var activityResultGate = AndroidActivityResultGate()
+
+    private fun invalidatePendingWebCallbacks() {
+        pendingWebPermission?.request?.deny()
+        pendingWebPermission = null
+        pendingFileUpload?.callback?.onReceiveValue(null)
+        pendingFileUpload = null
+    }
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val cb = fileUploadCallback
-        fileUploadCallback = null
-        if (cb == null) return@registerForActivityResult
+        activityResultGate.finishFileChooser()
+        val pending = pendingFileUpload
+        pendingFileUpload = null
+        if (pending == null) return@registerForActivityResult
+        if (pending.documentGeneration != documentGeneration || !isTrustedAppPage) {
+            pending.callback.onReceiveValue(null)
+            return@registerForActivityResult
+        }
         if (result.resultCode == Activity.RESULT_OK && result.data != null) {
             val data = result.data!!
             val uris = mutableListOf<Uri>()
@@ -66,28 +111,63 @@ class MainActivity : AppCompatActivity() {
                     uris.add(clip.getItemAt(i).uri)
                 }
             } ?: data.data?.let { uris.add(it) }
-            cb.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
+            pending.callback.onReceiveValue(if (uris.isNotEmpty()) uris.toTypedArray() else null)
         } else {
-            cb.onReceiveValue(null)
+            pending.callback.onReceiveValue(null)
         }
     }
 
+    // Initial app permissions and WebView-originated permission requests must not
+    // share an ActivityResultLauncher: their results have different authorization
+    // contexts and must never consume each other's pending WebView request.
+    private val initialPermsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { }
+
     private val runtimePermsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { grantResults ->
-        pendingWebPermission?.let { req ->
-            pendingWebPermission = null
-            if (grantResults.isNotEmpty() && grantResults.values.all { it }) {
-                req.grant(req.resources)
-            } else {
-                req.deny()
-            }
+    ) {
+        activityResultGate.finishWebPermissionRequest()
+        val pending = pendingWebPermission ?: return@registerForActivityResult
+        pendingWebPermission = null
+        if (!AndroidPermissionPolicy.isCallbackContextValid(
+                expectedGeneration = pending.documentGeneration,
+                currentGeneration = documentGeneration,
+                isTrustedAppPage = isTrustedAppPage,
+                origin = pending.origin,
+                configuredServerUrl = configuredServerUrl,
+            )
+        ) {
+            pending.request.deny()
+            return@registerForActivityResult
+        }
+        val hasAudio = ContextCompat.checkSelfPermission(
+            this@MainActivity,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCamera = ContextCompat.checkSelfPermission(
+            this@MainActivity,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        val grantable = AndroidPermissionPolicy.filterGrantedResources(
+            approvedResources = pending.approvedResources,
+            hasAudioPermission = hasAudio,
+            hasCameraPermission = hasCamera,
+        )
+        if (grantable.isNotEmpty()) {
+            pending.request.grant(grantable)
+        } else {
+            pending.request.deny()
         }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        activityResultGate = AndroidActivityResultGate(
+            webPermissionRequestInFlight = savedInstanceState?.getBoolean(STATE_WEB_PERMISSION_IN_FLIGHT) ?: false,
+            fileChooserInFlight = savedInstanceState?.getBoolean(STATE_FILE_CHOOSER_IN_FLIGHT) ?: false,
+        )
         isScreenVisible = true
         CallNotificationService.dismiss(this)
         NotificationHelper.ensureChannels(this)
@@ -109,6 +189,7 @@ class MainActivity : AppCompatActivity() {
         settings.allowContentAccess = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.userAgentString = settings.userAgentString + " HyperCordAndroid/2.0"
+        configureWebAuthn(settings)
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
@@ -117,9 +198,14 @@ class MainActivity : AppCompatActivity() {
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                documentGeneration++
+                invalidatePendingWebCallbacks()
                 // JavascriptInterface calls run on a background thread. Keep this state
                 // updated on the WebView thread instead of reading WebView.url in the bridge.
+                webAuthnAssociationGeneration++
                 isTrustedAppPage = AndroidUrlPolicy.isTrustedAppPage(url, configuredServerUrl)
+                webAuthnAssociationOrigin = if (isTrustedAppPage) trustedHttpsOrigin(url) else null
+                webAuthnAssociationVerified = false
                 nativeDownloadToken = null
                 super.onPageStarted(view, url, favicon)
             }
@@ -138,7 +224,10 @@ class MainActivity : AppCompatActivity() {
                         null,
                     )
                     deliverPendingSharedText(view)
+                    verifyWebAuthnDomainAssociation(url.orEmpty(), view)
                 } else {
+                    webAuthnAssociationOrigin = null
+                    webAuthnAssociationVerified = false
                     nativeDownloadToken = null
                 }
                 super.onPageFinished(view, url)
@@ -159,26 +248,64 @@ class MainActivity : AppCompatActivity() {
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread {
-                    if (!AndroidUrlPolicy.isTrustedAppPage(request.origin?.toString(), configuredServerUrl)) {
+                    val originStr = request.origin?.toString()
+                    if (!isTrustedAppPage ||
+                        !AndroidUrlPolicy.isTrustedAppPage(originStr, configuredServerUrl)
+                    ) {
+                        request.deny()
+                        return@runOnUiThread
+                    }
+                    val approved = AndroidPermissionPolicy.filterAllowedResources(request.resources)
+                    if (approved.isEmpty()) {
                         request.deny()
                         return@runOnUiThread
                     }
                     val needed = mutableListOf<String>()
-                    if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
-                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
+                    if (approved.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.RECORD_AUDIO,
+                        ) != PackageManager.PERMISSION_GRANTED
                     ) {
                         needed.add(Manifest.permission.RECORD_AUDIO)
                     }
-                    if (request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
-                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED
+                    if (approved.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.CAMERA,
+                        ) != PackageManager.PERMISSION_GRANTED
                     ) {
                         needed.add(Manifest.permission.CAMERA)
                     }
                     if (needed.isEmpty()) {
-                        request.grant(request.resources)
+                        request.grant(approved)
                     } else {
-                        pendingWebPermission = request
-                        runtimePermsLauncher.launch(needed.toTypedArray())
+                        if (!activityResultGate.tryBeginWebPermissionRequest()) {
+                            request.deny()
+                            return@runOnUiThread
+                        }
+                        pendingWebPermission?.request?.deny()
+                        pendingWebPermission = PendingWebPermission(
+                            request = request,
+                            approvedResources = approved,
+                            origin = originStr,
+                            documentGeneration = documentGeneration,
+                        )
+                        try {
+                            runtimePermsLauncher.launch(needed.toTypedArray())
+                        } catch (_: Exception) {
+                            pendingWebPermission = null
+                            activityResultGate.finishWebPermissionRequest()
+                            request.deny()
+                        }
+                    }
+                }
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                runOnUiThread {
+                    if (request == null || pendingWebPermission?.request === request) {
+                        pendingWebPermission = null
                     }
                 }
             }
@@ -188,15 +315,26 @@ class MainActivity : AppCompatActivity() {
                 filePathCallback: ValueCallback<Array<Uri>>,
                 fileChooserParams: FileChooserParams
             ): Boolean {
-                fileUploadCallback?.onReceiveValue(null)
-                fileUploadCallback = filePathCallback
-                val intent = fileChooserParams.createIntent()
+                if (!isTrustedAppPage || !activityResultGate.tryBeginFileChooser()) {
+                    // We completed this callback ourselves; returning false would
+                    // ask WebView to perform its default completion as well.
+                    filePathCallback.onReceiveValue(null)
+                    return true
+                }
+                pendingFileUpload?.callback?.onReceiveValue(null)
+                pendingFileUpload = PendingFileUpload(
+                    callback = filePathCallback,
+                    documentGeneration = documentGeneration,
+                )
                 return try {
+                    val intent = fileChooserParams.createIntent()
                     fileChooserLauncher.launch(intent)
                     true
                 } catch (_: Exception) {
-                    fileUploadCallback = null
-                    false
+                    pendingFileUpload = null
+                    activityResultGate.finishFileChooser()
+                    filePathCallback.onReceiveValue(null)
+                    true
                 }
             }
         }
@@ -239,6 +377,118 @@ class MainActivity : AppCompatActivity() {
         if (isTrustedAppPage && ::webView.isInitialized) {
             deliverPendingSharedText(webView)
         }
+    }
+
+    // WebView WebAuthn is opt-in. Use the app-scoped mode only; the privileged browser mode
+    // would let this embedded client authenticate arbitrary unrelated origins.
+    private fun configureWebAuthn(settings: WebSettings) {
+        webAuthnEnabled = false
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) return
+        try {
+            WebSettingsCompat.setWebAuthenticationSupport(
+                settings,
+                WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP,
+            )
+            webAuthnEnabled = WebSettingsCompat.getWebAuthenticationSupport(settings) ==
+                WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_APP
+        } catch (_: RuntimeException) {
+            webAuthnEnabled = false
+        }
+    }
+
+    private fun trustedHttpsOrigin(rawUrl: String?): String? {
+        if (rawUrl.isNullOrBlank()) return null
+        val uri = Uri.parse(rawUrl)
+        if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) return null
+        val port = if (uri.port != -1 && uri.port != 443) ":${uri.port}" else ""
+        return "https://${uri.host}$port"
+    }
+
+    private fun verifyWebAuthnDomainAssociation(rawUrl: String, view: WebView) {
+        val origin = trustedHttpsOrigin(rawUrl) ?: return
+        if (webAuthnAssociationOrigin != origin || trustedHttpsOrigin(view.url) != origin) return
+        val generation = ++webAuthnAssociationGeneration
+
+        Thread {
+            val verified = webAuthnEnabled && fetchAndVerifyDigitalAssetLinks(origin)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (generation != webAuthnAssociationGeneration) return@runOnUiThread
+                if (!isTrustedAppPage || webAuthnAssociationOrigin != origin) return@runOnUiThread
+                if (trustedHttpsOrigin(view.url) != origin) return@runOnUiThread
+
+                webAuthnAssociationVerified = verified
+                view.evaluateJavascript(
+                    "window.dispatchEvent(new Event('hc-webauthn-support-changed'));",
+                    null,
+                )
+            }
+        }.start()
+    }
+
+    private fun fetchAndVerifyDigitalAssetLinks(origin: String): Boolean {
+        val fingerprints = currentAppSigningFingerprints()
+        if (fingerprints.isEmpty()) return false
+        val connection = try {
+            URL("$origin/.well-known/assetlinks.json").openConnection() as? HttpsURLConnection ?: return false
+        } catch (_: Exception) {
+            return false
+        }
+        return try {
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.connectTimeout = 5_000
+            connection.readTimeout = 5_000
+            connection.requestMethod = "GET"
+            connection.setRequestProperty("Accept", "application/json")
+            if (connection.responseCode != 200) return false
+            if (connection.contentType?.substringBefore(';')?.trim()?.lowercase() != "application/json") return false
+
+            val body = ByteArrayOutputStream()
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(1024)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > 16 * 1024) return false
+                    body.write(buffer, 0, count)
+                }
+            }
+            DigitalAssetLinksVerifier.isAssociated(
+                body.toString(Charsets.UTF_8.name()),
+                packageName,
+                fingerprints,
+            )
+        } catch (_: Exception) {
+            false
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentAppSigningFingerprints(): Set<String> {
+        val signatures: Array<Signature> = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                    .signingInfo?.apkContentsSigners ?: emptyArray()
+            } else {
+                packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+                    .signatures ?: emptyArray()
+            }
+        } catch (_: Exception) {
+            return emptySet()
+        }
+        return signatures.mapNotNull { signature ->
+            try {
+                MessageDigest.getInstance("SHA-256").digest(signature.toByteArray())
+                    .joinToString(":") { byte -> "%02X".format(byte.toInt() and 0xFF) }
+            } catch (_: Exception) {
+                null
+            }
+        }.toSet()
     }
 
     private fun loadConfiguredServerUrl(): String {
@@ -305,7 +555,7 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isNotEmpty()) {
-            runtimePermsLauncher.launch(missing.toTypedArray())
+            initialPermsLauncher.launch(missing.toTypedArray())
         }
     }
 
@@ -357,14 +607,31 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean(STATE_WEB_PERMISSION_IN_FLIGHT, activityResultGate.webPermissionRequestInFlight)
+        outState.putBoolean(STATE_FILE_CHOOSER_IN_FLIGHT, activityResultGate.fileChooserInFlight)
+        super.onSaveInstanceState(outState)
+    }
+
     override fun onDestroy() {
+        documentGeneration++
+        invalidatePendingWebCallbacks()
+        webAuthnAssociationGeneration++
         isScreenVisible = false
         isTrustedAppPage = false
+        webAuthnEnabled = false
+        webAuthnAssociationOrigin = null
+        webAuthnAssociationVerified = false
         nativeDownloadToken = null
         super.onDestroy()
     }
 
     inner class AndroidBridge {
+        @JavascriptInterface
+        fun isWebAuthnSupported(): Boolean {
+            return isTrustedAppPage && webAuthnEnabled && webAuthnAssociationVerified
+        }
+
         @JavascriptInterface
         fun showNotification(title: String, body: String, kind: String?) {
             if (!isTrustedAppPage) return

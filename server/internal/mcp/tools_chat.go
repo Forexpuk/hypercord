@@ -709,6 +709,9 @@ func (s *Server) registerChatTools() {
 			default:
 				return nil, fmt.Errorf("%w: unsupported effect %q", errInvalidParams, effect)
 			}
+			if err := s.requireActorPermission(actor, func(p store.UserPermissions) bool { return p.CanTriggerFX }, "trigger_fx"); err != nil {
+				return nil, err
+			}
 			channelID, err := s.resolveChannelArg(args, "general")
 			if err != nil {
 				return nil, err

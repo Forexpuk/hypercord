@@ -1689,7 +1689,11 @@ func (r *Registry) InvokeAction(ctx context.Context, moduleID, action string, pa
 		}
 		var secrets map[string]string
 		if r.store != nil {
-			secrets, _ = r.store.GetModuleSecrets(moduleID)
+			var err error
+			secrets, err = r.store.GetModuleSecrets(moduleID)
+			if err != nil {
+				return nil, fmt.Errorf("load module secrets: %w", err)
+			}
 		}
 		return webhookCaller(ctx, manifest.Entrypoints.Server.WebhookURL, map[string]any{
 			"module_id": moduleID,

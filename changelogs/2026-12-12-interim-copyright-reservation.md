@@ -1,0 +1,9 @@
+# Interim copyright reservation
+
+Clarify the existing copyright status of public first-party source while HCL and plugin MIT remain drafts. Preserve valid earlier permissions, GitHub Terms of Service, third-party notices and legal exceptions. The notice grants no new rights, claims no third-party ownership, and does not change substantive proposed licence terms. Root HCL and package copies remain identical. No runtime, deployment or build changes. Adoption, rights-holder clearance and founder signatures remain pending; this is not legal clearance. See `docs/PLAN-founder-independence.md`. A textual regression guards the notice and existing rights. A second regression requires the interim paragraph to be removed with the HCL draft-status line or MIT draft preamble; no existing test is weakened.
+
+## Verification and limitations
+
+- On original PR head `c2682913e7b60b65224be309d656c7b0f130846c`, all 33 licensing tests passed, including the plugin MIT notice assertion.
+- The new adoption regression failed for all three HCL copies before the placement fix and passed afterward. On local pre-documentation tree `c0a7960111020e0a4e19852596e3fa9209e70cb2`, `python3 -m unittest discover -s scripts/tests -p test_licensing.py -v` passed 34 tests; `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` passed 164 tests. All HCL copies are identical; byte comparisons against base `40eab78898960d8e0ba9bdc11739d0c30e8538a9` confirmed the text outside the removable draft lines is unchanged in HCL and MIT.
+- The interim reservation is removed with the existing draft-status line/preamble during any properly authorised future adoption; the public notices must still be updated under the existing adoption conditions. No licence adoption, signature, rights clearance, or official-upstream change has occurred. No runtime, deployment or cross-platform E2E is claimed. Fresh hosted CI and Security remain required on the final head.

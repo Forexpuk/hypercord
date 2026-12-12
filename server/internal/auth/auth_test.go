@@ -186,6 +186,73 @@ func TestAuthAttemptLimitsAreScopedByActionAndIP(t *testing.T) {
 	}
 }
 
+func TestPasskeyRegistrationChallengeBudgetDoesNotConsumeLoginChallengeBudget(t *testing.T) {
+	m := NewManager()
+	const registrationIP = "203.0.113.70"
+	for i := 0; i < maxPasskeyRegistrationChallengesPerIP; i++ {
+		if !m.AllowPasskeyRegistrationChallenge(registrationIP) {
+			t.Fatalf("passkey registration challenge %d unexpectedly blocked", i+1)
+		}
+	}
+	if m.AllowPasskeyRegistrationChallenge(registrationIP) {
+		t.Fatal("passkey registration challenge over its own per-IP limit was allowed")
+	}
+	for i := 0; i < maxChallengesPerIP; i++ {
+		if !m.AllowChallenge(registrationIP) {
+			t.Fatalf("password-login challenge %d was blocked by passkey registration traffic", i+1)
+		}
+	}
+	if m.AllowChallenge(registrationIP) {
+		t.Fatal("password-login challenge over its own per-IP limit was allowed")
+	}
+
+	const loginIP = "203.0.113.71"
+	for i := 0; i < maxChallengesPerIP; i++ {
+		if !m.AllowChallenge(loginIP) {
+			t.Fatalf("password-login challenge %d unexpectedly blocked", i+1)
+		}
+	}
+	if m.AllowChallenge(loginIP) {
+		t.Fatal("password-login challenge over its own per-IP limit was allowed")
+	}
+	for i := 0; i < maxPasskeyRegistrationChallengesPerIP; i++ {
+		if !m.AllowPasskeyRegistrationChallenge(loginIP) {
+			t.Fatalf("passkey registration challenge %d was blocked by password-login traffic", i+1)
+		}
+	}
+	if m.AllowPasskeyRegistrationChallenge(loginIP) {
+		t.Fatal("passkey registration challenge over its own per-IP limit was allowed")
+	}
+
+	registrationGlobal := NewManager()
+	for i := 0; i < maxGlobalPasskeyRegistrationChallengesMinute; i++ {
+		ip := fmt.Sprintf("198.51.%d.%d", i/256, i%256)
+		if !registrationGlobal.AllowPasskeyRegistrationChallenge(ip) {
+			t.Fatalf("global registration challenge %d unexpectedly blocked", i+1)
+		}
+	}
+	if registrationGlobal.AllowPasskeyRegistrationChallenge("203.0.113.250") {
+		t.Fatal("registration challenge over its global limit was allowed")
+	}
+	if !registrationGlobal.AllowChallenge("203.0.113.250") {
+		t.Fatal("global registration traffic exhausted the login challenge budget")
+	}
+
+	loginGlobal := NewManager()
+	for i := 0; i < maxGlobalChallengesMinute; i++ {
+		ip := fmt.Sprintf("192.0.%d.%d", i/256, i%256)
+		if !loginGlobal.AllowChallenge(ip) {
+			t.Fatalf("global login challenge %d unexpectedly blocked", i+1)
+		}
+	}
+	if loginGlobal.AllowChallenge("203.0.113.251") {
+		t.Fatal("login challenge over its global limit was allowed")
+	}
+	if !loginGlobal.AllowPasskeyRegistrationChallenge("203.0.113.251") {
+		t.Fatal("global login traffic exhausted the registration challenge budget")
+	}
+}
+
 func TestCaptchaRequiredAfterFailuresAcrossIPsWithoutAccountLockout(t *testing.T) {
 	m := NewManager()
 	const username = "Sensitive.User"
