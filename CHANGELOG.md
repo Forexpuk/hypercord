@@ -2,6 +2,8 @@
 
 Storage maintenance: [Upload lifecycle barriers for chunk commit, completion, and deletion](changelogs/2026-12-12-upload-lifecycle-barriers.md) (no product release).
 
+Security maintenance: [WebSocket live client access](changelogs/2026-12-12-ws-live-client-access.md) (no product release).
+
 Security: [Strict server startup configuration validation](changelogs/2026-12-12-strict-startup-config.md).
 
 Android security maintenance: [WebView callback ownership and stale ActivityResult fencing](changelogs/2026-12-12-android-webview-callback-ownership.md) (no product release).

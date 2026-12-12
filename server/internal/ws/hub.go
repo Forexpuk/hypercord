@@ -1123,24 +1123,22 @@ func (h *Hub) liveClientRole(c *Client) (string, bool) {
 }
 
 // liveClientAccess resolves the user's current role, granular permissions, and active status live from SQLite.
+// Missing stores, missing/deleted user records, disabled accounts, and revoked devices fail closed.
 func (h *Hub) liveClientAccess(c *Client) (string, store.UserPermissions, bool) {
-	if c == nil {
+	if c == nil || h.store == nil || c.UserID == "" {
 		return "", store.UserPermissions{}, false
 	}
-	if h.store == nil {
-		return c.Role, store.DefaultUserPermissions(c.Role), true
-	}
 	u, err := h.store.GetUserByID(c.UserID)
-	if err == nil {
-		if u.Disabled {
+	if err != nil || u.Disabled || u.Role == "" {
+		return "", store.UserPermissions{}, false
+	}
+	if !c.isMCPClient() && c.DeviceID != "" {
+		d, devErr := h.store.GetDevice(c.DeviceID)
+		if devErr != nil || d.Revoked || d.UserID != c.UserID {
 			return "", store.UserPermissions{}, false
 		}
-		return u.Role, u.Permissions, true
 	}
-	if errors.Is(err, store.ErrNotFound) {
-		return c.Role, store.DefaultUserPermissions(c.Role), true
-	}
-	return "", store.UserPermissions{}, false
+	return u.Role, u.Permissions, true
 }
 
 func (h *Hub) BroadcastEvent(eventType string, payload any, excludeDeviceID string) {
