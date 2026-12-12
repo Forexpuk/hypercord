@@ -68,6 +68,29 @@ class StageLeaseTests(unittest.TestCase):
             private_record(path)
 
 
+    def test_private_record_snapshot_size_and_type_checks(self):
+        path = self.directory / "record.json"
+        raw = b"{}" + b" " * (65536 - 2)
+        path.write_bytes(raw)
+        path.chmod(0o600)
+        self.assertEqual(rollout.private_record_snapshot(path), ({}, raw))
+        path.write_bytes(raw + b" ")
+        with self.assertRaisesRegex(Refusal, "too large"):
+            rollout.private_record_snapshot(path)
+        path.write_bytes(b'{"schema":1,"schema":1}')
+        with self.assertRaisesRegex(Refusal, "Duplicate"):
+            rollout.private_record_snapshot(path)
+        path.write_bytes(b"{}")
+        path.chmod(0o644)
+        with self.assertRaisesRegex(Refusal, "Expected private"):
+            rollout.private_record_snapshot(path)
+        path.chmod(0o600)
+        link = self.directory / "link.json"
+        link.symlink_to(path)
+        with self.assertRaisesRegex(Refusal, "Expected private"):
+            rollout.private_record_snapshot(link)
+
+
 class StageLeaseHistoryTests(unittest.TestCase):
     """Regression tests for STAGE acceptance lease history archival and evidence orphan detection."""
 
@@ -130,6 +153,39 @@ class StageLeaseHistoryTests(unittest.TestCase):
         (target_dir / "deployment.json").chmod(0o600)
         if lease_record:
             save(target_dir / "acceptance-lease.json", lease_record)
+
+    def test_signed_review_and_evidence_use_single_file_snapshots(self):
+        import io
+        from collections import Counter
+        from stage_acceptance_lab import create_key, write_evidence, write_review
+
+        self._setup_minimal_stage()
+        target = self.target("stage")
+        key = self.directory / "fixture-reviewer"
+        create_key(key)
+        signers = self.directory / "reviewer-allowed-signers"
+        signers.write_text("reviewer " + key.with_suffix(".pub").read_text())
+        predecessor = "sha256:" + "e" * 64
+        lease = stage_acceptance.acquire(target, "d" * 32, predecessor, 1)
+        lease_path = self.directory / "acceptance-lease.json"
+        evidence = self.directory / "acceptance-evidence" / lease["lease_id"]
+        evidence.parent.mkdir(mode=0o700)
+        evidence.mkdir(mode=0o700)
+        write_evidence(evidence, lease_path, lease)
+        write_review(evidence, lease_path, key)
+        expected = {evidence / (name + ".json") for name in stage_acceptance.CHECKS | {"review"}}
+        reads = Counter()
+        def track(opener):
+            def opened(path, *args, **kwargs):
+                if isinstance(path, (str, Path)) and Path(path) in expected:
+                    reads[Path(path)] += 1
+                return opener(path, *args, **kwargs)
+            return opened
+        with unittest.mock.patch.object(io, "open", side_effect=track(io.open)), \
+                unittest.mock.patch.object(os, "open", side_effect=track(os.open)):
+            verified = stage_acceptance.verify_review(target, lease["lease_id"], predecessor)
+        self.assertEqual(verified["review_sha256"], stage_acceptance.sha256_file(evidence / "review.json"))
+        self.assertEqual(reads, Counter({path: 1 for path in expected}))
 
     def test_refused_replacement_does_not_archive_current_lease(self):
         expired = dict(self.base_record,

@@ -53,3 +53,9 @@
 
 - Admit only the enumerated LF and exact CRLF equivalent of the reviewed live-baseline fixture. Remove test-time hash substitution; refuse mixed line endings and changed bytes.
 - All 120 infrastructure tests passed, including 10 ingress tests. Both CLI outputs matched byte-for-byte; pinned Caddy accepted the generated configuration in an isolated container. No live ingress changes or live routing acceptance claimed.
+
+
+## Consistent signed STAGE review snapshots
+
+- Parse, verify and hash the same bounded review bytes, use the same parsed evidence bytes for digest validation, and bind the STAGE policy digest to its parsed snapshot. Check private file metadata on the open descriptor and reject symlinks.
+- Genuine OpenSSH fixture signature and single-read regression passed, together with 24 STAGE tests in both local and disposable root environments and 122 infrastructure tests. Synthetic application state; no live deployment acceptance claimed.

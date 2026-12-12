@@ -114,9 +114,14 @@ def target_lock(target):
         yield
 
 
-def private_record(path):
+def private_record_snapshot(path):
+    """Return the parsed private record and the exact bounded bytes parsed."""
     owned(path)
-    with path.open("rb") as stream:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        st = os.fstat(stream.fileno())
+        require(stat.S_ISREG(st.st_mode) and st.st_uid == os.geteuid()
+                and not st.st_mode & 0o077, "Expected private operator-owned file")
         raw = stream.read(65537)
     require(len(raw) <= 65536, "Private record too large")
 
@@ -129,7 +134,11 @@ def private_record(path):
 
     result = json.loads(raw, object_pairs_hook=unique)
     require(isinstance(result, dict), "Invalid private record")
-    return result
+    return result, raw
+
+
+def private_record(path):
+    return private_record_snapshot(path)[0]
 
 
 def lease_active(record, now=None):

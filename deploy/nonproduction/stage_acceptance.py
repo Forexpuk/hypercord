@@ -17,7 +17,7 @@ from pathlib import Path
 
 from candidate_evidence import Invalid, validate_record
 from rollout import (DIGEST, SHA, MAX_STAGE_LEASE_HOURS, Refusal, lease_active, load_target,
-                     owned, private_record, require, save, stage_lease, target_lock)
+                     owned, private_record, private_record_snapshot, require, save, stage_lease, target_lock)
 
 NAMESPACE = "hypercord-stage-acceptance"
 PRINCIPAL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}")
@@ -242,7 +242,7 @@ def custody_generation(target):
 
 def read_policy(target):
     path = target.directory / "stage-policy.json"
-    policy = private_record(path)
+    policy, raw = private_record_snapshot(path)
     require(set(policy) == {"schema", "issuer", "suite_sha", "configuration_digest",
                             "dependencies_digest", "client_artifacts_digest"}
             and type(policy["schema"]) is int and policy["schema"] == 1
@@ -250,7 +250,7 @@ def read_policy(target):
             and all(DIGEST.fullmatch(policy[key]) for key in
                     ("configuration_digest", "dependencies_digest", "client_artifacts_digest")),
             "Invalid reviewed STAGE policy")
-    return policy, sha256_file(path, 65536)
+    return policy, "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
 def observe(target):
@@ -359,9 +359,9 @@ def verify_check_evidence(directory, check, entry, lease, lease_digest):
             and entry["outcome"] == "pass" and DIGEST.fullmatch(entry["evidence_sha256"]),
             "Mandatory acceptance check did not pass")
     path = directory / (check + ".json")
-    require(entry["evidence_sha256"] == sha256_file(path, 65536),
+    report, raw = private_record_snapshot(path)
+    require(entry["evidence_sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest(),
             "Acceptance evidence bytes changed")
-    report = private_record(path)
     require(set(report) == {"schema", "check", "lease_sha256", "suite_sha",
                             "outcome", "run_ids", "report_sha256"}
             and type(report["schema"]) is int and report["schema"] == 1
@@ -406,7 +406,8 @@ def verify_review_locked(target, lease_id, predecessor, *, now=None):
     owned(directory, directory=True)
     review_path = directory / "review.json"
     signature_path = directory / "review.json.sig"
-    review = private_record(review_path)
+    review, review_bytes = private_record_snapshot(review_path)
+    review_digest = "sha256:" + hashlib.sha256(review_bytes).hexdigest()
     require(set(review) == {"schema", "lease_sha256", "reviewer", "reviewed_at", "checks"}
             and type(review["schema"]) is int and review["schema"] == 1
             and review["lease_sha256"] == sha256_file(target.directory / "acceptance-lease.json", 65536)
@@ -422,12 +423,11 @@ def verify_review_locked(target, lease_id, predecessor, *, now=None):
     sha256_file(signature_path, 65536)
     signers = target.directory / "reviewer-allowed-signers"
     # OpenSSH's reviewed signature implementation; no custom crypto.
-    with review_path.open("rb") as message:
-        result = subprocess.run(
-            ["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(signers),
-             "-I", review["reviewer"], "-n", NAMESPACE, "-s", str(signature_path)],
-            stdin=message, capture_output=True, timeout=10, check=False,
-            env={"PATH": "/usr/bin:/bin", "HOME": "/root", "LC_ALL": "C"})
+    result = subprocess.run(
+        ["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(signers),
+         "-I", review["reviewer"], "-n", NAMESPACE, "-s", str(signature_path)],
+        input=review_bytes, capture_output=True, timeout=10, check=False,
+        env={"PATH": "/usr/bin:/bin", "HOME": "/root", "LC_ALL": "C"})
     require(result.returncode == 0, "Reviewer signature not trusted")
     for check in sorted(CHECKS):
         verify_check_evidence(directory, check, review["checks"][check], lease, review["lease_sha256"])
@@ -436,7 +436,7 @@ def verify_review_locked(target, lease_id, predecessor, *, now=None):
     current_lease(target, lease_id, clock())
     return {"lease_id": lease_id, "digest": lease["candidate"]["index_digest"],
             "deployment_id": lease["deployment"]["deployment_id"],
-            "review_sha256": sha256_file(review_path, 65536),
+            "review_sha256": review_digest,
             "reviewer": review["reviewer"], "expires_at": lease["expires_at"]}
 
 
