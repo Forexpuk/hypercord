@@ -73,44 +73,58 @@ internal static class DpapiVault
         return Path.Combine(dir, $"kek_{hashHex[..32]}.dpapi");
     }
 
+    // Keep an empty, stable sibling lock file. The operating system releases
+    // its exclusive handle on process exit; never unlink the lock on release.
+    // All participating writers share this file across processes and sessions.
+    private static FileStream OpenMutationLock(string targetPath) =>
+        new FileStream(targetPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
     internal static bool SaveSecret(string originKey, string plainText, string? vaultDirOverride = null)
     {
         if (string.IsNullOrEmpty(plainText) || plainText.Length > 256) return false;
         var plainBytes = Encoding.UTF8.GetBytes(plainText);
         var originEntropy = BuildOriginEntropy(originKey);
-        string? tmpPath = null;
         try
         {
-            var protectedBytes = Protect(plainBytes, originEntropy);
-            if (protectedBytes is null) return false;
             var targetPath = VaultFilePath(originKey, vaultDirOverride);
-            tmpPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
-            using (var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            using var mutationLock = OpenMutationLock(targetPath);
+            string? tmpPath = null;
+            try
             {
-                fs.Write(V2Magic, 0, V2Magic.Length);
-                fs.Write(protectedBytes, 0, protectedBytes.Length);
-                fs.Flush(flushToDisk: true);
+                var protectedBytes = Protect(plainBytes, originEntropy);
+                if (protectedBytes is null) return false;
+                tmpPath = $"{targetPath}.{Guid.NewGuid():N}.tmp";
+                using (var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(V2Magic, 0, V2Magic.Length);
+                    fs.Write(protectedBytes, 0, protectedBytes.Length);
+                    fs.Flush(flushToDisk: true);
+                }
+                File.Move(tmpPath, targetPath, overwrite: true);
+                tmpPath = null;
+                return true;
             }
-            File.Move(tmpPath, targetPath, overwrite: true);
-            tmpPath = null;
-            return true;
+            finally
+            {
+                if (tmpPath is not null)
+                {
+                    try
+                    {
+                        if (File.Exists(tmpPath)) File.Delete(tmpPath);
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
         }
         catch
         {
+            // Contention or an unavailable lock is a failed save, not success.
             return false;
         }
         finally
         {
-            if (tmpPath is not null)
-            {
-                try
-                {
-                    if (File.Exists(tmpPath)) File.Delete(tmpPath);
-                }
-                catch
-                {
-                }
-            }
             Array.Clear(originEntropy);
             Array.Clear(plainBytes);
         }
@@ -159,6 +173,7 @@ internal static class DpapiVault
         try
         {
             var path = VaultFilePath(originKey, vaultDirOverride);
+            using var mutationLock = OpenMutationLock(path);
             var success = true;
 
             // Delete the committed vault entry first, but still attempt to remove abandoned

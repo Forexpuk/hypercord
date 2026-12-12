@@ -123,6 +123,45 @@ public sealed class DesktopConfigAndVaultTests
 
 
     [Fact]
+    public void DpapiVaultMutationLockIsOriginScopedAndReusable()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "hc-win-vault-coordination-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            const string origin = "https://coordination.example";
+            const string otherOrigin = "https://other.example";
+            var path = DpapiVault.VaultFilePath(origin, dir);
+            var lockPath = path + ".lock";
+            using (var held = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.False(DpapiVault.ClearSecret(origin, dir));
+                Assert.True(DpapiVault.ClearSecret(otherOrigin, dir));
+                if (OperatingSystem.IsWindows())
+                {
+                    Assert.False(DpapiVault.SaveSecret(origin, "synthetic-coordination-value", dir));
+                    Assert.True(DpapiVault.SaveSecret(otherOrigin, "synthetic-independent-value", dir));
+                    Assert.Equal("synthetic-independent-value", DpapiVault.LoadSecret(otherOrigin, dir));
+                }
+            }
+            Assert.True(DpapiVault.ClearSecret(origin, dir));
+            Assert.True(File.Exists(lockPath));
+            Assert.Equal(0L, new FileInfo(lockPath).Length);
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.True(DpapiVault.SaveSecret(origin, "synthetic-coordination-value", dir));
+                Assert.Equal("synthetic-coordination-value", DpapiVault.LoadSecret(origin, dir));
+                Assert.True(DpapiVault.ClearSecret(origin, dir));
+                Assert.Null(DpapiVault.LoadSecret(origin, dir));
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
+
+    [Fact]
     public void DpapiVaultClearReportsFailureWhenVaultPathIsDirectory()
     {
         var dir = Path.Combine(Path.GetTempPath(), "hc-win-vault-clear-dir-" + Guid.NewGuid().ToString("N"));

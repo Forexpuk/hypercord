@@ -37,3 +37,9 @@ Full account/device/generation binding, separate process custody, retirement of 
 ## Manual action
 
 Keep the account encryption password available when testing a rollback to a desktop build predating v2. After rollback, perform the ordinary login and unlock flow. Do not copy a v2 file into a v1 client or expect it to decrypt it.
+
+## Per-origin mutation coordination
+
+Save and clear now acquire the same exclusive sibling file handle before mutating an origin vault. The empty coordination file is intentionally retained after handle release; temporary-file cleanup remains inside the protected save operation. Contention returns the existing failure result rather than waiting on the UI thread or claiming success. Different origins remain independent. The DPAPI format, entropy, read behavior and bridge contract do not change. This coordinates cooperating versions using the same vault path, not older builds that do not acquire the lock. It does not impose chronological ordering on retries or provide an account-generation compare-and-swap.
+
+Verification on `4fae231b33aadeebc1489ae365c844a0ddae036f`, pre-documentation tree `98c73797bb1c0854f9ba51039f3b6a49ae34f25c`: the new ordinary lock-contention/release test failed before correction and passed afterward. Full local .NET Release tests passed 43/43 (baseline 42/42) on Linux with .NET 10.0.116; Windows-only bodies did not execute despite the reported pass count. Locked test dependency restore used the local environment without a new dependency audit. Cross-target Windows restore failed with NU1004 because the Linux SDK requested an additional linux-x64 RID; locked dependencies were not changed. The connected Windows host was unavailable. Native DPAPI execution, cross-process/cross-session Windows behavior, Windows publish, WebView2 E2E and fresh hosted gate results remain unverified. Four related review threads remain open pending native acceptance. This limited correction was implemented directly.
