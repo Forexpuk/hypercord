@@ -6,6 +6,8 @@ UI: [RC9 participant context and cached DM previews](changelogs/2026-12-12-desig
 
 UI: [RC9 scrollbar geometry and scroll preferences](changelogs/2026-12-12-design-system-rc9-scrollbars.md).
 
+Security: [Offline DM push audience and metadata minimization](changelogs/2026-12-12-offline-dm-push-acl.md).
+
 Security: [Authenticate incoming call signals before committing replay state](changelogs/2026-12-12-call-signal-replay-state.md).
 
 Security: [Module webhook fail-closed dispatch and response validation](changelogs/2026-12-12-module-webhook-validation.md).
