@@ -44,6 +44,8 @@ export interface SessionData {
   deviceId: string;
   kekB64: string;
   bundleVersion: number;
+  bundleRevision: number;
+  bundleRevisionGeneration: string;
   bundle: UserKeyBundle;
 }
 
@@ -53,6 +55,7 @@ export interface PendingTotpState {
   uri: string;
   bundle: UserKeyBundle;
   kekB64: string;
+  bundleRevision: number;
 }
 
 export type UnifiedSettingsTab =
