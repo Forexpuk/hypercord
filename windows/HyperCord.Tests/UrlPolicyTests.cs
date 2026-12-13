@@ -76,7 +76,7 @@ public sealed class UrlPolicyTests
     [Fact]
     public void SupportsConfiguredStagingAndCustomHttpsOriginsStrictly()
     {
-        Assert.True(UrlPolicy.IsTrustedAppOrigin("https://gazenwagen.nexxrt.com/chat", UrlPolicy.StagingServerUrl));
+        Assert.True(UrlPolicy.IsTrustedAppOrigin("https://stage.hc.nexxrt.com/chat", UrlPolicy.StagingServerUrl));
         Assert.False(UrlPolicy.IsTrustedAppOrigin("https://hc.nexxrt.com", UrlPolicy.StagingServerUrl));
         Assert.True(UrlPolicy.TryNormalizeServerUrl("https://custom.example:8443/path", out var custom));
         Assert.Equal("https://custom.example:8443/", custom!.ToString());

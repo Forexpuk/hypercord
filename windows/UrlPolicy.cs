@@ -6,7 +6,7 @@ namespace HyperCord;
 internal static class UrlPolicy
 {
     internal const string DefaultServerUrl = "https://hc.nexxrt.com";
-    internal const string StagingServerUrl = "https://gazenwagen.nexxrt.com";
+    internal const string StagingServerUrl = "https://stage.hc.nexxrt.com";
     private const string DefaultTrustedHost = "hc.nexxrt.com";
 
     internal static bool IsTrustedAppOrigin(string? value)

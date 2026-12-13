@@ -4,7 +4,7 @@ use std::path::Path;
 use url::Url;
 
 pub const DEFAULT_SERVER_URL: &str = "https://hc.nexxrt.com";
-pub const STAGING_SERVER_URL: &str = "https://gazenwagen.nexxrt.com";
+pub const STAGING_SERVER_URL: &str = "https://stage.hc.nexxrt.com";
 const DEFAULT_TRUSTED_HOST: &str = "hc.nexxrt.com";
 
 /// Structurally validates and normalizes a user-configured HTTPS server origin.
@@ -135,7 +135,7 @@ mod tests {
         assert!(is_trusted_app_origin("https://HC.NEXXRT.COM/", None));
         assert!(is_trusted_app_origin("https://hc.nexxrt.com:443/settings", None));
         assert!(is_trusted_app_origin(
-            "https://gazenwagen.nexxrt.com/chat",
+            "https://stage.hc.nexxrt.com/chat",
             Some(STAGING_SERVER_URL)
         ));
     }

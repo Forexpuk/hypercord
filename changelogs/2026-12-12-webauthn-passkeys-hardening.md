@@ -35,7 +35,7 @@ The original Passkey flow needed stricter server-side ceremony validation, a rea
 
 ## Remaining acceptance work
 
-- Publish and verify production and staging `assetlinks.json` using the actual installed release signing certificate. `hc.nexxrt.com` currently serves HTML at the association path; `gazenwagen.nexxrt.com` did not resolve during verification.
+- Publish and verify production and staging `assetlinks.json` using the actual installed release signing certificate. `hc.nexxrt.com` previously served HTML at the association path. `stage.hc.nexxrt.com` resolves through the system resolver, but the configured proxy currently fails its HTTPS TLS handshake, so its association response remains unverified.
 - Re-run the separate Security workflow on the updated PR SHA: its previous Android/Java CodeQL build failed while Maven Central returned HTTP 429 during dependency resolution; the main CI run passed.
 - Perform physical Android Credential Manager, Windows WebView2/Windows Hello and physical YubiKey E2E tests. The Android tunnel-client is currently disconnected; automated API/parser tests do not replace these platform tests.
 - The E2EE bundle encryption password remains required after Passkey authentication to unlock local private keys.

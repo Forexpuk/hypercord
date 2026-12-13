@@ -45,7 +45,7 @@ Each custom server domain must publish its own association. Do not add a placeho
 ## Current deployment state
 
 - `https://hc.nexxrt.com/.well-known/assetlinks.json` currently returns the HyperCord HTML application with HTTP 200, not a Digital Asset Links JSON document. The Android app's preflight therefore disables Passkeys on this origin until the association is deployed.
-- `gazenwagen.nexxrt.com` did not resolve during this verification pass; the staging origin's association could not be checked and the Android app will keep Passkeys disabled there until DNS and association are valid.
+- `stage.hc.nexxrt.com` resolves through the system DNS resolver, but the configured proxy currently fails its HTTPS TLS handshake; the staging `assetlinks.json` response remains unverified and Android Passkeys stay disabled on this origin until a valid association is confirmed.
 - The local `assembleRelease` output is `app-release-unsigned.apk`; no signed release artifact or published GitHub release is available in this repository. The release signing fingerprint was not guessed or taken from a debug/upload key. It must be obtained from the actual installed release artifact / Play Console and deployed before Android native Passkeys can be accepted as end-to-end verified.
 
 Until the association is deployed, users can use Passkeys in a supported browser on Android (Chrome) or fall back to TOTP/recovery codes in the native app.

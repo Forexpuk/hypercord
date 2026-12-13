@@ -151,8 +151,8 @@ mod tests {
 
         let mut cfg = DesktopConfig::default();
         assert!(!cfg.set_server_url("http://insecure.example"));
-        assert!(cfg.set_server_url("https://gazenwagen.nexxrt.com/"));
-        assert_eq!(cfg.server_url, "https://gazenwagen.nexxrt.com");
+        assert!(cfg.set_server_url("https://stage.hc.nexxrt.com/"));
+        assert_eq!(cfg.server_url, "https://stage.hc.nexxrt.com");
 
         cfg.window_width = 1440;
         cfg.window_height = 900;

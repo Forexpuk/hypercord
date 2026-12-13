@@ -5,7 +5,7 @@ import java.net.URI
 /** URL allowlist for the Android WebView and external browser handoff. */
 internal object AndroidUrlPolicy {
     const val DEFAULT_SERVER_URL = "https://hc.nexxrt.com"
-    const val STAGING_SERVER_URL = "https://gazenwagen.nexxrt.com"
+    const val STAGING_SERVER_URL = "https://stage.hc.nexxrt.com"
     private const val TRUSTED_HOST = "hc.nexxrt.com"
 
     /** True only for the top-level HTTPS app origin; unlike WebView navigation, blank/blob are not trusted pages. */

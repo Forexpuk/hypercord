@@ -68,9 +68,9 @@ class AndroidUrlPolicyTest {
 
     @Test
     fun supportsConfigurableHttpsServerUrlStrictly() {
-        assertTrue(AndroidUrlPolicy.normalizeServerUrl("https://gazenwagen.nexxrt.com/") == "https://gazenwagen.nexxrt.com")
+        assertTrue(AndroidUrlPolicy.normalizeServerUrl("https://stage.hc.nexxrt.com/") == "https://stage.hc.nexxrt.com")
         assertTrue(AndroidUrlPolicy.normalizeServerUrl("https://custom.example:8443/chat") == "https://custom.example:8443")
-        assertTrue(AndroidUrlPolicy.isTrustedAppPage("https://gazenwagen.nexxrt.com/app", AndroidUrlPolicy.STAGING_SERVER_URL))
+        assertTrue(AndroidUrlPolicy.isTrustedAppPage("https://stage.hc.nexxrt.com/app", AndroidUrlPolicy.STAGING_SERVER_URL))
         assertFalse(AndroidUrlPolicy.isTrustedAppPage("https://hc.nexxrt.com/app", AndroidUrlPolicy.STAGING_SERVER_URL))
         assertTrue(AndroidUrlPolicy.normalizeServerUrl("http://insecure.example") == null)
         assertTrue(AndroidUrlPolicy.normalizeServerUrl("https://user:pass@custom.example") == null)

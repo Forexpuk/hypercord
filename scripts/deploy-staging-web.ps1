@@ -1,9 +1,9 @@
 [CmdletBinding()]
 param(
-  [string]$DeployHost = "gazenwagen.nexxrt.com",
+  [string]$DeployHost = "stage.hc.nexxrt.com",
   [string]$SshUser = "hcadmin",
   [string]$RemoteStagingDir = "/opt/hypercord-staging/web",
-  [string]$StagingUrl = "https://gazenwagen.nexxrt.com",
+  [string]$StagingUrl = "https://stage.hc.nexxrt.com",
   [switch]$SkipBuild
 )
 

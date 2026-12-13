@@ -92,7 +92,7 @@ public sealed class MainForm : Form
 
         var serverMenu = new ToolStripMenuItem("Сервер");
         serverMenu.DropDownItems.Add("Production (hc.nexxrt.com)", null, (_, _) => SwitchServer(UrlPolicy.DefaultServerUrl));
-        serverMenu.DropDownItems.Add("Staging (gazenwagen.nexxrt.com)", null, (_, _) => SwitchServer(UrlPolicy.StagingServerUrl));
+        serverMenu.DropDownItems.Add("Staging (stage.hc.nexxrt.com)", null, (_, _) => SwitchServer(UrlPolicy.StagingServerUrl));
         serverMenu.DropDownItems.Add(new ToolStripSeparator());
         serverMenu.DropDownItems.Add("Указать другой HTTPS URL...", null, (_, _) => PromptCustomServerUrl());
 

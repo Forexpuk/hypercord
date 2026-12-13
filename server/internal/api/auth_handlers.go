@@ -873,10 +873,17 @@ func (s *Server) handleAdminResetTotp(w http.ResponseWriter, r *http.Request) {
 	}
 	targetID := r.PathValue("id")
 	b := make([]byte, 4)
-	_, _ = rand.Read(b)
+	if _, err := rand.Read(b); err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to generate temp code")
+		return
+	}
 	num := (uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])) % 1000000
 	tempCode := fmt.Sprintf("%06d", num)
 	if err := s.store.SetTempTotpCode(targetID, tempCode); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "user not found")
+			return
+		}
 		writeErr(w, http.StatusInternalServerError, "failed to reset totp")
 		return
 	}

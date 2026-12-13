@@ -37,7 +37,7 @@ public sealed class DesktopConfigAndVaultTests
             // Valid custom HTTPS server & bounds round-trip cleanly.
             var custom = new DesktopConfig
             {
-                ServerUrl = "https://gazenwagen.nexxrt.com/",
+                ServerUrl = "https://stage.hc.nexxrt.com/",
                 WindowX = 100,
                 WindowY = 120,
                 WindowWidth = 1440,
@@ -46,7 +46,7 @@ public sealed class DesktopConfigAndVaultTests
             };
             custom.SaveTo(cfgPath);
             var loaded = DesktopConfig.LoadFrom(cfgPath);
-            Assert.Equal("https://gazenwagen.nexxrt.com", loaded.ServerUrl);
+            Assert.Equal("https://stage.hc.nexxrt.com", loaded.ServerUrl);
             Assert.Equal(100, loaded.WindowX);
             Assert.Equal(1440, loaded.WindowWidth);
             Assert.True(loaded.WindowMaximized);
