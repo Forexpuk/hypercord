@@ -1,7 +1,10 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -146,5 +149,78 @@ func TestTempTotpCodeExpirySupersedeAndTargetValidation(t *testing.T) {
 		if st.ConsumeTempTotpCode(target, "123123") {
 			t.Fatalf("ConsumeTempTotpCode(%s) succeeded unexpectedly", target)
 		}
+	}
+}
+
+func TestConsumeTempTotpCodeSamplesTimeAfterWriteLock(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	seedTempTotpUser(t, st, "u-lock-wait", "lock-wait-user", false, false)
+	expiresAt := time.Now().Unix() + 60
+	if err := st.SetTempTotpCodeWithExpiry("u-lock-wait", "654321", expiresAt); err != nil {
+		t.Fatal(err)
+	}
+
+	// Hold a real SQLite writer lock from a second connection. The Store's
+	// consumption path must not sample its clock until this lock is released.
+	lockDB, err := sql.Open("sqlite", filepath.Join(st.DataDir, "hypercord.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockDB.Close()
+	lockDB.SetMaxOpenConns(1)
+	lockConn, err := lockDB.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lockConn.Close()
+	if _, err := lockConn.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatalf("begin external writer lock: %v", err)
+	}
+	locked := true
+	defer func() {
+		if locked {
+			_, _ = lockConn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	sampled := make(chan int64, 1)
+	done := make(chan bool, 1)
+	go func() {
+		done <- st.consumeTempTotpCodeWithClock("u-lock-wait", "654321", func() int64 {
+			sampled <- expiresAt + 1
+			return expiresAt + 1
+		})
+	}()
+	select {
+	case <-sampled:
+		t.Fatal("temporary TOTP clock was sampled before the SQLite write lock was acquired")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if _, err := lockConn.ExecContext(context.Background(), "COMMIT"); err != nil {
+		t.Fatalf("release external writer lock: %v", err)
+	}
+	locked = false
+	select {
+	case got := <-sampled:
+		if got != expiresAt+1 {
+			t.Fatalf("sampled time = %d, want %d", got, expiresAt+1)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("temporary TOTP clock was not sampled after the write lock was released")
+	}
+	select {
+	case accepted := <-done:
+		if accepted {
+			t.Fatal("temporary TOTP code expired during the lock wait was accepted")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("temporary TOTP consumption did not finish after releasing the write lock")
+	}
+	if !st.ConsumeTempTotpCodeAt("u-lock-wait", "654321", expiresAt) {
+		t.Fatal("expired attempt consumed the code instead of leaving it available for a valid boundary check")
 	}
 }

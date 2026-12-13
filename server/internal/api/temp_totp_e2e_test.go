@@ -25,7 +25,10 @@ func TestTempTotpResetHTTPExpiryAndConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.store.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 1 WHERE user_id = ?`, secret, memberID); err != nil {
+	// This test exercises temporary-code authentication, not live TOTP. Keep
+	// every currently accepted TOTP step behind the replay barrier so a random
+	// temporary code can never collide with a valid real TOTP.
+	if _, err := srv.store.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 1, totp_last_step = ? WHERE user_id = ?`, secret, int64(1<<60), memberID); err != nil {
 		t.Fatal(err)
 	}
 

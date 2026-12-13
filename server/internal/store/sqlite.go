@@ -3801,14 +3801,45 @@ func (s *Store) SetTempTotpCodeWithExpiry(userID, code string, expiresAt int64) 
 }
 
 func (s *Store) ConsumeTempTotpCode(userID, code string) bool {
-	return s.ConsumeTempTotpCodeAt(userID, code, time.Now().Unix())
+	return s.consumeTempTotpCodeWithClock(userID, code, func() int64 { return time.Now().Unix() })
 }
 
+// ConsumeTempTotpCodeAt preserves an explicit clock for expiry-boundary tests.
 func (s *Store) ConsumeTempTotpCodeAt(userID, code string, now int64) bool {
-	if userID == "" || code == "" || now <= 0 {
+	return s.consumeTempTotpCodeWithClock(userID, code, func() int64 { return now })
+}
+
+// consumeTempTotpCodeWithClock obtains SQLite's write reservation before it
+// samples time. A plain UPDATE can wait for another writer after the caller has
+// already sampled time, accidentally accepting a code that expired during the
+// lock wait. BEGIN IMMEDIATE makes the expiry check and single-use update one
+// protected operation.
+func (s *Store) consumeTempTotpCodeWithClock(userID, code string, clock func() int64) bool {
+	if userID == "" || code == "" || clock == nil {
 		return false
 	}
-	res, err := s.DB.Exec(
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return false
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	now := clock()
+	if now <= 0 {
+		return false
+	}
+	res, err := conn.ExecContext(ctx,
 		`UPDATE users
 		 SET temp_totp_code = '', temp_totp_expires_at = 0
 		 WHERE user_id = ?
@@ -3825,7 +3856,14 @@ func (s *Store) ConsumeTempTotpCodeAt(userID, code string, now int64) bool {
 		return false
 	}
 	n, err := res.RowsAffected()
-	return err == nil && n == 1
+	if err != nil || n != 1 {
+		return false
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return false
+	}
+	committed = true
+	return true
 }
 
 func (s *Store) GetUserTotpResetRequired(userID string) bool {
