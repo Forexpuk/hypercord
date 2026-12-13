@@ -294,6 +294,7 @@ const (
 	maxPendingSignalsTotal   = 256
 	maxPendingSignalPayload  = 68 * 1024
 	maxPendingSignalBytes    = 16 * 1024 * 1024
+	maxCanceledCallEntries   = 4096
 	pendingSignalTTL         = 60 * time.Second
 
 	pushWorkerCount = 4
@@ -332,30 +333,32 @@ type moduleWSBinding struct {
 }
 
 type Hub struct {
-	mu                    sync.RWMutex
-	clients               map[string]*Client // keyed by device_id
-	store                 *store.Store
-	log                   *slog.Logger
-	push                  PushSender
-	pushQueue             chan pushJob
-	pushCtx               context.Context
-	pushCancel            context.CancelFunc
-	pushWorkers           sync.WaitGroup
-	pushWorkersOnce       sync.Once
-	notifiedCalls         map[string]int64
-	lastCallNotification  map[string]int64
-	notifiedCallsPrunedAt int64
-	canceledCalls         map[string]time.Time
-	pendingSignals        map[string][]pendingSignal
-	pendingSignalCount    int
-	pendingSignalBytes    int
-	lastMediaState        map[string]map[string]any
-	sfu                   *sfu.Manager
-	moduleEnabled         func(string) bool
-	modWSMu               sync.RWMutex
-	modWSHandlers         map[string]moduleWSBinding
-	voiceRooms            map[string]map[string]*VoiceParticipant // channel_id -> device_id -> participant
-	voiceDeviceRoom       map[string]string                       // device_id -> channel_id
+	mu                         sync.RWMutex
+	clients                    map[string]*Client // keyed by device_id
+	store                      *store.Store
+	log                        *slog.Logger
+	push                       PushSender
+	pushQueue                  chan pushJob
+	pushCtx                    context.Context
+	pushCancel                 context.CancelFunc
+	pushWorkers                sync.WaitGroup
+	pushWorkersOnce            sync.Once
+	notifiedCalls              map[string]int64
+	lastCallNotification       map[string]int64
+	notifiedCallsPrunedAt      int64
+	canceledCalls              map[string]time.Time
+	canceledCallsPrunedAt      time.Time
+	canceledCallsOverflowUntil time.Time
+	pendingSignals             map[string][]pendingSignal
+	pendingSignalCount         int
+	pendingSignalBytes         int
+	lastMediaState             map[string]map[string]any
+	sfu                        *sfu.Manager
+	moduleEnabled              func(string) bool
+	modWSMu                    sync.RWMutex
+	modWSHandlers              map[string]moduleWSBinding
+	voiceRooms                 map[string]map[string]*VoiceParticipant // channel_id -> device_id -> participant
+	voiceDeviceRoom            map[string]string                       // device_id -> channel_id
 }
 
 func NewHub(st *store.Store, log *slog.Logger) *Hub {
@@ -446,6 +449,12 @@ func (h *Hub) StartPushWorkers(parent context.Context) {
 		h.pushCancel = cancel
 		h.mu.Unlock()
 
+		h.pushWorkers.Add(1)
+		go func() {
+			defer h.pushWorkers.Done()
+			h.runPendingSignalPruner(ctx, notifiedCallPruneEvery)
+		}()
+
 		for i := 0; i < pushWorkerCount; i++ {
 			h.pushWorkers.Add(1)
 			go func() {
@@ -463,6 +472,27 @@ func (h *Hub) StartPushWorkers(parent context.Context) {
 			}()
 		}
 	})
+}
+
+func (h *Hub) runPendingSignalPruner(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = notifiedCallPruneEvery
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			h.mu.Lock()
+			h.prunePendingSignalsLocked(now)
+			// Force the cancellation sweep on the maintenance tick. Opportunistic
+			// sweeps below are throttled so cancellation bursts stay O(1) per event.
+			h.pruneCanceledCallsLocked(now, true)
+			h.mu.Unlock()
+		}
+	}
 }
 
 func (h *Hub) StopPushWorkers() {
@@ -587,6 +617,11 @@ func (h *Hub) isCallCanceled(callID, senderDeviceID, toUserID string, now time.T
 	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	// If the bounded cache saturated, fail closed for call delivery until the
+	// longest unrecorded cancellation could no longer be actionable.
+	if h.canceledCallsOverflowUntil.After(now) {
+		return true
+	}
 	if len(h.canceledCalls) == 0 {
 		return false
 	}
@@ -715,21 +750,45 @@ func (h *Hub) prunePendingSignalsLocked(now time.Time) {
 	if h.pendingSignalBytes < 0 {
 		h.pendingSignalBytes = 0
 	}
-	for k, exp := range h.canceledCalls {
-		if !exp.After(now) {
-			delete(h.canceledCalls, k)
+	h.pruneCanceledCallsLocked(now, false)
+}
+
+func (h *Hub) pruneCanceledCallsLocked(now time.Time, force bool) {
+	if !h.canceledCallsOverflowUntil.After(now) {
+		h.canceledCallsOverflowUntil = time.Time{}
+	}
+	if !force && !h.canceledCallsPrunedAt.IsZero() && now.Sub(h.canceledCallsPrunedAt) < notifiedCallPruneEvery {
+		return
+	}
+	for key, expiresAt := range h.canceledCalls {
+		if !expiresAt.After(now) {
+			delete(h.canceledCalls, key)
 		}
 	}
+	h.canceledCallsPrunedAt = now
 }
 
 func (h *Hub) cancelPendingSignal(toUserID, callID, senderDeviceID string) {
+	h.cancelPendingSignalAt(toUserID, callID, senderDeviceID, time.Now())
+}
+
+func (h *Hub) cancelPendingSignalAt(toUserID, callID, senderDeviceID string, now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.prunePendingSignalsLocked(now)
 	if callID != "" && toUserID != "" {
 		if h.canceledCalls == nil {
 			h.canceledCalls = make(map[string]time.Time)
 		}
-		h.canceledCalls[callID+":"+senderDeviceID+":"+toUserID] = time.Now().Add(pendingSignalTTL)
+		key := callID + ":" + senderDeviceID + ":" + toUserID
+		expiresAt := now.Add(pendingSignalTTL)
+		if _, exists := h.canceledCalls[key]; exists || len(h.canceledCalls) < maxCanceledCallEntries {
+			h.canceledCalls[key] = expiresAt
+		} else if expiresAt.After(h.canceledCallsOverflowUntil) {
+			// Never evict an active cancellation to make room. Suppress call
+			// delivery globally until every unrecorded cancellation has expired.
+			h.canceledCallsOverflowUntil = expiresAt
+		}
 	}
 	list := h.pendingSignals[toUserID]
 	if len(list) == 0 {

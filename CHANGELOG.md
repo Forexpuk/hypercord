@@ -1,5 +1,6 @@
 # Changelog
 
+Reliability maintenance: [Bound WebSocket call-cancellation state](changelogs/2026-12-14-websocket-cancellation-cache-bounds.md) (no product release).
 Maintenance: [Deferred notification branch integration](changelogs/2026-12-13-notification-main-integration.md) (no product release).
 
 Compatibility and performance maintenance: [EventBus typed-nil slice preservation and history snapshot lock scope](changelogs/2026-12-12-eventbus-typed-nil-compatibility.md) (no product release).
