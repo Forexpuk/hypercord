@@ -19,6 +19,7 @@ Revision CAS in the current application is insufficient if an older image can re
 - Added authenticated `GET /api/users/me/bundle` returning ciphertext, format version, KDF salt, current revision and explicit `bundle_cas_version=1` capability from the authenticated account.
 - Removed `bundle_revision` from unauthenticated `GET /api/auth/prelogin`; login responses and authenticated status/snapshot endpoints retain it.
 - Web legacy migration, room-key CAS writes and PQC enrollment preflight the authenticated snapshot/capability before sending a mutation. If an older application image lacks the endpoint/marker, the client refuses to write. Lost-response reconciliation fetches the authenticated snapshot instead of calling prelogin.
+- Web room-key reconciliation installs only a bundle revision newer than the active session, retries transient transport/HTTP failures with bounded exponential backoff, and re-runs reconciliation when browser connectivity returns. Deterministic authorization and validation failures are not retried. This prevents a lost post-commit response followed by a failed reconciliation read from silently leaving the active device on an older room-key bundle.
 
 ## Verification
 
