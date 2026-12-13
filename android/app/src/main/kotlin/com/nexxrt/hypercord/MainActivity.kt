@@ -21,6 +21,7 @@ import javax.net.ssl.HttpsURLConnection
 import android.util.Rational
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
+import android.webkit.SslErrorHandler
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -182,11 +183,16 @@ class MainActivity : AppCompatActivity() {
         setContentView(webView)
 
         val settings = webView.settings
+        // The Next.js client requires JavaScript. This is not a general browser:
+        // navigation is pinned to the normalized HTTPS origin, mixed content is
+        // disabled, and the native bridge is origin/main-frame/document-bound.
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
-        settings.allowFileAccess = true
+        settings.allowFileAccess = false
+        // The Android file picker returns user-selected content:// URIs.
+        // Keep content access for that explicit upload flow; local file:// access stays disabled.
         settings.allowContentAccess = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         settings.userAgentString = settings.userAgentString + " HyperCordAndroid/3.0"
@@ -249,6 +255,15 @@ class MainActivity : AppCompatActivity() {
                     startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                 }
                 return true
+            }
+
+            override fun onReceivedSslError(
+                view: WebView?,
+                handler: SslErrorHandler,
+                error: android.net.http.SslError?,
+            ) {
+                // Certificate errors are never bypassed, including for a configured custom server.
+                handler.cancel()
             }
         }
 

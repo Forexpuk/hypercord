@@ -24,6 +24,11 @@ Security: [Module webhook fail-closed dispatch and response validation](changelo
 
 Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-12-12-webauthn-passkeys-hardening.md) (exact-session enrollment proof and stale-client version negotiation, isolated challenge budgets and single-use ceremony lifecycle, strict attestation validation, resilient legacy credential descriptors, complete Webpack client-license inventory, race-safe Android Digital Asset Links gating and patched Android test dependency).
 
+## Unreleased — Android WebView trust-boundary hardening
+
+- **Android security:** Disable local `file://` access and explicitly cancel TLS certificate errors in the embedded WebView. Keep `content://` access for the user-selected file-picker flow; its broader capability remains documented as a Medium CodeQL finding.
+- Document the intentional JavaScript-enabled WebView trust boundary and its residual same-origin XSS risk. The High CodeQL finding remains open; no suppression or threshold exception is applied.
+
 ## Unreleased — Periodic backup interval persistence
 
 - **Deployment reliability:** Enforce periodic maintenance intervals from retained contour-scoped snapshot evidence, not only the replaceable deployment record. The latest captured archive remains rate-limited across DEV/STAGE/PROD rollouts; malformed or cross-contour snapshot history fails closed. Legacy record timestamps remain a fallback when no snapshot history exists.
