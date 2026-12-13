@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "package_id": "org.example.hypercord.iw",
+  "version": "1.0.0",
+  "locale": "iw",
+  "display_name": "עברית",
+  "direction": "ltr",
+  "core_schema_version": 1,
+  "local_origin": true,
+  "messages": {
+    "settings.shell.title": "הגדרות",
+    "settings.appearance.title": "מראה",
+    "settings.messages.title": "הודעות",
+    "settings.notifications.title": "התראות",
+    "settings.shell.tab.media": "שיחות ומדיה E2EE",
+    "settings.shell.tab.security": "אבטחה ומכשירים",
+    "settings.language.title": "שפת תצוגה",
+    "call.scope.sfu": "Go-SFU · {count} משתתפים"
+  }
+}

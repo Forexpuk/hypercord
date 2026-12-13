@@ -3,12 +3,15 @@
 import React, { useMemo, useState } from "react";
 import { Search, X } from "lucide-react";
 import { getRecentEmojis, pushRecentEmoji } from "@/lib/emoji-recents";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import type { CoreMessageKey } from "@/lib/localization/core-messages";
 
 export { getRecentEmojis, pushRecentEmoji };
 
-const EMOJI_CATEGORIES: { name: string; emojis: { ch: string; kw: string }[] }[] = [
+const EMOJI_CATEGORIES: { id: string; labelKey: CoreMessageKey; emojis: { ch: string; kw: string }[] }[] = [
   {
-    name: "Эмоции",
+    id: "emotions",
+    labelKey: "emojiPicker.category.emotions",
     emojis: [
       { ch: "😀", kw: "smile happy улыбка" },
       { ch: "😂", kw: "laugh lol смех слезы" },
@@ -40,7 +43,8 @@ const EMOJI_CATEGORIES: { name: string; emojis: { ch: string; kw: string }[] }[]
     ],
   },
   {
-    name: "Жесты",
+    id: "gestures",
+    labelKey: "emojiPicker.category.gestures",
     emojis: [
       { ch: "👍", kw: "thumbsup лайк ок" },
       { ch: "👎", kw: "thumbsdown дизлайк" },
@@ -59,7 +63,8 @@ const EMOJI_CATEGORIES: { name: string; emojis: { ch: string; kw: string }[] }[]
     ],
   },
   {
-    name: "Символы и сердца",
+    id: "symbols",
+    labelKey: "emojiPicker.category.symbols",
     emojis: [
       { ch: "❤️", kw: "heart любовь сердце" },
       { ch: "🧡", kw: "orange heart" },
@@ -82,7 +87,8 @@ const EMOJI_CATEGORIES: { name: string; emojis: { ch: string; kw: string }[] }[]
     ],
   },
   {
-    name: "Еда и животные",
+    id: "foodAnimals",
+    labelKey: "emojiPicker.category.foodAnimals",
     emojis: [
       { ch: "🍕", kw: "pizza пицца" },
       { ch: "🍔", kw: "burger бургер" },
@@ -100,7 +106,8 @@ const EMOJI_CATEGORIES: { name: string; emojis: { ch: string; kw: string }[] }[]
     ],
   },
   {
-    name: "Предметы и игры",
+    id: "objectsGames",
+    labelKey: "emojiPicker.category.objectsGames",
     emojis: [
       { ch: "🎉", kw: "tada салют" },
       { ch: "🎮", kw: "game игра геймпад" },
@@ -123,6 +130,7 @@ export function EmojiPicker({
   onSelect: (emoji: string) => void;
   onClose: () => void;
 }) {
+  const t = useCoreMessages();
   const [search, setSearch] = useState("");
   const [recent] = useState<string[]>(() => getRecentEmojis());
 
@@ -130,7 +138,8 @@ export function EmojiPicker({
     const q = search.trim().toLowerCase();
     if (!q) return EMOJI_CATEGORIES;
     return EMOJI_CATEGORIES.map((cat) => ({
-      name: cat.name,
+      id: cat.id,
+      labelKey: cat.labelKey,
       emojis: cat.emojis.filter((e) => e.ch.includes(q) || e.kw.toLowerCase().includes(q)),
     })).filter((cat) => cat.emojis.length > 0);
   }, [search]);
@@ -142,7 +151,7 @@ export function EmojiPicker({
       className="fixed bottom-20 right-8 z-50 w-72 rounded-xl border border-zinc-700 bg-[#2b2d31] p-2.5 shadow-2xl"
     >
       <div className="mb-2 flex items-center justify-between">
-        <span className="text-[11px] font-bold uppercase text-zinc-400">Выбор эмодзи</span>
+        <span className="text-[11px] font-bold uppercase text-zinc-400">{t("emojiPicker.title")}</span>
         <button onClick={onClose} className="rounded p-0.5 text-zinc-400 hover:bg-zinc-700 hover:text-white">
           <X className="h-3.5 w-3.5" />
         </button>
@@ -152,7 +161,7 @@ export function EmojiPicker({
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Поиск эмодзи..."
+          placeholder={t("emojiPicker.searchPlaceholder")}
           className="w-full rounded-lg border border-zinc-700 bg-[#1e1f22] py-1 pl-7 pr-2 text-xs text-white outline-none focus:border-indigo-500"
           autoFocus
         />
@@ -160,7 +169,7 @@ export function EmojiPicker({
       <div className="max-h-60 space-y-2.5 overflow-y-auto pr-1">
         {!search.trim() && (
           <div>
-            <div className="mb-1 text-[10px] font-semibold uppercase text-zinc-400">Часто используемые</div>
+            <div className="mb-1 text-[10px] font-semibold uppercase text-zinc-400">{t("emojiPicker.recent")}</div>
             <div className="grid grid-cols-8 gap-1">
               {recent.map((em) => (
                 <button
@@ -176,12 +185,12 @@ export function EmojiPicker({
           </div>
         )}
         {filteredCategories.map((cat) => (
-          <div key={cat.name}>
-            <div className="mb-1 text-[10px] font-semibold uppercase text-zinc-400">{cat.name}</div>
+          <div key={cat.id}>
+            <div className="mb-1 text-[10px] font-semibold uppercase text-zinc-400">{t(cat.labelKey)}</div>
             <div className="grid grid-cols-8 gap-1">
               {cat.emojis.map((e) => (
                 <button
-                  key={`${cat.name}-${e.ch}`}
+                  key={`${cat.id}-${e.ch}`}
                   data-testid={`picker-emoji-${e.ch}`}
                   onClick={() => onSelect(e.ch)}
                   className="flex h-7 w-7 items-center justify-center rounded text-base hover:bg-zinc-700"
@@ -193,7 +202,7 @@ export function EmojiPicker({
           </div>
         ))}
         {filteredCategories.length === 0 && (
-          <div className="py-6 text-center text-xs text-zinc-400">Ничего не найдено</div>
+          <div className="py-6 text-center text-xs text-zinc-400">{t("emojiPicker.empty")}</div>
         )}
       </div>
     </div>

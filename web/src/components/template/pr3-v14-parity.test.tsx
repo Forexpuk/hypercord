@@ -10,10 +10,15 @@ import { clampLayoutSize, computeSideBounds, sanitizeLayoutSizes } from "@/hooks
 import { classifyFileCategory, TemplateFilesDialog } from "./TemplateFilesDialog";
 import { TemplateSettingsDialog } from "./TemplateSettingsDialog";
 import { CoreMessageProvider } from "@/lib/localization/core-message-context";
-import { createCoreMessageLookup } from "@/lib/localization/core-messages";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
 import { GifDialog, PluginsDialog } from "./TemplateDialogs";
 import { TemplateWorkspace } from "./TemplateWorkspace";
 import { OnboardingView } from "@/components/OnboardingView";
+
+const renderRu = (ui: React.ReactElement) =>
+  renderToStaticMarkup(
+    <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>{ui}</CoreMessageProvider>,
+  );
 
 const ADMIN_SESSION: SessionData = {
   token: "tok-admin",
@@ -291,7 +296,7 @@ describe("PR 3 v14 Resizable UI, Unified Graphite Dialogs & Parity Regressions",
   });
 
   it("HC-05 / HC-14 / HC-17: renders exact v14 DM card, removes duplicate DM phone icon, sets aria-expanded, and restores 4 Functions entries without Tamagotchi/MediaPlayer", () => {
-    const html = renderToStaticMarkup(<TemplateWorkspace {...makeBaseWorkspaceProps()} />);
+    const html = renderRu(<TemplateWorkspace {...makeBaseWorkspaceProps()} />);
 
     // Exact v14 DM card classes & sections
     expect(html).toContain('class="dm-card-head"');
@@ -333,7 +338,7 @@ describe("PR 3 v14 Resizable UI, Unified Graphite Dialogs & Parity Regressions",
     expect(classifyFileCategory("bundle.tar.gz")).toBe("archive");
     expect(classifyFileCategory("notes.md")).toBe("document");
 
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateFilesDialog
         open={true}
         onClose={() => {}}
@@ -378,7 +383,7 @@ describe("PR 3 v14 Resizable UI, Unified Graphite Dialogs & Parity Regressions",
       username: "alice",
     };
 
-    const memberHtml = renderToStaticMarkup(<TemplateSettingsDialog {...commonProps} role="member" />);
+    const memberHtml = renderRu(<TemplateSettingsDialog {...commonProps} role="member" />);
     expect(memberHtml).toContain("Интерфейс");
     expect(memberHtml).toContain("Сообщения");
     expect(memberHtml).toContain("Уведомления");
@@ -390,7 +395,7 @@ describe("PR 3 v14 Resizable UI, Unified Graphite Dialogs & Parity Regressions",
     expect(memberHtml).not.toContain('id="settings-tab-monitor"');
     expect(memberHtml).not.toContain('id="settings-tab-mcp"');
 
-    const adminHtml = renderToStaticMarkup(<TemplateSettingsDialog {...commonProps} role="admin" />);
+    const adminHtml = renderRu(<TemplateSettingsDialog {...commonProps} role="admin" />);
     expect(adminHtml).toContain('id="settings-tab-monitor"');
     expect(adminHtml).toContain('id="settings-tab-mcp"');
 
@@ -408,7 +413,7 @@ describe("PR 3 v14 Resizable UI, Unified Graphite Dialogs & Parity Regressions",
   });
 
   it("HC-16 / HC-19 / HC-20: two-column Plugins catalog hides Tamagotchi, compact GIF keeps footer, and Auth uses Graphite tokens", () => {
-    const pluginsHtml = renderToStaticMarkup(
+    const pluginsHtml = renderRu(
       <PluginsDialog
         open={true}
         onClose={() => {}}
@@ -431,7 +436,7 @@ describe("PR 3 v14 Resizable UI, Unified Graphite Dialogs & Parity Regressions",
     expect(pluginsHtml).toContain("Kanban");
     expect(pluginsHtml).not.toContain("Тамагочи");
 
-    const gifHtml = renderToStaticMarkup(
+    const gifHtml = renderRu(
       <GifDialog
         open={true}
         onClose={() => {}}
@@ -444,7 +449,7 @@ describe("PR 3 v14 Resizable UI, Unified Graphite Dialogs & Parity Regressions",
     expect(gifHtml).toContain('id="gif-local-button"');
     expect(gifHtml).toContain("Выбрать GIF с устройства");
 
-    const authHtml = renderToStaticMarkup(
+    const authHtml = renderRu(
       <OnboardingView
         error={null}
         pendingTotp={null}

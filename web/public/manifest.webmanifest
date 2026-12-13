@@ -1,14 +1,14 @@
 {
   "name": "HyperCord",
   "short_name": "HyperCord",
-  "description": "Приватный E2EE мессенджер (XChaCha20-Poly1305 + ML-KEM-1024 PQC)",
+  "description": "Private E2EE messenger (XChaCha20-Poly1305 + ML-KEM-1024 PQC)",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#1e1f22",
   "theme_color": "#5865F2",
-  "lang": "ru",
+  "lang": "en",
   "icons": [
     {
       "src": "/favicon.svg",

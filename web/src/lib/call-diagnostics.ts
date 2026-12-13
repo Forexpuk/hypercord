@@ -1,52 +1,59 @@
+import { createCoreMessageLookup, LEGACY_RUSSIAN, type CoreMessageLookup } from "@/lib/localization/core-messages";
+
+const LEGACY_CALL_DIAGNOSTICS_LOOKUP = createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN });
+
 export interface CallConnectionInfo {
   label: string;
   hint: string;
   tone: "good" | "warning" | "error" | "neutral";
 }
 
-export function getCallConnectionInfo(iceState: string): CallConnectionInfo {
+export function getCallConnectionInfo(
+  iceState: string,
+  t: CoreMessageLookup = LEGACY_CALL_DIAGNOSTICS_LOOKUP,
+): CallConnectionInfo {
   switch (iceState) {
     case "connected":
     case "completed":
       return {
-        label: "Соединение установлено",
-        hint: "Это состояние ICE текущего peer connection, а не точная оценка качества медиа. В групповых звонках соединения участников могут различаться.",
+        label: t("call.ice.connected.label"),
+        hint: t("call.ice.connected.hint"),
         tone: "good",
       };
     case "checking":
       return {
-        label: "Проверяем соединение",
-        hint: "Если подключение надолго остановилось, проверьте сеть и доступность TURN.",
+        label: t("call.ice.checking.label"),
+        hint: t("call.ice.checking.hint"),
         tone: "warning",
       };
     case "disconnected":
       return {
-        label: "Связь временно прервана",
-        hint: "Идёт автоматическая попытка переподключения. Если проблема сохраняется, проверьте сеть и TURN.",
+        label: t("call.ice.disconnected.label"),
+        hint: t("call.ice.disconnected.hint"),
         tone: "warning",
       };
     case "failed":
       return {
-        label: "Не удалось установить соединение",
-        hint: "Проверьте интернет, разрешение UDP в брандмауэре и доступность TURN, затем попробуйте переподключить ICE.",
+        label: t("call.ice.failed.label"),
+        hint: t("call.ice.failed.hint"),
         tone: "error",
       };
     case "closed":
       return {
-        label: "Соединение закрыто",
-        hint: "Peer connection завершён.",
+        label: t("call.ice.closed.label"),
+        hint: t("call.ice.closed.hint"),
         tone: "neutral",
       };
     case "new":
       return {
-        label: "Подготавливаем соединение",
-        hint: "Проверьте разрешения браузера на микрофон и камеру, если вызов не продолжится.",
+        label: t("call.ice.new.label"),
+        hint: t("call.ice.new.hint"),
         tone: "neutral",
       };
     default:
       return {
-        label: "Состояние соединения неизвестно",
-        hint: "Браузер сообщил неизвестное состояние ICE. Проверьте подключение и доступность TURN.",
+        label: t("call.ice.unknown.label"),
+        hint: t("call.ice.unknown.hint"),
         tone: "warning",
       };
   }

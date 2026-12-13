@@ -94,12 +94,13 @@ fn run_desktop_app() {
                 let _ = app.global_shortcut().register(cfg.ptt_shortcut.as_str());
 
                 // Build native system tray menu
-                let open_item = MenuItem::with_id(app, "open", "Открыть HyperCord", true, None::<&str>)?;
-                let prod_item = MenuItem::with_id(app, "server_prod", "Сервер: Production", true, None::<&str>)?;
-                let staging_item = MenuItem::with_id(app, "server_staging", "Сервер: Staging", true, None::<&str>)?;
-                let reload_item = MenuItem::with_id(app, "reload", "Перезагрузить", true, None::<&str>)?;
+                let messages = hypercord_linux::shell_messages::ShellMessages::default_english();
+                let open_item = MenuItem::with_id(app, "open", messages.get("tray.open"), true, None::<&str>)?;
+                let prod_item = MenuItem::with_id(app, "server_prod", messages.get("tray.server_prod"), true, None::<&str>)?;
+                let staging_item = MenuItem::with_id(app, "server_staging", messages.get("tray.server_staging"), true, None::<&str>)?;
+                let reload_item = MenuItem::with_id(app, "reload", messages.get("tray.reload"), true, None::<&str>)?;
                 let sep = PredefinedMenuItem::separator(app)?;
-                let quit_item = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+                let quit_item = MenuItem::with_id(app, "quit", messages.get("tray.quit"), true, None::<&str>)?;
                 let tray_menu = Menu::with_items(
                     app,
                     &[&open_item, &prod_item, &staging_item, &reload_item, &sep, &quit_item],
@@ -155,7 +156,11 @@ fn run_desktop_app() {
 }
 
 #[cfg(feature = "tauri-gui")]
-fn switch_server(app: &tauri::AppHandle, active_server: &std::sync::Arc<std::sync::Mutex<String>>, url: &str) {
+fn switch_server(
+    app: &tauri::AppHandle,
+    active_server: &std::sync::Arc<std::sync::Mutex<String>>,
+    url: &str,
+) {
     use tauri::{Manager, Url};
     let mut cfg = DesktopConfig::load();
     if !cfg.set_server_url(url) {
@@ -200,7 +205,10 @@ fn run_cli_helper() {
         };
         let sums = std::fs::read_to_string(sums_path).unwrap_or_default();
         let path = std::path::Path::new(bin_path);
-        let file_name = path.file_name().and_then(|s| s.to_str()).unwrap_or_default();
+        let file_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
         match url_policy::sha256_file_hex(path) {
             Ok(actual) if url_policy::verify_sha256_sums(&sums, file_name, &actual) => {
                 println!("OK: {file_name} matches SHA-256 {actual}");

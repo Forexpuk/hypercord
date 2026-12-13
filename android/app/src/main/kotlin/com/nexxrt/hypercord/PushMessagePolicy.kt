@@ -4,7 +4,7 @@ package com.nexxrt.hypercord
 internal object PushMessagePolicy {
     const val DEFAULT_KIND = "message"
     const val DEFAULT_TITLE = "HyperCord"
-    const val DEFAULT_BODY = "Новое уведомление"
+    val DEFAULT_BODY: String = AndroidShellMessages.get("push.defaultBody")
     const val CALL_MODE_ALWAYS = "always"
 
     fun kind(data: Map<String, String>): String = data["kind"] ?: DEFAULT_KIND

@@ -1,6 +1,7 @@
 # Changelog
 
 Documentation maintenance: [Centralise legal documents and licence sources](changelogs/2026-12-13-legal-directory-consolidation.md).
+Localization maintenance: [Integration with protected main](changelogs/2026-12-13-localization-main-integration.md) (no product release).
 
 Security maintenance: [Exact Gitleaks baseline for synthetic loopback fixture](changelogs/2026-12-13-gitleaks-loopback-fixture.md).
 

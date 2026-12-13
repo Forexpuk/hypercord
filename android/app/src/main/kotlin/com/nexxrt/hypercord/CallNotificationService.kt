@@ -58,8 +58,8 @@ class CallNotificationService : Service() {
         }
 
         NotificationHelper.ensureChannels(this)
-        val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Входящий звонок HyperCord"
-        val body = intent?.getStringExtra(EXTRA_BODY) ?: "Нажмите, чтобы ответить"
+        val title = intent?.getStringExtra(EXTRA_TITLE) ?: AndroidShellMessages.get("call.incomingTitle")
+        val body = intent?.getStringExtra(EXTRA_BODY) ?: AndroidShellMessages.get("call.incomingBody")
 
         val answerIntent = Intent(this, MainActivity::class.java).apply {
             this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -92,8 +92,8 @@ class CallNotificationService : Service() {
             .setAutoCancel(true)
             .setFullScreenIntent(fullScreenPi, true)
             .setContentIntent(fullScreenPi)
-            .addAction(R.drawable.ic_call_accept, "Открыть", fullScreenPi)
-            .addAction(R.drawable.ic_call_reject, "Сбросить", rejectPi)
+            .addAction(R.drawable.ic_call_accept, AndroidShellMessages.get("call.actionOpen"), fullScreenPi)
+            .addAction(R.drawable.ic_call_reject, AndroidShellMessages.get("call.actionDismiss"), rejectPi)
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {

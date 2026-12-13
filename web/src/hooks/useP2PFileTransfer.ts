@@ -24,7 +24,8 @@ import {
   retainP2PReceivedFiles,
   type P2PReceivedFile,
 } from "@/lib/p2p-file-transfer";
-import { formatBytes } from "@/lib/app-types";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
+import { formatCoreBytes, formatCoreMessage } from "@/lib/localization/core-messages";
 
 export interface P2PTransferState {
   id: string;
@@ -49,6 +50,9 @@ export function useP2PFileTransfer({
   setCallError,
 }: UseP2PFileTransferParams) {
   const [p2pStatus, setP2pStatus] = useState<string | null>(null);
+  const t = useCoreMessages();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [p2pSendProgress, setP2pSendProgress] = useState<P2PTransferState | null>(null);
   const [p2pRecvProgress, setP2pRecvProgress] = useState<P2PTransferState | null>(null);
   const [p2pReceivedFiles, setP2pReceivedFiles] = useState<P2PReceivedFile[]>([]);
@@ -227,7 +231,7 @@ export function useP2PFileTransfer({
           dc.send(JSON.stringify({ type: "file.cancel", id: transferId }));
         } catch {}
         setP2pPendingOffer(null);
-        setP2pStatus("P2P передача отменена: ключ комнаты изменился");
+        setP2pStatus(tRef.current("p2p.cancelledRoomKeyChanged"));
         resetReceive();
       };
       receiveAbortCallback = abortReceiveForKeyChange;
@@ -236,7 +240,7 @@ export function useP2PFileTransfer({
         if (receiveIdleTimer !== null) window.clearTimeout(receiveIdleTimer);
         receiveIdleTimer = window.setTimeout(() => {
           if (rxMeta?.id !== transferId) return;
-          setP2pStatus(`P2P отменён: нет данных от отправителя (${rxMeta.name})`);
+          setP2pStatus(formatCoreMessage(tRef.current, "p2p.cancelledNoData", { name: rxMeta.name }));
           try {
             dc.send(JSON.stringify({ type: "file.cancel", id: transferId }));
           } catch {}
@@ -302,7 +306,7 @@ export function useP2PFileTransfer({
                     dc.send(JSON.stringify({ type: "file.reject", id: meta.id }));
                     if (p2pReplayGuardRef.current.isFull && !p2pReplayGuardRef.current.has(meta.id)) {
                       setP2pStatus(
-                        "P2P приём заблокирован: исчерпан лимит уникальных transfer ID для текущего ключа комнаты. Обновите ключ комнаты.",
+                        tRef.current("p2p.replayLimitBlocked"),
                       );
                     }
                     return;
@@ -348,11 +352,11 @@ export function useP2PFileTransfer({
                       rxBytes = 0;
                       rxStartMs = performance.now();
                       armReceiveIdleTimeout(meta.id);
-                      setP2pStatus(`P2P приём: ${meta.name} (0%)`);
+                      setP2pStatus(formatCoreMessage(tRef.current, "p2p.receivingStart", { name: meta.name }));
                       setP2pRecvProgress({ id: meta.id, name: meta.name, pct: 0, bytes: 0, total: meta.size });
                       dc.send(JSON.stringify({ type: "file.accept", id: meta.id, version: 2 }));
                     } catch (error) {
-                      setP2pStatus(`P2P ошибка: не удалось начать приём (${(error as Error).message})`);
+                      setP2pStatus(formatCoreMessage(tRef.current, "p2p.receiveStartError", { message: (error as Error).message }));
                       try {
                         dc.send(JSON.stringify({ type: "file.cancel", id: meta.id }));
                       } catch {}
@@ -382,7 +386,7 @@ export function useP2PFileTransfer({
                   }
                   const completedMeta = rxMeta;
                   if (!isP2PTransferComplete(completedMeta.size, rxBytes)) {
-                    setP2pStatus(`P2P отклонён: размер файла ${completedMeta.name} не совпал с объявленным`);
+                    setP2pStatus(formatCoreMessage(tRef.current, "p2p.rejectedSizeMismatch", { name: completedMeta.name }));
                     try {
                       dc.send(JSON.stringify({ type: "file.cancel", id: completedMeta.id }));
                     } catch {}
@@ -393,7 +397,7 @@ export function useP2PFileTransfer({
                   const url = URL.createObjectURL(blob);
                   p2pReceivedUrlsRef.current.add(url);
                   const elapsed = Math.max(0.05, (performance.now() - rxStartMs) / 1000);
-                  const speedStr = `${formatBytes(Math.round(completedMeta.size / elapsed))}/с`;
+                  const speedStr = formatCoreMessage(tRef.current, "p2p.speedPerSec", { rate: formatCoreBytes(tRef.current, Math.round(completedMeta.size / elapsed)) });
                   setP2pReceivedFiles((existing) =>
                     retainP2PReceivedFiles(existing, {
                       id: completedMeta.id,
@@ -402,11 +406,11 @@ export function useP2PFileTransfer({
                       url,
                     }),
                   );
-                  setP2pStatus(`P2P получен: ${completedMeta.name} (${formatBytes(completedMeta.size)} • ${speedStr})`);
+                  setP2pStatus(formatCoreMessage(tRef.current, "p2p.receivedSummary", { name: completedMeta.name, size: formatCoreBytes(tRef.current, completedMeta.size), speed: speedStr }));
                   try {
                     dc.send(JSON.stringify({ type: "file.complete", id: completedMeta.id, ok: true, size: completedMeta.size }));
                   } catch {
-                    setP2pStatus(`Файл ${completedMeta.name} получен, но подтверждение отправителю не доставлено`);
+                    setP2pStatus(formatCoreMessage(tRef.current, "p2p.receivedAckFailed", { name: completedMeta.name }));
                   }
                   resetReceive();
                 } else if (kind === "file.cancel") {
@@ -424,7 +428,7 @@ export function useP2PFileTransfer({
                     p2pCompleteResolverRef.current = null;
                   }
                   if ((rxMeta && msg.id === rxMeta.id) || pendingOfferId === msg.id) {
-                    setP2pStatus("P2P передача отменена");
+                    setP2pStatus(tRef.current("p2p.cancelled"));
                     setP2pPendingOffer(null);
                     resetReceive();
                   }
@@ -446,7 +450,7 @@ export function useP2PFileTransfer({
                 try {
                   plain = decodeP2PChunk(rxFileKey, rxMeta.id, packet, rxBytes, rxMeta.size);
                 } catch {
-                  setP2pStatus("P2P отклонён: нарушен порядок блоков или проверка целостности");
+                  setP2pStatus(tRef.current("p2p.rejectedIntegrity"));
                   try {
                     dc.send(JSON.stringify({ type: "file.cancel", id: rxMeta.id }));
                   } catch {}
@@ -467,16 +471,16 @@ export function useP2PFileTransfer({
                 rxBytes += storedChunk.byteLength;
                 armReceiveIdleTimeout(rxMeta.id);
                 const elapsed = Math.max(0.05, (performance.now() - rxStartMs) / 1000);
-                const speedStr = `${formatBytes(Math.round(rxBytes / elapsed))}/с`;
+                const speedStr = formatCoreMessage(tRef.current, "p2p.speedPerSec", { rate: formatCoreBytes(tRef.current, Math.round(rxBytes / elapsed)) });
                 const pct = rxMeta.size > 0 ? Math.min(100, Math.round((rxBytes / rxMeta.size) * 100)) : 100;
-                setP2pStatus(`P2P приём: ${rxMeta.name} (${pct}% • ${speedStr})`);
+                setP2pStatus(formatCoreMessage(tRef.current, "p2p.receivingProgress", { name: rxMeta.name, percent: pct, speed: speedStr }));
                 setP2pRecvProgress({ id: rxMeta.id, name: rxMeta.name, pct, bytes: rxBytes, total: rxMeta.size });
               } else {
                 throw new Error("Unsupported P2P DataChannel message payload.");
               }
             } catch (error) {
               logger.warn("RTC", "Rejected malformed P2P data-channel message", (error as Error).message);
-              setP2pStatus("P2P отклонён: некорректное сообщение");
+              setP2pStatus(tRef.current("p2p.rejectedMalformed"));
               const failedTransferId = rxMeta?.id ?? pendingOfferId;
               if (failedTransferId) {
                 try {
@@ -506,22 +510,22 @@ export function useP2PFileTransfer({
     async (file: File) => {
       const dc = fileDcRef.current;
       if (!dc || dc.readyState !== "open") {
-        setCallError("P2P канал данных ещё не открыт. Дождитесь соединения звонка.");
+        setCallError(tRef.current("p2p.error.channelNotOpen"));
         return;
       }
       const roomKeySnapshot = currentRoomKeyRef.current;
       if (!roomKeySnapshot?.key) {
-        setCallError("Нет действующего ключа комнаты для шифрования файла.");
+        setCallError(tRef.current("p2p.error.noRoomKey"));
         return;
       }
       const transferKeyEpoch = roomKeySnapshot.epoch;
       if (!Number.isSafeInteger(file.size) || file.size < 0 || file.size > 256 * 1024 * 1024) {
-        setCallError("P2P передача ограничена 256 МиБ на файл.");
+        setCallError(tRef.current("p2p.error.tooLarge"));
         return;
       }
       const transferId = safeUUID();
       if (!p2pTransferSlotRef.current.reserve(transferId)) {
-        setCallError("Другая P2P передача уже выполняется или ожидает подтверждения.");
+        setCallError(tRef.current("p2p.error.busy"));
         return;
       }
       p2pActiveSendIdRef.current = transferId;
@@ -538,7 +542,7 @@ export function useP2PFileTransfer({
 
       try {
         fileKey = deriveSubkey(roomKeySnapshot.key, "hc_p2p01", 4, new TextEncoder().encode(transferId));
-        setP2pStatus(`Ожидание подтверждения от собеседника: ${file.name}...`);
+        setP2pStatus(formatCoreMessage(tRef.current, "p2p.waitingConfirmation", { name: file.name }));
         const acceptPromise = new Promise<boolean>((resolve) => {
           p2pAcceptResolverRef.current = { id: transferId, resolve };
           window.setTimeout(() => {
@@ -564,14 +568,14 @@ export function useP2PFileTransfer({
           try {
             dc.send(JSON.stringify({ type: "file.cancel", id: transferId }));
           } catch {}
-          setP2pStatus(`Передача не подтверждена: ${file.name}`);
+          setP2pStatus(formatCoreMessage(tRef.current, "p2p.notConfirmed", { name: file.name }));
           return;
         }
 
         const txStartMs = performance.now();
         let lastBufferedAmount = dc.bufferedAmount;
         let lastDrainProgressAt = performance.now();
-        setP2pStatus(`P2P отправка: ${file.name} (0%)`);
+        setP2pStatus(formatCoreMessage(tRef.current, "p2p.sendingStart", { name: file.name }));
         setP2pSendProgress({ id: transferId, name: file.name, pct: 0, bytes: 0, total: file.size });
         const chunkSize = 48 * 1024;
         for (let offset = 0; offset < file.size; offset += chunkSize) {
@@ -605,9 +609,9 @@ export function useP2PFileTransfer({
           }
           const sentBytes = end;
           const elapsed = Math.max(0.05, (performance.now() - txStartMs) / 1000);
-          const speedStr = `${formatBytes(Math.round(sentBytes / elapsed))}/с`;
+          const speedStr = formatCoreMessage(tRef.current, "p2p.speedPerSec", { rate: formatCoreBytes(tRef.current, Math.round(sentBytes / elapsed)) });
           const pct = Math.min(100, Math.round((sentBytes / Math.max(1, file.size)) * 100));
-          setP2pStatus(`P2P отправка: ${file.name} (${pct}% • ${speedStr})`);
+          setP2pStatus(formatCoreMessage(tRef.current, "p2p.sendingProgress", { name: file.name, percent: pct, speed: speedStr }));
           setP2pSendProgress({ id: transferId, name: file.name, pct, bytes: sentBytes, total: file.size });
         }
 
@@ -623,10 +627,14 @@ export function useP2PFileTransfer({
         });
         dc.send(JSON.stringify({ type: "file.done", id: transferId }));
         const completed = await completePromise;
-        if (!completed) throw new Error("Получатель не подтвердил завершение передачи за 120 секунд.");
+        if (!completed) throw new Error(tRef.current("p2p.error.ackTimeout"));
         const totalElapsed = Math.max(0.05, (performance.now() - txStartMs) / 1000);
         setP2pStatus(
-          `P2P доставлен: ${file.name} (${formatBytes(file.size)} • ${formatBytes(Math.round(file.size / totalElapsed))}/с)`,
+          formatCoreMessage(tRef.current, "p2p.deliveredSummary", {
+          name: file.name,
+          size: formatCoreBytes(tRef.current, file.size),
+          speed: formatCoreMessage(tRef.current, "p2p.speedPerSec", { rate: formatCoreBytes(tRef.current, Math.round(file.size / totalElapsed)) }),
+        }),
         );
         window.setTimeout(() => setP2pStatus(null), 4000);
       } catch (error) {
@@ -637,7 +645,7 @@ export function useP2PFileTransfer({
         try {
           dc.send(JSON.stringify({ type: "file.cancel", id: transferId }));
         } catch {}
-        setP2pStatus(`Ошибка P2P передачи: ${(error as Error).message}`);
+        setP2pStatus(formatCoreMessage(tRef.current, "p2p.transferError", { message: (error as Error).message }));
       } finally {
         fileKey?.fill(0);
         if (p2pAcceptResolverRef.current?.id === transferId) {

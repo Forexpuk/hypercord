@@ -3,6 +3,8 @@ import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { TamagotchiPet } from "../reference/tamagotchi/TamagotchiPet";
 import { WidgetDrawing } from "../../src/modules/WidgetDrawing";
+import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "../../src/lib/localization/core-messages";
 import { ManagedWidgetPresentation } from "../../src/modules/ManagedWidgetPresentation";
 import type {WidgetPresentationView} from "../../src/modules/widget-presentation-session";
 import { parseWidgetPresentation, selectWidgetFrame, type PresentationFacts } from "../../src/modules/widget-presentation";
@@ -43,14 +45,14 @@ export async function runWidgetPresentationFlow(): Promise<string[]> {
         select: facts=>({presentation,frame:selectWidgetFrame(presentation,facts)}),
         canSelect:()=>true,canOpen:()=>false,open:()=>false,getSnapshot:()=>0,subscribe:()=>()=>{},
       };
-      flushSync(() => root.render(<>
+      flushSync(() => root.render(<CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>
         <div data-drawing="reference"><TamagotchiPet compact
           wsConnected={c.connected} pingMs={c.latencyMs} serverLoadHigh={c.loadHigh}
           lastMessageAt={c.idleSeconds ? Math.floor(Date.now()/1000)-c.idleSeconds : 0}
           clientVersion={client} serverVersion={c.server}/></div>
         <div data-drawing="generic"><WidgetDrawing presentation={presentation} facts={normalized}/></div>
         <div data-drawing="managed" className="rail-footer"><ManagedWidgetPresentation session={view} facts={normalized} label="Synthetic artwork" moduleId="community.artwork"/></div>
-      </>));
+      </CoreMessageProvider>));
       const reference = host.querySelector('[data-drawing="reference"] svg');
       const drawing = host.querySelector('[data-drawing="generic"] svg');
       if (!reference || !drawing) throw new Error("Missing actual SVG");

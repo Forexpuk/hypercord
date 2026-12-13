@@ -264,7 +264,7 @@ async function loginWithPassword(browser, username, password, secret) {
   await type('input[autocomplete="current-password"]', password);
   await type(codeSelector, await freshTotp(secret));
   await click(".hc-auth-primary");
-  await wait("authenticated workspace ready", () => evaluate("const element=document.querySelector('[aria-label=\"Мой профиль\"]');if(!element)return false;const rect=element.getBoundingClientRect();const style=getComputedStyle(element);return rect.width>0&&rect.height>0&&style.display!=='none'&&style.visibility!=='hidden'"));
+  await wait("authenticated workspace ready", () => evaluate("const element=document.querySelector('[aria-label=\"My profile\"]');if(!element)return false;const rect=element.getBoundingClientRect();const style=getComputedStyle(element);return rect.width>0&&rect.height>0&&style.display!=='none'&&style.visibility!=='hidden'"));
   return wait("authenticated browser session", async () => (await sessionFor(browser))?.token || null);
 }
 const checks=[];
@@ -311,23 +311,23 @@ async function liveSignedWidgetFlow(username, encryptionPassword, totpSecret){
   const openCatalog=async()=>{
     if(await evaluate("return document.querySelector('#plugins-dialog')?.open===true")) return;
     try {
-      await wait("catalog control visible",()=>evaluate("const e=document.querySelector('[aria-label=\"Плагины и модули\"]');if(!e)return false;const r=e.getBoundingClientRect();const s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'&&!e.disabled"));
-      await click('[aria-label="Плагины и модули"]');
+      await wait("catalog control visible",()=>evaluate("const e=document.querySelector('[aria-label=\"Plugins and modules\"]');if(!e)return false;const r=e.getBoundingClientRect();const s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden'&&!e.disabled"));
+      await click('[aria-label="Plugins and modules"]');
     } catch (error) {
-      const details=await evaluate("const e=document.querySelector('[aria-label=\"Плагины и модули\"]');const r=e?.getBoundingClientRect();const top=r?document.elementFromPoint(r.left+r.width/2,r.top+r.height/2):null;return {exists:!!e,rect:r?[r.x,r.y,r.width,r.height]:null,disabled:!!e?.disabled,display:e?getComputedStyle(e).display:null,visibility:e?getComputedStyle(e).visibility:null,top:top?.outerHTML?.slice(0,240)||null,auth:!!document.querySelector('.hc-auth-card')}");
+      const details=await evaluate("const e=document.querySelector('[aria-label=\"Plugins and modules\"]');const r=e?.getBoundingClientRect();const top=r?document.elementFromPoint(r.left+r.width/2,r.top+r.height/2):null;return {exists:!!e,rect:r?[r.x,r.y,r.width,r.height]:null,disabled:!!e?.disabled,display:e?getComputedStyle(e).display:null,visibility:e?getComputedStyle(e).visibility:null,top:top?.outerHTML?.slice(0,240)||null,auth:!!document.querySelector('.hc-auth-card')}");
       console.error("Catalog control diagnostics:", JSON.stringify(details));
       throw error;
     }
     await wait("catalog open",()=>evaluate("return document.querySelector('#plugins-dialog')?.open===true"));
   };
   const closeCatalog=async()=>{
-    await click('#plugins-dialog [aria-label="Закрыть плагины"]');
+    await click('#plugins-dialog [aria-label="Close plugins"]');
     await wait("catalog closed",()=>evaluate("return document.querySelector('#plugins-dialog')?.open===false"));
   };
   const activate=async()=>{
-    await click(widgetCard+' [aria-label="Запустить '+widgetLabel+'"]');
+    await click(widgetCard+' [aria-label="Launch '+widgetLabel+'"]');
     await type(activation+' input:not([type="checkbox"])',pin);
-    await clickText("Проверить ключ и права");
+    await clickText("Verify key and permissions");
     await find(activationReview);
     const activationButton=activation+' button.primary';
     assert.equal(await evaluate("return document.querySelector(arguments[0])?.disabled",[activationButton]),true,
@@ -344,7 +344,7 @@ async function liveSignedWidgetFlow(username, encryptionPassword, totpSecret){
       "optional action permission does not change the required-consent gate");
     assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,
       "optional action permission alone must not activate the widget");
-    await clickText("Запустить на 5 минут");
+    await clickText("Run for 5 minutes");
     await wait("approved widget in actual Shell",()=>evaluate("return Boolean(document.querySelector(arguments[0]+' svg'))",[widgetButton]));
   };
   // No compiled pet or externally installed widget before explicit install.
@@ -357,7 +357,7 @@ async function liveSignedWidgetFlow(username, encryptionPassword, totpSecret){
       process.env.HC_TEST_MONITOR_ID||"builtin.tamagotchi","actual discovered monitor owner");
     await click(monitor);
     await find(monitorModal+' [data-testid="monitor-ram-usage"]');
-    await click(monitorModal+' button[aria-label="Закрыть мониторинг"]');
+    await click(monitorModal+' button[aria-label="Close monitoring"]');
     await wait("monitor closed",()=>evaluate("return !document.querySelector(arguments[0])",[monitorModal]));
   };
   assert.equal(await evaluate("return Boolean(document.querySelector('[data-testid=tamagotchi-pet]'))"),false);
@@ -377,8 +377,8 @@ async function liveSignedWidgetFlow(username, encryptionPassword, totpSecret){
   await command("/refresh","POST",{});
   await find(".hc-auth-card");
   await loginWithPassword(activeBrowser, username, encryptionPassword, totpSecret);
-  await find('[aria-label="Плагины и модули"]');
-  await click('[aria-label="Плагины и модули"]');
+  await find('[aria-label="Plugins and modules"]');
+  await click('[aria-label="Plugins and modules"]');
   await find('[data-catalog-plugin="builtin.kanban"]');
   const hiddenMonitorCards='[data-catalog-plugin="builtin.tamagotchi"],[data-catalog-plugin="builtin.server-monitor"]';
   assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[hiddenMonitorCards]),false,"disabled monitor catalog entry leaked");
@@ -389,16 +389,16 @@ async function liveSignedWidgetFlow(username, encryptionPassword, totpSecret){
   checks.push("compiled pet absent; existing monitor accessible before installation");
   checks.push("actual discovered monitor owner honors legacy disable preference after reload and re-authentication");
   const install=async()=>{
-    await clickText("Установить подписанный пакет");
+    await clickText("Install signed package");
     await type(installer+' input[type="file"]',pkg);
     await type(installer+' input:not([type="file"]):not([type="checkbox"])',pin);
-    await clickText("Проверить подпись");
+    await clickText("Verify signature");
     await find(review);
     assert.equal(await evaluate("return document.querySelector(arguments[0])?.textContent.includes(arguments[1])",[review,widgetId]),true);
     assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false);
     assert.equal(await state(),null);
     await click(review+' input[type="checkbox"]');
-    await clickText("Установить отключённым");
+    await clickText("Install disabled");
     await wait("signed row persisted disabled",async()=>{
     const row=await state();
     return row?.widget_package?.envelope===raw && row.enabled===false;
@@ -416,10 +416,10 @@ async function liveSignedWidgetFlow(username, encryptionPassword, totpSecret){
   await wait("bound information dialog",()=>evaluate("return document.querySelector('#signed-widget-details')?.open && document.querySelector('#signed-widget-details')?.textContent.includes(arguments[0])",[widgetId]));
   assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[monitorModal]),false,
     "signed own-module action opened the legacy monitor");
-  await click('#signed-widget-details [aria-label="Закрыть сведения"]');
+  await click('#signed-widget-details [aria-label="Close details"]');
   checks.push("built app installs and activates independently signed widget");
   await openCatalog();
-  await click(widgetCard+' [aria-label="Отозвать разрешения '+widgetLabel+'"]');
+  await click(widgetCard+' [aria-label="Revoke permissions for '+widgetLabel+'"]');
   await wait("revoked widget absent",()=>evaluate("return !document.querySelector(arguments[0])",[widgetButton]));
   await activate();
   await closeCatalog();
@@ -435,7 +435,7 @@ async function liveSignedWidgetFlow(username, encryptionPassword, totpSecret){
   checks.push("built app preserves signed installation but requires fresh approval after reload");
   // Removal must not remove the independently owned legacy monitor.
   await openCatalog();
-  await click(widgetCard+' [aria-label="Удалить '+widgetLabel+'"]');
+  await click(widgetCard+' [aria-label="Remove '+widgetLabel+'"]');
   await wait("signed package removed",async()=>!(await state())&&await evaluate("return !document.querySelector(arguments[0])",[widgetButton]));
   await closeCatalog();
   await openCatalog();
@@ -454,10 +454,11 @@ try {
   const primary=await createBrowser();
   activeBrowser=primary;
   console.log("Primary Firefox session ready");
+  assert.deepEqual(await evaluate("return {lang:document.documentElement.lang,dir:document.documentElement.dir}"),{lang:"en",dir:"ltr"},"expected English zero-pack HTML root attributes");
   assert.equal((await api("/api/users/me/permissions")).status,401,"unauthenticated request must fail");
   checks.push("unauthenticated API denied");
-  await clickText("Создать");
-  await type('input[placeholder="Секретный токен первичной настройки"]',setupToken);
+  await clickText("Setup");
+  await type('input[placeholder="Initial setup secret token"]',setupToken);
   await type('input[autocomplete="username"]',"browser-e2e");
   await type('input[autocomplete="new-password"]',encryptionPassword);
   await type('label.hc-auth-field:nth-of-type(4) input',encryptionPassword);
@@ -474,7 +475,7 @@ try {
   await command("/element/" + await find(codeSelector) + "/clear","POST",{});
   await type(codeSelector,await freshTotp(secret));
   await click(".hc-auth-primary");
-  await find('[aria-label="Мой профиль"]');
+  await find('[aria-label="My profile"]');
   let token=await wait("authenticated session",async()=>(await sessionFor(primary))?.token||null);
   assert.equal((await api("/api/users/me/permissions",token)).status,200,"authenticated API denied");
   assert.equal(await evaluate("return localStorage.getItem('hc_web_session')===null && sessionStorage.getItem('hc_web_session')===null"),true,"browser persisted a bearer session token");
@@ -482,7 +483,7 @@ try {
   const text="browser-e2e-message";
   await find("#draft");
   await type("#draft",text);
-  await click('button[aria-label="Отправить"]');
+  await click('button[aria-label="Send"]');
   await wait("message in history",()=>evaluate("return document.querySelector('#messages')?.innerText.includes(arguments[0]) || false",[text]));
   async function storedEncryptedMessages(count) {
     const res=await api("/api/messages?channel_id=general",token);
@@ -508,7 +509,7 @@ try {
   checks.push("active Web writer uses legacy 24-byte nonce profile");
   // Send the same public synthetic content as a second logical message.
   await type("#draft",text);
-  await click('button[aria-label="Отправить"]');
+  await click('button[aria-label="Send"]');
   const messages=await wait("second encrypted message persisted",()=>storedEncryptedMessages(2));
   assert.notEqual(messages[0].message_id,messages[1].message_id,"duplicate message identity");
   assert.equal(messages[0].key_epoch,messages[1].key_epoch,"unexpected epoch change in stable room");
@@ -557,7 +558,7 @@ try {
   const localPins=await evaluate("const pins=JSON.parse(localStorage.getItem('hc_trusted_account_key_pins_v1')||'{}');return pins[arguments[0]]||null",[generation2Record.user_id]);
   assert.equal(localPins?.key_generation,2,"browser did not persist the generation-2 TOFU pin");
   assert.equal(localPins?.pqc_kem_pubkey,generation2Record.pqc_kem_pubkey,"browser TOFU pin does not match the registered ML-KEM key");
-  assert.equal(await evaluate("return document.querySelector('[data-testid=\"security-v2-panel\"]')?.innerText.includes('зарегистрирован')===true"),true,"PQC registration UI did not report success");
+  assert.equal(await evaluate("return document.querySelector('[data-testid=\"security-v2-panel\"]')?.innerText.includes('registered')===true"),true,"PQC registration UI did not report success");
   await click('[data-testid="settings-dialog-close-btn"]');
   checks.push("Firefox client atomically registers ML-KEM-1024 generation 2 and pins the signed record");
   const inviteResponse=await fetch(new URL("/api/invites",base),{
@@ -569,7 +570,7 @@ try {
   const peer=await createBrowser();
   activeBrowser=peer;
   assert.equal(await sessionFor(peer),null,"peer profile inherited primary session");
-  await clickText("Инвайт");
+  await clickText("Invite");
   await type('input[placeholder="HC-XXXX-XXXX"]',invite);
   await type('input[autocomplete="username"]',"browser-e2e-peer");
   await type('input[autocomplete="new-password"]',encryptionPassword);
@@ -579,7 +580,7 @@ try {
   const enrollmentCode=await freshTotp(peerSecret);
   await type(codeSelector,enrollmentCode);
   await click(".hc-auth-primary");
-  await find('[aria-label="Мой профиль"]');
+  await find('[aria-label="My profile"]');
   let peerToken=await wait("peer authenticated session",async()=>(await sessionFor(peer))?.token||null);
   assert.ok(peerToken!==token,"peer token equals primary token");
   assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"peer session not accepted");
@@ -609,7 +610,7 @@ try {
   checks.push("both accounts observe the same new epoch after join");
   const fromPrimary="browser-e2e-primary-to-peer";
   const fromPeer="browser-e2e-peer-to-primary";
-  const send=async value=>{await type("#draft",value);await click('button[aria-label="Отправить"]');};
+  const send=async value=>{await type("#draft",value);await click('button[aria-label="Send"]');};
   const visible=value=>evaluate("return document.querySelector('#messages')?.innerText.includes(arguments[0])||false",[value]);
   await send(fromPrimary);
   activeBrowser=peer;
@@ -657,7 +658,7 @@ try {
   await type('input[autocomplete="current-password"]',encryptionPassword);
   await type(codeSelector,await freshTotp(peerSecret));
   await click(".hc-auth-primary");
-  await find('[aria-label="Мой профиль"]');
+  await find('[aria-label="My profile"]');
   let secondToken=await wait("second device authenticated",async()=>(await sessionFor(secondDevice))?.token||null);
   assert.ok(secondToken!==peerToken&&secondToken!==token,"second device reused an existing session");
   const secondIdentity=await deviceIdentity();
@@ -672,11 +673,11 @@ try {
 
   // Exercise an ordinary administrator-initiated room-key reissue through UI.
   activeBrowser=primary;
-  await click('[aria-label="Настройки"]');
+  await click('[aria-label="Settings"]');
   await click('#settings-tab-security');
-  await clickText("Перевыпустить ключ");
+  await clickText("Reissue key");
   await wait("admin reissue advances epoch",async()=>await latestEpoch()===peerEpoch+1);
-  await click('#settings-dialog [aria-label="Закрыть настройки"]');
+  await click('#settings-dialog [aria-label="Close settings"]');
   for(const browser of [peer,secondDevice]) {
     activeBrowser=browser;
     await wait("device receives rotated epoch",async()=>await latestEpoch()===peerEpoch+1);
@@ -731,11 +732,11 @@ try {
   assert.equal((await api("/api/users/me/permissions",secondToken)).status,200,"offline device session unexpectedly revoked");
   checks.push("one device disconnects while the server-side session remains authorized");
   activeBrowser=primary;
-  await click('[aria-label="Настройки"]');
+  await click('[aria-label="Settings"]');
   await click('#settings-tab-security');
-  await clickText("Перевыпустить ключ");
+  await clickText("Reissue key");
   await wait("admin advances epoch during offline interval",async()=>await latestEpoch()===peerEpoch+2);
-  await click('#settings-dialog [aria-label="Закрыть настройки"]');
+  await click('#settings-dialog [aria-label="Close settings"]');
   activeBrowser=peer;
   await wait("online device receives offline-interval rotation",async()=>await latestEpoch()===peerEpoch+2);
   const whileOffline="browser-e2e-message-during-offline-rotation";
@@ -767,8 +768,8 @@ try {
   assert.ok(!JSON.stringify(recoveredMessages).includes(afterReturn),"recovered device plaintext persisted");
   checks.push("returning device writes current-epoch ciphertext decryptable by both clients");
   activeBrowser=secondDevice;
-  await click('[aria-label="Мой профиль"]');
-  await clickText("Выйти");
+  await click('[aria-label="My profile"]');
+  await clickText("Sign out");
   await find(".hc-auth-card");
   await wait("second device session revoked",async()=>(await api("/api/users/me/permissions",secondToken)).status===401);
   assert.equal(await evaluate("return localStorage.getItem('hc_web_session') === null"),true,"legacy persisted-session key unexpectedly present after logout");
@@ -777,8 +778,8 @@ try {
   assert.equal(await visible(fromDeviceTwo),true,"remaining device lost history after independent logout");
   checks.push("same-account device logout preserves other device session");
   activeBrowser=primary;
-  await click('[aria-label="Мой профиль"]');
-  await clickText("Выйти");
+  await click('[aria-label="My profile"]');
+  await clickText("Sign out");
   await find(".hc-auth-card");
   assert.equal(await evaluate("return Boolean(document.querySelector(arguments[0]))",[widgetButton]),false,"signed widget retained after logout");
   await wait("revoked session",async()=>(await api("/api/users/me/permissions",token)).status===401);
@@ -790,8 +791,8 @@ try {
   activeBrowser=peer;
   assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"primary logout revoked independent peer session");
   assert.equal(await visible(fromPeer),true,"peer workspace disappeared after primary logout");
-  await click('[aria-label="Мой профиль"]');
-  await clickText("Выйти");
+  await click('[aria-label="My profile"]');
+  await clickText("Sign out");
   await find(".hc-auth-card");
   await wait("revoked peer session",async()=>(await api("/api/users/me/permissions",peerToken)).status===401);
   checks.push("independent account sessions revoke separately");

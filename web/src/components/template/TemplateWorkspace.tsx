@@ -926,9 +926,9 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const getSignedHost=useSignedWidgetHost(session.userId,session.token,signedHostAllowed,
     (mod,bindingId)=>{setNavOpenMobile(false);setPluginsOpen(false);setSignedDetail({id:mod.module_id,bindingId});});
   const activateSignedWidget=useCallback(async(consent:WidgetActivationConsent)=>{
-    if(!onActivateSignedWidget)throw new Error("Активация недоступна");
+    if(!onActivateSignedWidget)throw new Error(t("workspace.signedWidget.activationUnavailable"));
     await onActivateSignedWidget(consent,getSignedHost());
-  },[onActivateSignedWidget,getSignedHost]);
+  },[onActivateSignedWidget,getSignedHost,t]);
   const textChannels = useMemo(
     () => channels.filter((c) => !c.kind || c.kind === "text"),
     [channels],
@@ -1030,6 +1030,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const moduleContributions = useMemo<ModuleContributions[]>(() => {
     const ctx: ModuleContributionContext = {
       isAdmin: session.role === "admin",
+      locale: t.locale,
       widgetSnapshot,
       openSettingsTab: openUnifiedSettings,
       openCustomModule: (mod) => setActiveCustomModule(mod),
@@ -1076,6 +1077,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     resolveModuleContributions,
     session.role,
     showNotice,
+    t.locale,
     widgetSnapshot,
   ]);
 
@@ -1132,18 +1134,18 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const openModuleByState = useCallback(
     (mod: ModuleState) => {
       if (!mod.enabled || !isModuleEnabled(mod.module_id)) {
-        showNotice(`Модуль «${mod.manifest.name}» отключён`);
+        showNotice(formatCoreMessage(t, "dialogs.plugins.card.moduleDisabled", { name: mod.manifest.name }));
         return;
       }
       const contrib = contribByModuleId.get(mod.module_id);
       if (!contrib?.open) {
-        showNotice(`Интерфейс модуля «${mod.manifest.name}» недоступен`);
+        showNotice(formatCoreMessage(t, "workspace.notice.moduleUiUnavailable", { name: mod.manifest.name }));
         return;
       }
       setPluginsOpen(false);
       contrib.open();
     },
-    [contribByModuleId, isModuleEnabled, showNotice],
+    [contribByModuleId, isModuleEnabled, showNotice, t],
   );
 
   const togglePinModule = useCallback(
@@ -1161,7 +1163,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
   const filteredTextChannels = textChannels.filter((c) => !qLower || c.name.toLocaleLowerCase("ru").includes(qLower));
   const filteredVoiceChannels = voiceChannels.filter((c) => !qLower || c.name.toLocaleLowerCase("ru").includes(qLower));
   const filteredHumanPeers = humanPeers.filter(
-    (m) => !qLower || memberDisplayName(m).toLocaleLowerCase("ru").includes(qLower),
+    (m) => !qLower || memberDisplayName(m).toLocaleLowerCase("ru").includes(qLower) ||
+      memberDisplayName(m, t("workspace.roster.fallback")).toLocaleLowerCase("ru").includes(qLower),
   );
 
   // Command Palette entries from the host and active module contributions.
@@ -1283,10 +1286,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       list.push({
         id: `dm-${peer.user_id}`,
         ...group("dm"),
-        title: memberDisplayName(peer),
+        title: memberDisplayName(peer, t("workspace.roster.fallback")),
         detail: t("palette.channel.dm.detail"),
         icon: "people",
-        keys: `dm лс ${peer.username} ${peer.display_name || ""} ${legacy("palette.channel.dm.detail")}`,
+        keys: `dm лс ${peer.username} ${peer.display_name || ""} ${memberDisplayName(peer)} ${legacy("palette.channel.dm.detail")}`,
         run: () => void onOpenOrCreateDM(peer.user_id),
       });
     }
@@ -1480,9 +1483,10 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
       (m) =>
         !q ||
         memberDisplayName(m).toLocaleLowerCase("ru").includes(q) ||
+        memberDisplayName(m, t("workspace.roster.fallback")).toLocaleLowerCase("ru").includes(q) ||
         m.username.toLocaleLowerCase("ru").includes(q),
     );
-  }, [members, rosterQuery]);
+  }, [members, rosterQuery, t]);
 
   const dmSharedFiles = useMemo(
     () => messages.filter((m) => Boolean(m.file_blob_id && m.file_name)).slice(-12).reverse(),
@@ -1584,7 +1588,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     >
                       <TemplateAvatar member={m} className="member-avatar" showStatus />
                       <span>
-                        {isSelf ? formatCoreMessage(t, "dialogs.voiceRoom.self", {name: memberDisplayName(m)}) : memberDisplayName(m)}
+                        {isSelf ? formatCoreMessage(t, "dialogs.voiceRoom.self", {name: memberDisplayName(m, t("workspace.roster.fallback"))}) : memberDisplayName(m, t("workspace.roster.fallback"))}
                       </span>
                       {m.is_bot && <b className="bot-label">BOT</b>}
                     </button>
@@ -1593,8 +1597,8 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                         type="button"
                         className="icon"
                         style={{ width: "26px", height: "26px", flex: "none" }}
-                        title={formatCoreMessage(t, "workspace.roster.call", {name: memberDisplayName(m)})}
-                        aria-label={formatCoreMessage(t, "workspace.roster.call", {name: memberDisplayName(m)})}
+                        title={formatCoreMessage(t, "workspace.roster.call", {name: memberDisplayName(m, t("workspace.roster.fallback"))})}
+                        aria-label={formatCoreMessage(t, "workspace.roster.call", {name: memberDisplayName(m, t("workspace.roster.fallback"))})}
                         onClick={() => {
                           setMembersDrawerOpen(false);
                           onStartP2PCall(m.user_id, false);
@@ -1619,7 +1623,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     if (!dmPeerMember) return null;
     const dmKey = activeChannel?.channel_id || `dm:${dmPeerMember.user_id}`;
     const dmIsMuted = mutedChannels.has(dmKey);
-    const peerName = memberDisplayName(dmPeerMember);
+    const peerName = memberDisplayName(dmPeerMember, t("workspace.roster.fallback"));
     const peerPresence = resolveMemberPresenceStatus(dmPeerMember);
     return (
       <section className="dm-card" aria-label={t("workspace.dm.title")}>
@@ -1753,9 +1757,6 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
     callError ||
     (showReconnectingBanner ? t("workspace.notice.reconnecting") : null);
 
-  const peerTitle = isDMChannel
-    ? memberDisplayName(dmPeerMember, "Личные сообщения")
-    : activeChannel?.name || "общий";
   const displayPeerTitle = isDMChannel
     ? memberDisplayName(dmPeerMember, t("workspace.dm.direct"))
     : activeChannel?.name || t("workspace.header.general");
@@ -2322,7 +2323,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       {...touchHandlers}
                     >
                       <TemplateAvatar member={peer} className="member-avatar" showStatus />
-                      <span>{memberDisplayName(peer)}</span>
+                      <span>{memberDisplayName(peer, t("workspace.roster.fallback"))}</span>
                     </button>
                   );
                 })}
@@ -2846,7 +2847,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                                 type="button"
                                 className="media-open"
                                 aria-label={formatCoreMessage(t, "workspace.message.openImage", {name: m.file_name || t("dialogs.files.preview.image")})}
-                                onClick={() => setMediaViewer({ url: imgUrl, name: m.file_name || "Изображение" })}
+                                onClick={() => setMediaViewer({ url: imgUrl, name: m.file_name || t("dialogs.files.preview.image") })}
                               >
                                 <img src={imgUrl} alt={m.file_name || t("dialogs.files.preview.image")} draggable={false} />
                               </button>
@@ -3493,7 +3494,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                     const preview = formatMessagePreview(ctxMenuState.msg, members);
                     const author = memberDisplayName(
                       members.find((u) => u.user_id === ctxMenuState.msg.sender_user_id),
-                      "Участник",
+                      t("dialogs.search.member"),
                     );
                     const msgId = ctxMenuState.msg.message_id;
                     closeCtxMenu(false);
@@ -3501,7 +3502,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
                       messageId: msgId,
                       previewText: preview,
                       authorName: author,
-                      channelTitle: peerTitle,
+                      channelTitle: displayPeerTitle,
                     });
                   }}
                 >
@@ -3645,7 +3646,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
 
           {ctxMenuState.kind === "dm" && (
             <>
-              <div className="ctx-menu-heading">{memberDisplayName(ctxMenuState.peer)}</div>
+              <div className="ctx-menu-heading">{memberDisplayName(ctxMenuState.peer, t("workspace.roster.fallback"))}</div>
               <button
                 type="button"
                 role="menuitem"
@@ -3898,7 +3899,7 @@ export function TemplateWorkspace(props: TemplateWorkspaceProps) {
         labelledBy="signed-widget-details-title">
         {signedDetailMod && <section className="modal">
           <header className="modal-head"><h3 id="signed-widget-details-title">{signedDetailMod.manifest.name}</h3>
-            <button type="button" className="x" aria-label="Закрыть сведения" onClick={()=>setSignedDetail(null)}><TIcon id="studio-x"/></button>
+            <button type="button" className="x" aria-label={t("workspace.signedWidget.closeDetails")} onClick={()=>setSignedDetail(null)}><TIcon id="studio-x"/></button>
           </header>
           <div className="modal-body">
             <p>{signedDetailMod.module_id} · v{signedDetailMod.version}</p>

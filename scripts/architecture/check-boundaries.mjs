@@ -21,7 +21,7 @@ export function owner(p) {
   }
   const pkg = p.match(/^(?:server\/modules|web\/src\/features|plugins\/packages)\/([^/]+)(?:\/|$)/);
   if (pkg) return `module:${pkg[1]}`;
-  if (p === 'web/src/module-sdk/version-display.ts' || p.startsWith('plugins/sdk/') || p === 'server/pkg/moduleapi/v2' || p.startsWith('server/pkg/moduleapi/v2/')) return 'sdk';
+  if (p === 'web/src/module-sdk/version-display.ts' || p === 'web/src/module-sdk/localization.ts' || p.startsWith('plugins/sdk/') || p === 'server/pkg/moduleapi/v2' || p.startsWith('server/pkg/moduleapi/v2/')) return 'sdk';
   if (p.startsWith('server/') || p.startsWith('web/src/')) return 'core';
   return 'other';
 }
