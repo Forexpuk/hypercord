@@ -6,6 +6,9 @@ Production images are built for `linux/amd64` and `linux/arm64`, then scanned se
 
 The release workflow invokes a dedicated SSH forced command. A host-side `flock` lock prevents overlapping deployments. It sends the short-lived job `GITHUB_TOKEN` over SSH stdin; the server uses it to authenticate to GHCR, pulls the image, backs up the stopped `/data` volume, starts the new image, and waits for the container health check. If the new image does not become healthy, the script restores the previous image reference and restarts it. The token is not written to disk or passed in command-line arguments. The forced command accepts normal GitHub actors and the exact `[bot]` suffix used by `github-actions[bot]` on automated workflow dispatches.
 
+
+Every server image must declare the OCI label `org.hypercord.bundle-revision-guard` with an integer value of at least `2`. The deploy script checks this label on the new image before stopping the current service. Automatic rollback is permitted only to a previous image with the same minimum guard capability. If the previous image is too old to enforce generation-bound bundle CAS, the script removes the failed container and leaves the service stopped rather than exposing encrypted key-bundle writes to a rollback image that can bypass the guard. On the first upgrade from an older image, a failed rollout therefore requires operator recovery with a CAS-capable image; this is intentional fail-closed behavior.
+
 This deliberately does not use Watchtower or an unauthenticated webhook listener. A container must not update merely because a mutable tag changed.
 
 Only the HyperCord `server` image is rolled out automatically after a release. Caddy and coturn are infrastructure services: Dependabot creates reviewed PRs for their image-reference updates, but the production Compose file and those services are not silently replaced during an application release. Apply Caddy/coturn image updates as a separate reviewed infrastructure change, preserving TLS and TURN state. The one-time copied Compose file is not automatically overwritten by the deployment command.
@@ -37,7 +40,7 @@ Open the production firewall ports used by the stack: `80/tcp`, `443/tcp`, `3478
 For a fresh Ubuntu/Debian VPS with Docker Engine + Docker Compose v2 installed:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nexxrt/safkjkgfasgfkdjalkaffa/main/scripts/install-server.sh | sudo HYPERCORD_DOMAIN=hc.example.com bash
+curl -fsSL https://raw.githubusercontent.com/Forexpuk/hypercord/main/scripts/install-server.sh | sudo HYPERCORD_DOMAIN=hc.example.com bash
 ```
 
 The installer fetches Compose/Caddy/coturn configs over HTTPS, generates a random `TURN_SECRET` into mode `0600` `.env` (preserving any existing `.env`), renders the secret and realm into `deploy/coturn/turnserver.conf` as `root:65533` mode `0440`, pulls the release image, starts the stack, and verifies `/healthz`. Compose passes Coturn only the config path and PID-file path; the shared secret is never included in the Coturn process arguments or Docker `Config.Cmd`. The HyperCord server still receives `TURN_SECRET` through its protected `.env` because it must mint time-limited TURN credentials.
@@ -104,7 +107,7 @@ docker compose --project-name "$COMPOSE_PROJECT_NAME" --env-file image.env --fil
   --invalidate-bundle-revisions-after-restore
 ```
 
-The command refuses to create a new database when `hypercord.db` is missing. It runs the normal schema migration first (which repairs a missing/altered CAS guard and invalidates pre-guard revisions), then performs an additional revision increment for every account. It exits before starting HTTP listeners. Only after it succeeds may the normal server service be started. Keep the restored backup and pre-restore volume until application-level recovery checks pass.
+The command refuses to create a new database when `hypercord.db` is missing. It runs the normal schema migration first (which repairs a missing/altered CAS guard, advances pre-guard revisions and rotates the restore generation), then performs an additional revision increment and generation rotation for every account. It exits before starting HTTP listeners. Only after it succeeds may the normal server service be started. Keep the restored backup and pre-restore volume until application-level recovery checks pass.
 
 ## One-time server setup
 
