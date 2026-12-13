@@ -687,6 +687,17 @@ def main():
             assert all_ready["status"] == expected_status, all_ready
             print("PASS: verified all three snapshot records; capacity status respects actual Docker mountpoint access")
             stage_update = rollout(stage, bad, bad_source, good, lab=True)
+            assert stage_update["phase"] == "ready" and "periodic_backup" not in stage_update
+            # A successful rollout replaces deployment.json. The retained
+            # contour snapshot history must still enforce the interval before
+            # any observation, stop or archive operation is attempted.
+            with patch.object(maintenance, "observe") as observe, \
+                    patch.object(maintenance, "docker") as maintenance_docker:
+                rejected(lambda: maintenance.take_snapshot("staging", stage, schedule),
+                         "interval not reached")
+                observe.assert_not_called()
+                maintenance_docker.assert_not_called()
+            print("PASS: real STAGE rollout replaces deployment record without resetting the retained snapshot interval")
             retained_stage = private_record(stage.directory / "deployment-history" /
                                             (stage_update["prior_record_id"] + ".json"))
             assert retained_stage["record"] == stage_before_replacement

@@ -44,6 +44,137 @@ class PeriodicPolicyTests(unittest.TestCase):
         with self.assertRaises(Refusal):
             admit(policy(), previous, now=utc(0, 0))
 
+    def test_last_capture_survives_deployment_record_replacement(self):
+        import periodic_backup as maintenance
+        from unittest.mock import Mock, patch
+        from rollout import save
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            target = Mock()
+            target.directory = root
+            target.environment = "dev"
+            target.project = "hypercord-dev"
+            target.state_path = root / "deployment.json"
+            # This is the state a successful rollout writes today: it has no
+            # periodic_backup member, even though a prior snapshot succeeded.
+            save(target.state_path, {"phase": "ready", "environment": "dev",
+                 "project": target.project, "network_id": "a" * 64,
+                 "digest": "sha256:" + "b" * 64, "image_id": "sha256:" + "c" * 64,
+                 "source_sha": "d" * 40})
+            snapshots = root / "snapshots"
+            snapshots.mkdir(mode=0o700)
+            snapshot_id = "a" * 32
+            save(snapshots / (snapshot_id + ".json"), {
+                "schema": 1, "snapshot_id": snapshot_id, "contour": "development",
+                "phase": "ready", "backup": {"file": "backups/data-a.tar.gz",
+                    "sha256": "b" * 64, "captured_at": utc(0, 0).isoformat()}})
+            container = {"Id": "fixture", "Image": "sha256:" + "c" * 64,
+                         "State": {"Running": True, "StartedAt": "old"}}
+            with patch.object(maintenance, "utcnow", return_value=utc(0, 50)), \
+                    patch.object(maintenance, "require_stage_unleased"), \
+                    patch.object(maintenance, "observe", return_value=(container, None)) as observe, \
+                    patch.object(maintenance, "inspect", return_value={}), \
+                    patch.object(maintenance.os, "statvfs", return_value=type("FS", (), {
+                        "f_bavail": 10**9, "f_frsize": 4096})()), \
+                    patch.object(maintenance, "docker") as docker:
+                with self.assertRaisesRegex(Refusal, "Periodic backup interval not reached"):
+                    maintenance.take_snapshot("development", target, policy())
+            observe.assert_not_called()
+            docker.assert_not_called()
+
+    def test_last_capture_uses_newest_archive_even_if_restart_failed(self):
+        import periodic_backup as maintenance
+        from rollout import save
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            history = root / "snapshots"
+            history.mkdir(mode=0o700)
+            def evidence(snapshot_id, phase, captured_at):
+                return {"schema": 1, "snapshot_id": snapshot_id,
+                        "contour": "development", "phase": phase,
+                        "backup": {"file": "backups/data-a.tar.gz", "sha256": "b" * 64,
+                                   "captured_at": captured_at}}
+            save(history / ("a" * 32 + ".json"), evidence("a" * 32, "ready", utc(0, 0).isoformat()))
+            save(history / ("b" * 32 + ".json"), evidence("b" * 32, "failed", utc(0, 45).isoformat()))
+            legacy = {"periodic_backup": {"captured_at": utc(0, 30).isoformat()}}
+            self.assertEqual(maintenance.last_capture(root, legacy, "development"),
+                             {"captured_at": utc(0, 45).isoformat()})
+
+    def test_production_interval_reads_control_history_after_promotion_record_replacement(self):
+        import periodic_backup as maintenance
+        import production_rollout
+        from unittest.mock import Mock, patch
+        from rollout import save
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            control = root / "control"
+            app = root / "app"
+            deploy = app / "deploy"
+            control.mkdir(mode=0o700)
+            app.mkdir(mode=0o700)
+            deploy.mkdir(mode=0o700)
+            target = Mock()
+            target.control = control
+            target.directory = app
+            target.deploy_dir = deploy
+            target.state_path = control / "promotion.json"
+            # This is a new promotion record; it intentionally has no legacy
+            # periodic_backup member. The snapshot history lives in control,
+            # not beside the application volume or runtime files.
+            save(target.state_path, {"phase": "ready", "promotion_id": "a" * 32,
+                                     "observed": {"image_id": "sha256:" + "b" * 64}})
+            snapshots = control / "snapshots"
+            snapshots.mkdir(mode=0o700)
+            snapshot_id = "c" * 32
+            save(snapshots / (snapshot_id + ".json"), {
+                "schema": 1, "snapshot_id": snapshot_id, "contour": "production",
+                "phase": "ready", "backup": {"file": "backups/data-a.tar.gz",
+                    "sha256": "d" * 64, "captured_at": utc(0, 0).isoformat()}})
+            with patch.object(maintenance, "utcnow", return_value=utc(0, 50)), \
+                    patch.object(production_rollout, "require_no_publication_hold"), \
+                    patch.object(maintenance, "observe") as observe, \
+                    patch.object(maintenance, "docker") as docker:
+                with self.assertRaisesRegex(Refusal, "Periodic backup interval not reached"):
+                    maintenance.take_snapshot("production", target, policy())
+            observe.assert_not_called()
+            docker.assert_not_called()
+
+    def test_legacy_deployment_timestamp_remains_a_fallback(self):
+        import periodic_backup as maintenance
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            captured_at = utc(0, 0).isoformat()
+            state = {"periodic_backup": {"captured_at": captured_at, "snapshot_id": "a" * 32}}
+            result = maintenance.last_capture(root, state, "development")
+            self.assertEqual(result, {"captured_at": captured_at})
+
+    def test_invalid_snapshot_history_fails_closed(self):
+        import periodic_backup as maintenance
+        from rollout import save
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            history = root / "snapshots"
+            history.mkdir(mode=0o700)
+            path = history / ("a" * 32 + ".json")
+            save(path, {"schema": 2, "snapshot_id": "a" * 32,
+                        "contour": "development", "phase": "ready",
+                        "backup": {"file": "backups/data-a.tar.gz", "sha256": "b" * 64,
+                                   "captured_at": utc(0, 0).isoformat()}})
+            with self.assertRaisesRegex(Refusal, "Invalid periodic snapshot history record"):
+                maintenance.last_capture(root, {}, "development")
+            save(path, {"schema": 1, "snapshot_id": "a" * 32,
+                        "contour": "staging", "phase": "ready",
+                        "backup": {"file": "backups/data-a.tar.gz", "sha256": "b" * 64,
+                                   "captured_at": utc(0, 0).isoformat()}})
+            with self.assertRaisesRegex(Refusal, "Invalid periodic snapshot history record"):
+                maintenance.last_capture(root, {}, "development")
+            save(path, {"schema": 1, "snapshot_id": "a" * 32,
+                        "contour": "development", "phase": "ready",
+                        "backup": {"file": "backups/data-a.tar.gz", "sha256": "b" * 64,
+                                   "captured_at": "not-a-timestamp"}})
+            with self.assertRaises(Refusal):
+                maintenance.last_capture(root, {}, "development")
+
     def test_previous_records_are_retained_separately_and_privately(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -115,7 +246,8 @@ class PeriodicPolicyTests(unittest.TestCase):
                     patch.object(maintenance, "inspect", return_value=stopped), \
                     patch.object(maintenance, "observe", side_effect=[(before, observed), (stopped, observed),
                         (stopped, observed), (resumed, dict(observed, started_at="new"))]), \
-                    patch.object(maintenance, "backup", return_value={"file": "backups/fixture.tar.gz"}), \
+                    patch.object(maintenance, "backup", return_value={"file": "backups/fixture.tar.gz",
+                        "sha256": "a" * 64, "captured_at": utc(0, 0).isoformat()}), \
                     patch.object(maintenance, "docker", side_effect=operation) as docker, \
                     patch.object(maintenance.os, "statvfs", return_value=SimpleNamespace(f_bavail=10**9, f_frsize=4096)):
                 if fail_history:
@@ -130,6 +262,8 @@ class PeriodicPolicyTests(unittest.TestCase):
                     self.assertEqual(state["phase"], "maintenance-ready")
                     self.assertEqual(state["observed"]["started_at"], "new")
                     self.assertEqual(state["prior_maintenance_record_id"], evidence["prior_maintenance_record_id"])
+                    latest = maintenance.last_capture(root, {}, "production")
+                    self.assertEqual(latest, {"captured_at": utc(0, 0).isoformat()})
                     archive = root / "deployment-history" / (evidence["prior_maintenance_record_id"] + ".json")
                     self.assertEqual(private_record(archive)["record"], previous)
 

@@ -53,6 +53,65 @@ def validate_policy(config):
     return config
 
 
+def last_capture(directory, state, contour):
+    """Find the latest captured archive in contour-scoped append-only history.
+
+    Deployment records are replaced by successful rollouts. Snapshot evidence
+    is retained separately, so it remains the interval authority afterwards.
+    """
+    owned(directory, directory=True)
+    captures = []
+    legacy = state.get("periodic_backup")
+    if legacy is not None:
+        require(isinstance(legacy, dict) and "captured_at" in legacy,
+                "Invalid legacy periodic backup state")
+        captures.append(capture_timestamp(legacy["captured_at"]))
+
+    history = directory / "snapshots"
+    if history.exists() or history.is_symlink():
+        owned(history, directory=True)
+        for path in sorted(history.iterdir()):
+            require(re.fullmatch(r"[0-9a-f]{32}\.json", path.name) is not None,
+                    "Invalid periodic snapshot history entry")
+            record = private_record(path)
+            require(type(record.get("schema")) is int and record["schema"] == 1
+                    and record.get("snapshot_id") == path.stem
+                    and record.get("contour") == contour
+                    and record.get("phase") in ("pending", "ready", "failed", "recovery-required"),
+                    "Invalid periodic snapshot history record")
+            backup_record = record.get("backup")
+            if backup_record is None:
+                require(record["phase"] != "ready", "Ready periodic snapshot has no archive")
+                continue
+            require(isinstance(backup_record, dict)
+                    and set(backup_record) == {"file", "sha256", "captured_at"}
+                    and isinstance(backup_record["file"], str)
+                    and backup_record["file"].startswith("backups/")
+                    and not Path(backup_record["file"]).is_absolute()
+                    and ".." not in Path(backup_record["file"]).parts
+                    and isinstance(backup_record["sha256"], str)
+                    and re.fullmatch(r"[0-9a-f]{64}", backup_record["sha256"]),
+                    "Invalid periodic snapshot archive evidence")
+            captures.append(capture_timestamp(backup_record["captured_at"]))
+
+    if not captures:
+        return None
+    latest = max(captures, key=datetime.fromisoformat)
+    return {"captured_at": latest}
+
+
+def capture_timestamp(value):
+    require(isinstance(value, str) and 1 <= len(value) <= 64,
+            "Invalid periodic backup timestamp")
+    try:
+        captured = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise Refusal("Invalid periodic backup timestamp") from exc
+    require(captured.tzinfo is not None and captured.utcoffset() is not None,
+            "Periodic backup timestamp must include a timezone")
+    return value
+
+
 def admit(policy, state, *, now=None):
     now = now or utcnow()
     require(policy["enabled"] is True, "Periodic backup disabled")
@@ -63,9 +122,8 @@ def admit(policy, state, *, now=None):
             "Outside approved maintenance start window")
     prior = state.get("periodic_backup")
     if prior is not None:
-        captured = datetime.fromisoformat(prior["captured_at"])
-        require(captured.tzinfo is not None and
-                (now - captured).total_seconds() >= policy["min_interval_seconds"],
+        captured = datetime.fromisoformat(capture_timestamp(prior["captured_at"]))
+        require((now - captured).total_seconds() >= policy["min_interval_seconds"],
                 "Periodic backup interval not reached")
 
 
@@ -113,7 +171,9 @@ def take_snapshot(name, target, policy, *, wait=90):
         previous = private_record(path)
         require(previous.get("phase") in (("ready", "maintenance-ready") if production else ("ready",)),
                 "Unresolved deployment; operator recovery required")
-        admit(policy, previous)
+        metadata_directory = target.control if production else target.directory
+        prior_capture = last_capture(metadata_directory, previous, name)
+        admit(policy, {"periodic_backup": prior_capture} if prior_capture is not None else {})
         container, observed = observe(target, previous, production, healthy=True)
         if production:
             target.ensure_available(observed)

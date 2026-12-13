@@ -24,6 +24,11 @@ Security: [Module webhook fail-closed dispatch and response validation](changelo
 
 Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-12-12-webauthn-passkeys-hardening.md) (exact-session enrollment proof and stale-client version negotiation, isolated challenge budgets and single-use ceremony lifecycle, strict attestation validation, resilient legacy credential descriptors, complete Webpack client-license inventory, race-safe Android Digital Asset Links gating and patched Android test dependency).
 
+## Unreleased — Periodic backup interval persistence
+
+- **Deployment reliability:** Enforce periodic maintenance intervals from retained contour-scoped snapshot evidence, not only the replaceable deployment record. The latest captured archive remains rate-limited across DEV/STAGE/PROD rollouts; malformed or cross-contour snapshot history fails closed. Legacy record timestamps remain a fallback when no snapshot history exists.
+- No product version bump or release is included.
+
 ## Unreleased — Web outbox session restoration
 
 - **Web reliability:** Pending encrypted outbox entries are retained when their room-key epoch has not yet been loaded. The ciphertext remains queued, and the existing encrypted-pending placeholder is shown when the historical epoch is not yet available at restore time.

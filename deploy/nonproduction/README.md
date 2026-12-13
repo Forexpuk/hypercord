@@ -1353,7 +1353,15 @@ outcome and elapsed maintenance time. For nonproduction it is stored in
 the target directory, for PROD in the production control directory.
 The current deployment record links the last successful periodic snapshot
 separately from its existing rollback archive. Readiness verifies that
-link before observing the archive.
+link before observing the archive. The minimum-interval admission does not
+rely on that replaceable deployment record: it scans the retained, private
+`snapshots/<snapshot-id>.json` history for the newest captured archive in
+the selected contour. It therefore continues to enforce the interval after a
+successful DEV, STAGE or PROD rollout replaces `deployment.json` or
+`promotion.json`. Legacy deployment-record metadata is used only when no
+snapshot history exists. Malformed or cross-contour history fails closed;
+any recorded archive capture counts toward the interval even if the later
+same-container restart did not complete successfully.
 
 A capture failure attempts same-container recovery, but never marks the
 failed capture successful. An unsuccessful restart leaves recovery-required
