@@ -229,7 +229,7 @@ jobs:
 
       - name: Verify packaged Geist font licence
         run: |
-          cmp web/public/fonts/OFL.txt web/out/fonts/OFL.txt
+          cmp legal/third-party/fonts/OFL.txt web/out/fonts/OFL.txt
           cmp web/public/fonts/geist-local.woff2 web/out/fonts/geist-local.woff2
           cmp web/public/fonts/geist-mono-local.woff2 web/out/fonts/geist-mono-local.woff2
 
@@ -319,7 +319,7 @@ jobs:
         shell: bash
         run: |
           (cd android && ./gradlew --dependency-verification=strict :app:exportDebugRuntimeNoticeInputs --no-configuration-cache --no-daemon --stacktrace)
-          python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/debug.json --lock android/app/gradle.lockfile --supplements android/third-party-notices --verification android/gradle/verification-metadata.xml --out android/app/build/generated/licenseAssets/debug/hypercord-licenses
+          python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/debug.json --lock android/app/gradle.lockfile --supplements legal/third-party/android --verification android/gradle/verification-metadata.xml --out android/app/build/generated/licenseAssets/debug/hypercord-licenses
 
       - name: Lint, test, and build Android debug APK
         working-directory: android
@@ -420,7 +420,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo metadata --manifest-path linux/Cargo.toml --locked --format-version 1 --features tauri-gui --filter-platform x86_64-unknown-linux-gnu > "$RUNNER_TEMP/cargo-license-metadata.json"
-          python3 scripts/collect_cargo_notices.py --metadata "$RUNNER_TEMP/cargo-license-metadata.json" --out linux/target/release/licenses --supplements linux/third-party-notices --lock linux/Cargo.lock
+          python3 scripts/collect_cargo_notices.py --metadata "$RUNNER_TEMP/cargo-license-metadata.json" --out linux/target/release/licenses --supplements legal/third-party/linux --lock linux/Cargo.lock
           readelf -d linux/target/release/hypercord-linux > linux/target/release/licenses/ELF_DYNAMIC.txt
           test -s linux/target/release/licenses/RUST_THIRD_PARTY_NOTICES.txt
           test -s linux/target/release/licenses/CARGO_LICENSE_INVENTORY.json

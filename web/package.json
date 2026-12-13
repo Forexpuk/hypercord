@@ -3,7 +3,9 @@
   "version": "2.3.0",
   "private": true,
   "scripts": {
+    "predev": "node scripts/license/prepare-public-notices.mjs",
     "dev": "next dev",
+    "prebuild": "node scripts/license/prepare-public-notices.mjs",
     "build": "next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",

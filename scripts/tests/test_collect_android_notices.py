@@ -63,7 +63,7 @@ class AndroidNoticesTests(unittest.TestCase):
         make_zip(self.aar, [("AndroidManifest.xml", b"manifest")])
         directory = self.root / "supplements"
         directory.mkdir()
-        original = Path(__file__).resolve().parents[2] / "android/third-party-notices/LICENSE-Apache-2.0.txt"
+        original = Path(__file__).resolve().parents[2] / "legal/third-party/android/LICENSE-Apache-2.0.txt"
         (directory / "LICENSE-Apache-2.0.txt").write_bytes(original.read_bytes())
         artifact_sha = hashlib.sha256(self.aar.read_bytes()).hexdigest()
         pom = ('<project><groupId>g</groupId><artifactId>library</artifactId><version>1</version>'
@@ -135,7 +135,7 @@ class AndroidNoticesTests(unittest.TestCase):
 
     def test_checked_in_supplement_matches_project_lock_and_verification(self):
         root = Path(__file__).resolve().parents[2]
-        supplements, _ = load_supplements(root / "android/third-party-notices", root / "android/gradle/verification-metadata.xml", (root / "android/app/gradle.lockfile").read_text())
+        supplements, _ = load_supplements(root / "legal/third-party/android", root / "android/gradle/verification-metadata.xml", (root / "android/app/gradle.lockfile").read_text())
         guava = supplements["com.google.guava:listenablefuture:1.0"]
         self.assertEqual(guava[1]["canonical_license"]["spdx"], "Apache-2.0")
         self.assertIn(b"Copyright (C) 2007 The Guava Authors", guava[2])
