@@ -1,8 +1,9 @@
 // Match the driver and browser command budgets rather than cutting every
-// request off after ten seconds. GeckoDriver can wait 60s for Marionette;
-// leave room for the handshake. Navigation has a 30s pageLoad timeout.
+// request off after ten seconds. A cold GitHub-hosted runner can exceed the
+// previous 75s Firefox/Marionette startup budget; allow 120s for session
+// creation while the workflow's 10-minute step timeout still bounds the job.
 export function driverTimeout(method, path) {
-  if (method === "POST" && path === "/session") return 75_000;
+  if (method === "POST" && path === "/session") return 120_000;
   if (method === "POST" && /^\/session\/[^/]+\/(url|refresh)$/.test(path)) return 35_000;
   if (method === "GET" && path === "/status") return 2_000;
   return 15_000;
