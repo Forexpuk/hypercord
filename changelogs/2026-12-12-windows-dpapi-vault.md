@@ -31,7 +31,11 @@ Full account/device/generation binding, separate process custody, retirement of 
 - On the preceding candidate head dde77b0f239b8de142db9bd8a5b9e52d45765f5c, GitHub Windows Desktop CI restored both locked projects, ran the Release test project with 40/40 tests passing, and published the self-contained Windows x64 client. The overall CI run was later cancelled while unrelated jobs were running; this is not a full CI pass.
 - Historical code-bearing test subject 7ce5f6dbdb36b8172dc074335f282c1d6772a23a passed the Windows Release test assembly 42/42 (0 failed, 0 skipped), self-contained Windows x64 publish, and Security workflow 48916069409.
 - Historical docs-only successor 139794d5f146c6f68b118161f238730c1e153929 reran Windows 42/42 and publish; its overall CI/Security runs were superseded/cancelled before complete workflow acceptance. No full CI pass is claimed from those runs.
-- For acceptance, resolve the live PR #182 head from GitHub and query CI/Security for that exact SHA. This dated record deliberately does not assert that a historical test subject is the current PR head.
+- Exact live PR head 2adebab2160ca3c6335a79259801ea324d150c2e: Windows Desktop CI job 151046917903 passed locked restore, Release tests 44/44 (0 failed, 0 skipped), self-contained Windows x64 publish, notice collection and artifact upload. Security run 49103555660 passed.
+- CI run 49103555652 failed only in Web / Next.js: Firefox client-flow WebDriver POST /session exceeded the 75-second session-start timeout on the hosted runner, after geckodriver readiness and before client-flow assertions. This is a browser startup timeout, not an application assertion failure.
+- After increasing only POST /session to 120 seconds, local Web security tests passed 57/57 and HC_CRYPTO_WIRE_EXCHANGE=1 npm run test:e2e:client-flows passed with Firefox 161.0.1 and geckodriver 0.37.1. The local run completed in 37 seconds. The WebDriver security test asserts the 120-second session budget. This does not substitute for fresh hosted CI on the updated PR head.
+- The 10-minute GitHub Actions job timeout was not reached and remains unchanged. Other WebDriver request budgets remain unchanged.
+- For final acceptance, resolve the live PR #182 head from GitHub and query CI/Security for that exact SHA. This dated record deliberately does not assert that a historical test subject is the current PR head.
 - Real Windows WebView2 application E2E and rollback against an installed previous desktop build have not been run.
 
 ## Manual action
