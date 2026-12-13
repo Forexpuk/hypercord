@@ -226,3 +226,21 @@ func TestRunMigrationsOnlyRequiresExistingDatabase(t *testing.T) {
 		t.Fatalf("migrate-only created or unexpectedly found a database: stat error=%v", err)
 	}
 }
+
+func TestRunMigrationsOnlyRejectsEmptyDatabase(t *testing.T) {
+	dataDir := t.TempDir()
+	dbPath := filepath.Join(dataDir, "hypercord.db")
+	if err := os.WriteFile(dbPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := runMigrationsOnly(dataDir); err == nil {
+		t.Fatal("migrate-only accepted an empty database file")
+	}
+	info, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatalf("empty database file was removed: %v", err)
+	}
+	if info.Size() != 0 {
+		t.Fatalf("migrate-only initialized the empty database: size=%d", info.Size())
+	}
+}

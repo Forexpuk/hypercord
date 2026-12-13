@@ -356,8 +356,8 @@ func runMigrationsOnly(dataDir string) error {
 	if err != nil {
 		return fmt.Errorf("inspect existing database: %w", err)
 	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("existing database must be a regular file")
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return fmt.Errorf("existing database must be a non-empty regular file")
 	}
 	st, err := store.Open(dataDir)
 	if err != nil {

@@ -103,6 +103,12 @@ compose() {
     "$@"
 }
 
+verify_existing_database() {
+  "$DOCKER_BIN" run --rm --pull=missing --network none --read-only \
+    --mount "type=volume,src=$volume_name,dst=/data,readonly" \
+    "$BACKUP_IMAGE" sh -ec 'test -f /data/hypercord.db && test ! -L /data/hypercord.db && test -s /data/hypercord.db'
+}
+
 bundle_revision_guard_version() {
   "$DOCKER_BIN" image inspect --format '{{ index .Config.Labels "org.hypercord.bundle-revision-guard" }}' "$1"
 }
@@ -138,7 +144,11 @@ rollback() {
   set +e
   unset COMPOSE_IMAGE_ENV
   if (( status != 0 )); then
-    log 'Deployment failed; attempting application rollback.'
+    if (( server_stopped )); then
+      log 'Deployment failed; attempting application rollback.'
+    else
+      log 'Deployment failed before downtime; no service was stopped or removed, and the active image reference was left unchanged.'
+    fi
     if [[ -n "$previous_image" ]]; then
       if (( server_stopped )); then
         rollback_guard_version="$(bundle_revision_guard_version "$previous_image" 2>/dev/null || true)"
@@ -277,6 +287,11 @@ elif [[ -n "$container_id" ]] || (( ${#app_data_volumes[@]} > 0 )); then
 fi
 
 if [[ "$volume_exists" == true ]]; then
+  # Check the mounted database before downtime. If it is missing, empty, or a
+  # symlink, leave the current server untouched instead of rolling back onto an
+  # image whose normal startup could initialize a new empty database.
+  log 'Verifying the existing database file before stopping the server.'
+  verify_existing_database || die 'Existing data volume does not contain a non-empty regular hypercord.db; refusing downtime.'
   # Compose may partially stop the service and still return non-zero; arm rollback first.
   server_stopped=1
   compose stop server
