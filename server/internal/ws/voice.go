@@ -197,28 +197,44 @@ func (h *Hub) EvictVoiceUser(userID string) {
 	type removal struct {
 		channelID string
 		recipient *queuedVoiceAdminEviction
-		peer      sfu.PeerRef
+	}
+	// Voice permission is checked independently at SFU admission. Revoke every
+	// captured SFU peer for this user, not only peers represented in voiceRooms.
+	var sfuPeers []sfu.PeerIdentity
+	if h.sfu != nil {
+		sfuPeers = h.sfu.CaptureUserPeerIdentities(userID)
 	}
 	h.mu.Lock()
 	var removals []removal
+	voiceRosterDevices := make(map[string]struct{})
 	for devID, chID := range h.voiceDeviceRoom {
 		p := h.voiceRooms[chID][devID]
 		if p == nil || p.UserID != userID {
 			continue
 		}
-		r := removal{channelID: chID, recipient: h.captureVoiceAdminRecipientLocked(p)}
-		if h.sfu != nil {
-			r.peer = h.sfu.CaptureDevicePeer(devID)
-		}
+		voiceRosterDevices[devID] = struct{}{}
+		removals = append(removals, removal{channelID: chID, recipient: h.captureVoiceAdminRecipientLocked(p)})
 		h.removeDeviceFromVoiceLocked(devID)
-		removals = append(removals, r)
 	}
 	h.mu.Unlock()
 	for _, r := range removals {
 		h.broadcastVoiceRoomUpdate(r.channelID)
-		if h.sfu != nil {
-			h.sfu.RemoveCapturedPeer(r.peer)
+	}
+	if h.sfu != nil {
+		for _, peer := range sfuPeers {
+			if _, hasVoiceControl := voiceRosterDevices[peer.DeviceID]; hasVoiceControl {
+				// Preserve the established control contract: roster-backed peers
+				// receive voice.evicted only; the captured SFU peer is still closed.
+				h.sfu.RemoveCapturedPeer(peer.Ref)
+				continue
+			}
+			// Roster-independent peers have no voice.evicted recipient.
+			h.sfu.EvictCapturedPeer(peer.Ref, "permission_revoked")
 		}
+	}
+	// Queue voice controls after SFU teardown, matching the existing writer
+	// incarnation barrier and preventing the close callback from racing them.
+	for _, r := range removals {
 		h.queueVoiceAdminEviction(r.recipient, "", "permission_revoked")
 	}
 }
@@ -796,11 +812,20 @@ func (h *Hub) removeCapturedVoiceAdminLocked(channelID string, p *VoiceParticipa
 	return ev, true
 }
 
-// EvictUnauthorizedVoiceUsers kicks any active participant who lost ACL access to a voice channel.
+// EvictUnauthorizedVoiceUsers reconciles the voice roster and every SFU peer in a channel against its current ACL.
 func (h *Hub) EvictUnauthorizedVoiceUsers(channelID string) {
-	if h.store == nil {
+	if h.store == nil || channelID == "" {
 		return
 	}
+
+	// SFU admission is independent of voice.join. Snapshot all peers in the
+	// channel before reconciling ACLs so peers without voice roster entries
+	// are covered too. PeerRef keeps teardown bound to this exact incarnation.
+	var sfuPeers []sfu.PeerIdentity
+	if h.sfu != nil {
+		sfuPeers = h.sfu.CaptureRoomPeerIdentities("room_" + channelID)
+	}
+
 	h.mu.RLock()
 	members := h.voiceRooms[channelID]
 	snapshot := make([]*VoiceParticipant, 0, len(members))
@@ -812,6 +837,10 @@ func (h *Hub) EvictUnauthorizedVoiceUsers(channelID string) {
 	h.mu.RUnlock()
 
 	evictedAny := false
+	type voiceEviction struct {
+		recipient *queuedVoiceAdminEviction
+	}
+	var voiceEvictions []voiceEviction
 	for _, p := range snapshot {
 		h.mu.Lock()
 		// Check the selected incarnation before consulting current ACL state.
@@ -820,31 +849,48 @@ func (h *Hub) EvictUnauthorizedVoiceUsers(channelID string) {
 			h.mu.Unlock()
 			continue
 		}
-		role := "member"
-		if u, err := h.store.GetUserByID(p.UserID); err == nil {
-			role = u.Role
-		}
-		allowed, err := h.store.CanUserAccessChannel(channelID, p.UserID, role)
-		if err != nil || !allowed {
+		if !h.userCanAccessSFUChannel(channelID, p.UserID) {
 			ev, removed := h.removeCapturedVoiceAdminLocked(channelID, p)
-			var peers []sfu.PeerRef
-			if removed && h.sfu != nil {
-				peers = h.sfu.CaptureRoomPeers("room_"+channelID, p.UserID)
-			}
 			h.mu.Unlock()
 			if !removed {
 				continue
 			}
 			evictedAny = true
-			for _, peer := range peers {
-				h.sfu.EvictCapturedPeer(peer, "access_revoked")
-			}
-			h.queueVoiceAdminEviction(ev, channelID, "access_revoked")
+			voiceEvictions = append(voiceEvictions, voiceEviction{recipient: ev})
 		} else {
 			h.mu.Unlock()
 		}
 	}
+
+	// Do not gate this pass on voice roster removal. Text channels and other
+	// eligible SFU rooms can contain peers that never called voice.join.
+	for _, peer := range sfuPeers {
+		if peer.Ref == (sfu.PeerRef{}) {
+			continue
+		}
+		if !h.userCanAccessSFUChannel(channelID, peer.UserID) {
+			h.sfu.EvictCapturedPeer(peer.Ref, "access_revoked")
+		}
+	}
+	for _, ev := range voiceEvictions {
+		h.queueVoiceAdminEviction(ev.recipient, channelID, "access_revoked")
+	}
+
 	if evictedAny {
 		h.broadcastVoiceRoomUpdate(channelID)
 	}
+}
+
+// userCanAccessSFUChannel is deliberately fail-closed: a missing principal or
+// any storage/ACL error is not sufficient authority to retain a live peer.
+func (h *Hub) userCanAccessSFUChannel(channelID, userID string) bool {
+	if h.store == nil || channelID == "" || userID == "" {
+		return false
+	}
+	user, err := h.store.GetUserByID(userID)
+	if err != nil || user.Disabled || !user.Permissions.CanUseVoice {
+		return false
+	}
+	allowed, err := h.store.CanUserAccessChannel(channelID, userID, user.Role)
+	return err == nil && allowed
 }

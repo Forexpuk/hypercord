@@ -1918,6 +1918,9 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 				case errors.Is(err, store.ErrConflict):
 					reason = "message_id_conflict"
 					eventType = "msg.rejected"
+				case errors.Is(err, store.ErrRoomKeyEpochMismatch):
+					reason = "stale_key_epoch"
+					eventType = "msg.rejected"
 				case errors.Is(err, store.ErrChannelAccessDenied),
 					errors.Is(err, store.ErrNotFound),
 					errors.Is(err, store.ErrInvalidChannelAccessList):

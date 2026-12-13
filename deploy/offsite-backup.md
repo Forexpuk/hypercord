@@ -64,7 +64,7 @@ tar -tzf "$recovery/$archive.part" >/dev/null &&
 mv -- "$recovery/$archive.part" "$recovery/$archive"
 ```
 
-Inspect archive entries before extraction; do not extract untrusted archives as root. On an isolated recovery host, restore into a fresh volume using the matching application version, verify SQLite integrity, attachments and application workflows, and measure recovery time. Preserve the current production volume and follow a separately approved rollback/cutover procedure before any live restore. Keep the recovered files private and clean them up securely according to the data retention policy.
+Inspect archive entries before extraction; do not extract untrusted archives as root. On an isolated recovery host, restore into a fresh volume using a CAS-aware application image, verify SQLite integrity, attachments and application workflows, and measure recovery time. For a live restore, stop the application service, restore the data volume, then run `hypercord-server --invalidate-bundle-revisions-after-restore` once through the same Compose project and restored volume before starting the service. The command applies schema migrations, repairs a missing/altered CAS guard, and increments all bundle revisions even when the backup already contains valid guards. Never start a pre-CAS image against a restored database before this step. Preserve the current production volume and follow a separately approved rollback/cutover procedure before any live restore. Keep the recovered files private and clean them up securely according to the data retention policy.
 
 ## Regression test
 

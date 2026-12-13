@@ -479,8 +479,13 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 		"device_id":          "dev-passkey-1",
 		"device_name":        "Passkey Test",
 	}, originHdr)
-	if rrLoginFin.Code != http.StatusOK || !strings.Contains(rrLoginFin.Body.String(), `"session_token"`) {
-		t.Fatalf("passkey login/finish failed: %d %s", rrLoginFin.Code, rrLoginFin.Body.String())
+	var passkeyLogin struct {
+		SessionToken             string `json:"session_token"`
+		BundleRevision           int64  `json:"bundle_revision"`
+		BundleRevisionGeneration string `json:"bundle_revision_generation"`
+	}
+	if rrLoginFin.Code != http.StatusOK || json.Unmarshal(rrLoginFin.Body.Bytes(), &passkeyLogin) != nil || passkeyLogin.SessionToken == "" || passkeyLogin.BundleRevision < 1 || len(passkeyLogin.BundleRevisionGeneration) != 32 {
+		t.Fatalf("passkey login/finish omitted authenticated bundle CAS state: %d %s", rrLoginFin.Code, rrLoginFin.Body.String())
 	}
 
 	// 5. signCount=0 rollback attack against stored signCount=5 MUST fail (401) and keep DB sign_count == 5!
@@ -543,8 +548,13 @@ func TestV16PasskeysFullHTTPLifecycleAndSecurityGuards(t *testing.T) {
 		"client_data_json":   base64.RawURLEncoding.EncodeToString(cdEdGet),
 		"signature":          base64.RawURLEncoding.EncodeToString(sigEd),
 	}, originHdr)
-	if rrEdLoginFin.Code != http.StatusOK {
-		t.Fatalf("Ed25519 passkey login failed: %d %s", rrEdLoginFin.Code, rrEdLoginFin.Body.String())
+	var edPasskeyLogin struct {
+		SessionToken             string `json:"session_token"`
+		BundleRevision           int64  `json:"bundle_revision"`
+		BundleRevisionGeneration string `json:"bundle_revision_generation"`
+	}
+	if rrEdLoginFin.Code != http.StatusOK || json.Unmarshal(rrEdLoginFin.Body.Bytes(), &edPasskeyLogin) != nil || edPasskeyLogin.SessionToken == "" || edPasskeyLogin.BundleRevision < 1 || len(edPasskeyLogin.BundleRevisionGeneration) != 32 {
+		t.Fatalf("Ed25519 passkey login omitted authenticated bundle CAS state: %d %s", rrEdLoginFin.Code, rrEdLoginFin.Body.String())
 	}
 }
 
@@ -681,6 +691,10 @@ func TestV16SecurityControlsPQCValidationCSPAndConcurrency(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bundleGeneration, err := st.GetBundleRevisionGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
 	pqcRecordMessage, err := e2ee.AccountKeyRecordMessage(adminID, 2, adminIdentityPublicKey, validMLKEM)
 	if err != nil {
 		t.Fatal(err)
@@ -688,7 +702,7 @@ func TestV16SecurityControlsPQCValidationCSPAndConcurrency(t *testing.T) {
 	rrGoodPQC := doJSONReq(h, http.MethodPut, "/api/users/me/pqc-key", adminTok, map[string]any{
 		"pqc_kem_pubkey": base64.RawURLEncoding.EncodeToString(validMLKEM),
 		"enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`,
-		"bundle_version": 2, "key_generation": 2,
+		"bundle_version": 2, "expected_bundle_revision": 1, "expected_bundle_revision_generation": bundleGeneration, "key_generation": 2,
 		"key_record_signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(adminPrivateKey, pqcRecordMessage)),
 	}, nil)
 	if rrGoodPQC.Code != http.StatusOK {

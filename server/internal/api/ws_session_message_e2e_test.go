@@ -250,6 +250,70 @@ func TestSessionMessageWriteAndRetryOverWebSocket(t *testing.T) {
 			t.Fatal("system sender leaked")
 		}
 	}
+	// After a room-key rotation, an exact retry of the already-persisted
+	// call_ended event remains idempotent, but a new stale-epoch event is rejected.
+	actor, err := srv.store.GetUserByUsername("session-message")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.store.DB.Exec(
+		`INSERT INTO room_keys (epoch, user_id, encrypted_room_key, granted_by, created_at) VALUES (?, ?, ?, ?, ?)`,
+		2, actor.UserID, "sealed-room-key-epoch-two", actor.UserID, time.Now().Unix(),
+	); err != nil {
+		t.Fatal(err)
+	}
+	exactSystemRetry := map[string]any{"t": "msg.send", "id": "system", "payload": map[string]any{
+		"message_id": "system", "channel_id": dm.ChannelID, "key_epoch": 1,
+		"ciphertext": "fixture", "nonce": "fixture", "is_system": true, "system_type": "call_ended",
+	}}
+	send(conn, exactSystemRetry)
+	for {
+		e := read(conn)
+		if e.ID == "system" && (e.Type == "msg.accepted" || e.Type == "msg.rejected" || e.Type == "msg.uncertain") {
+			if e.Type != "msg.accepted" {
+				t.Fatalf("exact pre-rotation call-ended retry was not idempotent: %+v", e)
+			}
+			break
+		}
+	}
+	send(receiver, map[string]any{"t": "ping", "id": "system-retry-barrier"})
+	for {
+		e := read(receiver)
+		if e.Type == "msg.new" && e.Payload.MessageID == "system" {
+			t.Fatal("exact call-ended retry was broadcast twice")
+		}
+		if e.Type == "pong" && e.ID == "system-retry-barrier" {
+			break
+		}
+	}
+	staleSystem := map[string]any{"t": "msg.send", "id": "system-stale", "payload": map[string]any{
+		"message_id": "system-stale", "channel_id": dm.ChannelID, "key_epoch": 1,
+		"ciphertext": "stale-fixture", "nonce": "stale-nonce", "is_system": true, "system_type": "call_ended",
+	}}
+	send(conn, staleSystem)
+	for {
+		e := read(conn)
+		if e.ID == "system-stale" && (e.Type == "msg.accepted" || e.Type == "msg.rejected" || e.Type == "msg.uncertain") {
+			if e.Type != "msg.rejected" || e.Payload.Reason != "stale_key_epoch" {
+				t.Fatalf("new stale-epoch call-ended event was not rejected: %+v", e)
+			}
+			break
+		}
+	}
+	if _, err := srv.store.GetMessageByID("system-stale"); err == nil {
+		t.Fatal("stale-epoch call-ended event was persisted")
+	}
+	send(receiver, map[string]any{"t": "ping", "id": "system-stale-barrier"})
+	for {
+		e := read(receiver)
+		if e.Type == "msg.new" && e.Payload.MessageID == "system-stale" {
+			t.Fatal("stale-epoch call-ended event was broadcast")
+		}
+		if e.Type == "pong" && e.ID == "system-stale-barrier" {
+			break
+		}
+	}
+
 	// Preserve the production logout path and its existing revocation behavior.
 	done := make(chan int, 1)
 	go func() { done <- doRaw(t, router, http.MethodPost, "/api/auth/logout", token, nil).Code }()

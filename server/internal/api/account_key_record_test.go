@@ -114,7 +114,22 @@ func TestAccountKeyRecordRegistrationAndImmutability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.store.DB.Exec(`UPDATE users SET pqc_kem_pubkey = ? WHERE user_id = ?`, pqcPublicKey, userID); err != nil {
+	fixtureUser, err := srv.store.GetUserByID(userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtureTx, err := srv.store.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtureTx.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision, generation)
+		SELECT ?, ?, value FROM server_meta WHERE name = 'bundle_revision_generation' `, userID, fixtureUser.BundleRevision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixtureTx.Exec(`UPDATE users SET pqc_kem_pubkey = ?, bundle_revision = bundle_revision + 1 WHERE user_id = ?`, pqcPublicKey, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := fixtureTx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	generation2Message, err := e2ee.AccountKeyRecordMessage(userID, 2, identityPub, pqcPublicKey)

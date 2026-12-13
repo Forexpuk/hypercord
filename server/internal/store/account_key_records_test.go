@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"sync"
 	"testing"
 
@@ -163,7 +164,18 @@ func TestSetUserKeyRecordGenerationUpgradeRequiresValidPreviousRecord(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET pqc_kem_pubkey = ? WHERE user_id = ?`, pqcPublicKey, userID); err != nil {
+	bundleGeneration := currentBundleRevisionGeneration(t, st)
+	keyTx, err := st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := authorizeBundleRevisionWrite(keyTx, userID, 1, bundleGeneration); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keyTx.Exec(`UPDATE users SET pqc_kem_pubkey = ?, bundle_revision = bundle_revision + 1 WHERE user_id = ?`, pqcPublicKey, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := keyTx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	generation2Message, err := e2ee.AccountKeyRecordMessage(userID, 2, identityPub, pqcPublicKey)
@@ -236,7 +248,8 @@ func TestRegisterUserPQCKeyAndBundleVerifiesSignaturesAndSerializesRetries(t *te
 	invalidSignature := append([]byte(nil), generation2Signature...)
 	invalidSignature[0] ^= 0x20
 	updatedBundle := `{"n":"` + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{1}, 24)) + `","c":"` + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)) + `"}`
-	if err := st.RegisterUserPQCKeyAndBundle(userID, pqcPublicKey, updatedBundle, 2, invalidSignature); err != ErrConflict {
+	bundleGeneration := currentBundleRevisionGeneration(t, st)
+	if _, err := st.RegisterUserPQCKeyAndBundle(userID, pqcPublicKey, updatedBundle, 2, 1, bundleGeneration, invalidSignature); err != ErrConflict {
 		t.Fatalf("invalid generation-2 signature error=%v, want ErrConflict", err)
 	}
 	state, err := st.GetUserPQCRegistrationState(userID)
@@ -249,20 +262,43 @@ func TestRegisterUserPQCKeyAndBundleVerifiesSignaturesAndSerializesRetries(t *te
 	if _, err := st.DB.Exec(`UPDATE users SET key_record_signer_user_id = 'mallory' WHERE user_id = ?`, userID); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.RegisterUserPQCKeyAndBundle(userID, pqcPublicKey, updatedBundle, 2, generation2Signature); err != ErrConflict {
+	if _, err := st.RegisterUserPQCKeyAndBundle(userID, pqcPublicKey, updatedBundle, 2, 1, bundleGeneration, generation2Signature); err != ErrConflict {
 		t.Fatalf("PQC registration with a substituted signer error=%v, want ErrConflict", err)
 	}
 	if _, err := st.DB.Exec(`UPDATE users SET key_record_signer_user_id = ? WHERE user_id = ?`, userID, userID); err != nil {
 		t.Fatal(err)
 	}
 
+	// A second session advances the encrypted bundle after this client loaded
+	// revision 1. PQC enrollment from that stale snapshot must not overwrite it.
+	interveningBundle := `{"n":"` + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{3}, 24)) + `","c":"` + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{4}, 32)) + `"}`
+	expectedRevision := int64(1)
+	newRevision, err := st.UpdateUserBundleVersionWithRevision(userID, interveningBundle, 2, "", &expectedRevision, bundleGeneration)
+	if err != nil || newRevision != 2 {
+		t.Fatalf("concurrent bundle update revision=%d err=%v, want revision 2", newRevision, err)
+	}
+	if _, err := st.RegisterUserPQCKeyAndBundle(userID, pqcPublicKey, updatedBundle, 2, 1, bundleGeneration, generation2Signature); err != ErrConflict {
+		t.Fatalf("stale PQC enrollment error=%v, want ErrConflict", err)
+	}
+	state, err = st.GetUserPQCRegistrationState(userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.BundleRevision != 2 || state.EncryptedBundle != interveningBundle || len(state.PublicKey) != 0 || state.KeyGeneration != 1 {
+		t.Fatalf("stale PQC enrollment overwrote a newer bundle: %+v", state)
+	}
+
+	// The client reloads/merges the newer bundle and retries against revision 2.
+	mergedBundle := `{"n":"` + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{5}, 24)) + `","c":"` + base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{6}, 32)) + `"}`
+	expectedRevision = 2
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs <- st.RegisterUserPQCKeyAndBundle(userID, pqcPublicKey, updatedBundle, 2, generation2Signature)
+			_, err := st.RegisterUserPQCKeyAndBundle(userID, pqcPublicKey, mergedBundle, 2, expectedRevision, bundleGeneration, generation2Signature)
+			errs <- err
 		}()
 	}
 	wg.Wait()
@@ -276,7 +312,23 @@ func TestRegisterUserPQCKeyAndBundleVerifiesSignaturesAndSerializesRetries(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.KeyGeneration != 2 || !bytes.Equal(state.PublicKey, pqcPublicKey) || state.EncryptedBundle != updatedBundle || !bytes.Equal(state.KeyRecordSignature, generation2Signature) {
+	if state.KeyGeneration != 2 || state.BundleRevision != 3 || !bytes.Equal(state.PublicKey, pqcPublicKey) || state.EncryptedBundle != mergedBundle || !bytes.Equal(state.KeyRecordSignature, generation2Signature) {
 		t.Fatalf("atomic PQC registration state mismatch: %+v", state)
+	}
+	if err := st.InvalidateBundleRevisionsAfterRestore(); err != nil {
+		t.Fatalf("simulate post-backup restore generation rotation: %v", err)
+	}
+	restoredState, err := st.GetUserPQCRegistrationState(userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restoredState.BundleRevision != 4 || restoredState.BundleRevisionGeneration == bundleGeneration {
+		t.Fatalf("restore did not advance revision and generation: %+v", restoredState)
+	}
+	if revision, err := st.RegisterUserPQCKeyAndBundle(userID, pqcPublicKey, mergedBundle, 2, 2, bundleGeneration, generation2Signature); !errors.Is(err, ErrConflict) || revision != restoredState.BundleRevision {
+		t.Fatalf("pre-restore exact PQC retry was accepted: revision=%d err=%v", revision, err)
+	}
+	if revision, err := st.RegisterUserPQCKeyAndBundle(userID, pqcPublicKey, mergedBundle, 2, 3, restoredState.BundleRevisionGeneration, generation2Signature); err != nil || revision != restoredState.BundleRevision {
+		t.Fatalf("current-generation exact PQC retry failed: revision=%d err=%v", revision, err)
 	}
 }

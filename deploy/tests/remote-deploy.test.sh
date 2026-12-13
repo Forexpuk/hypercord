@@ -74,8 +74,13 @@ case "${1:-}" in
       exit 0
     fi
     if [[ "$args" == *" up -d --no-deps "* ]]; then
-      rm -f "$state/server-stopped"
+      rm -f "$state/server-stopped" "$state/server-removed"
       touch "$state/server-running"
+      exit 0
+    fi
+    if [[ "$args" == *" rm -sf server "* ]]; then
+      rm -f "$state/server-running"
+      touch "$state/server-stopped" "$state/server-removed"
       exit 0
     fi
     exit 0
@@ -105,7 +110,15 @@ case "${1:-}" in
       exit 0
     fi
     if [[ "$2" == inspect ]]; then
-      if [[ "$3" == --format ]]; then target="$5"; else target="$3"; fi
+      if [[ "$3" == --format ]]; then target="$5"; format="$4"; else target="$3"; format=''; fi
+      if [[ "$format" == *'org.hypercord.bundle-revision-guard'* ]]; then
+        if [[ "$target" == 'ghcr.io/nexxrt/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ]]; then
+          printf '%s\n' "${FAKE_NEW_GUARD_VERSION:-2}"
+        else
+          printf '%s\n' "${FAKE_PREVIOUS_GUARD_VERSION:-2}"
+        fi
+        exit 0
+      fi
       if [[ "$target" == hypercord-local:rollback-* ]]; then
         [[ -f "$state/bootstrap-tag-created" ]] || exit 1
         printf '%s\n' "$FAKE_RUNNING_IMAGE_ID"
@@ -162,7 +175,7 @@ DOCKER
 }
 
 run_deploy() {
-  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" actor="${12:-hypercord-test-actor}" pull_fail="${13:-false}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" actor="${12:-hypercord-test-actor}" pull_fail="${13:-false}" new_guard_version="${14:-2}" previous_guard_version="${15:-2}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   local docker_bin
   docker_bin="$(make_fake_docker)"
   printf 'synthetic-ghcr-token\n' | \
@@ -180,6 +193,8 @@ run_deploy() {
     FAKE_RUNNING_IMAGE=hypercord-local:fe663cf \
     FAKE_RUNNING_IMAGE_ID="$running_image" \
     FAKE_PREVIOUS_IMAGE_ID=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb \
+    FAKE_NEW_GUARD_VERSION="$new_guard_version" \
+    FAKE_PREVIOUS_GUARD_VERSION="$previous_guard_version" \
     FAKE_PULL_FAIL="$pull_fail" \
     FAKE_VOLUME_EXISTS="$volume_exists" \
     FAKE_VOLUME_LIST="$volume_list" \
@@ -210,6 +225,17 @@ fi
 [[ "$(stat -c %a "$app/deploy/image.env")" == '600' ]] || fail 'image.env must be owner-readable only'
 grep -Fq 'alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2' "$state/commands.log" || fail 'backup container did not use the pinned utility image'
 
+# A new image without the generation-bound database guard is rejected before downtime.
+app="$(make_fixture missing-new-bundle-cas-guard)"
+state="$TMP/missing-new-bundle-cas-guard-state"
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true "" false hypercord-test-actor false 1 2; then
+  fail 'new image without generation-bound bundle CAS guard was accepted'
+fi
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'unsupported new image changed the active image reference'
+if grep -q 'stop server' "$state/commands.log" || grep -q 'up -d --no-deps' "$state/commands.log"; then
+  fail 'unsupported new image changed the running service'
+fi
+
 # Failure: the new image is unhealthy, so the previous digest must be restored and restarted.
 app="$(make_fixture rollback)"
 state="$TMP/rollback-state"
@@ -228,6 +254,21 @@ if [[ "$rollback_starts" != '2' ]]; then
   cat "$state/commands.log" >&2
   fail "expected new start and rollback restart (got $rollback_starts)"
 fi
+
+# A failed new image must not roll back to an image that can remove the CAS guard.
+app="$(make_fixture unsupported-rollback-guard)"
+state="$TMP/unsupported-rollback-guard-state"
+if run_deploy "$app" "$state" unhealthy-then-healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true "" false hypercord-test-actor false 2 1; then
+  fail 'deployment unexpectedly succeeded with an unsupported rollback image'
+else
+  result=$?
+fi
+assert_eq "$result" '1' 'unsupported rollback image must fail the deployment job'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'unsupported rollback image reference was not retained for operator recovery'
+rollback_starts="$(grep -c 'up -d --no-deps' "$state/commands.log")"
+assert_eq "$rollback_starts" '1' 'unsupported rollback image was restarted'
+[[ -f "$state/server-removed" ]] || fail 'failed new container was not removed when safe rollback was unavailable'
+[[ -f "$state/server-stopped" ]] || fail 'service was not left stopped after refusing unsafe rollback'
 
 # If Compose partially stops the current container and then fails, rollback must still restart it.
 app="$(make_fixture partial-stop-failure)"
@@ -475,4 +516,4 @@ set -e
 [[ "$result" -ne 0 ]] || fail 'invalid SSH command was accepted'
 [[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked for an invalid SSH command'
 
-printf 'PASS: deployment success, pinned backup image, health failure, rollback, volume safety, architecture, no-token preflight and forced-command validation\n'
+printf 'PASS: deployment success, pinned backup image, CAS-capable image preflight, safe/unsafe rollback handling, volume safety, architecture, no-token preflight and forced-command validation\n'
