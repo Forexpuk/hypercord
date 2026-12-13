@@ -1,6 +1,8 @@
 # Changelog
 
 Documentation maintenance: [Centralise legal documents and licence sources](changelogs/2026-12-13-legal-directory-consolidation.md).
+Security maintenance: [Revoke SFU peers independently of the voice roster](changelogs/2026-12-13-sfu-peer-revocation.md) (no product release).
+Security maintenance: [Enforce MCP channel grants at mutation boundaries](changelogs/2026-12-13-mcp-channel-grant-enforcement.md).
 
 Security maintenance: [Fail closed across application rollback and database restore](changelogs/2026-12-13-bundle-revision-rollback-guard.md).
 Security maintenance: [Protect PQC enrollment with encrypted-bundle revision CAS](changelogs/2026-12-13-pqc-bundle-revision-cas.md).
