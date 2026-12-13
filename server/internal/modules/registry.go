@@ -813,7 +813,24 @@ func (r *Registry) Update(ctx context.Context, moduleID string, m Manifest, acto
 		r.mu.Unlock()
 		return ModuleState{}, err
 	}
-	if err := r.checkDependenciesLocked(m, entry.state.Enabled); err != nil {
+	wasEnabled := entry.state.Enabled
+	expandsAuthority := ManifestExpandsAuthority(entry.state.Manifest, m)
+	nextEnabled := wasEnabled
+	if wasEnabled && expandsAuthority {
+		for otherID, other := range r.entries {
+			if otherID == moduleID || !other.state.Enabled {
+				continue
+			}
+			for _, dep := range other.state.Manifest.Dependencies {
+				if dep.ID == moduleID && !dep.Optional {
+					r.mu.Unlock()
+					return ModuleState{}, fmt.Errorf("%w: enabled module %q requires %q; disable dependents before authority-expanding update", ErrDependentActive, otherID, moduleID)
+				}
+			}
+		}
+		nextEnabled = false
+	}
+	if err := r.checkDependenciesLocked(m, nextEnabled); err != nil {
 		r.mu.Unlock()
 		return ModuleState{}, err
 	}
@@ -845,7 +862,7 @@ func (r *Registry) Update(ctx context.Context, moduleID string, m Manifest, acto
 		Kind:         string(m.Kind),
 		Version:      m.Version,
 		Builtin:      false,
-		Enabled:      entry.state.Enabled,
+		Enabled:      nextEnabled,
 		ManifestJSON: string(manifestRaw),
 		SettingsJSON: string(settingsRaw),
 		InstalledBy:  entry.state.InstalledBy,
@@ -863,23 +880,43 @@ func (r *Registry) Update(ctx context.Context, moduleID string, m Manifest, acto
 	entry.state.Version = m.Version
 	entry.state.Manifest = m
 	entry.state.Settings = settings
+	entry.state.Enabled = nextEnabled
 	entry.state.UpdatedAt = now
-	if entry.state.Enabled {
+	if nextEnabled {
 		entry.state.Status = "active"
 		entry.state.LastError = ""
+	} else {
+		entry.state.Status = "disabled"
+		entry.state.LastError = ""
 	}
+	handler := entry.handler
 	pub := PublicState(entry.state)
 	bc := r.broadcast
 	r.mu.Unlock()
+
+	r.bus.UnsubscribeModule(moduleID)
+	var cleanupErr error
+	if wasEnabled && !nextEnabled && handler != nil {
+		cleanupErr = handler.OnDisable(ctx)
+	}
 
 	r.bus.Publish(Event{
 		Topic:        "core.module.updated",
 		SourceModule: "core",
 		ActorUserID:  actor.UserID,
-		Payload:      map[string]any{"module_id": pub.ModuleID, "version": pub.Version, "kind": pub.Kind},
+		Payload: map[string]any{
+			"module_id":          pub.ModuleID,
+			"version":            pub.Version,
+			"kind":               pub.Kind,
+			"enabled":            pub.Enabled,
+			"authority_expanded": expandsAuthority,
+		},
 	})
 	if bc != nil {
 		bc("module.updated", map[string]any{"action": "updated", "module": pub})
+	}
+	if cleanupErr != nil {
+		return pub, fmt.Errorf("module update committed; cleanup failed: %w", cleanupErr)
 	}
 	return pub, nil
 }
@@ -936,6 +973,17 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 	if !ok {
 		r.mu.Unlock()
 		return ModuleState{}, ErrModuleNotFound
+	}
+	// Handler initialization runs outside the registry mutex. Revalidate
+	// dependency availability under the lock before persisting activation.
+	if enabled {
+		if err := r.checkDependenciesLocked(entry.state.Manifest, true); err != nil {
+			r.mu.Unlock()
+			if handler != nil {
+				_ = handler.OnDisable(ctx)
+			}
+			return ModuleState{}, err
+		}
 	}
 	prevEnabled := entry.state.Enabled
 	prevStatus := entry.state.Status
@@ -1716,11 +1764,15 @@ func (r *Registry) checkDependenciesLocked(m Manifest, requireEnabled bool) erro
 			}
 			return fmt.Errorf("%w: %s requires missing module %s", ErrMissingDep, m.ID, dep.ID)
 		}
-		if requireEnabled && (!target.state.Enabled || target.state.Status != "active") {
+		if !target.state.Enabled || target.state.Status != "active" {
+			// An unavailable optional dependency is not part of the active graph,
+			// even when validating an update that leaves the consumer disabled.
 			if dep.Optional {
 				continue
 			}
-			return fmt.Errorf("%w: %s requires enabled module %s", ErrMissingDep, m.ID, dep.ID)
+			if requireEnabled {
+				return fmt.Errorf("%w: %s requires enabled module %s", ErrMissingDep, m.ID, dep.ID)
+			}
 		}
 		if dep.VersionRange != "" {
 			sat, err := SatisfiesVersionRange(target.state.Version, dep.VersionRange)
