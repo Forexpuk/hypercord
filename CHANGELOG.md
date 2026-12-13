@@ -1,5 +1,9 @@
 # Changelog
 
+Security maintenance: [Exact Gitleaks baseline for synthetic loopback fixture](changelogs/2026-12-13-gitleaks-loopback-fixture.md).
+
+Legal maintenance: [Non-commercial licensing model](changelogs/2026-12-12-noncommercial-license.md) (proposed terms; no licence adoption or product release).
+
 UI: [RC9 P2P transfer dialog](changelogs/2026-12-13-design-system-rc9-transfer.md).
 
 UI: [RC9 emoji, reaction and GIF pickers](changelogs/2026-12-13-design-system-rc9-pickers.md).

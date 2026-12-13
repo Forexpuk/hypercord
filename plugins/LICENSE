@@ -1,25 +1,109 @@
-DRAFT — This notice grants no rights while this draft-status preamble remains. It becomes effective only after both equal project co-authors, nexxrt and Forexpuk, have recorded written approval of this exact substantive text, all additional relevant rights holders have authorised the grant, and the approved notice is published with this entire draft-status preamble removed together with the covered materials. README.md, NOTICE.md, CONTRIBUTING.md, TRADEMARKS.md, and plugins/README.md must also be updated to reflect the adopted licence status. Removing only the draft-status preamble and updating those status statements are not substantive changes; any other change to the licence terms requires renewed written approval. All rights reserved in first-party HyperCord material by the respective copyright holders, except to the extent rights are available under applicable law, existing valid licences or other authorisations from the relevant rights holders, or the GitHub Terms of Service. While the proposed public licences remain ineffective, public access does not itself grant permission to copy, modify, redistribute, relicense, or commercially exploit protected first-party material outside those permissions. Third-party material remains governed by its own terms. This notice does not claim ownership of material belonging to others, revoke existing rights, or alter the proposed HCL or MIT terms.
+HYPERCORD NON-COMMERCIAL LICENSE (HNCL-1.0)
 
-MIT License
+DRAFT FOR REVIEW — NOT EFFECTIVE. All rights reserved in first-party HyperCord material by the respective copyright holders, except for existing valid licences, other permissions, applicable law and the GitHub Terms of Service. Third-party material remains governed by its own terms.
 
-Copyright (c) 2026 the respective copyright holders, including nexxrt and Forexpuk only in the portions each owns or controls. This notice does not assert joint ownership of every contribution.
+Copyright (c) 2026 the respective HyperCord copyright holders, including Forexpuk and nexxrt.
+This is a non-commercial source-available licence, not an OSI-approved open-source licence.
 
-Scope: This licence applies only to first-party materials in plugins/README.md, plugins/sdk/, and plugins/templates/. It includes the plugin developer guide, SDK, fixtures, and starter templates. Each copyright holder grants only rights they own or control. It does not apply to plugins/packages/, any other path under plugins/, the HyperCord core, third-party materials, or project trademarks.
+1. Scope and permission
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+"Software" means the first-party HyperCord source code, binaries and project
+documentation made available under this License by their copyright holders.
+Third-party material, independently licensed material, fonts, media, logos and
+trademarks are excluded unless expressly covered by an authorised notice.
+No rights are granted in material the licensor does not own or control.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Subject to the conditions below, each licensor grants you a worldwide,
+non-exclusive, royalty-free copyright licence for the duration of applicable
+rights to use, study, copy, modify and distribute the Software and derivative
+works for free. This permission includes internal business use that does not
+commercialise the Software, and free public or private hosting.
+
+2. No commercialisation
+
+No person, including either project author when relying on this License, may
+sell, rent, monetise or otherwise commercialise the Software, its derivatives,
+or access to them, directly or indirectly. Prohibited activities include paid
+downloads, licences, subscriptions, paid hosting or access, paid features,
+advertising or sponsorship tied to the Software, paid installation, support or
+custom development of the Software, and bundling it into paid offerings. Ordinary employee work on internal deployments
+is not a sale of the Software or a paid service supplied to third parties.
+
+The following are permitted: internal business use without monetising the
+Software; ordinary purchases or sales of general-purpose infrastructure not
+conditional on providing the Software; and unconditional voluntary donations
+that provide no access, features, priority, services or other benefits in return.
+Independent plugins may be commercial or proprietary under their own terms if
+they are genuinely independent works, do not contain or adapt protected
+Software code and do not commercialise the Software or access to it. Merely
+interacting with documented interfaces does not make a plugin derivative.
+
+3. Attribution
+
+Whenever you copy, adapt, use or distribute protected Software material,
+preserve its applicable copyright and licence notices and identify its origin:
+"Based on HyperCord — Forexpuk and nexxrt —
+https://github.com/nexxrt/safkjkgfasgfkdjalkaffa
+Development repository: https://github.com/Forexpuk/hypercord".
+
+For reused code, provide the attribution in the source or accompanying
+documentation. For distributed applications or hosted services, additionally
+provide clear, reasonably prominent attribution accessible to users in an
+About, Credits, Legal or equivalent notice. Identify material modifications
+and do not imply official status or endorsement. No trademark rights are
+granted beyond rights available independently under applicable law.
+
+4. Same licence and source
+
+Any distributed derivative work of the Software, including a fork or a work
+incorporating protected Software code, must be licensed in its entirety under this same version of this License
+insofar as it is a derivative work subject to copyright. Do not remove or
+replace this License for covered material. No additional restrictions may
+prevent recipients from exercising the rights granted by this License.
+
+When distributing a covered work in any form, make its complete corresponding source code
+(including modifications and scripts necessary to build and install it)
+publicly available, free of charge, under this same License, with a durable
+link or equivalent clear directions accompanying the distribution. Source
+availability must continue while you distribute the covered work. This does
+not require disclosure of private modifications that are not distributed, or
+of unrelated independent works. Separate third-party components keep their
+own licences; if their terms are incompatible, do not distribute the
+incompatible combination. No provision changes rights granted independently
+by another copyright holder or overrides mandatory law.
+
+5. Project licence changes
+
+The project authors are Forexpuk and nexxrt, two equal co-authors. A change to
+the project's licence, including a different, commercial or proprietary
+licence, requires the express written agreement of both Forexpuk and nexxrt
+and authority covering all affected copyright holders. Neither author may
+unilaterally change the project-wide terms. The authors may jointly publish
+new licence terms for future distributions without individual notice to
+users or their consent. Such a change does not revoke or change previously granted rights
+in copies already lawfully received under this or another licence. Existing
+contributors retain copyright; see CONTRIBUTING.md for the separate joint
+relicensing permission required for future contributions.
+
+6. Termination and disclaimer
+
+Your rights under this License terminate upon material violation of its
+conditions, subject to mandatory law. Lawful downstream recipients retain
+their rights if they comply with the applicable terms.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. TO THE MAXIMUM EXTENT PERMITTED BY LAW, THE AUTHORS AND
+COPYRIGHT HOLDERS SHALL NOT BE LIABLE FOR ANY CLAIM, DAMAGES OR LIABILITY
+ARISING FROM THE SOFTWARE OR ITS USE.
+
+7. Adoption
+
+This proposal grants no new rights until both project authors expressly
+approve its exact text in writing, the necessary permissions for the exact
+covered material are verified and the authorised final notice is published
+without the draft-status line. Uncleared material must be excluded from the
+grant. By expressly adopting this License, both project authors accept the
+prohibition on commercialising the project and its covered derivatives in
+Section 2 and the joint decision rule in Section 5 as mutual commitments.
+Existing valid rights and third-party licences remain unaffected.

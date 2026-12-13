@@ -147,8 +147,8 @@
     "EndLine": 198,
     "StartColumn": 22,
     "EndColumn": 66,
-    "Match": "[REDACTED: loopback test fixture credential]",
-    "Secret": "[REDACTED]",
+    "Match": "curl -fsS -u REDACTED ",
+    "Secret": "REDACTED",
     "File": ".github/workflows/oci-transport-fixture.yml",
     "SymlinkFile": "",
     "Commit": "36ae4d55c639ed95d15bf92d0f36f9a23acfe208",
@@ -160,7 +160,7 @@
     "Message": "[no-release] test: verify hosted OCI archive transport",
     "Tags": [
       "reviewed-false-positive",
-      "test-fixture"
+      "synthetic-loopback-registry-auth"
     ],
     "Fingerprint": "36ae4d55c639ed95d15bf92d0f36f9a23acfe208:.github/workflows/oci-transport-fixture.yml:curl-auth-user:198"
   },

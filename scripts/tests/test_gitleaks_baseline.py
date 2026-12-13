@@ -22,9 +22,9 @@ EXPECTED = {
     "240150765ad62bdf5222aefa3d5a8588d2b58900:web/src/lib/pqc-crypto.ts:generic-api-key:16": "protocol-algorithm-identifier",
     "240150765ad62bdf5222aefa3d5a8588d2b58900:web/src/lib/pqc-crypto.ts:generic-api-key:17": "protocol-algorithm-identifier",
     "240150765ad62bdf5222aefa3d5a8588d2b58900:server/internal/e2ee/testdata/pqc-wire-interop-v3.json:generic-api-key:4": "deterministic-test-vector",
-    "36ae4d55c639ed95d15bf92d0f36f9a23acfe208:.github/workflows/oci-transport-fixture.yml:curl-auth-user:198": "test-fixture",
     "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:357": "test-fixture",
     "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:365": "test-fixture",
+    "36ae4d55c639ed95d15bf92d0f36f9a23acfe208:.github/workflows/oci-transport-fixture.yml:curl-auth-user:198": "synthetic-loopback-registry-auth",
 }
 
 
@@ -43,18 +43,32 @@ class GitleaksBaselineTests(unittest.TestCase):
         for fingerprint, classification in EXPECTED.items():
             with self.subTest(fingerprint=fingerprint):
                 entry = self.by_fingerprint[fingerprint]
-                expected_rule_id = (
-                    "curl-auth-user"
-                    if fingerprint.startswith("36ae4d55c639ed95d15bf92d0f36f9a23acfe208:")
-                    else "generic-api-key"
+                is_curl_fixture = fingerprint.startswith(
+                    "36ae4d55c639ed95d15bf92d0f36f9a23acfe208:"
                 )
-                self.assertEqual(entry["RuleID"], expected_rule_id)
+                expected_rule = "curl-auth-user" if is_curl_fixture else "generic-api-key"
+                self.assertEqual(entry["RuleID"], expected_rule)
                 self.assertIn("reviewed-false-positive", entry["Tags"])
                 self.assertIn(classification, entry["Tags"])
-                self.assertEqual(entry["Secret"], "[REDACTED]")
-                self.assertTrue(entry["Match"].startswith("[REDACTED:"))
+                if is_curl_fixture:
+                    self.assertEqual(entry["Secret"], "REDACTED")
+                    self.assertEqual(entry["Match"], "curl -fsS -u REDACTED ")
+                else:
+                    self.assertEqual(entry["Secret"], "[REDACTED]")
+                    self.assertTrue(entry["Match"].startswith("[REDACTED:"))
                 for field in ("Description", "StartLine", "EndLine", "StartColumn", "EndColumn", "File", "Commit", "Author", "Email", "Date", "Message", "Entropy", "Fingerprint", "Link"):
                     self.assertIn(field, entry)
+
+    def test_curl_auth_baseline_is_one_exact_synthetic_loopback_fixture(self):
+        fingerprint = "36ae4d55c639ed95d15bf92d0f36f9a23acfe208:.github/workflows/oci-transport-fixture.yml:curl-auth-user:198"
+        entry = self.by_fingerprint[fingerprint]
+        self.assertEqual(entry["RuleID"], "curl-auth-user")
+        self.assertEqual(entry["File"], ".github/workflows/oci-transport-fixture.yml")
+        self.assertEqual(entry["Commit"], "36ae4d55c639ed95d15bf92d0f36f9a23acfe208")
+        self.assertEqual(entry["StartLine"], 198)
+        self.assertIn("synthetic-loopback-registry-auth", entry["Tags"])
+        self.assertEqual(entry["Secret"], "REDACTED")
+        self.assertIn("REDACTED", entry["Match"])
 
 
 class GitleaksSourceAllowlistTests(unittest.TestCase):
