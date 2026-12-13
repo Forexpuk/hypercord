@@ -314,7 +314,8 @@ export interface ModuleWidgetContribution {
   slot: "rail-footer";
   render: (onOpen: () => void) => ReactNode;
   onOpen: () => void;
-  mobile?: { label: string; icon: string };
+  // Trusted compiled adapters may render a context-aware label; literal labels remain supported.
+  mobile?: { label: ReactNode; icon: string };
 }
 
 // Host-derived data, not a new public manifest field or executable IPC contract.
@@ -349,6 +350,7 @@ export interface ModuleContributions {
 
 export interface ModuleContributionContext {
   isAdmin: boolean;
+  locale?: string;
   widgetSnapshot?: ModuleWidgetSnapshot;
   openSettingsTab?: (tab: UnifiedSettingsTab) => void;
   openCustomModule?: (mod: ModuleState) => void;

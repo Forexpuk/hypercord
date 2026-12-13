@@ -14,6 +14,13 @@ import {
 } from "@/modules/contracts";
 import { ModuleRuntimeController } from "@/modules/registry";
 import { createBuiltinClientAdapters } from "@/modules/builtin-adapters";
+import { CoreMessageProvider } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
+
+const renderRu = (ui: React.ReactElement) =>
+  renderToStaticMarkup(
+    <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>{ui}</CoreMessageProvider>,
+  );
 
 const UI_PREFS: TemplateUIPrefs = {
   layout: "team",
@@ -113,7 +120,7 @@ function makeBuiltinModules(overrides: Partial<Record<string, Partial<ModuleStat
 
 describe("PR 5: Graphite Modals, Settings Auto-Save & True Module Architecture", () => {
   it("Settings dialog auto-saves without Save/Cancel footer buttons and renders autosave status", () => {
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateSettingsDialog
         open={true}
         onClose={() => {}}
@@ -141,7 +148,7 @@ describe("PR 5: Graphite Modals, Settings Auto-Save & True Module Architecture",
     expect(canPinModuleToRail(mods.find((m) => m.module_id === BUILTIN_MODULE_IDS.SOUNDPAD)!)).toBe(true);
     expect(canPinModuleToRail(mods.find((m) => m.module_id === BUILTIN_MODULE_IDS.WHITEBOARD)!)).toBe(true);
 
-    const adminHtml = renderToStaticMarkup(
+    const adminHtml = renderRu(
       <PluginsDialog
         open={true}
         onClose={() => {}}
@@ -177,7 +184,7 @@ describe("PR 5: Graphite Modals, Settings Auto-Save & True Module Architecture",
     const memberMods = makeBuiltinModules({
       [BUILTIN_MODULE_IDS.SOUNDPAD]: { enabled: false, status: "disabled" },
     });
-    const memberHtml = renderToStaticMarkup(
+    const memberHtml = renderRu(
       <PluginsDialog
         open={true}
         onClose={() => {}}

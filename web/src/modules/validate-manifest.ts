@@ -3,6 +3,13 @@ import {
   type ModulePermission,
   type ModuleSettingField,
 } from "./contracts";
+import {
+  createCoreMessageLookup,
+  formatCoreMessage,
+  type CoreMessageLookup,
+} from "@/lib/localization/core-messages";
+
+const DEFAULT_ENGLISH_LOOKUP = createCoreMessageLookup("en");
 
 const MODULE_ID_RE = /^[a-z][a-z0-9._-]{1,63}$/;
 const SETTING_KEY_RE = /^[a-zA-Z][a-zA-Z0-9_.-]{0,47}$/;
@@ -28,78 +35,81 @@ const CLIENT_ALLOWED_PERMISSIONS = new Set<ModulePermission>([
 
 const ALLOWED_SLOTS = new Set(["", "rail", "modal", "panel", "widget", "settings_tab", "background"]);
 
-export function validateClientPluginManifest(raw: unknown): ModuleManifest {
+export function validateClientPluginManifest(
+  raw: unknown,
+  lookup: CoreMessageLookup = DEFAULT_ENGLISH_LOOKUP,
+): ModuleManifest {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new Error("Манифест должен быть JSON-объектом");
+    throw new Error(lookup("registry.manifest.mustBeObject"));
   }
   const serialized = JSON.stringify(raw);
   if (new TextEncoder().encode(serialized).length > MAX_CLIENT_MANIFEST_BYTES) {
-    throw new Error("Манифест превышает лимит 128 КБ");
+    throw new Error(lookup("registry.manifest.exceedsMaxBytes"));
   }
 
   const m = raw as Partial<ModuleManifest>;
   const id = typeof m.id === "string" ? m.id.trim() : "";
   if (!MODULE_ID_RE.test(id)) {
-    throw new Error(`Некорректный ID модуля "${id}" (ожидается [a-z][a-z0-9._-]{1,63})`);
+    throw new Error(formatCoreMessage(lookup, "registry.manifest.invalidId", { id }));
   }
   if (id.startsWith("builtin.")) {
-    throw new Error('Пользовательские плагины не могут использовать зарезервированный префикс "builtin."');
+    throw new Error(lookup("registry.manifest.reservedBuiltinPrefix"));
   }
 
   const name = typeof m.name === "string" ? m.name.trim() : "";
   if (!name || name.length > 64) {
-    throw new Error("Название плагина должно содержать от 1 до 64 символов");
+    throw new Error(lookup("registry.manifest.invalidNameLength"));
   }
 
   const description = typeof m.description === "string" ? m.description.trim() : "";
   if (description.length > 280) {
-    throw new Error("Описание плагина превышает 280 символов");
+    throw new Error(lookup("registry.manifest.descriptionTooLong"));
   }
 
   const version = typeof m.version === "string" ? m.version.trim() : "";
   if (!SEMVER_RE.test(version)) {
-    throw new Error(`Некорректная SemVer-версия "${version}"`);
+    throw new Error(formatCoreMessage(lookup, "registry.manifest.invalidSemver", { version }));
   }
 
   const apiVersion = typeof m.api_version === "string" ? m.api_version : "";
   if (apiVersion.trim() !== apiVersion || !/^v?2\.(0|[1-9]\d*)(?:\.(0|[1-9]\d*))?$/.test(apiVersion)) {
-    throw new Error(`Несовместимая api_version "${apiVersion}" (требуется 2.x)`);
+    throw new Error(formatCoreMessage(lookup, "registry.manifest.incompatibleApiVersion", { apiVersion }));
   }
 
   if (m.kind !== "client") {
-    throw new Error('Локально на клиенте можно устанавливать только плагины с kind: "client"');
+    throw new Error(lookup("registry.manifest.clientKindOnly"));
   }
 
   if (!m.entrypoints || typeof m.entrypoints !== "object" || Array.isArray(m.entrypoints)) {
-    throw new Error("Манифест client-плагина обязан содержать entrypoints.client");
+    throw new Error(lookup("registry.manifest.missingClientEntrypoint"));
   }
   if (m.entrypoints.server != null) {
-    throw new Error("Локальный client-плагин не может объявлять entrypoints.server");
+    throw new Error(lookup("registry.manifest.serverEntrypointForbidden"));
   }
   const ce = m.entrypoints.client;
   if (!ce || typeof ce !== "object" || Array.isArray(ce)) {
-    throw new Error("Манифест client-плагина обязан содержать entrypoints.client");
+    throw new Error(lookup("registry.manifest.missingClientEntrypoint"));
   }
   const slot = ce.slot ?? "modal";
   if (!ALLOWED_SLOTS.has(slot)) {
-    throw new Error(`Неподдерживаемый клиентский слот "${slot}"`);
+    throw new Error(formatCoreMessage(lookup, "registry.manifest.unsupportedSlot", { slot }));
   }
   const viewType = ce.view_type ?? "declarative";
   if (viewType !== "declarative") {
-    throw new Error('Локальный client-плагин может использовать только view_type: "declarative"');
+    throw new Error(lookup("registry.manifest.declarativeViewOnly"));
   }
   if (typeof ce.declarative_markdown === "string" && ce.declarative_markdown.length > 8192) {
-    throw new Error("declarative_markdown превышает лимит 8192 символов");
+    throw new Error(lookup("registry.manifest.markdownTooLong"));
   }
 
   if (m.permissions !== undefined && !Array.isArray(m.permissions)) {
-    throw new Error("permissions должен быть массивом");
+    throw new Error(lookup("registry.manifest.permissionsMustBeArray"));
   }
   if (ce.actions !== undefined && !Array.isArray(ce.actions)) {
-    throw new Error("entrypoints.client.actions должен быть массивом");
+    throw new Error(lookup("registry.manifest.actionsMustBeArray"));
   }
   if (m.settings_schema !== undefined && !Array.isArray(m.settings_schema)) {
-    throw new Error("settings_schema должен быть массивом");
+    throw new Error(lookup("registry.manifest.settingsSchemaMustBeArray"));
   }
 
   const perms: ModulePermission[] = [];
@@ -107,7 +117,7 @@ export function validateClientPluginManifest(raw: unknown): ModuleManifest {
     const seen = new Set<string>();
     for (const p of m.permissions) {
       if (typeof p !== "string" || !CLIENT_ALLOWED_PERMISSIONS.has(p as ModulePermission)) {
-        throw new Error(`Право "${String(p)}" недоступно для локального client-плагина`);
+        throw new Error(formatCoreMessage(lookup, "registry.manifest.permissionForbidden", { permission: String(p) }));
       }
       if (!seen.has(p)) {
         seen.add(p);
@@ -120,22 +130,22 @@ export function validateClientPluginManifest(raw: unknown): ModuleManifest {
   const cleanActions = Array.isArray(ce.actions)
     ? ce.actions.map((act) => {
         if (!act || typeof act !== "object" || Array.isArray(act)) {
-          throw new Error("Некорректное описание client action");
+          throw new Error(lookup("registry.manifest.invalidClientAction"));
         }
         const actId = typeof act.id === "string" ? act.id.trim() : "";
         if (!ACTION_ID_RE.test(actId) || seenActions.has(actId)) {
-          throw new Error(`Некорректный или дублирующийся id действия "${actId}"`);
+          throw new Error(formatCoreMessage(lookup, "registry.manifest.invalidOrDuplicateActionId", { actionId: actId }));
         }
         seenActions.add(actId);
         const label = typeof act.label === "string" ? act.label.trim() : "";
         if (!label || label.length > 64) {
-          throw new Error(`Название действия "${actId}" должно быть от 1 до 64 символов`);
+          throw new Error(formatCoreMessage(lookup, "registry.manifest.invalidActionLabel", { actionId: actId }));
         }
         if (act.server_action) {
-          throw new Error(`Локальный client-плагин не может вызывать server_action "${act.server_action}"`);
+          throw new Error(formatCoreMessage(lookup, "registry.manifest.serverActionForbidden", { serverAction: act.server_action }));
         }
         if (act.event_topic && !act.event_topic.startsWith(`mod.${id}.`)) {
-          throw new Error(`event_topic действия "${actId}" должен начинаться с "mod.${id}."`);
+          throw new Error(formatCoreMessage(lookup, "registry.manifest.invalidActionEventTopic", { actionId: actId, id }));
         }
         return {
           id: actId,
@@ -149,25 +159,25 @@ export function validateClientPluginManifest(raw: unknown): ModuleManifest {
   const cleanSchema: ModuleSettingField[] = [];
   if (Array.isArray(m.settings_schema)) {
     if (m.settings_schema.length > 64) {
-      throw new Error("Слишком много полей settings_schema (максимум 64)");
+      throw new Error(lookup("registry.manifest.tooManySettingsFields"));
     }
     const seenKeys = new Set<string>();
     for (const field of m.settings_schema) {
       if (!field || typeof field !== "object" || Array.isArray(field)) {
-        throw new Error("Некорректное поле settings_schema");
+        throw new Error(lookup("registry.manifest.invalidSettingField"));
       }
       if (typeof field.key !== "string" || !SETTING_KEY_RE.test(field.key) || seenKeys.has(field.key)) {
-        throw new Error(`Некорректный или дублирующийся ключ настройки "${field.key}"`);
+        throw new Error(formatCoreMessage(lookup, "registry.manifest.invalidOrDuplicateSettingKey", { key: field.key }));
       }
       seenKeys.add(field.key);
       if (!["boolean", "string", "number", "select"].includes(field.type)) {
-        throw new Error(`Неподдерживаемый тип настройки "${field.type}"`);
+        throw new Error(formatCoreMessage(lookup, "registry.manifest.unsupportedSettingType", { type: field.type }));
       }
       if (field.secret) {
-        throw new Error(`Локальные client-плагины не поддерживают серверные секреты ("${field.key}")`);
+        throw new Error(formatCoreMessage(lookup, "registry.manifest.secretSettingForbidden", { key: field.key }));
       }
       if (field.type === "select" && (!Array.isArray(field.options) || field.options.length === 0)) {
-        throw new Error(`Настройка select "${field.key}" должна иметь options`);
+        throw new Error(formatCoreMessage(lookup, "registry.manifest.selectSettingOptionsRequired", { key: field.key }));
       }
       cleanSchema.push({ ...field });
     }
@@ -202,7 +212,7 @@ export function validateClientPluginManifest(raw: unknown): ModuleManifest {
   };
   // Persisted canonical manifests must also fit the admission limit on restore.
   if (new TextEncoder().encode(JSON.stringify(clean)).length > MAX_CLIENT_MANIFEST_BYTES) {
-    throw new Error("Нормализованный манифест превышает лимит 128 КБ");
+    throw new Error(lookup("registry.manifest.normalizedExceedsMaxBytes"));
   }
   return clean;
 }
