@@ -139,7 +139,7 @@ node plugins/sdk/validate-manifest.mjs plugins/templates
 ## Plugin licensing and commercial distribution
 
 First-party plugin code, SDK, guide and templates are proposed to use
-[HNCL-1.0](LICENSE), including its attribution and same-licence requirements.
+[HNCL-1.0](../legal/LICENSE), including its attribution and same-licence requirements.
 There is no new MIT grant for HyperCord code.
 
 Independent plugins may be commercial or proprietary if they are genuinely
@@ -149,4 +149,4 @@ extension points does not make a plugin derivative. Copies or derivatives
 of protected HyperCord code remain subject to HNCL-1.0 when relying on it;
 independently licensed third-party components retain their own terms.
 
-See the root [LICENSE](../LICENSE) for adoption conditions and full terms.
+See [legal/LICENSE](../legal/LICENSE) for adoption conditions and full terms.

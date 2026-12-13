@@ -172,12 +172,13 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) / [`.github/workflows/security.yml`](.github/workflows/security.yml) / [`.github/workflows/release.yml`](.github/workflows/release.yml) | Deduplicated CI/CD pipelines, security gates, Linux/Windows/Android/MCP releases, and verification checks. |
 | [`deploy/README.md`](deploy/README.md) | Production Docker Compose, Caddy PQC TLS, coturn, SSH monitoring, and rollback deployment. |
 | [`SECURITY.md`](SECURITY.md) | Vulnerability reporting and security boundaries. |
+| [`legal/README.md`](legal/README.md) | Canonical project licence status, authorship, contribution terms, trademarks, and third-party licence evidence. |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and engineering notes. |
 
 
 ## License
 
-The proposed [HyperCord Non-Commercial License 1.0](LICENSE) (HNCL-1.0)
+The proposed [HyperCord Non-Commercial License 1.0](legal/LICENSE) (HNCL-1.0)
 allows free use, modification, hosting and distribution, including internal
 business use without monetising HyperCord. Commercialisation of HyperCord
 and derivative works is prohibited. Unconditional voluntary donations and
@@ -194,7 +195,7 @@ published without individual notice; existing valid rights are preserved.
 **Draft status:** All rights reserved in first-party HyperCord material,
 except for existing valid licences, other permissions, applicable law and
 the GitHub Terms of Service. Third-party material remains governed by its own
-terms. HNCL-1.0 grants no new rights until adopted under Section 7 of LICENSE.
+terms. HNCL-1.0 grants no new rights until adopted under Section 7 of legal/LICENSE.
 It is a non-commercial source-available licence, not an OSI-approved
-open-source licence. See [NOTICE.md](NOTICE.md) and
-[CONTRIBUTING.md](CONTRIBUTING.md).
+open-source licence. See [legal/NOTICE.md](legal/NOTICE.md) and
+[legal/CONTRIBUTING.md](legal/CONTRIBUTING.md).

@@ -4,6 +4,7 @@ WORKDIR /src/web
 COPY web/package.json web/package-lock.json* ./
 RUN npm ci
 COPY web/ ./
+COPY legal/third-party/fonts/OFL.txt /src/legal/third-party/fonts/OFL.txt
 RUN npm run build && npm run license:collect && \
     test -s out/licenses/CLIENT_LICENSE_INVENTORY.json && \
     test -s out/licenses/THIRD_PARTY_NOTICES.txt
