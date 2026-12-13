@@ -396,6 +396,7 @@ func writeModuleError(w http.ResponseWriter, err error) {
 		errors.Is(err, modules.ErrDependentActive),
 		errors.Is(err, modules.ErrCyclicDependency),
 		errors.Is(err, modules.ErrInvalidManifest),
+		errors.Is(err, modules.ErrInvalidEventPayload),
 		errors.Is(err, modules.ErrInvalidSettings),
 		errors.Is(err, modules.ErrModuleLimit),
 		errors.Is(err, modules.ErrKVQuotaExceeded):
