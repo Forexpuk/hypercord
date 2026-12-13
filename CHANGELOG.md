@@ -1,5 +1,7 @@
 # Changelog
 
+Security maintenance: [Revoke SFU peers independently of the voice roster](changelogs/2026-12-13-sfu-peer-revocation.md) (no product release).
+
 Security maintenance: [Exact Gitleaks baseline for synthetic loopback fixture](changelogs/2026-12-13-gitleaks-loopback-fixture.md).
 
 Legal maintenance: [Non-commercial licensing model](changelogs/2026-12-12-noncommercial-license.md) (proposed terms; no licence adoption or product release).
