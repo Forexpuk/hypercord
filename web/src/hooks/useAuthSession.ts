@@ -26,6 +26,7 @@ import {
 } from "@/lib/crypto";
 import { generateMLKEM1024Keypair, sealRoomKeyV3ForRecipient, unsealRoomKeyAny } from "@/lib/pqc-crypto";
 import { unlockLoginBundle } from "@/lib/auth-bundle";
+import { fetchTotpResetPrompt } from "@/lib/totp-reset";
 import { persistBundleWithCAS, preservesRoomKeys, shouldInstallBundleRevision } from "@/lib/bundle-cas";
 import {
   pinVerifiedAccountKeyRecord,
@@ -220,6 +221,19 @@ export function useAuthSession({
       return data;
     },
     [persistSession],
+  );
+
+  const prepareTotpResetPrompt = useCallback(
+    async (token: string) => {
+      try {
+        setTotpResetPrompt(await fetchTotpResetPrompt(apiFetch, token));
+      } catch {
+        // Keep the required setup visible; the modal retries the authenticated
+        // setup request itself if this prefetch failed transiently.
+        setTotpResetPrompt({ secret: "", uri: "", code: "" });
+      }
+    },
+    [apiFetch],
   );
 
   const persistBundleCAS = useCallback(
@@ -608,12 +622,15 @@ export function useAuthSession({
         };
         setPendingTotp(null);
         persistSession(sess);
+        if (res.totp_reset_required) {
+          await prepareTotpResetPrompt(res.session_token);
+        }
       } catch (e) {
         rethrowCaptchaRequired(e);
         setAuthError((e as Error).message);
       }
     },
-    [apiFetch, pendingTotp, persistSession],
+    [apiFetch, pendingTotp, persistSession, prepareTotpResetPrompt],
   );
 
   const handleLogin = useCallback(
@@ -675,17 +692,14 @@ export function useAuthSession({
           bundle: unlocked.bundle,
         });
         if (res.totp_reset_required) {
-          try {
-            const setupRes = await apiFetch("/api/users/me/totp/setup", { method: "POST" }, res.session_token);
-            setTotpResetPrompt({ secret: setupRes.totp_secret, uri: setupRes.otpauth_uri, code: "" });
-          } catch {}
+          await prepareTotpResetPrompt(res.session_token);
         }
       } catch (e) {
         rethrowCaptchaRequired(e);
         setAuthError((e as Error).message);
       }
     },
-    [apiFetch, getTabDeviceId, persistSession],
+    [apiFetch, getTabDeviceId, persistSession, prepareTotpResetPrompt],
   );
 
   const handleRegisterPqcKey = useCallback(

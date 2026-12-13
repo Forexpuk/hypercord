@@ -363,11 +363,11 @@ export function OnboardingView({
 
               {tab === "login" && (
                 <label className="hc-auth-field">
-                  Код Google Authenticator или код восстановления
+                  Код Google Authenticator, временный код администратора или код восстановления
                   <input
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
-                    placeholder="6 цифр или recovery-код"
+                    placeholder="6 цифр, 8 цифр или recovery-код"
                     autoComplete="one-time-code"
                   />
                 </label>
