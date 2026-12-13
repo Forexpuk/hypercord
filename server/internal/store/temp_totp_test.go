@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"hypercord/server/internal/totp"
 )
 
 func seedTempTotpUser(t *testing.T, st *Store, userID, username string, disabled, isBot bool) {
@@ -41,6 +43,101 @@ func seedTempTotpUser(t *testing.T, st *Store, userID, username string, disabled
 		if _, err := st.DB.Exec(`UPDATE users SET is_bot = 1 WHERE user_id = ?`, userID); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestSetTempTotpCodeRejectsTOTPValuesWithinResetLifetime(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	seedTempTotpUser(t, st, "u-collision-window", "collision-window-user", false, false)
+
+	issuedAt := time.Now().UTC()
+	issueStep := issuedAt.Unix() / 30
+	expiresAt := time.Now().Unix() + int64(DefaultTempTotpCodeTTL/time.Second)
+	secret, err := totp.GenerateSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("UPDATE users SET totp_secret = ?, totp_verified = 1 WHERE user_id = ?", secret, "u-collision-window"); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name     string
+		step     int64
+		lastStep int64
+	}{
+		{name: "current step consumed before issue", step: issueStep, lastStep: issueStep},
+		{name: "skipped future step below replay watermark", step: issueStep + 2, lastStep: issueStep + 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := st.DB.Exec("UPDATE users SET totp_last_step = ? WHERE user_id = ?", tc.lastStep, "u-collision-window"); err != nil {
+				t.Fatal(err)
+			}
+			code, err := totp.CodeAt(secret, time.Unix(tc.step*30, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := st.SetTempTotpCodeWithExpiry("u-collision-window", code, expiresAt); err != ErrConflict {
+				t.Fatalf("SetTempTotpCodeWithExpiry collision error = %v; want ErrConflict", err)
+			}
+			var stored string
+			var resetRequired int
+			if err := st.DB.QueryRow("SELECT temp_totp_code, totp_reset_required FROM users WHERE user_id = ?", "u-collision-window").Scan(&stored, &resetRequired); err != nil {
+				t.Fatal(err)
+			}
+			if stored != "" || resetRequired != 0 {
+				t.Fatalf("colliding candidate changed reset state: stored=%q reset_required=%d", stored, resetRequired)
+			}
+		})
+	}
+}
+
+func TestGenerateTempTotpCodeAvoidsTOTPWindowCollisions(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	seedTempTotpUser(t, st, "u-generated-code", "generated-code-user", false, false)
+
+	secret, err := totp.GenerateSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec("UPDATE users SET totp_secret = ?, totp_verified = 1 WHERE user_id = ?", secret, "u-generated-code"); err != nil {
+		t.Fatal(err)
+	}
+	code, err := st.GenerateTempTotpCode("u-generated-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	var expiresAt int64
+	if err := st.DB.QueryRow("SELECT temp_totp_code, temp_totp_expires_at FROM users WHERE user_id = ?", "u-generated-code").Scan(&stored, &expiresAt); err != nil {
+		t.Fatal(err)
+	}
+	if code != stored || len(code) != 8 || expiresAt <= time.Now().Unix() {
+		t.Fatalf("generated code persistence mismatch: returned=%q stored=%q expires=%d", code, stored, expiresAt)
+	}
+	for _, digit := range code {
+		if digit < '0' || digit > '9' {
+			t.Fatalf("generated reset code is not numeric: %q", code)
+		}
+	}
+	if tempTOTPCodeCollidesWithTOTP(secret, code, time.Now().Unix(), expiresAt) {
+		t.Fatal("generated reset code collides with a TOTP value accepted during its lifetime")
+	}
+	if totp.Verify(secret, code, time.Now()) {
+		t.Fatal("eight-digit reset code was accepted by the six-digit TOTP verifier")
+	}
+	consumed := st.ConsumeTempTotpCode("u-generated-code", code)
+	if !consumed {
+		t.Fatal("opaque temporary-code consumption failed; want success")
 	}
 }
 

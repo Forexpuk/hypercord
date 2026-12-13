@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -623,7 +624,6 @@ CREATE TABLE IF NOT EXISTS module_secrets (
 		{"users", "bundle_revision", "INTEGER NOT NULL DEFAULT 1"},
 		{"users", "temp_totp_code", "TEXT NOT NULL DEFAULT ''"},
 		{"users", "temp_totp_expires_at", "INTEGER NOT NULL DEFAULT 0"},
-		{"users", "temp_totp_issued_at", "INTEGER NOT NULL DEFAULT 0"},
 		{"users", "totp_reset_required", "INTEGER NOT NULL DEFAULT 0"},
 		{"users", "presence_status", "TEXT NOT NULL DEFAULT 'online'"},
 		{"users", "is_bot", "INTEGER NOT NULL DEFAULT 0"},
@@ -4267,28 +4267,106 @@ func (s *Store) ListPushTokens() ([]PushToken, error) {
 const DefaultTempTotpCodeTTL = 15 * time.Minute
 
 func (s *Store) SetTempTotpCode(userID, code string) error {
-	return s.SetTempTotpCodeWithExpiry(userID, code, time.Now().Add(DefaultTempTotpCodeTTL).Unix())
+	return s.setTempTotpCodeWithExpiry(userID, code, 0)
 }
 
 func (s *Store) SetTempTotpCodeWithExpiry(userID, code string, expiresAt int64) error {
-	if userID == "" || code == "" || expiresAt <= 0 {
+	return s.setTempTotpCodeWithExpiry(userID, code, expiresAt)
+}
+
+// GenerateTempTotpCode creates and stores a uniformly random eight-digit
+// reset code. Authenticator TOTP values remain six digits, so the formats
+// cannot collide, including during mixed-version server rollouts.
+func (s *Store) GenerateTempTotpCode(userID string) (string, error) {
+	value, err := rand.Int(rand.Reader, big.NewInt(100_000_000))
+	if err != nil {
+		return "", fmt.Errorf("generate temporary TOTP reset code: %w", err)
+	}
+	code := fmt.Sprintf("%08d", value.Int64())
+	if err := s.SetTempTotpCode(userID, code); err != nil {
+		return "", err
+	}
+	return code, nil
+}
+
+func (s *Store) setTempTotpCodeWithExpiry(userID, code string, expiresAt int64) error {
+	if userID == "" || (len(code) != 6 && len(code) != 8) || expiresAt < 0 {
 		return fmt.Errorf("invalid temporary totp parameters")
 	}
-	issuedAt := time.Now().Unix()
-	res, err := s.DB.Exec(
-		`UPDATE users SET temp_totp_code = ?, temp_totp_expires_at = ?, temp_totp_issued_at = ?, totp_reset_required = 1 WHERE user_id = ? AND disabled = 0 AND is_bot = 0`,
-		code, expiresAt, issuedAt, userID,
+	for i := 0; i < len(code); i++ {
+		if code[i] < '0' || code[i] > '9' {
+			return fmt.Errorf("invalid temporary totp parameters")
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("open temporary TOTP issue transaction: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("begin temporary TOTP issue transaction: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	// Sample issue time only after acquiring the writer lock so the checked
+	// collision window and the persisted expiry use one consistent clock.
+	issuedAt := time.Now().UTC().Unix()
+	if issuedAt <= 0 {
+		return fmt.Errorf("invalid temporary TOTP issue clock")
+	}
+	if expiresAt == 0 {
+		expiresAt = issuedAt + int64(DefaultTempTotpCodeTTL/time.Second)
+	}
+	maxExpiresAt := issuedAt + int64(DefaultTempTotpCodeTTL/time.Second)
+	if expiresAt <= issuedAt || expiresAt > maxExpiresAt {
+		return fmt.Errorf("invalid temporary totp expiry")
+	}
+
+	var totpSecret string
+	var disabled, isBot int
+	err = conn.QueryRowContext(ctx,
+		"SELECT COALESCE(totp_secret, ''), disabled, is_bot FROM users WHERE user_id = ?",
+		userID,
+	).Scan(&totpSecret, &disabled, &isBot)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("read temporary TOTP target: %w", err)
+	}
+	if disabled != 0 || isBot != 0 {
+		return ErrNotFound
+	}
+	if tempTOTPCodeCollidesWithTOTP(totpSecret, code, issuedAt, expiresAt) {
+		return ErrConflict
+	}
+
+	res, err := conn.ExecContext(ctx,
+		"UPDATE users SET temp_totp_code = ?, temp_totp_expires_at = ?, totp_reset_required = 1 WHERE user_id = ? AND disabled = 0 AND is_bot = 0",
+		code, expiresAt, userID,
 	)
 	if err != nil {
-		return err
+		return fmt.Errorf("store temporary TOTP reset code: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return err
+		return fmt.Errorf("read temporary TOTP reset result: %w", err)
 	}
 	if n != 1 {
 		return ErrNotFound
 	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("commit temporary TOTP reset code: %w", err)
+	}
+	committed = true
 	return nil
 }
 
@@ -4333,7 +4411,7 @@ func (s *Store) consumeTempTotpCodeWithClock(userID, code string, clock func() i
 	}
 	res, err := conn.ExecContext(ctx,
 		`UPDATE users
-		 SET temp_totp_code = '', temp_totp_expires_at = 0, temp_totp_issued_at = 0
+		 SET temp_totp_code = '', temp_totp_expires_at = 0
 		 WHERE user_id = ?
 		   AND disabled = 0
 		   AND is_bot = 0
@@ -4365,7 +4443,7 @@ func (s *Store) GetUserTotpResetRequired(userID string) bool {
 }
 
 func (s *Store) UpdateUserTotpSecret(userID, secret string) error {
-	_, err := s.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 1, totp_reset_required = 0, temp_totp_code = '', temp_totp_expires_at = 0, temp_totp_issued_at = 0 WHERE user_id = ?`, secret, userID)
+	_, err := s.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 1, totp_reset_required = 0, temp_totp_code = '', temp_totp_expires_at = 0 WHERE user_id = ?`, secret, userID)
 	return err
 }
 

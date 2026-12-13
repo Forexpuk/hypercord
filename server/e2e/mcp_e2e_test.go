@@ -268,7 +268,7 @@ func TestMCPFullPlatformE2E(t *testing.T) {
 	mcpToolCall(t, ts.URL, adminMCPKey, "users_update_role", map[string]any{"user_id": charlieID, "role": "admin"})
 	mcpToolCall(t, ts.URL, adminMCPKey, "users_update_role", map[string]any{"user_id": charlieID, "role": "member"})
 	resetRes := mcpToolCall(t, ts.URL, adminMCPKey, "users_reset_totp", map[string]any{"user_id": charlieID})
-	if len(resetRes["temp_code"].(string)) != 6 {
+	if len(resetRes["temp_code"].(string)) != 8 {
 		t.Fatalf("unexpected temp_code: %v", resetRes)
 	}
 	mcpToolCall(t, ts.URL, adminMCPKey, "users_update_status", map[string]any{

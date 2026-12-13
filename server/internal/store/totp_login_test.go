@@ -18,7 +18,7 @@ func TestCompleteTOTPLoginConsumesCollidingResetCodeAndTOTPAtomically(t *testing
 	defer st.Close()
 	seedTempTotpUser(t, st, "u-collision", "collision-user", false, false)
 
-	now := time.Unix(1_800_000_000, 0).UTC()
+	now := time.Now().UTC().Truncate(time.Second)
 	secret, err := totp.GenerateSecret()
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +36,7 @@ func TestCompleteTOTPLoginConsumesCollidingResetCodeAndTOTPAtomically(t *testing
 		Device{DeviceID: "dev-u-collision", UserID: "u-collision", DeviceName: "test"},
 		time.Hour, false, true, func() time.Time { return now },
 	)
-	if err != nil || !result.UsedTemp || !result.UsedTOTP || result.TOTPReplay || result.ExpiresAt != now.Unix()+int64(time.Hour/time.Second) {
+	if err != nil || result.UsedTemp || !result.UsedTOTP || result.TOTPReplay || result.ExpiresAt != now.Unix()+int64(time.Hour/time.Second) {
 		t.Fatalf("colliding reset/TOTP login = %+v, err=%v", result, err)
 	}
 	var lastStep int64
@@ -81,7 +81,7 @@ func TestCompleteTOTPLoginRejectsLegacyMixedVersionReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 1, totp_last_step = 0, totp_reset_required = 1, temp_totp_code = ?, temp_totp_expires_at = ? WHERE user_id = ?`, secret, code, issuedAt.Unix()+900, "u-rolling"); err != nil {
+	if _, err := st.DB.Exec("UPDATE users SET totp_secret = ?, totp_verified = 1, totp_last_step = 0, totp_reset_required = 1, temp_totp_code = ?, temp_totp_expires_at = ? WHERE user_id = ?", secret, code, issuedAt.Unix()+900, "u-rolling"); err != nil {
 		t.Fatal(err)
 	}
 	oldStep, ok := matchTOTPLoginStep(secret, code, issuedAt)
@@ -100,7 +100,7 @@ func TestCompleteTOTPLoginRejectsLegacyMixedVersionReplay(t *testing.T) {
 		Device{DeviceID: "dev-u-rolling", UserID: "u-rolling", DeviceName: "test"},
 		time.Hour, true, false, func() time.Time { return later },
 	)
-	if err != nil || !result.UsedTemp || !result.TOTPReplay || result.ExpiresAt != 0 {
+	if err != nil || result.UsedTemp || !result.TOTPReplay || result.ExpiresAt != 0 {
 		t.Fatalf("mixed-version replay result = %+v, err=%v; want consumed reset code and rejected login", result, err)
 	}
 	var tempCode string
@@ -225,7 +225,7 @@ func TestCompleteTOTPLoginRejectsConsumedFutureStepAfterClockRollback(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 1, totp_last_step = ?, totp_reset_required = 1, temp_totp_code = ?, temp_totp_expires_at = ? WHERE user_id = ?`, secret, futureStep, code, later.Unix()+900, "u-clock-rollback"); err != nil {
+	if _, err := st.DB.Exec("UPDATE users SET totp_secret = ?, totp_verified = 1, totp_last_step = ?, totp_reset_required = 1, temp_totp_code = ?, temp_totp_expires_at = ? WHERE user_id = ?", secret, futureStep, code, later.Unix()+900, "u-clock-rollback"); err != nil {
 		t.Fatal(err)
 	}
 	// The database records a future step consumed before the host clock moved
@@ -235,7 +235,7 @@ func TestCompleteTOTPLoginRejectsConsumedFutureStepAfterClockRollback(t *testing
 		Device{DeviceID: "dev-clock-rollback-new", UserID: "u-clock-rollback", DeviceName: "test"},
 		time.Hour, true, false, func() time.Time { return later.Add(-2 * time.Minute) },
 	)
-	if err != nil || !result.UsedTemp || !result.TOTPReplay || result.ExpiresAt != 0 {
+	if err != nil || result.UsedTemp || !result.TOTPReplay || result.ExpiresAt != 0 {
 		t.Fatalf("clock rollback result = %+v, err=%v; want consumed temp code and replay rejection", result, err)
 	}
 	var sessions int
@@ -251,7 +251,7 @@ func TestCompleteTOTPLoginRollsBackCredentialsWhenSessionCreationFails(t *testin
 	}
 	defer st.Close()
 	seedTempTotpUser(t, st, "u-session-failure", "session-failure-user", false, false)
-	now := time.Unix(1_800_000_000, 0).UTC()
+	now := time.Now().UTC().Truncate(time.Second)
 	if err := st.SetTempTotpCodeWithExpiry("u-session-failure", "112233", now.Unix()+600); err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestCompleteTOTPLoginRollsBackRecoveryCodeWhenSessionCreationFails(t *testi
 	}
 	defer st.Close()
 	seedTempTotpUser(t, st, "u-recovery-failure", "recovery-failure-user", false, false)
-	now := time.Unix(1_800_000_000, 0).UTC()
+	now := time.Now().UTC().Truncate(time.Second)
 	recoveryHash := "recovery-code-hash"
 	if err := st.ReplaceTOTPRecoveryCodes("u-recovery-failure", []string{"recovery-id"}, []string{recoveryHash}, now.Unix()); err != nil {
 		t.Fatal(err)
@@ -335,7 +335,7 @@ func TestCompleteTOTPLoginDeviceConflictPreservesResetCode(t *testing.T) {
 	defer st.Close()
 	seedTempTotpUser(t, st, "u-device-conflict", "device-conflict-user", false, false)
 	seedTempTotpUser(t, st, "u-other-device-owner", "other-device-owner", false, false)
-	now := time.Unix(1_800_000_000, 0).UTC()
+	now := time.Now().UTC().Truncate(time.Second)
 	if err := st.SetTempTotpCodeWithExpiry("u-device-conflict", "445566", now.Unix()+600); err != nil {
 		t.Fatal(err)
 	}
@@ -360,71 +360,103 @@ func TestCompleteTOTPLoginDeviceConflictPreservesResetCode(t *testing.T) {
 	}
 }
 
-func TestCompleteTOTPLoginAllowsFreshResetCodeMatchingTOTPConsumedBeforeIssue(t *testing.T) {
+func TestCompleteTOTPLoginAcceptsEightDigitResetCodeWithTOTPValuePrefix(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	seedTempTotpUser(t, st, "u-fresh-reset", "fresh-reset-user", false, false)
+	seedTempTotpUser(t, st, "u-eight-digit-reset", "eight-digit-reset-user", false, false)
 
-	issuedAt := time.Now().UTC().Truncate(time.Second)
+	issuedAt := time.Now().UTC().Truncate(30 * time.Second)
+	issueStep := issuedAt.Unix() / 30
+	skippedStep := issueStep + 2
+	lastStep := issueStep + 3
 	secret, err := totp.GenerateSecret()
 	if err != nil {
 		t.Fatal(err)
 	}
-	previousStep := issuedAt.Unix()/30 - 5
-	code, err := totp.CodeAt(secret, time.Unix(previousStep*30, 0))
+	code, err := totp.CodeAt(secret, time.Unix(skippedStep*30, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 1, totp_last_step = ?, totp_reset_required = 0 WHERE user_id = ?`, secret, previousStep, "u-fresh-reset"); err != nil {
+	resetCode := code + "42"
+	if len(resetCode) != 8 {
+		t.Fatalf("reset code length=%d, want 8", len(resetCode))
+	}
+	if _, err := st.DB.Exec("UPDATE users SET totp_secret = ?, totp_verified = 1, totp_last_step = ?, totp_reset_required = 1, temp_totp_code = ?, temp_totp_expires_at = ? WHERE user_id = ?", secret, lastStep, resetCode, issuedAt.Unix()+int64(DefaultTempTotpCodeTTL/time.Second), "u-eight-digit-reset"); err != nil {
 		t.Fatal(err)
 	}
-	// The previous TOTP step was consumed before this new temporary code was
-	// issued. A matching six-digit value is a new reset credential, not a
-	// mixed-version replay of the old TOTP login.
-	if err := st.SetTempTotpCodeWithExpiry("u-fresh-reset", code, issuedAt.Unix()+int64(DefaultTempTotpCodeTTL/time.Second)); err != nil {
-		t.Fatal(err)
-	}
+
+	later := issuedAt.Add(10 * time.Minute)
 	result, err := st.completeTOTPLoginWithClock(
-		"u-fresh-reset", code, "", "fresh-reset-token",
-		Device{DeviceID: "dev-u-fresh-reset", UserID: "u-fresh-reset", DeviceName: "test"},
-		time.Hour, true, false, func() time.Time { return issuedAt },
+		"u-eight-digit-reset", resetCode, "", "eight-digit-reset-token",
+		Device{DeviceID: "dev-u-eight-digit-reset", UserID: "u-eight-digit-reset", DeviceName: "test"},
+		time.Hour, true, false, func() time.Time { return later },
 	)
 	if err != nil || !result.UsedTemp || result.UsedTOTP || result.TOTPReplay || result.ExpiresAt == 0 {
-		t.Fatalf("fresh reset code matching a pre-issue TOTP value = %+v, err=%v", result, err)
+		t.Fatalf("eight-digit reset code with TOTP prefix = %+v, err=%v", result, err)
+	}
+	var storedCode string
+	var storedStep int64
+	if err := st.DB.QueryRow("SELECT temp_totp_code, totp_last_step FROM users WHERE user_id = ?", "u-eight-digit-reset").Scan(&storedCode, &storedStep); err != nil {
+		t.Fatal(err)
+	}
+	if storedCode != "" || storedStep != lastStep {
+		t.Fatalf("reset code changed TOTP state unexpectedly: code=%q lastStep=%d", storedCode, storedStep)
 	}
 }
 
-func TestMigrateAddsTemporaryTOTPCodeIssueTimestamp(t *testing.T) {
-	dir := t.TempDir()
-	st, err := Open(dir)
+func TestCompleteTOTPLoginRejectsLegacySixDigitResetCodeWhenTOTPConfigured(t *testing.T) {
+	st, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
-	legacyDB, err := sql.Open("sqlite", filepath.Join(dir, "hypercord.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := legacyDB.Exec(`ALTER TABLE users DROP COLUMN temp_totp_issued_at`); err != nil {
-		_ = legacyDB.Close()
-		t.Fatalf("prepare legacy schema without issue timestamp: %v", err)
-	}
-	if err := legacyDB.Close(); err != nil {
-		t.Fatal(err)
-	}
+	defer st.Close()
+	seedTempTotpUser(t, st, "u-legacy-reset", "legacy-reset-user", false, false)
 
-	migrated, err := Open(dir)
+	now := time.Now().UTC().Truncate(time.Second)
+	secret, err := totp.GenerateSecret()
 	if err != nil {
-		t.Fatalf("open legacy database with additive issue-time migration: %v", err)
+		t.Fatal(err)
 	}
-	defer migrated.Close()
-	var found int
-	if err := migrated.DB.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('users') WHERE name = 'temp_totp_issued_at'`).Scan(&found); err != nil || found != 1 {
-		t.Fatalf("temporary TOTP issue-time column count=%d err=%v; want 1", found, err)
+	for {
+		collision := false
+		for step := now.Unix()/30 - 1; step <= now.Unix()/30+1; step++ {
+			expected, codeErr := totp.CodeAt(secret, time.Unix(step*30, 0))
+			if codeErr != nil {
+				t.Fatal(codeErr)
+			}
+			if expected == "123456" {
+				collision = true
+				break
+			}
+		}
+		if !collision {
+			break
+		}
+		secret, err = totp.GenerateSecret()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := st.DB.Exec("UPDATE users SET totp_secret = ?, totp_verified = 1, totp_reset_required = 1, temp_totp_code = ?, temp_totp_expires_at = ? WHERE user_id = ?", secret, "123456", now.Unix()+600, "u-legacy-reset"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := st.completeTOTPLoginWithClock(
+		"u-legacy-reset", "123456", "", "legacy-reset-token",
+		Device{DeviceID: "dev-u-legacy-reset", UserID: "u-legacy-reset", DeviceName: "test"},
+		time.Hour, false, false, func() time.Time { return now },
+	)
+	if err != nil || result.UsedTemp || !result.TOTPReplay || result.ExpiresAt != 0 {
+		t.Fatalf("legacy six-digit reset code = %+v, err=%v; want fail-closed invalidation", result, err)
+	}
+	var storedCode string
+	if err := st.DB.QueryRow("SELECT temp_totp_code FROM users WHERE user_id = ?", "u-legacy-reset").Scan(&storedCode); err != nil || storedCode != "" {
+		t.Fatalf("legacy reset code remained stored: code=%q err=%v", storedCode, err)
+	}
+	var sessions int
+	if err := st.DB.QueryRow("SELECT COUNT(*) FROM sessions WHERE token_hash = ?", "legacy-reset-token").Scan(&sessions); err != nil || sessions != 0 {
+		t.Fatalf("legacy reset code created %d sessions, err=%v; want 0", sessions, err)
 	}
 }

@@ -47,7 +47,7 @@ func TestTempTotpResetHTTPExpiryAndConcurrency(t *testing.T) {
 	var body1 struct {
 		TempCode string `json:"temp_code"`
 	}
-	if err := json.Unmarshal(issue1.Body.Bytes(), &body1); err != nil || body1.TempCode == "" {
+	if err := json.Unmarshal(issue1.Body.Bytes(), &body1); err != nil || len(body1.TempCode) != 8 {
 		t.Fatalf("invalid reset-totp response: %s", issue1.Body.String())
 	}
 	if _, err := srv.store.DB.Exec(`UPDATE users SET temp_totp_expires_at = ? WHERE user_id = ?`, time.Now().Unix()-10, memberID); err != nil {
@@ -71,7 +71,7 @@ func TestTempTotpResetHTTPExpiryAndConcurrency(t *testing.T) {
 	var body2 struct {
 		TempCode string `json:"temp_code"`
 	}
-	if err := json.Unmarshal(issue2.Body.Bytes(), &body2); err != nil || body2.TempCode == "" {
+	if err := json.Unmarshal(issue2.Body.Bytes(), &body2); err != nil || len(body2.TempCode) != 8 {
 		t.Fatalf("invalid second reset-totp response: %s", issue2.Body.String())
 	}
 

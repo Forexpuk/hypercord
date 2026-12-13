@@ -11,9 +11,9 @@ import (
 )
 
 // TOTPLoginResult describes which one-time credential authenticated a login.
-// TOTPReplay is set when the submitted value matches a TOTP step that has
-// already been consumed; a matching temporary reset code is consumed in that
-// case to prevent a mixed-version server from reusing the other half later.
+// TOTPReplay is set when the submitted six-digit TOTP value has already been
+// consumed. Legacy six-digit reset values are not independent credentials for
+// TOTP-enabled accounts; new eight-digit reset codes cannot collide with TOTP.
 type TOTPLoginResult struct {
 	UsedTemp          bool
 	UsedTOTP          bool
@@ -74,14 +74,13 @@ func (s *Store) completeTOTPLoginWithClock(
 
 	var totpSecret, storedTempCode string
 	var totpVerified, disabled, isBot, resetRequired int
-	var tempExpiresAt, tempIssuedAt, lastStep int64
+	var tempExpiresAt, lastStep int64
 	err = conn.QueryRowContext(ctx, `
 		SELECT COALESCE(totp_secret, ''), COALESCE(totp_verified, 0), disabled, is_bot,
 		       COALESCE(totp_reset_required, 0), COALESCE(temp_totp_code, ''),
-		       COALESCE(temp_totp_expires_at, 0), COALESCE(temp_totp_issued_at, 0),
-		       COALESCE(totp_last_step, 0)
+		       COALESCE(temp_totp_expires_at, 0), COALESCE(totp_last_step, 0)
 		FROM users WHERE user_id = ?`, userID,
-	).Scan(&totpSecret, &totpVerified, &disabled, &isBot, &resetRequired, &storedTempCode, &tempExpiresAt, &tempIssuedAt, &lastStep)
+	).Scan(&totpSecret, &totpVerified, &disabled, &isBot, &resetRequired, &storedTempCode, &tempExpiresAt, &lastStep)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return result, ErrNotFound
@@ -98,25 +97,17 @@ func (s *Store) completeTOTPLoginWithClock(
 
 	currentTime := time.Unix(now, 0)
 	matchedStep, totpMatched := matchTOTPLoginStep(totpSecret, code, currentTime)
-	tempMatched := code != "" && resetRequired != 0 && storedTempCode != "" && storedTempCode == code && tempExpiresAt > 0 && tempExpiresAt >= now
-
-	// Older servers consumed only totp_last_step and left a colliding reset
-	// code behind. If the reset code matches any recently consumed TOTP step,
-	// consume the reset code but reject this login. The 15-minute scan matches
-	// the maximum lifetime of an administrator-issued temporary code and also
-	// covers a wall-clock rollback after an older instance consumed the step.
-	effectiveTempIssuedAt := tempIssuedAt
-	// Old servers do not know temp_totp_issued_at. Their reset codes have the
-	// fixed 15-minute TTL, so expiry minus that TTL is a conservative fallback.
-	legacyIssuedAt := tempExpiresAt - int64(DefaultTempTotpCodeTTL/time.Second)
-	if effectiveTempIssuedAt < legacyIssuedAt {
-		effectiveTempIssuedAt = legacyIssuedAt
-	}
-	consumedCollision := tempMatched && matchesConsumedTOTPForTempCode(totpSecret, code, lastStep, effectiveTempIssuedAt)
+	tempMatched := code != "" && resetRequired != 0 && storedTempCode != "" && storedTempCode == code &&
+		tempExpiresAt > 0 && tempExpiresAt >= now
+	// Six-digit reset values predate the separate reset-code namespace and can
+	// collide with TOTP. On TOTP-enabled accounts they may authenticate only as
+	// a fresh TOTP step, never as an independent reset credential. New admin-
+	// issued reset codes are eight digits and remain unambiguous during upgrades.
+	legacyTempCode := tempMatched && totpSecret != "" && len(code) == 6
 	if tempMatched {
 		res, execErr := conn.ExecContext(ctx, `
 			UPDATE users
-			SET temp_totp_code = '', temp_totp_expires_at = 0, temp_totp_issued_at = 0
+			SET temp_totp_code = '', temp_totp_expires_at = 0
 			WHERE user_id = ? AND totp_reset_required = 1
 			  AND temp_totp_code = ? AND temp_totp_expires_at >= ?`,
 			userID, code, now,
@@ -128,17 +119,19 @@ func (s *Store) completeTOTPLoginWithClock(
 		if rowsErr != nil {
 			return result, fmt.Errorf("read temporary TOTP reset result: %w", rowsErr)
 		}
-		result.UsedTemp = n == 1
-		if !result.UsedTemp {
+		if n != 1 {
 			return result, ErrConflict
 		}
+		result.UsedTemp = !legacyTempCode
 	}
 
-	if consumedCollision {
+	if legacyTempCode && (!totpMatched || matchedStep <= lastStep) {
 		result.TOTPReplay = true
 	} else if totpMatched {
 		if matchedStep <= lastStep {
-			result.TOTPReplay = true
+			if !tempMatched {
+				result.TOTPReplay = true
+			}
 		} else {
 			res, execErr := conn.ExecContext(ctx,
 				`UPDATE users SET totp_last_step = ? WHERE user_id = ? AND totp_last_step < ?`,
@@ -263,19 +256,18 @@ func matchTOTPLoginStep(secret, code string, now time.Time) (int64, bool) {
 	return matchedStep, matchedStep >= 0
 }
 
-func matchesConsumedTOTPForTempCode(secret, code string, lastStep, issuedAt int64) bool {
-	if secret == "" || len(code) != 6 || lastStep <= 0 || issuedAt <= 0 {
+func tempTOTPCodeCollidesWithTOTP(secret, code string, issuedAt, expiresAt int64) bool {
+	if secret == "" || len(code) != 6 || issuedAt <= 0 || expiresAt < issuedAt {
 		return false
 	}
+	// At any instant in the reset-code lifetime, the TOTP verifier accepts
+	// currentStep-1 through currentStep+1. Check the union of those windows.
 	firstStep := issuedAt/30 - 1
 	if firstStep < 0 {
 		firstStep = 0
 	}
-	lastPossibleStep := (issuedAt+int64(DefaultTempTotpCodeTTL/time.Second))/30 + 1
-	if lastPossibleStep > lastStep {
-		lastPossibleStep = lastStep
-	}
-	for step := firstStep; step <= lastPossibleStep; step++ {
+	lastStep := expiresAt/30 + 1
+	for step := firstStep; step <= lastStep; step++ {
 		expected, err := totp.CodeAt(secret, time.Unix(step*30, 0))
 		if err == nil && subtle.ConstantTimeCompare([]byte(expected), []byte(code)) == 1 {
 			return true
