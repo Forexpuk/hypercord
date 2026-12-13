@@ -9,11 +9,19 @@
 
 ## Verification
 
-- Race-enabled Store tests cover collision consumption, exact expiry after a real SQLite lock wait, TOTP-window evaluation after lock acquisition, clock rollback, mixed-version replay, device conflicts, and rollback of temporary/recovery credentials when session creation fails.
-- Race-enabled API tests cover single-use collision login, temporary-code concurrency/expiry, TOTP verification, recovery-code login/replay, and 503 handling for database/recovery storage failures.
-- Full Go module tests, `go vet ./...`, and hosted CI are required before merge; results are recorded in the PR and private migration ledger.
+- `TMPDIR=/dev/shm go test -race -parallel=1 ./internal/store -run '^(TestCompleteTOTPLogin|TestCompleteTOTPLoginSamplesTimeAfterWriteLock|TestTempTotpCodeAtomicConcurrencyAndReplay|TestTempTotpCodeExpirySupersedeAndTargetValidation|TestMigrateAddsTemporaryTOTPCodeIssueTimestamp)$' -count=1 -timeout=300s` — PASS.
+- `TMPDIR=/dev/shm go test -race -parallel=1 ./internal/api -run '^(TestTempTotpResetCodeAndTOTPCodeCollisionIsSingleUse|TestTempTotpResetHTTPExpiryAndConcurrency|TestVerifyTOTPTemporaryCodeMarksAccountVerifiedAndCreatesSession|TestLoginTOTPRecoveryCodeCreatesOneSessionAndConsumesOnce|TestTOTPLoginUserLookupStorageErrorsReturn503WithoutFailurePenalty|TestTOTPRecoveryCodeStorageFailureReturns503WithoutConsumingFailureBudget)$' -count=1 -timeout=300s` — PASS.
+- `TMPDIR=/dev/shm go test -parallel=1 ./... -count=1 -timeout=360s` — PASS for all Go module packages, including API, Store, WebSocket, SFU, MCP and server E2E.
+- `go vet ./...` — PASS.
+- `gofmt -l .` — PASS; no unformatted Go files.
+- Hosted CI and security gates on the updated PR head remain required before merge; they have not yet been rerun for the local follow-up commits.
 
 ## Limitations
 
 - This change covers the Go server's TOTP verification/login endpoints. It does not change authenticator enrollment UX, native-client UI, recovery-code format, or the WebAuthn/passkey flows.
-- No manual production action is required beyond normal deployment; database schema migration is additive and automatic.
+- No browser/native-client E2E or production-database restore test was run specifically for TOTP reset; verification is at Store and HTTP API layers.
+
+## Manual actions
+
+- No manual database migration is required. Normal server startup adds `temp_totp_issued_at` additively, with a 15-minute fallback for legacy rows.
+- Deploy the updated server normally. During a rolling upgrade, the new handler detects a colliding TOTP step consumed by an older instance and invalidates the leftover reset code rather than issuing a second session.
