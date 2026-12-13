@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"hypercord/server/internal/store"
@@ -157,5 +158,88 @@ func TestMCPDelegatedSendPreservesDeniedChannelGrant(t *testing.T) {
 	}
 	if got, err := send(context.Background(), fresh, args); err != nil || got == nil {
 		t.Fatalf("fresh delegated send: %v %v", got, err)
+	}
+}
+
+func TestMCPChannelMutationsRespectAllowedChannelGrant(t *testing.T) {
+	env := newTestEnv(t, nil)
+	createUser(t, env.store, "owner", "owner", "admin")
+	for _, channel := range []store.Channel{
+		{ChannelID: "allowed", Name: "Allowed", CreatedBy: "owner", CreatedAt: 1},
+		{ChannelID: "outside", Name: "Outside", CreatedBy: "owner", CreatedAt: 1},
+	} {
+		if err := env.store.CreateChannelWithACL(channel); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, restrictedRaw, err := env.srv.CreateMCPKeyForUser("owner", "owner", "restricted-channel-admin", []string{ScopeChannelsWrite}, "", []string{"allowed"}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restricted, err := env.srv.AuthenticateKey(restrictedRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(actor *Actor, tool string, args map[string]any) (any, error) {
+		t.Helper()
+		return env.srv.tools[tool].Handler(context.Background(), actor, args)
+	}
+
+	if _, err := call(restricted, "channels_update", map[string]any{"channel_id": "outside", "name": "Escaped"}); !errors.Is(err, errForbidden) {
+		t.Fatalf("restricted key rename error=%v, want errForbidden", err)
+	}
+	if _, err := call(restricted, "channels_update", map[string]any{"channel_id": "outside", "allowed_users": []any{"owner"}}); !errors.Is(err, errForbidden) {
+		t.Fatalf("restricted key ACL mutation error=%v, want errForbidden", err)
+	}
+	if _, err := call(restricted, "channels_delete", map[string]any{"channel_id": "outside"}); !errors.Is(err, errForbidden) {
+		t.Fatalf("restricted key delete error=%v, want errForbidden", err)
+	}
+	var channelsBefore int
+	if err := env.store.DB.QueryRow(`SELECT COUNT(*) FROM channels`).Scan(&channelsBefore); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(restricted, "channels_create", map[string]any{"name": "Unapproved"}); !errors.Is(err, errForbidden) {
+		t.Fatalf("restricted key create error=%v, want errForbidden", err)
+	}
+	var channelsAfter int
+	if err := env.store.DB.QueryRow(`SELECT COUNT(*) FROM channels`).Scan(&channelsAfter); err != nil {
+		t.Fatal(err)
+	}
+	if channelsAfter != channelsBefore {
+		t.Fatalf("denied channel creation changed channel count from %d to %d", channelsBefore, channelsAfter)
+	}
+	outside, err := env.store.GetChannel("outside")
+	if err != nil || outside.Name != "Outside" || len(outside.AllowedUsers) != 0 {
+		t.Fatalf("out-of-grant mutations changed the channel: %+v err=%v", outside, err)
+	}
+	if _, err := call(restricted, "channels_update", map[string]any{"channel_id": "allowed", "name": "Allowed Updated"}); err != nil {
+		t.Fatalf("restricted key could not update a granted channel: %v", err)
+	}
+	if _, err := call(restricted, "channels_update", map[string]any{"channel_id": "allowed", "allowed_users": []any{"owner"}}); err != nil {
+		t.Fatalf("restricted key could not update ACL on a granted channel: %v", err)
+	}
+	if _, err := call(restricted, "channels_delete", map[string]any{"channel_id": "allowed"}); err != nil {
+		t.Fatalf("restricted key could not delete a granted channel: %v", err)
+	}
+
+	_, unrestrictedRaw, err := env.srv.CreateMCPKeyForUser("owner", "owner", "unrestricted-channel-admin", []string{ScopeChannelsWrite}, "", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrestricted, err := env.srv.AuthenticateKey(unrestrictedRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := call(unrestricted, "channels_create", map[string]any{"name": "Created"})
+	if err != nil {
+		t.Fatalf("unrestricted admin key could not create a channel: %v", err)
+	}
+	createdChannel := created.(map[string]any)["channel"].(store.Channel)
+	if _, err := call(unrestricted, "channels_update", map[string]any{"channel_id": createdChannel.ChannelID, "name": "Created Updated"}); err != nil {
+		t.Fatalf("unrestricted admin key could not update its channel: %v", err)
+	}
+	if _, err := call(unrestricted, "channels_delete", map[string]any{"channel_id": createdChannel.ChannelID}); err != nil {
+		t.Fatalf("unrestricted admin key could not delete its channel: %v", err)
 	}
 }

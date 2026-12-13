@@ -12,7 +12,7 @@ import { MAX_CHAT_MESSAGES_PER_CHANNEL } from "@/lib/chat-message-window";
 import type { ChatMessage, Member, PollVote } from "@/lib/chat-types";
 import { loadChannelNotifyModes, shouldNotifyForChannelMessage, textMentionsUser } from "@/lib/channel-notifications";
 import { deleteEncryptedSearchEntry, upsertEncryptedSearchEntries } from "@/lib/encrypted-search-index";
-import { getWebSocketReconnectDelay } from "@/lib/reconnect-backoff";
+import { getWebSocketReconnectDelay, shouldRetryTransientFailure } from "@/lib/reconnect-backoff";
 import {
   WS_DISCONNECT_BANNER_GRACE_MS,
   WS_IDLE_TIMEOUT_MS,
@@ -23,7 +23,7 @@ import {
 import { sendWsEvent } from "@/lib/ws-send";
 import { playSoundpadEffect } from "@/lib/soundpad-effects";
 import { normalizeSharedMediaURL, type SharedMediaQueueItem, type SharedMediaState } from "@/lib/shared-media-types";
-import type { SessionData } from "@/lib/app-types";
+import type { OutboxItem, SessionData } from "@/lib/app-types";
 import type { ClientSettings } from "@/components/SettingsModal";
 import type { BoardStroke, WbElement } from "@/components/WhiteboardModal";
 
@@ -97,9 +97,11 @@ export interface UseWebSocketConnectionParams {
   syncVisibleReadReceipts: () => void;
   restoreOutboxForUser: (userId: string, deviceId: string) => void;
   flushOutbox: (ws: WebSocket | null) => void;
+  sendOutboxItemOverWs: (ws: WebSocket | null, item: OutboxItem) => void;
   markMessageDelivered: (msgId: string, seq?: number) => void;
   reconcileDeliveredMessages?: (persisted: Array<{ message_id: string; seq?: number }>) => void;
   markMessageFailed: (msgId: string) => void;
+  rebaseOutboxMessage: (msgId: string) => OutboxItem | null;
   handleIncomingTyping: (channelId: string, userId: string, active: boolean) => void;
   clearPeerTyping: (channelId: string, userId: string) => void;
   handleIncomingCallSignal: (payload: Record<string, unknown>, sess: SessionData) => void;
@@ -162,9 +164,11 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     syncVisibleReadReceipts,
     restoreOutboxForUser,
     flushOutbox,
+    sendOutboxItemOverWs,
     markMessageDelivered,
     reconcileDeliveredMessages,
     markMessageFailed,
+    rebaseOutboxMessage,
     handleIncomingTyping,
     clearPeerTyping,
     handleIncomingCallSignal,
@@ -383,6 +387,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     clearPeerTyping,
     decodeWireMessage,
     flushOutbox,
+    sendOutboxItemOverWs,
     handleIncomingCallSignal,
     handleIncomingCallClaimed,
     handleIncomingSfuEvent,
@@ -393,6 +398,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     loadChannelMessages,
     markMessageDelivered,
     markMessageFailed,
+    rebaseOutboxMessage,
     persistSession,
     reconcileDeliveredMessages,
     refreshChannels,
@@ -407,6 +413,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     clearPeerTyping,
     decodeWireMessage,
     flushOutbox,
+    sendOutboxItemOverWs,
     handleIncomingCallSignal,
     handleIncomingCallClaimed,
     handleIncomingSfuEvent,
@@ -417,6 +424,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     loadChannelMessages,
     markMessageDelivered,
     markMessageFailed,
+    rebaseOutboxMessage,
     persistSession,
     reconcileDeliveredMessages,
     refreshChannels,
@@ -439,14 +447,45 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     // notification arriving during an in-flight read. Use the current session.
     let keySyncTail = Promise.resolve();
     let keySyncQueued = false;
+    let keySyncRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    let keySyncRetryAttempt = 0;
+    const MAX_KEY_SYNC_RETRIES = 5;
+    const clearKeySyncRetry = () => {
+      if (keySyncRetryTimer) clearTimeout(keySyncRetryTimer);
+      keySyncRetryTimer = null;
+    };
     const reconcileRoomKeys = () => {
+      // A fresh server notification supersedes a pending retry. The queued
+      // read always uses the current session and revalidates the full grant.
+      clearKeySyncRetry();
       if (keySyncQueued) return keySyncTail;
       keySyncQueued = true;
       keySyncTail = keySyncTail.then(async () => {
         keySyncQueued = false;
+        clearKeySyncRetry();
         const current = sessionRef.current;
-        if (closed || !current || current.token !== session.token || current.deviceId !== session.deviceId) return;
-        await wsHandlersRef.current.syncRoomKeys(current);
+        if (closed || !current || current.token !== session.token || current.deviceId !== session.deviceId) {
+          keySyncRetryAttempt = 0;
+          return;
+        }
+        try {
+          await wsHandlersRef.current.syncRoomKeys(current);
+          keySyncRetryAttempt = 0;
+        } catch (error) {
+          if (closed || !shouldRetryTransientFailure(error)) {
+            keySyncRetryAttempt = 0;
+            return;
+          }
+          if (keySyncRetryAttempt >= MAX_KEY_SYNC_RETRIES) {
+            keySyncRetryAttempt = 0;
+            return;
+          }
+          const attempt = keySyncRetryAttempt++;
+          keySyncRetryTimer = setTimeout(() => {
+            keySyncRetryTimer = null;
+            void reconcileRoomKeys();
+          }, getWebSocketReconnectDelay(attempt));
+        }
       }).catch(() => {});
       return keySyncTail;
     };
@@ -527,7 +566,21 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
             case "msg.rejected":
             case "msg.uncertain": {
               const mid = String(env.id || p.message_id || "");
-              if (mid) wsHandlersRef.current.markMessageFailed(mid);
+              if (!mid) break;
+              wsHandlersRef.current.markMessageFailed(mid);
+              if (env.t === "msg.rejected" && p.reason === "stale_key_epoch") {
+                void (async () => {
+                  const current = sessionRef.current;
+                  if (!current || current.token !== sess.token || current.deviceId !== sess.deviceId) return;
+                  await wsHandlersRef.current.syncRoomKeys(current);
+                  const latest = sessionRef.current;
+                  if (!latest || latest.token !== sess.token || latest.deviceId !== sess.deviceId) return;
+                  const rebased = wsHandlersRef.current.rebaseOutboxMessage(mid);
+                  if (rebased) wsHandlersRef.current.sendOutboxItemOverWs(wsRef.current, rebased);
+                })().catch((error) => {
+                  console.error("[E2EE] Could not rebase a message after room-key rotation", error);
+                });
+              }
               break;
             }
             case "msg.sync.res": {
@@ -1196,6 +1249,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     };
     const onOnline = () => {
       probeConnection(true);
+      void reconcileRoomKeys();
     };
     window.addEventListener("online", onOnline);
     window.addEventListener("focus", onWake);
@@ -1214,6 +1268,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
       if (reconnectTimer) clearTimeout(reconnectTimer);
       if (keepaliveTimer) clearInterval(keepaliveTimer);
       if (probeTimer) clearTimeout(probeTimer);
+      clearKeySyncRetry();
       window.removeEventListener("online", onOnline);
       window.removeEventListener("focus", onWake);
       document.removeEventListener("visibilitychange", onWake);
