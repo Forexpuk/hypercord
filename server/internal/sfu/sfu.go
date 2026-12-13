@@ -69,6 +69,14 @@ type PeerRef struct {
 	peer *peerSession
 }
 
+// PeerIdentity binds an immutable principal snapshot to one exact peer
+// incarnation. The session credential remains private to the SFU manager.
+type PeerIdentity struct {
+	Ref      PeerRef
+	UserID   string
+	DeviceID string
+}
+
 // IsCurrentPeer checks the captured incarnation, not merely a reused room
 // or device ID. It does not hold a lock across the caller's delivery.
 func (m *Manager) IsCurrentPeer(ref PeerRef, roomID, userID, deviceID string) bool {
@@ -1610,6 +1618,46 @@ func (m *Manager) CaptureRoomPeers(roomID, userID string) []PeerRef {
 		for _, p := range rm.peers {
 			if userID == "" || p.userID == userID {
 				peers = append(peers, PeerRef{peer: p})
+			}
+		}
+	}
+	return peers
+}
+
+// CaptureRoomPeerIdentities snapshots each exact peer and its immutable
+// principal. Administrative ACL reconciliation must not infer SFU membership
+// from the separate voice roster: peers may join eligible non-voice channels.
+func (m *Manager) CaptureRoomPeerIdentities(roomID string) []PeerIdentity {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var peers []PeerIdentity
+	if rm := m.rooms[roomID]; rm != nil {
+		peers = make([]PeerIdentity, 0, len(rm.peers))
+		for _, p := range rm.peers {
+			if p != nil {
+				peers = append(peers, PeerIdentity{Ref: PeerRef{peer: p}, UserID: p.userID, DeviceID: p.deviceID})
+			}
+		}
+	}
+	return peers
+}
+
+// CaptureUserPeerIdentities snapshots every current SFU peer for a user,
+// including peers in rooms that have no voice roster entry.
+func (m *Manager) CaptureUserPeerIdentities(userID string) []PeerIdentity {
+	if userID == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var peers []PeerIdentity
+	for _, rm := range m.rooms {
+		if rm == nil {
+			continue
+		}
+		for _, p := range rm.peers {
+			if p != nil && p.userID == userID {
+				peers = append(peers, PeerIdentity{Ref: PeerRef{peer: p}, UserID: p.userID, DeviceID: p.deviceID})
 			}
 		}
 	}

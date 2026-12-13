@@ -1603,7 +1603,7 @@ func (r *Registry) EmitModuleEventWithOptions(moduleID, topic string, payload ma
 	}
 
 	normalizedAudience := EventAudience{Scope: scope, ChannelID: channelID}
-	ev := Event{
+	ev, err := snapshotEvent(Event{
 		EventID:      eventID,
 		Topic:        topic,
 		SourceModule: moduleID,
@@ -1612,8 +1612,23 @@ func (r *Registry) EmitModuleEventWithOptions(moduleID, topic string, payload ma
 		Audience:     scope,
 		Timestamp:    time.Now().Unix(),
 		Payload:      payload,
+	})
+	if err != nil {
+		return Event{}, err
 	}
-	r.bus.Publish(ev)
+	// History and transport each receive an independent snapshot.
+	stored, err := snapshotEvent(ev)
+	if err != nil {
+		return Event{}, err
+	}
+	var delivery Event
+	if scope != "server_only" {
+		delivery, err = snapshotEvent(ev)
+		if err != nil {
+			return Event{}, err
+		}
+	}
+	r.bus.publishSnapshot(stored)
 
 	if scope == "server_only" {
 		return ev, nil
@@ -1632,7 +1647,7 @@ func (r *Registry) EmitModuleEventWithOptions(moduleID, topic string, payload ma
 		"audience":      scope,
 		"channel_id":    channelID,
 		"timestamp":     ev.Timestamp,
-		"payload":       payload,
+		"payload":       delivery.Payload,
 	}
 	if deliver != nil {
 		deliver(normalizedAudience, actor.UserID, "module.event", wsPayload)

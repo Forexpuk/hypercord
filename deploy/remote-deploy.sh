@@ -103,6 +103,23 @@ compose() {
     "$@"
 }
 
+bundle_revision_guard_version() {
+  "$DOCKER_BIN" image inspect --format '{{ index .Config.Labels "org.hypercord.bundle-revision-guard" }}' "$1"
+}
+
+supports_bundle_revision_guard() {
+  local version="${1:-}"
+  [[ "$version" =~ ^[0-9]+$ ]] || return 1
+  (( 10#$version >= 2 ))
+}
+
+stop_and_remove_failed_container() {
+  COMPOSE_IMAGE_ENV="$PENDING_IMAGE_ENV"
+  compose stop server || log 'Could not stop the failed deployment container.'
+  compose rm -sf server || log 'Could not remove the failed deployment container.'
+  unset COMPOSE_IMAGE_ENV
+}
+
 PENDING_IMAGE_ENV="$APP_DIR/deploy/.image.env.pending.$$"
 [[ ! -e "$PENDING_IMAGE_ENV" ]] || die 'A pending image environment file already exists for this deployment PID.'
 
@@ -116,19 +133,22 @@ cleanup() {
 image_env_changed=0
 server_stopped=0
 rollback() {
-  local status=$?
+  local status=$? rollback_image_restored=1 rollback_block_reason='' rollback_guard_version=''
   trap - EXIT
   set +e
   unset COMPOSE_IMAGE_ENV
   if (( status != 0 )); then
     log 'Deployment failed; attempting application rollback.'
     if [[ -n "$previous_image" ]]; then
-      rollback_image_restored=1
-      if (( image_env_changed )) && ! write_image_env "$previous_image"; then
-        log 'Could not restore the previous image reference; automatic restart is unsafe.'
-        rollback_image_restored=0
-      fi
       if (( server_stopped )); then
+        rollback_guard_version="$(bundle_revision_guard_version "$previous_image" 2>/dev/null || true)"
+        if ! supports_bundle_revision_guard "$rollback_guard_version"; then
+          rollback_image_restored=0
+          rollback_block_reason='the previous image does not enforce generation-bound bundle CAS guard version 2'
+        elif (( image_env_changed )) && ! write_image_env "$previous_image"; then
+          rollback_image_restored=0
+          rollback_block_reason='the previous image reference could not be restored'
+        fi
         if (( rollback_image_restored )); then
           COMPOSE_IMAGE_ENV="$IMAGE_ENV"
           if [[ "$previous_image" =~ ^ghcr\.io/nexxrt/hypercord@sha256:[a-f0-9]{64}$ ]]; then
@@ -139,7 +159,11 @@ rollback() {
           compose up -d --no-deps --pull never server || log 'Could not restart previous image from the local cache.'
           wait_for_healthy || log 'Previous image did not become healthy; inspect logs and restore the data backup if required.'
         else
-          log 'Previous service remains stopped because its image reference could not be restored.'
+          stop_and_remove_failed_container
+          if (( image_env_changed )); then
+            write_image_env "$previous_image" || log 'Could not restore the previous image reference after removing the failed container.'
+          fi
+          log "Automatic rollback refused because $rollback_block_reason; failed container removed and service left stopped."
         fi
       fi
     else
@@ -147,11 +171,8 @@ rollback() {
         rm -f "$IMAGE_ENV" || log 'Could not remove the incomplete image reference.'
       fi
       if (( server_stopped )); then
-        if [[ -s "$PENDING_IMAGE_ENV" ]]; then
-          COMPOSE_IMAGE_ENV="$PENDING_IMAGE_ENV"
-          compose stop server || log 'Could not stop the partially started container.'
-        fi
-        log 'No previous image reference was recorded; automatic image rollback is unavailable.'
+        stop_and_remove_failed_container
+        log 'No previous image reference was recorded; failed container removed and automatic image rollback is unavailable.'
       fi
     fi
   fi
@@ -190,6 +211,10 @@ write_image_env "$new_image" "$PENDING_IMAGE_ENV"
 COMPOSE_IMAGE_ENV="$PENDING_IMAGE_ENV"
 compose config --quiet
 compose pull server
+new_bundle_revision_guard_version="$(bundle_revision_guard_version "$new_image")" ||
+  die 'Could not inspect the new image bundle revision guard capability.'
+supports_bundle_revision_guard "$new_bundle_revision_guard_version" ||
+  die 'New image does not declare generation-bound bundle CAS guard version 2 or newer; refusing deployment.'
 
 container_ids_output="$(compose ps --all -q server)"
 container_ids=()

@@ -4,6 +4,7 @@ import {
   b64uDecode,
   b64uEncode,
   decryptBundle,
+  deriveKekFromPassword,
   encryptBundle,
   generateBundle,
   identityPublicKey,
@@ -71,6 +72,8 @@ function makeAccountKeyRecordAPI(
   return { apiFetch, state };
 }
 
+const BUNDLE_GENERATION = "0123456789abcdef0123456789abcdef";
+
 describe("server-blind login bundle handling", () => {
   it("migrates a legacy v1 bundle and bootstraps its signed account key record", async () => {
     const bundle = generateBundle(randomBytes(32));
@@ -80,20 +83,50 @@ describe("server-blind login bundle handling", () => {
       user_id: userId,
       session_token: "session-token",
       bundle_version: 1,
+      bundle_revision: 1,
+      bundle_revision_generation: BUNDLE_GENERATION,
       enc_key_bundle: encryptBundle(bundle, legacySyncKey),
       sync_key: b64uEncode(legacySyncKey),
     };
     const migrations: Record<string, unknown>[] = [];
+    let committedState: Record<string, unknown> = {};
     const keyRecordAPI = makeAccountKeyRecordAPI(bundle, userId);
     const apiFetch = vi.fn(async (path: string, opts?: RequestInit, token?: string) => {
-      if (path === "/api/auth/prelogin?username=alice") {
-        expect(token).toBe("");
-        return { ...migrations[0] };
-      }
-      if (path === "/api/users/me/bundle") {
+      if (path === "/api/users/me/bundle" && (!opts?.method || opts.method === "GET")) {
         expect(token).toBe("session-token");
-        migrations.push(JSON.parse(String(opts?.body)) as Record<string, unknown>);
-        // Simulate a proxy failure after the server committed the migration.
+        if (Object.keys(committedState).length > 0) return { bundle_cas_version: 2, ...committedState };
+        return {
+          bundle_cas_version: 2,
+          bundle_version: 1,
+          bundle_revision: 1,
+          bundle_revision_generation: BUNDLE_GENERATION,
+          enc_key_bundle: response.enc_key_bundle,
+        };
+      }
+      if (path === "/api/users/me/bundle" && opts?.method === "PUT") {
+        expect(token).toBe("session-token");
+        const body = JSON.parse(String(opts?.body)) as Record<string, unknown>;
+        migrations.push(body);
+        const migrationKek = await deriveKekFromPassword(
+          "correct horse battery staple",
+          b64uDecode(String(body.kdf_salt)),
+        );
+        const migratedBundle = decryptBundle(String(body.enc_key_bundle), migrationKek);
+        const concurrentBundle = {
+          ...migratedBundle,
+          room_keys: { ...migratedBundle.room_keys, "2": "concurrent-room-key" },
+        };
+        committedState = {
+          bundle_version: 2,
+          kdf_salt: body.kdf_salt,
+          enc_key_bundle: encryptBundle(concurrentBundle, migrationKek),
+          bundle_revision: 3,
+          bundle_revision_generation: BUNDLE_GENERATION,
+          bundle_cas_version: 2,
+        };
+        migrationKek.fill(0);
+        // Simulate a lost migration response followed by another device's
+        // room-key write under the same migrated KEK.
         throw new Error("connection reset after commit");
       }
       if (path === "/api/auth/logout") throw new Error("logout must not run after reconciled success");
@@ -111,17 +144,94 @@ describe("server-blind login bundle handling", () => {
     );
 
     expect(unlocked.bundleVersion).toBe(2);
-    expect(unlocked.bundle).toEqual(bundle);
+    expect(unlocked.bundleRevision).toBe(3);
+    expect(unlocked.bundleRevisionGeneration).toBe(BUNDLE_GENERATION);
+    expect(unlocked.bundle).toEqual({
+      ...bundle,
+      room_keys: { ...bundle.room_keys, "2": "concurrent-room-key" },
+    });
     const migration = migrations[0];
     expect(migration).not.toHaveProperty("password");
     expect(migration).not.toHaveProperty("sync_key");
-    expect(migration).toMatchObject({ bundle_version: 2 });
+    expect(migration).toMatchObject({ bundle_version: 2, expected_bundle_revision: 1, expected_bundle_revision_generation: BUNDLE_GENERATION });
     expect(typeof migration.kdf_salt).toBe("string");
     expect(typeof migration.enc_key_bundle).toBe("string");
     expect(decryptBundle(String(migration.enc_key_bundle), b64uDecode(unlocked.kekB64))).toEqual(bundle);
     expect(keyRecordAPI.state.key_generation).toBe(1);
     expect(keyRecordAPI.state.key_record_signature).toEqual(expect.any(String));
-    expect(apiFetch).toHaveBeenCalledTimes(5);
+    expect(apiFetch).toHaveBeenCalledTimes(6);
+  });
+
+  it("refuses legacy migration before writing when the server lacks authenticated CAS capability", async () => {
+    const bundle = generateBundle(randomBytes(32));
+    const legacySyncKey = randomBytes(32);
+    const response = {
+      user_id: "alice-old-server-id",
+      session_token: "old-server-session",
+      bundle_version: 1,
+      bundle_revision: 1,
+      bundle_revision_generation: BUNDLE_GENERATION,
+      enc_key_bundle: encryptBundle(bundle, legacySyncKey),
+      sync_key: b64uEncode(legacySyncKey),
+    };
+    const apiFetch = vi.fn(async (path: string, opts?: RequestInit) => {
+      if (path === "/api/users/me/bundle") return { bundle_version: 1, bundle_revision: 1 };
+      if (path === "/api/auth/logout") return { ok: true };
+      throw new Error(`unexpected API call: ${path}`);
+    });
+
+    await expect(unlockLoginBundle(
+      response,
+      "alice",
+      "correct horse battery staple",
+      "correct horse battery staple",
+      apiFetch,
+      memoryStorage(),
+      testLockManager(),
+    )).rejects.toThrow(/does not advertise authenticated bundle CAS/);
+
+    expect(apiFetch).toHaveBeenCalledWith("/api/users/me/bundle", {}, "old-server-session");
+    expect(apiFetch.mock.calls.some(([path, opts]) => path === "/api/users/me/bundle" && opts?.method === "PUT")).toBe(false);
+  });
+
+  it("refuses legacy migration when the restore generation changed after login", async () => {
+    const bundle = generateBundle(randomBytes(32));
+    const legacySyncKey = randomBytes(32);
+    const response = {
+      user_id: "alice-restored-id",
+      session_token: "restored-session",
+      bundle_version: 1,
+      bundle_revision: 4,
+      bundle_revision_generation: BUNDLE_GENERATION,
+      enc_key_bundle: encryptBundle(bundle, legacySyncKey),
+      sync_key: b64uEncode(legacySyncKey),
+    };
+    const apiFetch = vi.fn(async (path: string, opts?: RequestInit) => {
+      if (path === "/api/users/me/bundle" && (!opts?.method || opts.method === "GET")) {
+        return {
+          bundle_cas_version: 2,
+          bundle_version: 1,
+          bundle_revision: 4,
+          bundle_revision_generation: "fedcba9876543210fedcba9876543210",
+          enc_key_bundle: response.enc_key_bundle,
+        };
+      }
+      if (path === "/api/auth/logout") return { ok: true };
+      throw new Error(`unexpected API call: ${path}`);
+    });
+
+    await expect(unlockLoginBundle(
+      response,
+      "alice",
+      "correct horse battery staple",
+      "correct horse battery staple",
+      apiFetch,
+      memoryStorage(),
+      testLockManager(),
+    )).rejects.toThrow(/restore generation changed/);
+
+    expect(apiFetch.mock.calls.some(([path, opts]) => path === "/api/users/me/bundle" && opts?.method === "PUT")).toBe(false);
+    expect(apiFetch).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" }, "restored-session");
   });
 
   it("unlocks a v2 bundle locally and verifies its account key record", async () => {
@@ -134,6 +244,8 @@ describe("server-blind login bundle handling", () => {
       user_id: userId,
       session_token: "v2-session",
       bundle_version: 2,
+      bundle_revision: 7,
+      bundle_revision_generation: BUNDLE_GENERATION,
       kdf_salt: b64uEncode(salt),
       enc_key_bundle: encryptBundle(bundle, kek),
     };
@@ -149,6 +261,8 @@ describe("server-blind login bundle handling", () => {
       testLockManager(),
     );
     expect(unlocked.bundleVersion).toBe(2);
+    expect(unlocked.bundleRevision).toBe(7);
+    expect(unlocked.bundleRevisionGeneration).toBe(BUNDLE_GENERATION);
     expect(unlocked.bundle).toEqual(bundle);
     expect(state.key_generation).toBe(1);
     expect(apiFetch).toHaveBeenCalledTimes(3);
@@ -166,6 +280,7 @@ describe("server-blind login bundle handling", () => {
       user_id: userId,
       session_token: "legacy-pqc-session",
       bundle_version: 2,
+      bundle_revision_generation: BUNDLE_GENERATION,
       kdf_salt: b64uEncode(salt),
       enc_key_bundle: encryptBundle(bundle, kek),
     };
@@ -197,6 +312,7 @@ describe("server-blind login bundle handling", () => {
       user_id: "alice-id",
       session_token: "wrong-password-session",
       bundle_version: 2,
+      bundle_revision_generation: BUNDLE_GENERATION,
       kdf_salt: b64uEncode(salt),
       enc_key_bundle: encryptBundle(bundle, correctKek),
     };
@@ -218,6 +334,7 @@ describe("server-blind login bundle handling", () => {
       user_id: "alice-id",
       session_token: "mismatch-session",
       bundle_version: 2,
+      bundle_revision_generation: BUNDLE_GENERATION,
       kdf_salt: b64uEncode(salt),
       enc_key_bundle: encryptBundle(bundle, kek),
     };

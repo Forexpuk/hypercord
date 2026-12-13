@@ -24,3 +24,14 @@ export function getWebSocketReconnectDelay(
     Math.floor(baseDelay * (0.5 + randomValue)),
   );
 }
+
+export function shouldRetryTransientFailure(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  if ("status" in error) {
+    const status = (error as { status?: unknown }).status;
+    return typeof status === "number" &&
+      (status === 408 || status === 409 || status === 425 || status === 429 || status >= 500);
+  }
+  return error instanceof TypeError ||
+    ("name" in error && (error as { name?: unknown }).name === "AbortError");
+}

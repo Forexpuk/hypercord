@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { createDriverRequest, driverTimeout } from "../e2e/live-app/webdriver-request.mjs";
 
 test("WebDriver budgets cover driver startup and browser navigation", () => {
-  assert.ok(driverTimeout("POST", "/session") > 60_000);
+  assert.equal(driverTimeout("POST", "/session"), 120_000);
   assert.ok(driverTimeout("POST", "/session/test/url") > 30_000);
   assert.ok(driverTimeout("POST", "/session/test/refresh") > 30_000);
   assert.ok(driverTimeout("GET", "/status") < 5_000);

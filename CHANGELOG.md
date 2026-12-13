@@ -1,6 +1,14 @@
 # Changelog
 
+Compatibility and performance maintenance: [EventBus typed-nil slice preservation and history snapshot lock scope](changelogs/2026-12-12-eventbus-typed-nil-compatibility.md) (no product release).
+
 Documentation maintenance: [Centralise legal documents and licence sources](changelogs/2026-12-13-legal-directory-consolidation.md).
+Security maintenance: [Revoke SFU peers independently of the voice roster](changelogs/2026-12-13-sfu-peer-revocation.md) (no product release).
+Security maintenance: [Enforce MCP channel grants at mutation boundaries](changelogs/2026-12-13-mcp-channel-grant-enforcement.md).
+
+Security maintenance: [Fail closed across application rollback and database restore](changelogs/2026-12-13-bundle-revision-rollback-guard.md).
+Security maintenance: [Protect PQC enrollment with encrypted-bundle revision CAS](changelogs/2026-12-13-pqc-bundle-revision-cas.md).
+Windows security maintenance: [DPAPI vault hardening](changelogs/2026-12-12-windows-dpapi-vault.md) (no product release).
 
 Security maintenance: [Exact Gitleaks baseline for synthetic loopback fixture](changelogs/2026-12-13-gitleaks-loopback-fixture.md).
 
@@ -45,6 +53,16 @@ Storage maintenance: [Durable blob deletion queue, atomic ID reuse and bounded r
 - **modules:** serialize enable transitions, make repeated enable idempotent, reject uninstall during an in-flight enable, and revoke partial EventBus subscriptions on every failed enable path, including persistence failure. Enable-failure cleanup no longer depends on `OnDisable` succeeding; disable revocation, KV and webhook admission checks are also updated. See [module lifecycle failure cleanup](changelogs/2026-12-12-module-enable-failure-cleanup.md).
 
 Architecture maintenance: Stage 0 boundary specification and import guard (no product release).
+
+## Unreleased — Windows DPAPI vault hardening
+
+- **Windows:** new DPAPI vault writes use a versioned v2 record with SHA-256 entropy derived from the normalized server origin; writes use a flushed sibling temporary file and atomic replacement. Legacy v1 records remain readable and are not rewritten during load.
+- **Windows:** dpapi.clear now reports deletion status and removes abandoned temporary files belonging to the selected origin. A locked temporary file makes clear fail rather than report success.
+- **Windows:** Save and clear share a stable per-origin exclusive file handle across cooperating processes. Contention fails closed; different origins remain independent. Older desktop builds that do not acquire this lock are not coordinated.
+- **CI / Firefox E2E:** Allow up to 120 seconds for WebDriver session creation on cold hosted runners; the existing 10-minute E2E job timeout and all other request budgets remain unchanged.
+- **Compatibility / rollback:** older Windows desktop builds cannot read v2 vault records. Before rolling back, ensure the account encryption password is available; after rollback, complete normal sign-in and unlock with that password rather than relying on the DPAPI cache. The Web KEK remains client-derived and memory-only; no tracked Web caller of the DPAPI bridge was found in the inspected source. Accounts without the encryption password have no server-side recovery path.
+- **Legacy limitation:** v1 blobs still use fixed application entropy and are not origin-bound. The v2 origin-substitution protection applies only to v2 records; legacy files are upgraded only after a successful explicit save.
+- No product version bump or release is included.
 
 ## [2.3.0](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/compare/v2.2.1...v2.3.0) (2026-12-07)
 
