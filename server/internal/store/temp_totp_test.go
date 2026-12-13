@@ -152,7 +152,7 @@ func TestTempTotpCodeExpirySupersedeAndTargetValidation(t *testing.T) {
 	}
 }
 
-func TestConsumeTempTotpCodeSamplesTimeAfterWriteLock(t *testing.T) {
+func TestCompleteTOTPLoginSamplesTimeAfterWriteLock(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -164,8 +164,9 @@ func TestConsumeTempTotpCodeSamplesTimeAfterWriteLock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Hold a real SQLite writer lock from a second connection. The Store's
-	// consumption path must not sample its clock until this lock is released.
+	// Hold a real SQLite writer lock from a second database connection. The
+	// production login transaction must sample its clock only after this lock
+	// is released, then apply the exact expiry boundary in that same transaction.
 	lockDB, err := sql.Open("sqlite", filepath.Join(st.DataDir, "hypercord.db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {
 		t.Fatal(err)
@@ -187,17 +188,27 @@ func TestConsumeTempTotpCodeSamplesTimeAfterWriteLock(t *testing.T) {
 		}
 	}()
 
+	type outcome struct {
+		result TOTPLoginResult
+		err    error
+	}
 	sampled := make(chan int64, 1)
-	done := make(chan bool, 1)
+	done := make(chan outcome, 1)
 	go func() {
-		done <- st.consumeTempTotpCodeWithClock("u-lock-wait", "654321", func() int64 {
-			sampled <- expiresAt + 1
-			return expiresAt + 1
-		})
+		result, callErr := st.completeTOTPLoginWithClock(
+			"u-lock-wait", "654321", "", "expired-token-hash",
+			Device{DeviceID: "dev-lock-wait", UserID: "u-lock-wait", DeviceName: "test"},
+			time.Hour, false, true,
+			func() time.Time {
+				sampled <- expiresAt + 1
+				return time.Unix(expiresAt+1, 0)
+			},
+		)
+		done <- outcome{result: result, err: callErr}
 	}()
 	select {
 	case <-sampled:
-		t.Fatal("temporary TOTP clock was sampled before the SQLite write lock was acquired")
+		t.Fatal("TOTP login clock was sampled before the SQLite write lock was acquired")
 	case <-time.After(100 * time.Millisecond):
 	}
 	if _, err := lockConn.ExecContext(context.Background(), "COMMIT"); err != nil {
@@ -210,17 +221,34 @@ func TestConsumeTempTotpCodeSamplesTimeAfterWriteLock(t *testing.T) {
 			t.Fatalf("sampled time = %d, want %d", got, expiresAt+1)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("temporary TOTP clock was not sampled after the write lock was released")
+		t.Fatal("TOTP login clock was not sampled after the write lock was released")
 	}
 	select {
-	case accepted := <-done:
-		if accepted {
-			t.Fatal("temporary TOTP code expired during the lock wait was accepted")
+	case got := <-done:
+		if got.err != nil || got.result.UsedTemp || got.result.ExpiresAt != 0 {
+			t.Fatalf("expired post-lock attempt = %+v, err=%v; want rejected without session", got.result, got.err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("temporary TOTP consumption did not finish after releasing the write lock")
+		t.Fatal("TOTP login did not finish after releasing the write lock")
 	}
-	if !st.ConsumeTempTotpCodeAt("u-lock-wait", "654321", expiresAt) {
-		t.Fatal("expired attempt consumed the code instead of leaving it available for a valid boundary check")
+	var tempCode string
+	if err := st.DB.QueryRow(`SELECT temp_totp_code FROM users WHERE user_id = ?`, "u-lock-wait").Scan(&tempCode); err != nil || tempCode != "654321" {
+		t.Fatalf("expired attempt consumed temporary code: code=%q err=%v", tempCode, err)
+	}
+
+	// The exact expiry instant remains inclusive and is checked by the same
+	// production transaction, not by the legacy temp-code helper.
+	valid, err := st.completeTOTPLoginWithClock(
+		"u-lock-wait", "654321", "", "valid-token-hash",
+		Device{DeviceID: "dev-lock-wait", UserID: "u-lock-wait", DeviceName: "test"},
+		time.Hour, false, true,
+		func() time.Time { return time.Unix(expiresAt, 0) },
+	)
+	if err != nil || !valid.UsedTemp || valid.ExpiresAt != expiresAt+int64(time.Hour/time.Second) {
+		t.Fatalf("exact-expiry login = %+v, err=%v; want successful session", valid, err)
+	}
+	var sessions int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE token_hash = ?`, "valid-token-hash").Scan(&sessions); err != nil || sessions != 1 {
+		t.Fatalf("exact-expiry session count = %d, err=%v; want 1", sessions, err)
 	}
 }

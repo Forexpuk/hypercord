@@ -22,6 +22,7 @@ import (
 var (
 	ErrNotFound                 = errors.New("not found")
 	ErrConflict                 = errors.New("resource conflict")
+	ErrTOTPNotVerified          = errors.New("TOTP is not verified")
 	ErrInvalidChannelAccessList = errors.New("invalid channel access list")
 	ErrChannelAccessDenied      = errors.New("channel access denied")
 	ErrSessionAuthorityDenied   = errors.New("session authority denied")
@@ -609,6 +610,7 @@ CREATE TABLE IF NOT EXISTS module_secrets (
 		{"users", "bundle_version", "INTEGER NOT NULL DEFAULT 1"},
 		{"users", "temp_totp_code", "TEXT NOT NULL DEFAULT ''"},
 		{"users", "temp_totp_expires_at", "INTEGER NOT NULL DEFAULT 0"},
+		{"users", "temp_totp_issued_at", "INTEGER NOT NULL DEFAULT 0"},
 		{"users", "totp_reset_required", "INTEGER NOT NULL DEFAULT 0"},
 		{"users", "presence_status", "TEXT NOT NULL DEFAULT 'online'"},
 		{"users", "is_bot", "INTEGER NOT NULL DEFAULT 0"},
@@ -3783,9 +3785,10 @@ func (s *Store) SetTempTotpCodeWithExpiry(userID, code string, expiresAt int64) 
 	if userID == "" || code == "" || expiresAt <= 0 {
 		return fmt.Errorf("invalid temporary totp parameters")
 	}
+	issuedAt := time.Now().Unix()
 	res, err := s.DB.Exec(
-		`UPDATE users SET temp_totp_code = ?, temp_totp_expires_at = ?, totp_reset_required = 1 WHERE user_id = ? AND disabled = 0 AND is_bot = 0`,
-		code, expiresAt, userID,
+		`UPDATE users SET temp_totp_code = ?, temp_totp_expires_at = ?, temp_totp_issued_at = ?, totp_reset_required = 1 WHERE user_id = ? AND disabled = 0 AND is_bot = 0`,
+		code, expiresAt, issuedAt, userID,
 	)
 	if err != nil {
 		return err
@@ -3841,7 +3844,7 @@ func (s *Store) consumeTempTotpCodeWithClock(userID, code string, clock func() i
 	}
 	res, err := conn.ExecContext(ctx,
 		`UPDATE users
-		 SET temp_totp_code = '', temp_totp_expires_at = 0
+		 SET temp_totp_code = '', temp_totp_expires_at = 0, temp_totp_issued_at = 0
 		 WHERE user_id = ?
 		   AND disabled = 0
 		   AND is_bot = 0
@@ -3866,93 +3869,6 @@ func (s *Store) consumeTempTotpCodeWithClock(userID, code string, clock func() i
 	return true
 }
 
-// ConsumeTOTPLoginCodes atomically consumes every matching one-time login
-// credential. If a temporary reset code happens to equal a valid TOTP value,
-// both the temporary code and the TOTP step are consumed in the same transaction.
-// Database errors are returned so callers fail closed instead of treating an
-// unavailable store as an invalid credential.
-func (s *Store) ConsumeTOTPLoginCodes(userID, totpSecret, tempCode string, matchedStep, validUntil int64) (usedTemp, usedTOTP bool, err error) {
-	if userID == "" {
-		return false, false, fmt.Errorf("user ID is required")
-	}
-	if tempCode == "" && matchedStep < 0 {
-		return false, false, nil
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-	defer cancel()
-	conn, err := s.DB.Conn(ctx)
-	if err != nil {
-		return false, false, fmt.Errorf("open TOTP login transaction: %w", err)
-	}
-	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
-		return false, false, fmt.Errorf("begin TOTP login transaction: %w", err)
-	}
-	committed := false
-	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
-		}
-	}()
-
-	now := time.Now().Unix()
-	if now <= 0 {
-		return false, false, fmt.Errorf("invalid TOTP login clock")
-	}
-	if tempCode != "" {
-		res, execErr := conn.ExecContext(ctx,
-			`UPDATE users
-			 SET temp_totp_code = '', temp_totp_expires_at = 0
-			 WHERE user_id = ?
-			   AND disabled = 0
-			   AND is_bot = 0
-			   AND totp_reset_required = 1
-			   AND temp_totp_code != ''
-			   AND temp_totp_code = ?
-			   AND temp_totp_expires_at > 0
-			   AND temp_totp_expires_at >= ?`,
-			userID, tempCode, now,
-		)
-		if execErr != nil {
-			return false, false, fmt.Errorf("consume temporary TOTP reset code: %w", execErr)
-		}
-		n, rowsErr := res.RowsAffected()
-		if rowsErr != nil {
-			return false, false, fmt.Errorf("read temporary TOTP reset result: %w", rowsErr)
-		}
-		usedTemp = n == 1
-	}
-	if matchedStep >= 0 && totpSecret != "" && validUntil > now {
-		res, execErr := conn.ExecContext(ctx,
-			`UPDATE users
-			 SET totp_last_step = ?
-			 WHERE user_id = ?
-			   AND disabled = 0
-			   AND is_bot = 0
-			   AND totp_secret = ?
-			   AND totp_last_step < ?`,
-			matchedStep, userID, totpSecret, matchedStep,
-		)
-		if execErr != nil {
-			return false, false, fmt.Errorf("consume TOTP step: %w", execErr)
-		}
-		n, rowsErr := res.RowsAffected()
-		if rowsErr != nil {
-			return false, false, fmt.Errorf("read TOTP step result: %w", rowsErr)
-		}
-		usedTOTP = n == 1
-	}
-	if !usedTemp && !usedTOTP {
-		return false, false, nil
-	}
-	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-		return false, false, fmt.Errorf("commit TOTP login transaction: %w", err)
-	}
-	committed = true
-	return usedTemp, usedTOTP, nil
-}
-
 func (s *Store) GetUserTotpResetRequired(userID string) bool {
 	var req int
 	_ = s.DB.QueryRow(`SELECT COALESCE(totp_reset_required, 0) FROM users WHERE user_id = ?`, userID).Scan(&req)
@@ -3960,7 +3876,7 @@ func (s *Store) GetUserTotpResetRequired(userID string) bool {
 }
 
 func (s *Store) UpdateUserTotpSecret(userID, secret string) error {
-	_, err := s.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 1, totp_reset_required = 0, temp_totp_code = '', temp_totp_expires_at = 0 WHERE user_id = ?`, secret, userID)
+	_, err := s.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 1, totp_reset_required = 0, temp_totp_code = '', temp_totp_expires_at = 0, temp_totp_issued_at = 0 WHERE user_id = ?`, secret, userID)
 	return err
 }
 
