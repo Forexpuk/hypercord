@@ -1,14 +1,13 @@
 # HyperCord authors
 
-The project has two equal co-authors who are distinct individuals, not aliases or alternate accounts for the same person:
+- Forexpuk — https://github.com/Forexpuk
+- nexxrt — https://github.com/nexxrt
 
-- **nexxrt** — GitHub: https://github.com/nexxrt
-- **Forexpuk** — GitHub: https://github.com/Forexpuk
+Both are equal project co-authors and distinct individuals. Project-wide
+licence changes require their express written agreement and authority from
+all affected rights holders. Neither may unilaterally change the project's
+licence or grant rights belonging to another person.
 
-Neither co-author is subordinate to the other. This list records project authorship and the approval rule for project-wide licensing decisions. It does not transfer copyright or claim ownership of third-party material or every individual contribution. Ownership of each contribution remains subject to applicable law and any separate agreement.
-
-Each author retains the rights they own. Under the proposed [Founders Agreement](FOUNDERS_AGREEMENT.md), both would receive equal, separate reciprocal rights in expressly admitted Covered Common Material, effective without requiring a separation or further consent. Independent product rights and revenue are distinct from official project governance. Either Founder may withdraw unilaterally without losing vested rights; qualifying product business transfers require no further consent under the expressly accepted grant. No such grant is effective while the agreement remains unsigned. See [GOVERNANCE.md](GOVERNANCE.md). Contributors retain copyright in their own contributions unless a separate written agreement states otherwise.
-
-Except for exercise of separate founder grants under Section 16, a project-wide commercial licence, a replacement or amendment of the project-wide licence, or a transfer or exclusive licensing of project-wide intellectual property requires written approval from both co-authors and any additional rights holders whose permission is required.
-
-This file does not establish trademark registration or determine the legal owner of any particular mark. See LICENSE and TRADEMARKS.md.
+Copyright ownership of individual contributions remains with their respective
+rights holders, subject to applicable law and valid agreements. This file does
+not establish ownership of all contributions or trademarks.

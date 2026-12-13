@@ -611,6 +611,7 @@ CREATE TABLE IF NOT EXISTS module_secrets (
 		{"users", "bundle_version", "INTEGER NOT NULL DEFAULT 1"},
 		{"users", "bundle_revision", "INTEGER NOT NULL DEFAULT 1"},
 		{"users", "temp_totp_code", "TEXT NOT NULL DEFAULT ''"},
+		{"users", "temp_totp_expires_at", "INTEGER NOT NULL DEFAULT 0"},
 		{"users", "totp_reset_required", "INTEGER NOT NULL DEFAULT 0"},
 		{"users", "presence_status", "TEXT NOT NULL DEFAULT 'online'"},
 		{"users", "is_bot", "INTEGER NOT NULL DEFAULT 0"},
@@ -3823,19 +3824,97 @@ func (s *Store) ListPushTokens() ([]PushToken, error) {
 	return out, nil
 }
 
+// DefaultTempTotpCodeTTL bounds how long an administrator-issued temporary TOTP reset code stays valid.
+const DefaultTempTotpCodeTTL = 15 * time.Minute
+
 func (s *Store) SetTempTotpCode(userID, code string) error {
-	_, err := s.DB.Exec(`UPDATE users SET temp_totp_code = ?, totp_reset_required = 1 WHERE user_id = ?`, code, userID)
-	return err
+	return s.SetTempTotpCodeWithExpiry(userID, code, time.Now().Add(DefaultTempTotpCodeTTL).Unix())
+}
+
+func (s *Store) SetTempTotpCodeWithExpiry(userID, code string, expiresAt int64) error {
+	if userID == "" || code == "" || expiresAt <= 0 {
+		return fmt.Errorf("invalid temporary totp parameters")
+	}
+	res, err := s.DB.Exec(
+		`UPDATE users SET temp_totp_code = ?, temp_totp_expires_at = ?, totp_reset_required = 1 WHERE user_id = ? AND disabled = 0 AND is_bot = 0`,
+		code, expiresAt, userID,
+	)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) ConsumeTempTotpCode(userID, code string) bool {
-	var stored string
-	var req int
-	err := s.DB.QueryRow(`SELECT COALESCE(temp_totp_code, ''), COALESCE(totp_reset_required, 0) FROM users WHERE user_id = ?`, userID).Scan(&stored, &req)
-	if err != nil || req == 0 || stored == "" || stored != code {
+	return s.consumeTempTotpCodeWithClock(userID, code, func() int64 { return time.Now().Unix() })
+}
+
+// ConsumeTempTotpCodeAt preserves an explicit clock for expiry-boundary tests.
+func (s *Store) ConsumeTempTotpCodeAt(userID, code string, now int64) bool {
+	return s.consumeTempTotpCodeWithClock(userID, code, func() int64 { return now })
+}
+
+// consumeTempTotpCodeWithClock obtains SQLite's write reservation before it
+// samples time. A plain UPDATE can wait for another writer after the caller has
+// already sampled time, accidentally accepting a code that expired during the
+// lock wait. BEGIN IMMEDIATE makes the expiry check and single-use update one
+// protected operation.
+func (s *Store) consumeTempTotpCodeWithClock(userID, code string, clock func() int64) bool {
+	if userID == "" || code == "" || clock == nil {
 		return false
 	}
-	_, _ = s.DB.Exec(`UPDATE users SET temp_totp_code = '' WHERE user_id = ?`, userID)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return false
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	now := clock()
+	if now <= 0 {
+		return false
+	}
+	res, err := conn.ExecContext(ctx,
+		`UPDATE users
+		 SET temp_totp_code = '', temp_totp_expires_at = 0
+		 WHERE user_id = ?
+		   AND disabled = 0
+		   AND is_bot = 0
+		   AND totp_reset_required = 1
+		   AND temp_totp_code != ''
+		   AND temp_totp_code = ?
+		   AND temp_totp_expires_at > 0
+		   AND temp_totp_expires_at >= ?`,
+		userID, code, now,
+	)
+	if err != nil {
+		return false
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n != 1 {
+		return false
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return false
+	}
+	committed = true
 	return true
 }
 
@@ -3846,7 +3925,7 @@ func (s *Store) GetUserTotpResetRequired(userID string) bool {
 }
 
 func (s *Store) UpdateUserTotpSecret(userID, secret string) error {
-	_, err := s.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 1, totp_reset_required = 0, temp_totp_code = '' WHERE user_id = ?`, secret, userID)
+	_, err := s.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 1, totp_reset_required = 0, temp_totp_code = '', temp_totp_expires_at = 0 WHERE user_id = ?`, secret, userID)
 	return err
 }
 
