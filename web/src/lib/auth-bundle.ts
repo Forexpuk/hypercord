@@ -75,6 +75,13 @@ async function ensureAccountKeyRecord(
   await pinVerifiedAccountKeyRecord(userId, authPub, identityPub, pqcPub, generation, trustStorage, userId, trustLockManager);
 }
 
+function requireBundleRevisionGeneration(value: unknown): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{32}$/.test(value)) {
+    throw new Error("Server returned an invalid encrypted bundle restore generation.");
+  }
+  return value;
+}
+
 /** Unlock v2 bundles locally and migrate v1 accounts before exposing a session. */
 export async function unlockLoginBundle(
   response: Record<string, unknown>,
@@ -84,11 +91,12 @@ export async function unlockLoginBundle(
   apiFetch: AuthApiFetch,
   trustStorage?: Storage,
   trustLockManager?: AccountKeyPinLockManager,
-): Promise<{ bundle: UserKeyBundle; bundleVersion: number; bundleRevision: number; kekB64: string }> {
+): Promise<{ bundle: UserKeyBundle; bundleVersion: number; bundleRevision: number; bundleRevisionGeneration: string; kekB64: string }> {
   const sessionToken = typeof response.session_token === "string" ? response.session_token : "";
   try {
     const bundleVersion = Number(response.bundle_version || 1);
     const sourceBundleRevision = Number(response.bundle_revision ?? 1);
+    const sourceBundleRevisionGeneration = requireBundleRevisionGeneration(response.bundle_revision_generation);
     if (!Number.isSafeInteger(sourceBundleRevision) || sourceBundleRevision < 1) {
       throw new Error("Server returned an invalid encrypted bundle revision.");
     }
@@ -98,7 +106,7 @@ export async function unlockLoginBundle(
       try {
         const bundle = decryptBundle(String(response.enc_key_bundle || ""), kek);
         await ensureAccountKeyRecord(String(response.user_id || ""), sessionToken, bundle, apiFetch, trustStorage, trustLockManager);
-        return { bundle, bundleVersion, bundleRevision: sourceBundleRevision, kekB64: b64uEncode(kek) };
+        return { bundle, bundleVersion, bundleRevision: sourceBundleRevision, bundleRevisionGeneration: sourceBundleRevisionGeneration, kekB64: b64uEncode(kek) };
       } finally {
         kek.fill(0);
       }
@@ -125,13 +133,17 @@ export async function unlockLoginBundle(
         bundle_version: 2,
         kdf_salt: kdfSaltB64,
         expected_bundle_revision: sourceBundleRevision,
+        expected_bundle_revision_generation: sourceBundleRevisionGeneration,
       };
       // Probe the authenticated CAS contract before sending any mutation. An
       // older application image may ignore unknown JSON fields and accept a
       // stale write; its missing snapshot capability must fail closed first.
       const initialState = await apiFetch("/api/users/me/bundle", {}, sessionToken);
-      if (initialState.bundle_cas_version !== 1) {
+      if (initialState.bundle_cas_version !== 2) {
         throw new Error("The server does not advertise authenticated bundle CAS; refusing legacy bundle migration.");
+      }
+      if (initialState.bundle_revision_generation !== sourceBundleRevisionGeneration) {
+        throw new Error("The encrypted bundle restore generation changed after login; sign in again before migrating it.");
       }
       if (
         Number(initialState.bundle_version) !== 1 ||
@@ -147,7 +159,7 @@ export async function unlockLoginBundle(
           body: JSON.stringify(migrationBody),
         }, sessionToken);
         const returnedRevision = Number(migrated?.bundle_revision);
-        if (!Number.isSafeInteger(returnedRevision) || returnedRevision <= sourceBundleRevision) {
+        if (migrated?.bundle_revision_generation !== sourceBundleRevisionGeneration || !Number.isSafeInteger(returnedRevision) || returnedRevision <= sourceBundleRevision) {
           throw new Error("Server returned a non-advancing bundle revision after migration.");
         }
         bundleRevision = returnedRevision;
@@ -157,7 +169,7 @@ export async function unlockLoginBundle(
         // snapshot using the same KEK, preserving those later writes rather than
         // requiring byte-for-byte equality with this migration ciphertext.
         const state = await apiFetch("/api/users/me/bundle", {}, sessionToken);
-        if (state.bundle_cas_version !== 1 || Number(state.bundle_version) !== 2 || state.kdf_salt !== kdfSaltB64) throw migrationError;
+        if (state.bundle_cas_version !== 2 || Number(state.bundle_version) !== 2 || state.kdf_salt !== kdfSaltB64 || state.bundle_revision_generation !== sourceBundleRevisionGeneration) throw migrationError;
         const latestBundle = decryptBundle(String(state.enc_key_bundle || ""), kek);
         if (
           b64uEncode(authPublicKey(latestBundle)) !== b64uEncode(authPublicKey(bundle)) ||
@@ -174,7 +186,7 @@ export async function unlockLoginBundle(
         bundleRevision = reconciledRevision;
       }
       await ensureAccountKeyRecord(String(response.user_id || ""), sessionToken, bundle, apiFetch, trustStorage, trustLockManager);
-      return { bundle, bundleVersion: 2, bundleRevision, kekB64: b64uEncode(kek) };
+      return { bundle, bundleVersion: 2, bundleRevision, bundleRevisionGeneration: sourceBundleRevisionGeneration, kekB64: b64uEncode(kek) };
     } finally {
       kek.fill(0);
     }

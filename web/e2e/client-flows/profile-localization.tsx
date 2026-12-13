@@ -10,7 +10,12 @@ export async function runProfileLocalizationFlow(): Promise<string[]> {
   const host = document.createElement("section");
   document.body.appendChild(host);
   const root = createRoot(host);
-  const session: SessionData = {token:"fixture",userId:"fixture",username:"fixture",role:"member",deviceId:"fixture",kekB64:"",bundleVersion:1,bundleRevision:1,bundle:{v:1,auth_seed:"",identity_seed:"",room_keys:{}}};
+  const session: SessionData = {
+    token: "fixture", userId: "fixture", username: "fixture", role: "member", deviceId: "fixture",
+    kekB64: "", bundleVersion: 1, bundleRevision: 1,
+    bundleRevisionGeneration: "0123456789abcdef0123456789abcdef",
+    bundle: { v: 1, auth_seed: "", identity_seed: "", room_keys: {} },
+  };
   const member: Member = {user_id:"fixture",username:"fixture",display_name:"Исходное имя",bio:"Исходный текст",avatar_color:"#112233",avatar_url:"",role:"member",identity_pubkey:"",status_text:"Исходный статус",status_color:"#334455",online:true,online_device_ids:[]};
   const catalogs = {ja: {"dialogs.profile.title":"プロフィール", "dialogs.profile.close":"プロフィールを閉じる", "dialogs.profile.presence.dnd":"取り込み中", "dialogs.profile.name":"表示名", "dialogs.profile.bio.placeholder":"自己紹介", "dialogs.profile.saving":"保存中…"}};
   let choose:(locale:string)=>void=()=>{};

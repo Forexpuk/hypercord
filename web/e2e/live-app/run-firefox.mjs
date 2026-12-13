@@ -616,6 +616,8 @@ try {
   assert.equal(await evaluate("return document.querySelector('[data-testid=\"security-v2-panel\"]')?.innerText.includes('зарегистрирован')===true"),true,"PQC registration UI did not report success");
   await click('[data-testid="settings-dialog-close-btn"]');
   checks.push("Firefox client reconciles a committed PQC enrollment after its HTTP response is dropped, then pins the signed generation-2 record");
+  // Capture the primary baseline before creating or redeeming the peer invite.
+  const primaryBundleWriteCountBeforeJoin = Number((await sessionFor(primary))?.bundleWriteCount || 0);
   const inviteResponse=await fetch(new URL("/api/invites",base),{
     method:"POST",headers:{authorization:"Bearer "+token},signal:AbortSignal.timeout(5000),
   });
@@ -625,6 +627,9 @@ try {
   const peer=await createBrowser();
   activeBrowser=peer;
   assert.equal(await sessionFor(peer),null,"peer profile inherited primary session");
+  // The new profile starts with zero writes. Capture before signup/first auth,
+  // so its own initial writes cannot be mistaken for post-join room-key sync.
+  const peerBundleWriteCountBeforeJoin = Number((await sessionFor(peer))?.bundleWriteCount || 0);
   await clickText("Инвайт");
   await type('input[placeholder="HC-XXXX-XXXX"]',invite);
   await type('input[autocomplete="username"]',"browser-e2e-peer");
@@ -640,8 +645,6 @@ try {
   assert.ok(peerToken!==token,"peer token equals primary token");
   assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"peer session not accepted");
   checks.push("independent invited Firefox account enrolled and authenticated");
-  const primaryBundleWriteCountBeforeJoin = Number((await sessionFor(primary))?.bundleWriteCount || 0);
-  const peerBundleWriteCountBeforeJoin = Number((await sessionFor(peer))?.bundleWriteCount || 0);
   const latestEpoch=async()=>{
     const session=await sessionFor(activeBrowser);
     if(!session) return 0;

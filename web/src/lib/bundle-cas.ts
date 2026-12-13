@@ -3,13 +3,15 @@ import type { UserKeyBundle } from "./crypto";
 export interface BundleCASnapshot {
   bundle: UserKeyBundle;
   revision: number;
+  generation: string;
 }
 
 export interface PersistBundleCASOptions {
   baseBundle: UserKeyBundle;
   candidateBundle: UserKeyBundle;
   baseRevision: number;
-  save: (bundle: UserKeyBundle, expectedRevision: number) => Promise<number>;
+  baseGeneration: string;
+  save: (bundle: UserKeyBundle, expectedRevision: number, expectedGeneration: string) => Promise<number>;
   readLatest: () => Promise<BundleCASnapshot>;
   maxAttempts?: number;
 }
@@ -33,6 +35,12 @@ export function shouldInstallBundleRevision(currentRevision: number, incomingRev
   return Number.isSafeInteger(incomingRevision) && incomingRevision > currentRevision;
 }
 
+export function preservesRoomKeys(required: UserKeyBundle, candidate: UserKeyBundle): boolean {
+  return Object.entries(required.room_keys).every(
+    ([epoch, key]) => Object.hasOwn(candidate.room_keys, epoch) && candidate.room_keys[epoch] === key,
+  );
+}
+
 export function mergeRoomKeyDelta(
   base: UserKeyBundle,
   candidate: UserKeyBundle,
@@ -42,10 +50,8 @@ export function mergeRoomKeyDelta(
     throw new Error("A room-key update cannot modify account key material or bundle format.");
   }
 
-  for (const [epoch, key] of Object.entries(base.room_keys)) {
-    if (!Object.hasOwn(candidate.room_keys, epoch) || candidate.room_keys[epoch] !== key) {
-      throw new Error(`A room-key update cannot remove or replace existing epoch ${epoch}.`);
-    }
+  if (!preservesRoomKeys(base, candidate)) {
+    throw new Error("A room-key update cannot remove or replace existing epochs.");
   }
 
   if (
@@ -56,10 +62,8 @@ export function mergeRoomKeyDelta(
   ) {
     throw new Error("The latest encrypted bundle contains changed account key material; re-authenticate before syncing room keys.");
   }
-  for (const [epoch, key] of Object.entries(base.room_keys)) {
-    if (!Object.hasOwn(latest.room_keys, epoch) || latest.room_keys[epoch] !== key) {
-      throw new Error(`The latest encrypted bundle removed or replaced existing epoch ${epoch}; refusing to overwrite it.`);
-    }
+  if (!preservesRoomKeys(base, latest)) {
+    throw new Error("The latest encrypted bundle removed or replaced an existing epoch; refusing to overwrite it.");
   }
 
   const roomKeys = { ...latest.room_keys };
@@ -93,12 +97,16 @@ export async function persistBundleWithCAS({
   baseBundle,
   candidateBundle,
   baseRevision,
+  baseGeneration,
   save,
   readLatest,
   maxAttempts = 3,
 }: PersistBundleCASOptions): Promise<BundleCASnapshot> {
   if (!Number.isSafeInteger(baseRevision) || baseRevision < 1) {
     throw new Error("Invalid encrypted bundle revision for compare-and-set.");
+  }
+  if (!/^[0-9a-f]{32}$/.test(baseGeneration)) {
+    throw new Error("Invalid encrypted bundle restore generation for compare-and-set.");
   }
   if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 5) {
     throw new Error("Invalid encrypted bundle CAS retry limit.");
@@ -111,6 +119,9 @@ export async function persistBundleWithCAS({
   if (!Number.isSafeInteger(initialLatest.revision) || initialLatest.revision < baseRevision) {
     throw new Error("Server returned a stale encrypted bundle snapshot before CAS write.");
   }
+  if (initialLatest.generation !== baseGeneration) {
+    throw new Error("The encrypted bundle restore generation changed; re-authenticate before writing key material.");
+  }
   const initialMerge = mergeRoomKeyDelta(baseBundle, candidateBundle, initialLatest.bundle);
   if (!initialMerge.changed) return initialLatest;
 
@@ -119,11 +130,11 @@ export async function persistBundleWithCAS({
   let lastError: unknown;
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     try {
-      const revision = await save(candidate, expectedRevision);
+      const revision = await save(candidate, expectedRevision, baseGeneration);
       if (!Number.isSafeInteger(revision) || revision <= expectedRevision) {
         throw new Error("Server returned a non-advancing encrypted bundle revision.");
       }
-      return { bundle: candidate, revision };
+      return { bundle: candidate, revision, generation: baseGeneration };
     } catch (error) {
       if (!shouldReconcileBundleWriteError(error)) throw error;
       lastError = error;
@@ -131,7 +142,13 @@ export async function persistBundleWithCAS({
       if (!Number.isSafeInteger(latest.revision) || latest.revision < expectedRevision) {
         throw new Error("Server returned a stale encrypted bundle snapshot during CAS reconciliation.");
       }
-      const merged = mergeRoomKeyDelta(baseBundle, candidate, latest.bundle);
+      if (latest.generation !== baseGeneration) {
+        throw new Error("The encrypted bundle restore generation changed during CAS reconciliation; re-authenticate before writing key material.");
+      }
+      // Always reapply the original room-key delta. The merged candidate may
+      // already contain a concurrently enrolled ML-KEM seed from latest and
+      // is therefore not a valid delta relative to baseBundle.
+      const merged = mergeRoomKeyDelta(baseBundle, candidateBundle, latest.bundle);
       if (!merged.changed) return latest;
       candidate = merged.bundle;
       expectedRevision = latest.revision;

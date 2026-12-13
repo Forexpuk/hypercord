@@ -72,6 +72,8 @@ function makeAccountKeyRecordAPI(
   return { apiFetch, state };
 }
 
+const BUNDLE_GENERATION = "0123456789abcdef0123456789abcdef";
+
 describe("server-blind login bundle handling", () => {
   it("migrates a legacy v1 bundle and bootstraps its signed account key record", async () => {
     const bundle = generateBundle(randomBytes(32));
@@ -82,6 +84,7 @@ describe("server-blind login bundle handling", () => {
       session_token: "session-token",
       bundle_version: 1,
       bundle_revision: 1,
+      bundle_revision_generation: BUNDLE_GENERATION,
       enc_key_bundle: encryptBundle(bundle, legacySyncKey),
       sync_key: b64uEncode(legacySyncKey),
     };
@@ -91,11 +94,12 @@ describe("server-blind login bundle handling", () => {
     const apiFetch = vi.fn(async (path: string, opts?: RequestInit, token?: string) => {
       if (path === "/api/users/me/bundle" && (!opts?.method || opts.method === "GET")) {
         expect(token).toBe("session-token");
-        if (Object.keys(committedState).length > 0) return { bundle_cas_version: 1, ...committedState };
+        if (Object.keys(committedState).length > 0) return { bundle_cas_version: 2, ...committedState };
         return {
-          bundle_cas_version: 1,
+          bundle_cas_version: 2,
           bundle_version: 1,
           bundle_revision: 1,
+          bundle_revision_generation: BUNDLE_GENERATION,
           enc_key_bundle: response.enc_key_bundle,
         };
       }
@@ -117,7 +121,8 @@ describe("server-blind login bundle handling", () => {
           kdf_salt: body.kdf_salt,
           enc_key_bundle: encryptBundle(concurrentBundle, migrationKek),
           bundle_revision: 3,
-          bundle_cas_version: 1,
+          bundle_revision_generation: BUNDLE_GENERATION,
+          bundle_cas_version: 2,
         };
         migrationKek.fill(0);
         // Simulate a lost migration response followed by another device's
@@ -140,6 +145,7 @@ describe("server-blind login bundle handling", () => {
 
     expect(unlocked.bundleVersion).toBe(2);
     expect(unlocked.bundleRevision).toBe(3);
+    expect(unlocked.bundleRevisionGeneration).toBe(BUNDLE_GENERATION);
     expect(unlocked.bundle).toEqual({
       ...bundle,
       room_keys: { ...bundle.room_keys, "2": "concurrent-room-key" },
@@ -147,7 +153,7 @@ describe("server-blind login bundle handling", () => {
     const migration = migrations[0];
     expect(migration).not.toHaveProperty("password");
     expect(migration).not.toHaveProperty("sync_key");
-    expect(migration).toMatchObject({ bundle_version: 2, expected_bundle_revision: 1 });
+    expect(migration).toMatchObject({ bundle_version: 2, expected_bundle_revision: 1, expected_bundle_revision_generation: BUNDLE_GENERATION });
     expect(typeof migration.kdf_salt).toBe("string");
     expect(typeof migration.enc_key_bundle).toBe("string");
     expect(decryptBundle(String(migration.enc_key_bundle), b64uDecode(unlocked.kekB64))).toEqual(bundle);
@@ -164,6 +170,7 @@ describe("server-blind login bundle handling", () => {
       session_token: "old-server-session",
       bundle_version: 1,
       bundle_revision: 1,
+      bundle_revision_generation: BUNDLE_GENERATION,
       enc_key_bundle: encryptBundle(bundle, legacySyncKey),
       sync_key: b64uEncode(legacySyncKey),
     };
@@ -187,6 +194,46 @@ describe("server-blind login bundle handling", () => {
     expect(apiFetch.mock.calls.some(([path, opts]) => path === "/api/users/me/bundle" && opts?.method === "PUT")).toBe(false);
   });
 
+  it("refuses legacy migration when the restore generation changed after login", async () => {
+    const bundle = generateBundle(randomBytes(32));
+    const legacySyncKey = randomBytes(32);
+    const response = {
+      user_id: "alice-restored-id",
+      session_token: "restored-session",
+      bundle_version: 1,
+      bundle_revision: 4,
+      bundle_revision_generation: BUNDLE_GENERATION,
+      enc_key_bundle: encryptBundle(bundle, legacySyncKey),
+      sync_key: b64uEncode(legacySyncKey),
+    };
+    const apiFetch = vi.fn(async (path: string, opts?: RequestInit) => {
+      if (path === "/api/users/me/bundle" && (!opts?.method || opts.method === "GET")) {
+        return {
+          bundle_cas_version: 2,
+          bundle_version: 1,
+          bundle_revision: 4,
+          bundle_revision_generation: "fedcba9876543210fedcba9876543210",
+          enc_key_bundle: response.enc_key_bundle,
+        };
+      }
+      if (path === "/api/auth/logout") return { ok: true };
+      throw new Error(`unexpected API call: ${path}`);
+    });
+
+    await expect(unlockLoginBundle(
+      response,
+      "alice",
+      "correct horse battery staple",
+      "correct horse battery staple",
+      apiFetch,
+      memoryStorage(),
+      testLockManager(),
+    )).rejects.toThrow(/restore generation changed/);
+
+    expect(apiFetch.mock.calls.some(([path, opts]) => path === "/api/users/me/bundle" && opts?.method === "PUT")).toBe(false);
+    expect(apiFetch).toHaveBeenCalledWith("/api/auth/logout", { method: "POST" }, "restored-session");
+  });
+
   it("unlocks a v2 bundle locally and verifies its account key record", async () => {
     const salt = randomBytes(16);
     const bundle = generateBundle(randomBytes(32));
@@ -198,6 +245,7 @@ describe("server-blind login bundle handling", () => {
       session_token: "v2-session",
       bundle_version: 2,
       bundle_revision: 7,
+      bundle_revision_generation: BUNDLE_GENERATION,
       kdf_salt: b64uEncode(salt),
       enc_key_bundle: encryptBundle(bundle, kek),
     };
@@ -214,6 +262,7 @@ describe("server-blind login bundle handling", () => {
     );
     expect(unlocked.bundleVersion).toBe(2);
     expect(unlocked.bundleRevision).toBe(7);
+    expect(unlocked.bundleRevisionGeneration).toBe(BUNDLE_GENERATION);
     expect(unlocked.bundle).toEqual(bundle);
     expect(state.key_generation).toBe(1);
     expect(apiFetch).toHaveBeenCalledTimes(3);
@@ -231,6 +280,7 @@ describe("server-blind login bundle handling", () => {
       user_id: userId,
       session_token: "legacy-pqc-session",
       bundle_version: 2,
+      bundle_revision_generation: BUNDLE_GENERATION,
       kdf_salt: b64uEncode(salt),
       enc_key_bundle: encryptBundle(bundle, kek),
     };
@@ -262,6 +312,7 @@ describe("server-blind login bundle handling", () => {
       user_id: "alice-id",
       session_token: "wrong-password-session",
       bundle_version: 2,
+      bundle_revision_generation: BUNDLE_GENERATION,
       kdf_salt: b64uEncode(salt),
       enc_key_bundle: encryptBundle(bundle, correctKek),
     };
@@ -283,6 +334,7 @@ describe("server-blind login bundle handling", () => {
       user_id: "alice-id",
       session_token: "mismatch-session",
       bundle_version: 2,
+      bundle_revision_generation: BUNDLE_GENERATION,
       kdf_salt: b64uEncode(salt),
       enc_key_bundle: encryptBundle(bundle, kek),
     };

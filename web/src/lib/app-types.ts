@@ -45,6 +45,7 @@ export interface SessionData {
   kekB64: string;
   bundleVersion: number;
   bundleRevision: number;
+  bundleRevisionGeneration: string;
   bundle: UserKeyBundle;
 }
 

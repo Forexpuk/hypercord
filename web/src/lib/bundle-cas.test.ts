@@ -5,7 +5,10 @@ import {
   persistBundleWithCAS,
   shouldInstallBundleRevision,
   shouldReconcileBundleWriteError,
+  preservesRoomKeys,
 } from "./bundle-cas";
+
+const GENERATION = "0123456789abcdef0123456789abcdef";
 
 function bundle(roomKeys: Record<string, string> = {}, mlkemSeed?: string): UserKeyBundle {
   return {
@@ -58,8 +61,8 @@ describe("encrypted bundle CAS reconciliation", () => {
   it("recovers a committed write when the HTTP response is lost without issuing a duplicate write", async () => {
     const base = bundle({ "1": "epoch-one" });
     const candidate = bundle({ "1": "epoch-one", "2": "epoch-two" });
-    const initial = { bundle: base, revision: 1 };
-    const committed = { bundle: candidate, revision: 2 };
+    const initial = { bundle: base, revision: 1, generation: GENERATION };
+    const committed = { bundle: candidate, revision: 2, generation: GENERATION };
     const save = vi.fn(async () => {
       throw new TypeError("network connection closed after commit");
     });
@@ -71,6 +74,7 @@ describe("encrypted bundle CAS reconciliation", () => {
       baseBundle: base,
       candidateBundle: candidate,
       baseRevision: 1,
+      baseGeneration: GENERATION,
       save,
       readLatest,
     });
@@ -83,23 +87,24 @@ describe("encrypted bundle CAS reconciliation", () => {
   it("retries an ambiguous pre-commit failure against the latest revision", async () => {
     const base = bundle({ "1": "epoch-one" });
     const candidate = bundle({ "1": "epoch-one", "2": "epoch-two" });
-    const saved = { bundle: candidate, revision: 2 };
+    const saved = { bundle: candidate, revision: 2, generation: GENERATION };
     const save = vi.fn()
       .mockRejectedValueOnce(new TypeError("connection lost before commit"))
       .mockResolvedValueOnce(2);
-    const readLatest = vi.fn().mockResolvedValue({ bundle: base, revision: 1 });
+    const readLatest = vi.fn().mockResolvedValue({ bundle: base, revision: 1, generation: GENERATION });
 
     const result = await persistBundleWithCAS({
       baseBundle: base,
       candidateBundle: candidate,
       baseRevision: 1,
+      baseGeneration: GENERATION,
       save,
       readLatest,
     });
 
     expect(result).toEqual(saved);
-    expect(save).toHaveBeenNthCalledWith(1, candidate, 1);
-    expect(save).toHaveBeenNthCalledWith(2, candidate, 1);
+    expect(save).toHaveBeenNthCalledWith(1, candidate, 1, GENERATION);
+    expect(save).toHaveBeenNthCalledWith(2, candidate, 1, GENERATION);
   });
 
   it("rebases a 409 and retries once using the authenticated latest revision", async () => {
@@ -110,13 +115,14 @@ describe("encrypted bundle CAS reconciliation", () => {
       .mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409 }))
       .mockResolvedValueOnce(3);
     const readLatest = vi.fn()
-      .mockResolvedValueOnce({ bundle: base, revision: 1 })
-      .mockResolvedValueOnce({ bundle: latest, revision: 2 });
+      .mockResolvedValueOnce({ bundle: base, revision: 1, generation: GENERATION })
+      .mockResolvedValueOnce({ bundle: latest, revision: 2, generation: GENERATION });
 
     const result = await persistBundleWithCAS({
       baseBundle: base,
       candidateBundle: candidate,
       baseRevision: 1,
+      baseGeneration: GENERATION,
       save,
       readLatest,
     });
@@ -125,22 +131,25 @@ describe("encrypted bundle CAS reconciliation", () => {
       "1": "epoch-one",
       "2": "epoch-two",
       "3": "epoch-three",
-    }, "concurrent-seed"), revision: 3 });
-    expect(save).toHaveBeenNthCalledWith(2, result.bundle, 2);
+    }, "concurrent-seed"), revision: 3, generation: GENERATION });
+    expect(save).toHaveBeenNthCalledWith(1, candidate, 1, GENERATION);
+    expect(save).toHaveBeenNthCalledWith(2, result.bundle, 2, GENERATION);
   });
 
   it("preserves concurrent room-key writes from two devices with the same starting snapshot", async () => {
     const base = bundle({ "1": "epoch-one" });
-    let server = { bundle: base, revision: 1 };
+    let server = { bundle: base, revision: 1, generation: GENERATION };
     const writeFromDevice = (candidate: UserKeyBundle) => persistBundleWithCAS({
       baseBundle: base,
       candidateBundle: candidate,
       baseRevision: 1,
-      save: async (nextBundle, expectedRevision) => {
+      baseGeneration: GENERATION,
+      save: async (nextBundle, expectedRevision, expectedGeneration) => {
+        if (expectedGeneration !== server.generation) throw new Error("restore generation mismatch");
         if (expectedRevision !== server.revision) {
           throw Object.assign(new Error("stale device snapshot"), { status: 409 });
         }
-        server = { bundle: nextBundle, revision: server.revision + 1 };
+        server = { bundle: nextBundle, revision: server.revision + 1, generation: GENERATION };
         return server.revision;
       },
       readLatest: async () => server,
@@ -154,19 +163,77 @@ describe("encrypted bundle CAS reconciliation", () => {
     expect(server).toEqual({
       bundle: bundle({ "1": "epoch-one", "2": "epoch-two", "3": "epoch-three" }),
       revision: 3,
+      generation: GENERATION,
     });
     expect([deviceA.revision, deviceB.revision].sort()).toEqual([2, 3]);
+  });
+
+
+  it("reconciles a lost retry response after adopting a concurrent ML-KEM seed", async () => {
+    const base = bundle({ "1": "epoch-one" });
+    const candidate = bundle({ "1": "epoch-one", "2": "epoch-two" });
+    const afterConflict = bundle({ "1": "epoch-one", "3": "epoch-three" }, "concurrent-seed");
+    const committed = bundle({ "1": "epoch-one", "2": "epoch-two", "3": "epoch-three" }, "concurrent-seed");
+    const save = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error("conflict"), { status: 409 }))
+      .mockRejectedValueOnce(new TypeError("connection closed after retry commit"));
+    const readLatest = vi.fn()
+      .mockResolvedValueOnce({ bundle: base, revision: 1, generation: GENERATION })
+      .mockResolvedValueOnce({ bundle: afterConflict, revision: 2, generation: GENERATION })
+      .mockResolvedValueOnce({ bundle: committed, revision: 3, generation: GENERATION });
+
+    const result = await persistBundleWithCAS({
+      baseBundle: base,
+      candidateBundle: candidate,
+      baseRevision: 1,
+      baseGeneration: GENERATION,
+      save,
+      readLatest,
+    });
+
+    expect(result).toEqual({ bundle: committed, revision: 3, generation: GENERATION });
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save).toHaveBeenNthCalledWith(2, expect.objectContaining({ mlkem_seed: "concurrent-seed" }), 2, GENERATION);
+    expect(readLatest).toHaveBeenCalledTimes(3);
+  });
+
+  it("fails closed without writing when the server restore generation changed", async () => {
+    const base = bundle({ "1": "epoch-one" });
+    const save = vi.fn();
+    const readLatest = vi.fn().mockResolvedValue({
+      bundle: base,
+      revision: 1,
+      generation: "fedcba9876543210fedcba9876543210",
+    });
+
+    await expect(persistBundleWithCAS({
+      baseBundle: base,
+      candidateBundle: bundle({ "1": "epoch-one", "2": "epoch-two" }),
+      baseRevision: 1,
+      baseGeneration: GENERATION,
+      save,
+      readLatest,
+    })).rejects.toThrow(/restore generation changed/);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("detects whether a newer bundle preserves all accepted room keys", () => {
+    const accepted = bundle({ "1": "epoch-one", "2": "epoch-two" });
+    expect(preservesRoomKeys(accepted, bundle({ "1": "epoch-one", "2": "epoch-two", "3": "epoch-three" }))).toBe(true);
+    expect(preservesRoomKeys(accepted, bundle({ "1": "epoch-one" }))).toBe(false);
+    expect(preservesRoomKeys(accepted, bundle({ "1": "epoch-one", "2": "replaced" }))).toBe(false);
   });
 
   it("does not reconcile deterministic client errors", async () => {
     const base = bundle();
     const save = vi.fn().mockRejectedValue(Object.assign(new Error("invalid bundle"), { status: 400 }));
-    const readLatest = vi.fn().mockResolvedValue({ bundle: base, revision: 1 });
+    const readLatest = vi.fn().mockResolvedValue({ bundle: base, revision: 1, generation: GENERATION });
 
     await expect(persistBundleWithCAS({
       baseBundle: base,
       candidateBundle: bundle({ "1": "epoch-one" }),
       baseRevision: 1,
+      baseGeneration: GENERATION,
       save,
       readLatest,
     })).rejects.toThrow("invalid bundle");
@@ -183,6 +250,7 @@ describe("encrypted bundle CAS reconciliation", () => {
       baseBundle: base,
       candidateBundle: bundle({ "1": "epoch-one", "2": "epoch-two" }),
       baseRevision: 1,
+      baseGeneration: GENERATION,
       save,
       readLatest,
     })).rejects.toThrow("server does not advertise authenticated bundle CAS");
@@ -193,9 +261,9 @@ describe("encrypted bundle CAS reconciliation", () => {
     const base = bundle({ "1": "epoch-one", "2": "epoch-two" });
     const candidate = bundle({ "1": "epoch-one", "2": "epoch-two", "3": "epoch-three" });
     expect(() => mergeRoomKeyDelta(base, candidate, bundle({ "1": "changed", "2": "epoch-two" })))
-      .toThrow(/latest encrypted bundle removed or replaced existing epoch 1/);
+      .toThrow(/latest encrypted bundle removed or replaced an existing epoch/);
     expect(() => mergeRoomKeyDelta(base, candidate, bundle({ "2": "epoch-two" })))
-      .toThrow(/latest encrypted bundle removed or replaced existing epoch 1/);
+      .toThrow(/latest encrypted bundle removed or replaced an existing epoch/);
   });
 
   it("classifies only conflicts, retryable responses and transport failures as ambiguous", () => {

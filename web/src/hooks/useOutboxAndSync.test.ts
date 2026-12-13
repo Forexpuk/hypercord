@@ -138,6 +138,7 @@ describe("useOutboxAndSync session-bound restoration", () => {
       kekB64: b64uEncode(new Uint8Array(32).fill(7)),
       bundleVersion: 2,
       bundleRevision: 2,
+      bundleRevisionGeneration: "0123456789abcdef0123456789abcdef",
       bundle: {
         v: 2,
         auth_seed: b64uEncode(new Uint8Array(32).fill(3)),
