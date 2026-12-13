@@ -176,6 +176,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/room/members", s.requireAuth(s.handleListMembers))
 	mux.HandleFunc("GET /api/room/keys", s.requireAuth(s.handleGetRoomKeys))
 	mux.HandleFunc("POST /api/room/keys", s.requireAuth(s.handleSaveRoomKeys))
+	mux.HandleFunc("GET /api/users/me/bundle", s.requireAuth(s.handleGetMyBundle))
 	mux.HandleFunc("PUT /api/users/me/bundle", s.requireAuth(s.handleUpdateBundle))
 	mux.HandleFunc("GET /api/users/me/key-record", s.requireAuth(s.handleGetMyAccountKeyRecord))
 	mux.HandleFunc("PUT /api/users/me/key-record", s.requireAuth(s.handleSetMyAccountKeyRecord))

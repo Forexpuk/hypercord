@@ -375,16 +375,18 @@ func (s *Server) handleVerifyTotp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	response := map[string]any{
-		"user_id":             u.UserID,
-		"username":            u.Username,
-		"role":                u.Role,
-		"device_id":           req.DeviceID,
-		"session_token":       rawTok,
-		"expires_at":          result.ExpiresAt,
-		"enc_key_bundle":      u.EncKeyBundle,
-		"kdf_salt":            u.KdfSalt,
-		"bundle_version":      u.BundleVersion,
-		"totp_reset_required": result.UsedTemp || result.TotpResetRequired,
+		"user_id":                    u.UserID,
+		"username":                   u.Username,
+		"role":                       u.Role,
+		"device_id":                  req.DeviceID,
+		"session_token":              rawTok,
+		"expires_at":                 result.ExpiresAt,
+		"enc_key_bundle":             u.EncKeyBundle,
+		"kdf_salt":                   u.KdfSalt,
+		"bundle_version":             u.BundleVersion,
+		"bundle_revision":            u.BundleRevision,
+		"bundle_revision_generation": u.BundleRevisionGeneration,
+		"totp_reset_required":        result.UsedTemp || result.TotpResetRequired,
 	}
 	if u.BundleVersion < 2 {
 		response["sync_key"] = u.SyncKey
@@ -480,16 +482,18 @@ func (s *Server) handleLoginTotp(w http.ResponseWriter, r *http.Request) {
 	s.auth.ClearAccountFailures(u.Username)
 
 	response := map[string]any{
-		"user_id":             u.UserID,
-		"username":            u.Username,
-		"role":                u.Role,
-		"device_id":           req.DeviceID,
-		"session_token":       rawTok,
-		"expires_at":          result.ExpiresAt,
-		"enc_key_bundle":      u.EncKeyBundle,
-		"kdf_salt":            u.KdfSalt,
-		"bundle_version":      u.BundleVersion,
-		"totp_reset_required": result.UsedTemp || result.TotpResetRequired,
+		"user_id":                    u.UserID,
+		"username":                   u.Username,
+		"role":                       u.Role,
+		"device_id":                  req.DeviceID,
+		"session_token":              rawTok,
+		"expires_at":                 result.ExpiresAt,
+		"enc_key_bundle":             u.EncKeyBundle,
+		"kdf_salt":                   u.KdfSalt,
+		"bundle_version":             u.BundleVersion,
+		"bundle_revision":            u.BundleRevision,
+		"bundle_revision_generation": u.BundleRevisionGeneration,
+		"totp_reset_required":        result.UsedTemp || result.TotpResetRequired,
 	}
 	if u.BundleVersion < 2 {
 		response["sync_key"] = u.SyncKey
@@ -734,12 +738,39 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleGetMyBundle(w http.ResponseWriter, r *http.Request) {
+	userID, _ := r.Context().Value(ctxUserID).(string)
+	if userID == "" {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	u, err := s.store.GetUserByID(userID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "user not found")
+		} else {
+			writeErr(w, http.StatusInternalServerError, "db error")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enc_key_bundle":             u.EncKeyBundle,
+		"bundle_version":             u.BundleVersion,
+		"bundle_revision":            u.BundleRevision,
+		"bundle_revision_generation": u.BundleRevisionGeneration,
+		"bundle_cas_version":         2,
+		"kdf_salt":                   u.KdfSalt,
+	})
+}
+
 func (s *Server) handleUpdateBundle(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	var req struct {
-		EncKeyBundle  string `json:"enc_key_bundle"`
-		BundleVersion int    `json:"bundle_version"`
-		KdfSalt       string `json:"kdf_salt"`
+		EncKeyBundle                     string `json:"enc_key_bundle"`
+		BundleVersion                    int    `json:"bundle_version"`
+		KdfSalt                          string `json:"kdf_salt"`
+		ExpectedBundleRevision           *int64 `json:"expected_bundle_revision,omitempty"`
+		ExpectedBundleRevisionGeneration string `json:"expected_bundle_revision_generation,omitempty"`
 	}
 	if err := decodeJSONBody(w, r, &req, 1<<20); err != nil || req.EncKeyBundle == "" {
 		if err != nil {
@@ -750,7 +781,7 @@ func (s *Server) handleUpdateBundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.BundleVersion == 0 {
-		req.BundleVersion = 1 // Legacy clients can update only legacy accounts.
+		req.BundleVersion = 1
 	}
 	if req.BundleVersion != 1 && req.BundleVersion != 2 {
 		writeErr(w, http.StatusBadRequest, "unsupported bundle version")
@@ -760,6 +791,14 @@ func (s *Server) handleUpdateBundle(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "enc_key_bundle must be a valid XChaCha20-Poly1305 envelope")
 		return
 	}
+	if req.ExpectedBundleRevision != nil && req.ExpectedBundleRevisionGeneration == "" {
+		writeErr(w, http.StatusConflict, "expected_bundle_revision_generation is required; refresh the authenticated bundle snapshot")
+		return
+	}
+	if req.ExpectedBundleRevision == nil && req.ExpectedBundleRevisionGeneration != "" {
+		writeErr(w, http.StatusBadRequest, "expected_bundle_revision_generation requires expected_bundle_revision")
+		return
+	}
 	if req.BundleVersion == 2 && req.KdfSalt != "" {
 		salt, err := base64.RawURLEncoding.DecodeString(req.KdfSalt)
 		if err != nil || len(salt) != 16 {
@@ -767,15 +806,27 @@ func (s *Server) handleUpdateBundle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.store.UpdateUserBundleVersion(userID, req.EncKeyBundle, req.BundleVersion, req.KdfSalt); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+	newRev, err := s.store.UpdateUserBundleVersionWithRevision(userID, req.EncKeyBundle, req.BundleVersion, req.KdfSalt, req.ExpectedBundleRevision, req.ExpectedBundleRevisionGeneration)
+	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			currentGeneration, generationErr := s.store.GetBundleRevisionGeneration()
+			if generationErr != nil {
+				writeErr(w, http.StatusInternalServerError, "bundle revision state unavailable")
+				return
+			}
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":                      "bundle revision conflict or version downgrade",
+				"bundle_revision":            newRev,
+				"bundle_revision_generation": currentGeneration,
+			})
+		} else if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, http.StatusConflict, "bundle version cannot be downgraded or account is missing")
 		} else {
 			writeErr(w, http.StatusInternalServerError, "db error")
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "bundle_revision": newRev, "bundle_revision_generation": req.ExpectedBundleRevisionGeneration})
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -27,6 +28,19 @@ import (
 func main() {
 	loadDotEnv(".env")
 	loadDotEnv(filepath.Join("..", ".env"))
+
+	if len(os.Args) > 1 && os.Args[1] == "--invalidate-bundle-revisions-after-restore" {
+		if len(os.Args) != 2 {
+			fmt.Fprintln(os.Stderr, "usage: hypercord-server --invalidate-bundle-revisions-after-restore")
+			os.Exit(2)
+		}
+		if err := invalidateBundleRevisionsAfterRestore(strings.TrimSpace(os.Getenv("DATA_DIR"))); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stdout, "restored bundle revisions invalidated; CAS guard verified")
+		return
+	}
 
 	cfg, err := config.LoadValidated()
 	if err != nil {
