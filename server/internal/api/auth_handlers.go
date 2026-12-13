@@ -17,9 +17,12 @@ import (
 	"hypercord/server/internal/totp"
 )
 
-func verifyAndConsumeTOTP(st *store.Store, userID, secret, code string, now time.Time) bool {
+func matchTOTPCode(secret, code string, now time.Time) (matchedStep, validUntil int64) {
+	if secret == "" || code == "" {
+		return -1, 0
+	}
 	currentStep := now.Unix() / 30
-	matchedStep := int64(-1)
+	matchedStep = -1
 	for step := currentStep - 1; step <= currentStep+1; step++ {
 		expected, err := totp.CodeAt(secret, time.Unix(step*30, 0))
 		if err == nil && auth.ConstantTimeEqual(expected, code) && step > matchedStep {
@@ -27,9 +30,11 @@ func verifyAndConsumeTOTP(st *store.Store, userID, secret, code string, now time
 		}
 	}
 	if matchedStep < 0 {
-		return false
+		return -1, 0
 	}
-	return st.ConsumeTOTPStep(userID, matchedStep) == nil
+	// A step is accepted while it is in the current +/-1 verification window.
+	// The store rechecks this deadline after obtaining its SQLite write lock.
+	return matchedStep, (matchedStep + 2) * 30
 }
 
 type registerReq struct {
@@ -330,22 +335,25 @@ func (s *Server) handleVerifyTotp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "device lookup failed")
 		return
 	}
-	usedTemp := false
+	code := strings.TrimSpace(req.Code)
+	matchedStep, validUntil := matchTOTPCode(u.TotpSecret, code, time.Now())
+	usedTemp, usedTOTP, consumeErr := s.store.ConsumeTOTPLoginCodes(u.UserID, u.TotpSecret, code, matchedStep, validUntil)
+	if consumeErr != nil {
+		writeErr(w, http.StatusServiceUnavailable, "authentication temporarily unavailable")
+		return
+	}
 	usedRecovery := false
-	if !verifyAndConsumeTOTP(s.store, u.UserID, u.TotpSecret, req.Code, time.Now()) {
-		usedTemp = s.store.ConsumeTempTotpCode(u.UserID, strings.TrimSpace(req.Code))
-		if !usedTemp {
-			if ok, recErr := s.store.ConsumeTOTPRecoveryCode(u.UserID, auth.HashString(normalizeRecoveryCode(req.Code)), time.Now().Unix()); recErr == nil && ok {
-				usedRecovery = true
-				s.auditLog(r, u.UserID, u.Role, "auth.totp_recovery_used", u.UserID, "ok", "device="+req.DeviceID)
-			}
+	if !usedTemp && !usedTOTP {
+		if ok, recErr := s.store.ConsumeTOTPRecoveryCode(u.UserID, auth.HashString(normalizeRecoveryCode(code)), time.Now().Unix()); recErr == nil && ok {
+			usedRecovery = true
+			s.auditLog(r, u.UserID, u.Role, "auth.totp_recovery_used", u.UserID, "ok", "device="+req.DeviceID)
 		}
-		if !usedTemp && !usedRecovery {
-			s.auth.RecordFailure(ip, req.Username)
-			s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "failed", "invalid_code")
-			writeErr(w, http.StatusUnauthorized, "invalid or already used totp code")
-			return
-		}
+	}
+	if !usedTemp && !usedTOTP && !usedRecovery {
+		s.auth.RecordFailure(ip, req.Username)
+		s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "failed", "invalid_code")
+		writeErr(w, http.StatusUnauthorized, "invalid or already used totp code")
+		return
 	}
 	if !usedRecovery {
 		s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "ok", "device="+req.DeviceID)
@@ -458,22 +466,25 @@ func (s *Server) handleLoginTotp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "device lookup failed")
 		return
 	}
-	usedTemp := false
+	code := strings.TrimSpace(req.Code)
+	matchedStep, validUntil := matchTOTPCode(u.TotpSecret, code, time.Now())
+	usedTemp, usedTOTP, consumeErr := s.store.ConsumeTOTPLoginCodes(u.UserID, u.TotpSecret, code, matchedStep, validUntil)
+	if consumeErr != nil {
+		writeErr(w, http.StatusServiceUnavailable, "authentication temporarily unavailable")
+		return
+	}
 	usedRecovery := false
-	if !verifyAndConsumeTOTP(s.store, u.UserID, u.TotpSecret, req.Code, time.Now()) {
-		usedTemp = s.store.ConsumeTempTotpCode(u.UserID, strings.TrimSpace(req.Code))
-		if !usedTemp {
-			if ok, recErr := s.store.ConsumeTOTPRecoveryCode(u.UserID, auth.HashString(normalizeRecoveryCode(req.Code)), time.Now().Unix()); recErr == nil && ok {
-				usedRecovery = true
-				s.auditLog(r, u.UserID, u.Role, "auth.totp_recovery_used", u.UserID, "ok", "device="+req.DeviceID)
-			}
+	if !usedTemp && !usedTOTP {
+		if ok, recErr := s.store.ConsumeTOTPRecoveryCode(u.UserID, auth.HashString(normalizeRecoveryCode(code)), time.Now().Unix()); recErr == nil && ok {
+			usedRecovery = true
+			s.auditLog(r, u.UserID, u.Role, "auth.totp_recovery_used", u.UserID, "ok", "device="+req.DeviceID)
 		}
-		if !usedTemp && !usedRecovery {
-			s.auth.RecordFailure(ip, req.Username)
-			s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "failed", "invalid_code")
-			writeErr(w, http.StatusUnauthorized, "invalid or already used totp code")
-			return
-		}
+	}
+	if !usedTemp && !usedTOTP && !usedRecovery {
+		s.auth.RecordFailure(ip, req.Username)
+		s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "failed", "invalid_code")
+		writeErr(w, http.StatusUnauthorized, "invalid or already used totp code")
+		return
 	}
 	if !usedRecovery {
 		s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "ok", "device="+req.DeviceID)

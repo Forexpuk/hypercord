@@ -2,6 +2,7 @@
 
 Documentation maintenance: [Centralise legal documents and licence sources](changelogs/2026-12-13-legal-directory-consolidation.md).
 Security maintenance: [Revoke SFU peers independently of the voice roster](changelogs/2026-12-13-sfu-peer-revocation.md) (no product release).
+Security maintenance: [Consume temporary TOTP reset codes and matching TOTP steps atomically](changelogs/2026-12-13-totp-reset-code-single-use.md) (no product release).
 Security maintenance: [Enforce MCP channel grants at mutation boundaries](changelogs/2026-12-13-mcp-channel-grant-enforcement.md).
 
 Security maintenance: [Exact Gitleaks baseline for synthetic loopback fixture](changelogs/2026-12-13-gitleaks-loopback-fixture.md).

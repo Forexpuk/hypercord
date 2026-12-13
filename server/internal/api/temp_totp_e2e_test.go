@@ -107,3 +107,48 @@ func TestTempTotpResetHTTPExpiryAndConcurrency(t *testing.T) {
 		t.Fatalf("concurrent temp TOTP login statuses=%v, want one 200 and one 401", codes)
 	}
 }
+
+func TestTempTotpResetCodeAndTOTPCodeCollisionIsSingleUse(t *testing.T) {
+	srv, h := newTestServer(t, 4)
+	memberToken := createTestSession(t, srv, "totp-collision-member", "member")
+	memberID, _, err := srv.store.ValidateSession(auth.HashString(memberToken), time.Now().Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret, err := totp.GenerateSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(30 * time.Second).Add(15 * time.Second)
+	code, err := totp.CodeAt(secret, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.store.DB.Exec(
+		`UPDATE users
+		 SET totp_secret = ?, totp_verified = 1, totp_last_step = 0,
+		     totp_reset_required = 1, temp_totp_code = ?, temp_totp_expires_at = ?
+		 WHERE user_id = ?`,
+		secret, code, now.Unix()+120, memberID,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	first := doJSON(t, h, http.MethodPost, "/api/auth/login-totp", "", map[string]any{
+		"username":  "totp-collision-member",
+		"device_id": uuid.NewString(),
+		"code":      code,
+	})
+	if first.Code != http.StatusOK {
+		t.Fatalf("first TOTP/reset-code collision login status=%d, want 200 (%s)", first.Code, first.Body.String())
+	}
+
+	second := doJSON(t, h, http.MethodPost, "/api/auth/login-totp", "", map[string]any{
+		"username":  "totp-collision-member",
+		"device_id": uuid.NewString(),
+		"code":      code,
+	})
+	if second.Code != http.StatusUnauthorized {
+		t.Fatalf("second TOTP/reset-code collision login status=%d, want 401 (%s)", second.Code, second.Body.String())
+	}
+}
