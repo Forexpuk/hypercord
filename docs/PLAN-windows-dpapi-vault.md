@@ -1,13 +1,13 @@
 # Windows DPAPI vault hardening — task ledger
 
 - **Updated:** 2026-12-13
-- **Status:** implementation and review fixes complete; PR #182 remains open; current-main sync is prepared locally and exact-head hosted CI/Security are pending.
+- **Status:** implementation and review fixes complete; PR #182 remains open. On the observed exact head, Security passed and Windows tests passed 44/44; CI failed only on the 75-second Firefox session-start budget. Local Web security (57/57) and Firefox client-flow E2E now pass with a 120-second session budget. Fresh hosted checks and formal review remain pending.
 - **Product branch:** fix/windows-dpapi-origin-binding-and-atomic-io
 - **Last code-bearing test subject:** 0cc46b87863a54d5fc72a7037315deb3bffa8126
-- **Last verified native Windows run:** 49036852651, Windows Desktop job 150833755985, exact head 0cc46b8.
-- **Last observed live PR head before synchronization:** 7e9aeff1ec1fc548ba27d26be539cbaf176b207b.
-- **Prepared main synchronization commit:** c76c8c7036536306b6d47399de115e6a131a2f63, based on current main be3a9f31f58d8ac326615883d8342cae2307e4b8.
-- **Live PR head:** resolve from PR #182 at the time of each verification; do not treat a recorded SHA as current.
+- **Latest verified native Windows run:** CI 49103555652, Windows Desktop job 151046917903, exact head 2adebab; 44/44 tests and self-contained publish passed.
+- **Pre-synchronization PR head:** 7e9aeff1ec1fc548ba27d26be539cbaf176b207b.
+- **Prepared main synchronization commit:** c76c8c7036536306b6d47399de115e6a131a2f63, based on main be3a9f31f58d8ac326615883d8342cae2307e4b8.
+- **Latest observed live PR head:** 2adebab2160ca3c6335a79259801ea324d150c2e (2026-12-13); resolve PR #182 again before every write or verification.
 - **Base:** resolve current main dynamically before each verification.
 
 ## Objective
@@ -52,8 +52,18 @@ Harden the Windows DPAPI cache against cross-origin blob substitution and interr
 - Local verification on the prepared main-synchronized worktree (c76c8c7): dotnet restore windows/HyperCord.Tests/HyperCord.Tests.csproj --locked-mode and dotnet test ... --configuration Release --no-restore passed 44/44 on Linux. Windows-only test bodies return early on Linux, so this is compile/general regression evidence, not native DPAPI or process-lock evidence. The test lockfiles remained unchanged.
 - The prepared synchronization commit c76c8c7 includes current main be3a9f3; the three-dot PR diff remains limited to CHANGELOG.md, the DPAPI changelog/task ledger, windows/DpapiVault.cs, its tests and windows/MainForm.cs. One changelog conflict was resolved by preserving both main's security entries and the DPAPI entry. The commit has not yet been pushed in this ledger revision.
 - Tracked-tree Gitleaks scan from the repository root passed with zero findings. An absolute-path local scan produced one finding for an allowlisted configuration path; rerunning against the tracked snapshot with repository-relative paths matched the CI path semantics and passed. No secret value was emitted.
-- Hosted CI and Security for the final synchronized PR head are still pending. Do not treat the historical 0cc46b8 run or local Linux tests as current-head acceptance.
+- Historical note at the time this earlier entry was written: hosted CI and Security for the synchronized PR head were pending. Superseded by the exact-head verification below; local Linux tests still do not substitute for fresh hosted acceptance.
+
+## Latest exact-head verification — 2026-12-13
+
+- PR #182 head 2adebab2160ca3c6335a79259801ea324d150c2e: CI run 49103555652 failed only in Web / Next.js, step Run Firefox client-flow regression tests. The browser runner passed the geckodriver readiness check, then its POST /session request hit Node DOMException [TimeoutError] at the configured 75-second driverTimeout. The failure is at Firefox session creation, before the client-flow assertions; it is not evidence of an application assertion failure.
+- Security run 49103555660 on the same head completed successfully.
+- On the same head, Windows Desktop job 151046917903 passed Release tests 44/44 (0 failed, 0 skipped), locked restore, and self-contained Windows x64 publish. Container, Server/Go, conventional-title, Android, version-consistency, and Linux Desktop jobs passed. The separate Server + built Web integration job was skipped by workflow conditions.
+- Latest HeyDeer review on this head reported no security/correctness findings and one low maintainability nitpick: duplicate Stage 0 changelog entry and missing same-origin lock coordination. The local CHANGELOG.md correction removes the duplicate and documents the per-origin lock.
+- Local Linux verification after the timeout correction: Web security suite 57/57 PASS; Firefox client-flow E2E with HC_CRYPTO_WIRE_EXCHANGE=1 PASS in 37 seconds on Firefox 161.0.1 / geckodriver 0.37.1. The security regression asserts the 120-second POST /session budget. The 10-minute workflow timeout remains unchanged.
+- Current worktree contains only intentional changes to CHANGELOG.md, the DPAPI changelog, this plan, webdriver-request.mjs and its security test; web/.e2e-client-flows remains generated and untracked, backed up separately.
+- The earlier formal CHANGES_REQUESTED review remains recorded. Do not treat resolved inline threads or a COMMENTED bot review as a fresh formal approval.
 
 ## Next action
 
-Push the prepared fast-forward synchronization to the existing PR branch, then resolve the new live head SHA. Verify every mandatory CI and Security check, inspect the Windows job logs for the native 44-test regression and self-contained publish, and obtain a fresh independent review. Keep PR #182 open until all current-head acceptance conditions and branch protection requirements are satisfied.
+Preserve the untracked generated web/.e2e-client-flows fixtures; their pre-test snapshot is in the private migration backup. Push the changelog correction and the evidence-based 120-second Firefox session-start budget (only POST /session changed; the 10-minute job timeout remains intact). Resolve the new live PR head, verify exact-head CI and Security, and obtain a fresh independent review. Keep PR #182 open until every mandatory gate and branch-protection requirement is satisfied.
