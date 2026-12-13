@@ -858,6 +858,7 @@ func TestCanceledCallRecordsAreBoundedAndOverflowFailsClosed(t *testing.T) {
 		hub.canceledCalls[key] = now.Add(pendingSignalTTL)
 	}
 	hub.canceledCallsPrunedAt = now
+	hub.canceledCallsNextExpiry = now.Add(pendingSignalTTL)
 
 	// Refreshing an existing entry remains possible at capacity.
 	hub.cancelPendingSignalAt("user-1", "call-0", "sender-1", now.Add(time.Second))
@@ -889,12 +890,40 @@ func TestCanceledCallRecordsAreBoundedAndOverflowFailsClosed(t *testing.T) {
 	}
 }
 
+func TestCanceledCallCacheReclaimsExpiredEntriesBeforeDeclaringOverflow(t *testing.T) {
+	hub := NewHub(nil, slog.Default())
+	now := time.Now()
+	hub.canceledCalls = make(map[string]time.Time, maxCanceledCallEntries)
+	expiredKey := "expired:sender-1:user-1"
+	hub.canceledCalls[expiredKey] = now.Add(-time.Millisecond)
+	for i := 1; i < maxCanceledCallEntries; i++ {
+		hub.canceledCalls[fmt.Sprintf("active-%d:sender-1:user-1", i)] = now.Add(time.Hour)
+	}
+	hub.canceledCallsPrunedAt = now.Add(-time.Second) // Still inside the ordinary sweep throttle.
+	hub.canceledCallsNextExpiry = now.Add(-time.Millisecond)
+
+	hub.cancelPendingSignalAt("user-1", "new-call", "sender-1", now)
+	if _, ok := hub.canceledCalls[expiredKey]; ok {
+		t.Fatal("expired cancellation was not reclaimed before capacity overflow")
+	}
+	if _, ok := hub.canceledCalls["new-call:sender-1:user-1"]; !ok {
+		t.Fatal("new cancellation was not recorded after reclaiming the expired slot")
+	}
+	if len(hub.canceledCalls) != maxCanceledCallEntries {
+		t.Fatalf("cancellation cache size=%d, want cap=%d", len(hub.canceledCalls), maxCanceledCallEntries)
+	}
+	if !hub.canceledCallsOverflowUntil.IsZero() {
+		t.Fatalf("reclaimable expired entries incorrectly triggered global suppression until %v", hub.canceledCallsOverflowUntil)
+	}
+}
+
 func TestPendingSignalPrunerExpiresCancellationStateWithoutOfflineTraffic(t *testing.T) {
 	hub := NewHub(nil, slog.Default())
 	now := time.Now()
 	expiresAt := now.Add(30 * time.Millisecond)
 	hub.canceledCalls = map[string]time.Time{"expired:sender:user": expiresAt}
 	hub.canceledCallsPrunedAt = now
+	hub.canceledCallsNextExpiry = expiresAt
 	hub.canceledCallsOverflowUntil = expiresAt
 	hub.pendingSignals = map[string][]pendingSignal{
 		"user": {{CallID: "expired", PayloadBytes: 4, ExpiresAt: expiresAt}},
@@ -903,14 +932,13 @@ func TestPendingSignalPrunerExpiresCancellationStateWithoutOfflineTraffic(t *tes
 	hub.pendingSignalBytes = 4
 
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		hub.runPendingSignalPruner(ctx, 5*time.Millisecond)
-		close(done)
-	}()
+	hub.startPendingSignalMaintenance(ctx, 5*time.Millisecond) // Must work even without FCM / push workers.
+	if hub.pushCtx != nil {
+		t.Fatal("pending-signal maintenance unexpectedly started FCM push workers")
+	}
 	defer func() {
 		cancel()
-		<-done
+		hub.StopPendingSignalMaintenance()
 	}()
 
 	deadline := time.Now().Add(time.Second)

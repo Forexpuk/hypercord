@@ -333,32 +333,36 @@ type moduleWSBinding struct {
 }
 
 type Hub struct {
-	mu                         sync.RWMutex
-	clients                    map[string]*Client // keyed by device_id
-	store                      *store.Store
-	log                        *slog.Logger
-	push                       PushSender
-	pushQueue                  chan pushJob
-	pushCtx                    context.Context
-	pushCancel                 context.CancelFunc
-	pushWorkers                sync.WaitGroup
-	pushWorkersOnce            sync.Once
-	notifiedCalls              map[string]int64
-	lastCallNotification       map[string]int64
-	notifiedCallsPrunedAt      int64
-	canceledCalls              map[string]time.Time
-	canceledCallsPrunedAt      time.Time
-	canceledCallsOverflowUntil time.Time
-	pendingSignals             map[string][]pendingSignal
-	pendingSignalCount         int
-	pendingSignalBytes         int
-	lastMediaState             map[string]map[string]any
-	sfu                        *sfu.Manager
-	moduleEnabled              func(string) bool
-	modWSMu                    sync.RWMutex
-	modWSHandlers              map[string]moduleWSBinding
-	voiceRooms                 map[string]map[string]*VoiceParticipant // channel_id -> device_id -> participant
-	voiceDeviceRoom            map[string]string                       // device_id -> channel_id
+	mu                              sync.RWMutex
+	clients                         map[string]*Client // keyed by device_id
+	store                           *store.Store
+	log                             *slog.Logger
+	push                            PushSender
+	pushQueue                       chan pushJob
+	pushCtx                         context.Context
+	pushCancel                      context.CancelFunc
+	pushWorkers                     sync.WaitGroup
+	pushWorkersOnce                 sync.Once
+	pendingSignalMaintenanceCancel  context.CancelFunc
+	pendingSignalMaintenanceWorkers sync.WaitGroup
+	pendingSignalMaintenanceOnce    sync.Once
+	notifiedCalls                   map[string]int64
+	lastCallNotification            map[string]int64
+	notifiedCallsPrunedAt           int64
+	canceledCalls                   map[string]time.Time
+	canceledCallsPrunedAt           time.Time
+	canceledCallsNextExpiry         time.Time
+	canceledCallsOverflowUntil      time.Time
+	pendingSignals                  map[string][]pendingSignal
+	pendingSignalCount              int
+	pendingSignalBytes              int
+	lastMediaState                  map[string]map[string]any
+	sfu                             *sfu.Manager
+	moduleEnabled                   func(string) bool
+	modWSMu                         sync.RWMutex
+	modWSHandlers                   map[string]moduleWSBinding
+	voiceRooms                      map[string]map[string]*VoiceParticipant // channel_id -> device_id -> participant
+	voiceDeviceRoom                 map[string]string                       // device_id -> channel_id
 }
 
 func NewHub(st *store.Store, log *slog.Logger) *Hub {
@@ -449,12 +453,6 @@ func (h *Hub) StartPushWorkers(parent context.Context) {
 		h.pushCancel = cancel
 		h.mu.Unlock()
 
-		h.pushWorkers.Add(1)
-		go func() {
-			defer h.pushWorkers.Done()
-			h.runPendingSignalPruner(ctx, notifiedCallPruneEvery)
-		}()
-
 		for i := 0; i < pushWorkerCount; i++ {
 			h.pushWorkers.Add(1)
 			go func() {
@@ -474,6 +472,40 @@ func (h *Hub) StartPushWorkers(parent context.Context) {
 	})
 }
 
+func (h *Hub) StartPendingSignalMaintenance(parent context.Context) {
+	h.startPendingSignalMaintenance(parent, notifiedCallPruneEvery)
+}
+
+func (h *Hub) startPendingSignalMaintenance(parent context.Context, interval time.Duration) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if interval <= 0 {
+		interval = notifiedCallPruneEvery
+	}
+	h.pendingSignalMaintenanceOnce.Do(func() {
+		ctx, cancel := context.WithCancel(parent)
+		h.pendingSignalMaintenanceWorkers.Add(1)
+		h.mu.Lock()
+		h.pendingSignalMaintenanceCancel = cancel
+		h.mu.Unlock()
+		go func() {
+			defer h.pendingSignalMaintenanceWorkers.Done()
+			h.runPendingSignalPruner(ctx, interval)
+		}()
+	})
+}
+
+func (h *Hub) StopPendingSignalMaintenance() {
+	h.mu.RLock()
+	cancel := h.pendingSignalMaintenanceCancel
+	h.mu.RUnlock()
+	if cancel != nil {
+		cancel()
+	}
+	h.pendingSignalMaintenanceWorkers.Wait()
+}
+
 func (h *Hub) runPendingSignalPruner(ctx context.Context, interval time.Duration) {
 	if interval <= 0 {
 		interval = notifiedCallPruneEvery
@@ -487,9 +519,6 @@ func (h *Hub) runPendingSignalPruner(ctx context.Context, interval time.Duration
 		case now := <-ticker.C:
 			h.mu.Lock()
 			h.prunePendingSignalsLocked(now)
-			// Force the cancellation sweep on the maintenance tick. Opportunistic
-			// sweeps below are throttled so cancellation bursts stay O(1) per event.
-			h.pruneCanceledCallsLocked(now, true)
 			h.mu.Unlock()
 		}
 	}
@@ -757,12 +786,18 @@ func (h *Hub) pruneCanceledCallsLocked(now time.Time, force bool) {
 	if !h.canceledCallsOverflowUntil.After(now) {
 		h.canceledCallsOverflowUntil = time.Time{}
 	}
-	if !force && !h.canceledCallsPrunedAt.IsZero() && now.Sub(h.canceledCallsPrunedAt) < notifiedCallPruneEvery {
+	if !force && !h.canceledCallsPrunedAt.IsZero() && now.Sub(h.canceledCallsPrunedAt) < notifiedCallPruneEvery &&
+		(h.canceledCallsNextExpiry.IsZero() || h.canceledCallsNextExpiry.After(now)) {
 		return
 	}
+	h.canceledCallsNextExpiry = time.Time{}
 	for key, expiresAt := range h.canceledCalls {
 		if !expiresAt.After(now) {
 			delete(h.canceledCalls, key)
+			continue
+		}
+		if h.canceledCallsNextExpiry.IsZero() || expiresAt.Before(h.canceledCallsNextExpiry) {
+			h.canceledCallsNextExpiry = expiresAt
 		}
 	}
 	h.canceledCallsPrunedAt = now
@@ -784,6 +819,9 @@ func (h *Hub) cancelPendingSignalAt(toUserID, callID, senderDeviceID string, now
 		expiresAt := now.Add(pendingSignalTTL)
 		if _, exists := h.canceledCalls[key]; exists || len(h.canceledCalls) < maxCanceledCallEntries {
 			h.canceledCalls[key] = expiresAt
+			if h.canceledCallsNextExpiry.IsZero() || expiresAt.Before(h.canceledCallsNextExpiry) {
+				h.canceledCallsNextExpiry = expiresAt
+			}
 		} else if expiresAt.After(h.canceledCallsOverflowUntil) {
 			// Never evict an active cancellation to make room. Suppress call
 			// delivery globally until every unrecorded cancellation has expired.

@@ -104,6 +104,8 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	hub.StartPendingSignalMaintenance(ctx)
+	defer hub.StopPendingSignalMaintenance()
 	if pushEnabled {
 		hub.StartPushWorkers(ctx)
 		defer hub.StopPushWorkers()
