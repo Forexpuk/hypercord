@@ -111,7 +111,7 @@ export async function unlockLoginBundle(
     // Existing accounts are upgraded during the first successful login. The
     // server-held v1 key is used only to decrypt the old bundle in this client;
     // the replacement KEK is derived locally and never sent to the server.
-    const bundle = decryptLegacyLoginBundle(
+    let bundle = decryptLegacyLoginBundle(
       String(response.enc_key_bundle || ""),
       typeof response.sync_key === "string" ? response.sync_key : undefined,
     );
@@ -126,25 +126,51 @@ export async function unlockLoginBundle(
         kdf_salt: kdfSaltB64,
         expected_bundle_revision: sourceBundleRevision,
       };
+      // Probe the authenticated CAS contract before sending any mutation. An
+      // older application image may ignore unknown JSON fields and accept a
+      // stale write; its missing snapshot capability must fail closed first.
+      const initialState = await apiFetch("/api/users/me/bundle", {}, sessionToken);
+      if (initialState.bundle_cas_version !== 1) {
+        throw new Error("The server does not advertise authenticated bundle CAS; refusing legacy bundle migration.");
+      }
+      if (
+        Number(initialState.bundle_version) !== 1 ||
+        Number(initialState.bundle_revision) !== sourceBundleRevision ||
+        initialState.enc_key_bundle !== response.enc_key_bundle
+      ) {
+        throw new Error("The encrypted bundle changed after login; sign in again before migrating it.");
+      }
       let bundleRevision = sourceBundleRevision + 1;
       try {
         const migrated = await apiFetch("/api/users/me/bundle", {
           method: "PUT",
           body: JSON.stringify(migrationBody),
         }, sessionToken);
-        const returnedRevision = Number(migrated?.bundle_revision ?? bundleRevision);
-        if (!Number.isSafeInteger(returnedRevision) || returnedRevision < 1) throw new Error("Server returned an invalid bundle revision after migration.");
+        const returnedRevision = Number(migrated?.bundle_revision);
+        if (!Number.isSafeInteger(returnedRevision) || returnedRevision <= sourceBundleRevision) {
+          throw new Error("Server returned a non-advancing bundle revision after migration.");
+        }
         bundleRevision = returnedRevision;
       } catch (migrationError) {
-        // A transport failure can happen after the database commit. Reconcile
-        // against the exact ciphertext and salt before deciding migration failed.
-        const state = await apiFetch(`/api/auth/prelogin?username=${encodeURIComponent(username)}`, {}, "");
+        // A transport failure can happen after the database commit and another
+        // device may already have appended room keys. Reconcile the authenticated
+        // snapshot using the same KEK, preserving those later writes rather than
+        // requiring byte-for-byte equality with this migration ciphertext.
+        const state = await apiFetch("/api/users/me/bundle", {}, sessionToken);
+        if (state.bundle_cas_version !== 1 || Number(state.bundle_version) !== 2 || state.kdf_salt !== kdfSaltB64) throw migrationError;
+        const latestBundle = decryptBundle(String(state.enc_key_bundle || ""), kek);
         if (
-          state.bundle_version !== 2 || state.kdf_salt !== kdfSaltB64 ||
-          state.enc_key_bundle !== encryptedBundle
+          b64uEncode(authPublicKey(latestBundle)) !== b64uEncode(authPublicKey(bundle)) ||
+          b64uEncode(identityPublicKey(latestBundle)) !== b64uEncode(identityPublicKey(bundle))
         ) throw migrationError;
-        const reconciledRevision = Number(state.bundle_revision ?? bundleRevision);
-        if (!Number.isSafeInteger(reconciledRevision) || reconciledRevision < 1) throw migrationError;
+        for (const [epoch, roomKey] of Object.entries(bundle.room_keys)) {
+          if (!Object.hasOwn(latestBundle.room_keys, epoch) || latestBundle.room_keys[epoch] !== roomKey) {
+            throw migrationError;
+          }
+        }
+        const reconciledRevision = Number(state.bundle_revision);
+        if (!Number.isSafeInteger(reconciledRevision) || reconciledRevision <= sourceBundleRevision) throw migrationError;
+        bundle = latestBundle;
         bundleRevision = reconciledRevision;
       }
       await ensureAccountKeyRecord(String(response.user_id || ""), sessionToken, bundle, apiFetch, trustStorage, trustLockManager);

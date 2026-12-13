@@ -3,7 +3,7 @@
 import { useCallback, useRef } from "react";
 import type { ChatMessage } from "@/lib/chat-types";
 import type { OutboxItem, SessionData } from "@/lib/app-types";
-import { b64uDecode, decryptMessage } from "@/lib/crypto";
+import { b64uDecode, decryptMessage, encryptMessage } from "@/lib/crypto";
 import { upsertOrderedChatMessage } from "@/lib/chat-message-order";
 import { filterOutboxForSession } from "@/lib/session-cleanup";
 
@@ -175,6 +175,65 @@ export function useOutboxAndSync({
       );
     },
     [setMessages],
+  );
+
+  const rebaseOutboxMessage = useCallback(
+    (msgId: string): OutboxItem | null => {
+      const activeSession = sessionRef.current;
+      const item = outboxRef.current.find((entry) => entry.message_id === msgId);
+      if (
+        !activeSession || !item ||
+        activeSession.userId !== item.sender_user_id ||
+        activeSession.deviceId !== item.sender_device_id
+      ) return null;
+
+      const latestEpoch = Object.keys(activeSession.bundle.room_keys)
+        .map(Number)
+        .filter((epoch) => Number.isSafeInteger(epoch) && epoch > 0)
+        .reduce((latest, epoch) => Math.max(latest, epoch), 0);
+      if (latestEpoch <= item.key_epoch) return null;
+
+      const previousKey = activeSession.bundle.room_keys[String(item.key_epoch)];
+      const latestKey = activeSession.bundle.room_keys[String(latestEpoch)];
+      if (!previousKey || !latestKey) return null;
+
+      try {
+        const body = decryptMessage(
+          b64uDecode(previousKey),
+          item.message_id,
+          item.sender_device_id,
+          item.key_epoch,
+          item.ciphertext,
+          item.nonce,
+        );
+        const encrypted = encryptMessage(
+          b64uDecode(latestKey),
+          item.message_id,
+          item.sender_device_id,
+          latestEpoch,
+          body,
+        );
+        const rebased: OutboxItem = {
+          ...item,
+          key_epoch: latestEpoch,
+          ciphertext: encrypted.ciphertext,
+          nonce: encrypted.nonce,
+        };
+        persistOutbox(outboxRef.current.map((entry) => entry.message_id === msgId ? rebased : entry));
+        setMessages((prev) => prev.map((message) => message.message_id === msgId
+          ? {
+              ...message,
+              key_epoch: latestEpoch,
+              ...(typeof body.text === "string" ? { text: body.text } : {}),
+              delivery_status: "failed",
+            }
+          : message));
+        return rebased;
+      } catch {
+        return null;
+      }
+    },
+    [persistOutbox, sessionRef, setMessages],
   );
 
   const sendOutboxItemOverWs = useCallback(
@@ -359,6 +418,7 @@ export function useOutboxAndSync({
     markMessageDelivered,
     reconcileDeliveredMessages,
     markMessageFailed,
+    rebaseOutboxMessage,
     sendOutboxItemOverWs,
     flushOutbox,
     retryOutboxMessage,

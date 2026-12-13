@@ -48,6 +48,10 @@ const proxyServer = createServer((req, res) => {
     return;
   }
 
+  const requestBrowserId = readCookie(req.headers.cookie, "hc_e2e_browser");
+  const bundleRecoveryPendingAtRequest = Boolean(
+    requestBrowserId && browserSessions.get(requestBrowserId)?.bundleRecoveryPending === true,
+  );
   const chunks = [];
   req.on("data", chunk => chunks.push(chunk));
   req.on("end", () => {
@@ -74,7 +78,10 @@ const proxyServer = createServer((req, res) => {
     }, upstreamResponse => {
       const captureSession = req.method === "POST" &&
         ["/api/auth/verify-totp", "/api/auth/login-totp"].includes(requestURL.pathname);
-      if (!captureSession) {
+      const captureBundleRead = req.method === "GET" && requestURL.pathname === "/api/users/me/bundle";
+      const captureBundleWrite = req.method === "PUT" && requestURL.pathname === "/api/users/me/bundle";
+      const capturePQCWrite = req.method === "PUT" && requestURL.pathname === "/api/users/me/pqc-key";
+      if (!captureSession && !captureBundleRead && !captureBundleWrite && !capturePQCWrite) {
         res.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
         upstreamResponse.pipe(res);
         return;
@@ -87,16 +94,54 @@ const proxyServer = createServer((req, res) => {
           try {
             const payload = JSON.parse(responseBody.toString("utf8"));
             const browserId = readCookie(req.headers.cookie, "hc_e2e_browser");
-            if (browserId && typeof payload.session_token === "string" && typeof payload.user_id === "string") {
+            if (browserId && captureSession && typeof payload.session_token === "string" && typeof payload.user_id === "string") {
               browserSessions.set(browserId, {
                 token: payload.session_token,
                 userId: payload.user_id,
                 username: String(payload.username || ""),
                 deviceId: String(payload.device_id || ""),
+                bundleWriteCount: 0,
+                bundleResponseDropped: false,
+                bundleRecoveryPending: false,
+                bundleRecoveryRevision: 0,
+                bundleRecoveryCount: 0,
+                pqcResponseDropped: false,
               });
+            } else if (browserId && captureBundleRead && bundleRecoveryPendingAtRequest && Number.isSafeInteger(Number(payload.bundle_revision))) {
+              const current = browserSessions.get(browserId);
+              if (current?.bundleRecoveryPending === true && Number(payload.bundle_revision) >= Number(current.bundleRecoveryRevision || 0)) {
+                browserSessions.set(browserId, {
+                  ...current,
+                  bundleRecoveryPending: false,
+                  bundleRecoveryCount: Number(current.bundleRecoveryCount || 0) + 1,
+                });
+              }
+            } else if (browserId && (captureBundleWrite || capturePQCWrite) && Number.isSafeInteger(Number(payload.bundle_revision))) {
+              const current = browserSessions.get(browserId);
+              if (current) {
+                const dropBundleResponse = captureBundleWrite && current.bundleResponseDropped !== true;
+                const dropPQCResponse = capturePQCWrite && current.pqcResponseDropped !== true;
+                browserSessions.set(browserId, {
+                  ...current,
+                  bundleWriteCount: Number(current.bundleWriteCount || 0) + (captureBundleWrite ? 1 : 0),
+                  bundleRevision: Number(payload.bundle_revision),
+                  bundleResponseDropped: current.bundleResponseDropped === true || dropBundleResponse,
+                  bundleRecoveryPending: current.bundleRecoveryPending === true || dropBundleResponse,
+                  bundleRecoveryRevision: dropBundleResponse ? Number(payload.bundle_revision) : Number(current.bundleRecoveryRevision || 0),
+                  pqcResponseDropped: current.pqcResponseDropped === true || dropPQCResponse,
+                });
+                if (dropBundleResponse || dropPQCResponse) {
+                  // The upstream database commit succeeded, but the browser never
+                  // receives the response. Bundle writes must recover through the
+                  // authenticated snapshot; PQC enrollment must verify status and
+                  // reconcile the latest encrypted bundle.
+                  res.destroy();
+                  return;
+                }
+              }
             }
           } catch {
-            // Authentication response parsing is test instrumentation only.
+            // Authentication/bundle response parsing is test instrumentation only.
           }
         }
         res.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
@@ -544,6 +589,7 @@ try {
     const status=await response.json();
     return status.registered===true && status.key_generation===2 && typeof status.key_record_signature==="string" && status.key_record_signature.length>0;
   });
+  assert.equal((await sessionFor(primary))?.pqcResponseDropped, true, "test proxy did not drop the committed PQC registration response");
   const pqcStatusResponse=await api("/api/users/me/pqc-key",token);
   assert.equal(pqcStatusResponse.status,200);
   const pqcStatus=await pqcStatusResponse.json();
@@ -559,7 +605,7 @@ try {
   assert.equal(localPins?.pqc_kem_pubkey,generation2Record.pqc_kem_pubkey,"browser TOFU pin does not match the registered ML-KEM key");
   assert.equal(await evaluate("return document.querySelector('[data-testid=\"security-v2-panel\"]')?.innerText.includes('зарегистрирован')===true"),true,"PQC registration UI did not report success");
   await click('[data-testid="settings-dialog-close-btn"]');
-  checks.push("Firefox client atomically registers ML-KEM-1024 generation 2 and pins the signed record");
+  checks.push("Firefox client reconciles a committed PQC enrollment after its HTTP response is dropped, then pins the signed generation-2 record");
   const inviteResponse=await fetch(new URL("/api/invites",base),{
     method:"POST",headers:{authorization:"Bearer "+token},signal:AbortSignal.timeout(5000),
   });
@@ -584,6 +630,8 @@ try {
   assert.ok(peerToken!==token,"peer token equals primary token");
   assert.equal((await api("/api/users/me/permissions",peerToken)).status,200,"peer session not accepted");
   checks.push("independent invited Firefox account enrolled and authenticated");
+  const primaryBundleWriteCountBeforeJoin = Number((await sessionFor(primary))?.bundleWriteCount || 0);
+  const peerBundleWriteCountBeforeJoin = Number((await sessionFor(peer))?.bundleWriteCount || 0);
   const latestEpoch=async()=>{
     const session=await sessionFor(activeBrowser);
     if(!session) return 0;
@@ -607,6 +655,27 @@ try {
   activeBrowser=primary;
   await wait("primary advanced to peer epoch",async()=>await latestEpoch()===peerEpoch);
   checks.push("both accounts observe the same new epoch after join");
+  await wait("primary completed the new room-key bundle CAS write", async () =>
+    Number((await sessionFor(primary))?.bundleWriteCount || 0) > primaryBundleWriteCountBeforeJoin);
+  await wait("peer completed the new room-key bundle CAS write", async () =>
+    Number((await sessionFor(peer))?.bundleWriteCount || 0) > peerBundleWriteCountBeforeJoin);
+  await wait("primary reconciled a committed bundle write after its response was dropped", async () => {
+    const state = await sessionFor(primary);
+    return state?.bundleResponseDropped === true && Number(state.bundleRecoveryCount || 0) > 0;
+  });
+  await wait("peer reconciled a committed bundle write after its response was dropped", async () => {
+    const state = await sessionFor(peer);
+    return state?.bundleResponseDropped === true && Number(state.bundleRecoveryCount || 0) > 0;
+  });
+  checks.push("both clients recovered a committed bundle write after its HTTP response was dropped");
+  // The server grant becomes visible before the browser finishes the bundle PUT
+  // and React commits the resulting in-memory room key. Wait for both successful
+  // CAS responses and two render frames before exercising new-epoch sends.
+  for (const browser of [primary, peer]) {
+    activeBrowser = browser;
+    await evaluate("return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))");
+  }
+  checks.push("both clients persisted and installed the new room key before sending");
   const fromPrimary="browser-e2e-primary-to-peer";
   const fromPeer="browser-e2e-peer-to-primary";
   const send=async value=>{await type("#draft",value);await click('button[aria-label="Отправить"]');};

@@ -300,6 +300,9 @@ func (s *Store) RegisterUserPQCKeyAndBundle(userID string, pub []byte, encBundle
 		e2ee.VerifyAccountKeyRecord(userID, 2, authPub, identityPub, pub, keyRecordSignature) != nil {
 		return currentBundleRevision, ErrConflict
 	}
+	if err := authorizeBundleRevisionWrite(tx, userID, currentBundleRevision); err != nil {
+		return currentBundleRevision, err
+	}
 	res, err := tx.Exec(
 		`UPDATE users SET pqc_kem_pubkey = ?, enc_key_bundle = ?, bundle_version = ?, sync_key = '', key_generation = 2, key_record_signature = ?, bundle_revision = COALESCE(bundle_revision, 1) + 1 WHERE user_id = ? AND is_bot = 0 AND key_generation = 1 AND key_record_signature = ? AND key_record_signer_user_id = ? AND COALESCE(length(pqc_kem_pubkey), 0) = 0 AND COALESCE(bundle_revision, 1) = ?`,
 		pub, encBundle, bundleVersion, keyRecordSignature, userID, existingKeyRecordSignature, existingSignerUserID, expectedBundleRevision,

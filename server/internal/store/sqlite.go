@@ -26,6 +26,7 @@ var (
 	ErrChannelAccessDenied      = errors.New("channel access denied")
 	ErrSessionAuthorityDenied   = errors.New("session authority denied")
 	ErrMCPAuthorityDenied       = errors.New("mcp credential authority denied")
+	ErrRoomKeyEpochMismatch     = errors.New("message room-key epoch does not match the current epoch")
 	ErrReadCursorOutOfRange     = errors.New("read cursor exceeds channel history")
 	ErrQuotaExceeded            = errors.New("storage quota exceeded")
 	ErrUploadLimitReached       = errors.New("upload count or concurrency limit reached")
@@ -644,6 +645,9 @@ CREATE TABLE IF NOT EXISTS module_secrets (
 			return fmt.Errorf("migrate %s.%s: %w", migration.table, migration.column, err)
 		}
 	}
+	if err := s.ensureBundleRevisionWriteGuard(); err != nil {
+		return fmt.Errorf("install bundle revision write guard: %w", err)
+	}
 	if _, err := s.DB.Exec(`
 		INSERT OR IGNORE INTO room_key_recipient_sequence (recipient_type, recipient_id, created_at)
 		SELECT recipient_type, recipient_id, created_at FROM (
@@ -710,6 +714,245 @@ func (s *Store) ensureColumn(table, column, definition string) error {
 	}
 	_, err = s.DB.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + definition)
 	return err
+}
+
+const bundleRevisionWriteGuardSQL = `
+CREATE TRIGGER users_bundle_revision_write_guard
+BEFORE UPDATE OF enc_key_bundle, bundle_version, sync_key, kdf_salt, pqc_kem_pubkey, bundle_revision
+ON users
+WHEN COALESCE(NEW.bundle_revision, 0) != COALESCE(OLD.bundle_revision, 0) + 1
+    OR (
+        NEW.enc_key_bundle IS NOT OLD.enc_key_bundle
+        OR NEW.bundle_version IS NOT OLD.bundle_version
+        OR NEW.sync_key IS NOT OLD.sync_key
+        OR NEW.kdf_salt IS NOT OLD.kdf_salt
+        OR NEW.pqc_kem_pubkey IS NOT OLD.pqc_kem_pubkey
+    ) AND NOT EXISTS (
+        SELECT 1 FROM bundle_revision_write_authorizations a
+        WHERE a.user_id = OLD.user_id
+          AND a.expected_revision = OLD.bundle_revision
+    )
+BEGIN
+    SELECT RAISE(ABORT, 'bundle revision guard: bundle changes require monotonic revision and transaction-scoped CAS authorization');
+END;
+`
+
+const bundleRevisionWriteAuthorizationCleanupSQL = `
+CREATE TRIGGER users_bundle_revision_write_authorization_cleanup
+AFTER UPDATE OF bundle_revision
+ON users
+WHEN NEW.bundle_revision = OLD.bundle_revision + 1
+BEGIN
+    DELETE FROM bundle_revision_write_authorizations
+    WHERE user_id = NEW.user_id AND expected_revision = OLD.bundle_revision;
+END;
+`
+
+// authorizeBundleRevisionWrite records a one-shot, transaction-scoped CAS permit.
+// The database trigger consumes it after the matching user-row update. Legacy
+// binaries cannot create this permit and therefore cannot write even if they
+// increment bundle_revision themselves.
+func authorizeBundleRevisionWrite(tx *sql.Tx, userID string, expectedRevision int64) error {
+	if tx == nil || userID == "" || expectedRevision < 1 {
+		return ErrConflict
+	}
+	res, err := tx.Exec(
+		`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision)
+		 SELECT user_id, COALESCE(bundle_revision, 1) FROM users
+		 WHERE user_id = ? AND COALESCE(bundle_revision, 1) = ?`,
+		userID, expectedRevision,
+	)
+	if err != nil {
+		return err
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows != 1 {
+		return ErrConflict
+	}
+	return nil
+}
+
+// bundleRevisionAuthorizationTableValid verifies the complete authorization-table
+// contract. CREATE TABLE IF NOT EXISTS alone is insufficient: an older or damaged
+// database may contain a same-named table without the primary key, FK or CHECK.
+func bundleRevisionAuthorizationTableValid(tx *sql.Tx) (bool, error) {
+	var createSQL string
+	if err := tx.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'bundle_revision_write_authorizations'`).Scan(&createSQL); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	normalizedSQL := strings.ToLower(strings.Join(strings.Fields(createSQL), " "))
+	if !strings.Contains(normalizedSQL, "check (expected_revision > 0)") {
+		return false, nil
+	}
+
+	columns, err := tx.Query(`PRAGMA table_info(bundle_revision_write_authorizations)`)
+	if err != nil {
+		return false, err
+	}
+	type column struct {
+		name       string
+		columnType string
+		notNull    int
+		defaultVal sql.NullString
+		primaryKey int
+	}
+	var found []column
+	for columns.Next() {
+		var cid int
+		var item column
+		if err := columns.Scan(&cid, &item.name, &item.columnType, &item.notNull, &item.defaultVal, &item.primaryKey); err != nil {
+			_ = columns.Close()
+			return false, err
+		}
+		found = append(found, item)
+	}
+	if err := columns.Err(); err != nil {
+		_ = columns.Close()
+		return false, err
+	}
+	if err := columns.Close(); err != nil {
+		return false, err
+	}
+	if len(found) != 2 || found[0].name != "user_id" || found[0].columnType != "TEXT" || found[0].notNull != 1 || found[0].primaryKey != 1 || found[0].defaultVal.Valid || found[1].name != "expected_revision" || found[1].columnType != "INTEGER" || found[1].notNull != 1 || found[1].primaryKey != 0 || found[1].defaultVal.Valid {
+		return false, nil
+	}
+
+	foreignKeys, err := tx.Query(`PRAGMA foreign_key_list(bundle_revision_write_authorizations)`)
+	if err != nil {
+		return false, err
+	}
+	foreignKeyCount := 0
+	validForeignKey := false
+	for foreignKeys.Next() {
+		var id, sequence int
+		var tableName, fromColumn, toColumn, onUpdate, onDelete, match string
+		if err := foreignKeys.Scan(&id, &sequence, &tableName, &fromColumn, &toColumn, &onUpdate, &onDelete, &match); err != nil {
+			_ = foreignKeys.Close()
+			return false, err
+		}
+		foreignKeyCount++
+		validForeignKey = tableName == "users" && fromColumn == "user_id" && toColumn == "user_id" && strings.EqualFold(onDelete, "CASCADE")
+	}
+	if err := foreignKeys.Err(); err != nil {
+		_ = foreignKeys.Close()
+		return false, err
+	}
+	if err := foreignKeys.Close(); err != nil {
+		return false, err
+	}
+	return foreignKeyCount == 1 && validForeignKey, nil
+}
+
+// ensureBundleRevisionWriteGuard installs persistent database-level CAS guards.
+// If either guard is missing or differs from the expected definition (for example
+// after restoring a pre-CAS database), revisions are advanced before both guards
+// are recreated, invalidating every client snapshot issued before that point.
+func (s *Store) ensureBundleRevisionWriteGuard() error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS bundle_revision_write_authorizations (
+		user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+		expected_revision INTEGER NOT NULL CHECK (expected_revision > 0)
+	)`); err != nil {
+		return fmt.Errorf("create bundle revision authorization table: %w", err)
+	}
+
+	definitions := []struct {
+		name string
+		sql  string
+	}{
+		{name: "users_bundle_revision_write_guard", sql: bundleRevisionWriteGuardSQL},
+		{name: "users_bundle_revision_write_authorization_cleanup", sql: bundleRevisionWriteAuthorizationCleanupSQL},
+	}
+	guardValid, err := bundleRevisionAuthorizationTableValid(tx)
+	if err != nil {
+		return fmt.Errorf("verify bundle revision authorization table: %w", err)
+	}
+	if guardValid {
+		// A CAS authorization is one-shot and must never survive a committed
+		// transaction. Treat any row found at startup as possible rollback or
+		// partial-restore residue: invalidate all snapshots and rebuild the table.
+		var pendingAuthorizations int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM bundle_revision_write_authorizations`).Scan(&pendingAuthorizations); err != nil {
+			return fmt.Errorf("verify pending bundle revision authorizations: %w", err)
+		}
+		if pendingAuthorizations != 0 {
+			guardValid = false
+		}
+	}
+	for _, definition := range definitions {
+		if !guardValid {
+			break
+		}
+		var existingSQL string
+		err := tx.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?`, definition.name).Scan(&existingSQL)
+		if err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			guardValid = false
+			break
+		}
+		actual := strings.TrimSuffix(strings.ToLower(strings.Join(strings.Fields(existingSQL), " ")), ";")
+		expected := strings.TrimSuffix(strings.ToLower(strings.Join(strings.Fields(definition.sql), " ")), ";")
+		if actual != expected {
+			guardValid = false
+			break
+		}
+	}
+	if !guardValid {
+		for _, definition := range definitions {
+			if _, err := tx.Exec(`DROP TRIGGER IF EXISTS ` + definition.name); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`DROP TABLE IF EXISTS bundle_revision_write_authorizations`); err != nil {
+			return fmt.Errorf("drop invalid bundle revision authorization table: %w", err)
+		}
+		if _, err := tx.Exec(`CREATE TABLE bundle_revision_write_authorizations (
+			user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+			expected_revision INTEGER NOT NULL CHECK (expected_revision > 0)
+		)`); err != nil {
+			return fmt.Errorf("recreate bundle revision authorization table: %w", err)
+		}
+		if _, err := tx.Exec(`UPDATE users SET bundle_revision = COALESCE(bundle_revision, 1) + 1`); err != nil {
+			return fmt.Errorf("invalidate pre-guard bundle revisions: %w", err)
+		}
+		for _, definition := range definitions {
+			if _, err := tx.Exec(definition.sql); err != nil {
+				return fmt.Errorf("create %s: %w", definition.name, err)
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// InvalidateBundleRevisionsAfterRestore invalidates every session snapshot after a database
+// backup restore. Operations must run it after restore and before serving traffic when the
+// restored database already contains the current CAS triggers.
+func (s *Store) InvalidateBundleRevisionsAfterRestore() error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`DELETE FROM bundle_revision_write_authorizations`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE users SET bundle_revision = COALESCE(bundle_revision, 1) + 1`); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) LegacyBundleCount() (int64, error) {
@@ -988,19 +1231,52 @@ func (s *Store) ListUsers(includeDisabled bool) ([]User, error) {
 	return out, rows.Err()
 }
 
+// UpdateUserBundleVersion is retained as a revisionless compatibility wrapper.
+// New callers should use UpdateUserBundleVersionWithRevision with an expected
+// revision to receive stale-snapshot protection.
 func (s *Store) UpdateUserBundleVersion(userID, encKeyBundle string, bundleVersion int, kdfSalt string) error {
 	_, err := s.UpdateUserBundleVersionWithRevision(userID, encKeyBundle, bundleVersion, kdfSalt, nil)
 	return err
 }
 
-// UpdateUserBundleVersionWithRevision atomically validates the bundle format transition and,
-// when expectedRevision is supplied, performs compare-and-set against the monotonic bundle_revision.
+// UpdateUserBundleVersionWithRevision atomically validates the bundle format transition and
+// advances the monotonic revision. Callers that supply expectedRevision get strict CAS;
+// revisionless legacy callers are serialized against the current database revision for API
+// compatibility, but do not receive stale-client protection.
 func (s *Store) UpdateUserBundleVersionWithRevision(userID, encKeyBundle string, bundleVersion int, kdfSalt string, expectedRevision *int64) (int64, error) {
+	if expectedRevision != nil && *expectedRevision < 1 {
+		return 0, ErrConflict
+	}
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return 0, err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Make the authorization insert the transaction's first statement. INSERT ... SELECT
+	// acquires SQLite's write reservation before reading the current revision, so concurrent
+	// legacy writers serialize and each permit is bound to the exact row revision being changed.
+	var permit sql.Result
+	if expectedRevision == nil {
+		permit, err = tx.Exec(
+			`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision)
+			 SELECT user_id, COALESCE(bundle_revision, 1) FROM users WHERE user_id = ?`,
+			userID,
+		)
+	} else {
+		permit, err = tx.Exec(
+			`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision)
+			 SELECT user_id, COALESCE(bundle_revision, 1) FROM users WHERE user_id = ? AND COALESCE(bundle_revision, 1) = ?`,
+			userID, *expectedRevision,
+		)
+	}
+	if err != nil {
+		return 0, err
+	}
+	permitRows, err := permit.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
 
 	var currentVersion int
 	var currentRevision int64
@@ -1013,8 +1289,7 @@ func (s *Store) UpdateUserBundleVersionWithRevision(userID, encKeyBundle string,
 		}
 		return 0, err
 	}
-
-	if expectedRevision != nil && (*expectedRevision < 1 || *expectedRevision != currentRevision) {
+	if permitRows != 1 {
 		return currentRevision, ErrConflict
 	}
 
@@ -1577,6 +1852,45 @@ func (s *Store) insertMessageForUser(m Message, role, sessionHash, keyID, keyHas
 	}
 	if !allowed {
 		return 0, false, ErrChannelAccessDenied
+	}
+	if !m.IsSystem {
+		currentEpoch, epochErr := maxRoomKeyEpochTx(tx)
+		if epochErr != nil {
+			return 0, false, epochErr
+		}
+		if currentEpoch > 0 && m.KeyEpoch != currentEpoch {
+			// Exact retries remain idempotent after a rotation, but a new
+			// message must use the current epoch. Otherwise a member who has
+			// just joined (and received historical keys) could decrypt a new
+			// message sent with a stale epoch during client reconciliation.
+			existingSeq, found, lookupErr := findExactMessageRetryWith(tx, m)
+			if lookupErr != nil {
+				return 0, false, lookupErr
+			}
+			if !found {
+				return 0, false, ErrRoomKeyEpochMismatch
+			}
+			if sessionHash != "" && expiresAt <= time.Now().Unix() {
+				return 0, false, ErrSessionAuthorityDenied
+			}
+			if keyExpiry != nil && *keyExpiry <= time.Now().Unix() {
+				return 0, false, ErrMCPAuthorityDenied
+			}
+			if commitErr := tx.Commit(); commitErr != nil {
+				if sessionHash != "" || keyID != "" || botAuthority != nil {
+					return 0, false, commitErr
+				}
+				retrySeq, retryFound, retryErr := s.findExactMessageRetry(m)
+				if retryErr != nil {
+					return 0, false, errors.Join(commitErr, retryErr)
+				}
+				if retryFound {
+					return retrySeq, false, nil
+				}
+				return 0, false, commitErr
+			}
+			return existingSeq, false, nil
+		}
 	}
 	seq, inserted, err = insertMessageWith(tx, m)
 	if err != nil {

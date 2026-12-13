@@ -133,7 +133,21 @@ func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 	memberPQCSignature := ed25519.Sign(memberAuthPrivateKey, memberPQCMessage)
-	if _, err := srv.store.DB.Exec(`UPDATE users SET pqc_kem_pubkey = ?, key_generation = 2, key_record_signature = ? WHERE user_id = ?`, memberMLKEMPub, memberPQCSignature, member.UserID); err != nil {
+	memberState, err := srv.store.GetUserByID(member.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberTx, err := srv.store.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := memberTx.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision) VALUES (?, ?)`, member.UserID, memberState.BundleRevision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := memberTx.Exec(`UPDATE users SET pqc_kem_pubkey = ?, key_generation = 2, key_record_signature = ?, bundle_revision = bundle_revision + 1 WHERE user_id = ?`, memberMLKEMPub, memberPQCSignature, member.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if err := memberTx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	member.PQCKEMPubkey = memberMLKEMPub
@@ -408,7 +422,21 @@ func TestRoomKeyEpochTransitionCommitsEveryRecipientAtomically(t *testing.T) {
 		t.Fatal(err)
 	}
 	latePQCSignature := ed25519.Sign(latePQCAuthPrivateKey, latePQCMessage)
-	if _, err := srv.store.DB.Exec(`UPDATE users SET pqc_kem_pubkey = ?, key_generation = 2, key_record_signature = ? WHERE user_id = ?`, lateMLKEMPub, latePQCSignature, latePQC.UserID); err != nil {
+	lateState, err := srv.store.GetUserByID(latePQC.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lateTx, err := srv.store.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lateTx.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision) VALUES (?, ?)`, latePQC.UserID, lateState.BundleRevision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lateTx.Exec(`UPDATE users SET pqc_kem_pubkey = ?, key_generation = 2, key_record_signature = ?, bundle_revision = bundle_revision + 1 WHERE user_id = ?`, lateMLKEMPub, latePQCSignature, latePQC.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if err := lateTx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	latePQC.PQCKEMPubkey = lateMLKEMPub
@@ -681,8 +709,10 @@ func TestRoomKeyEpochTransitionSerializesCompetingAdmins(t *testing.T) {
 func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	srv, h := newTestServer(t, 10)
 	token, userID, authPrivateKey, identityPublicKey := createTestSessionWithKeys(t, srv, "pqc-registration-admin", "admin")
-	if _, err := srv.store.DB.Exec(`UPDATE users SET bundle_version = 2 WHERE user_id = ?`, userID); err != nil {
-		t.Fatal(err)
+	initialRevision := int64(1)
+	preEnrollmentBundle := `{"n":"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD","c":"DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"}`
+	if revision, err := srv.store.UpdateUserBundleVersionWithRevision(userID, preEnrollmentBundle, 2, "MDEyMzQ1Njc4OWFiY2RlZg", &initialRevision); err != nil || revision != 2 {
+		t.Fatalf("initialize v2 PQC bundle revision=%d err=%v", revision, err)
 	}
 
 	before := doJSON(t, h, http.MethodGet, "/api/users/me/pqc-key", token, nil)
@@ -699,7 +729,7 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	if err := json.Unmarshal(before.Body.Bytes(), &initial); err != nil {
 		t.Fatal(err)
 	}
-	if initial.Registered || initial.PublicKey != "" || len(initial.BundleHash) != 64 || initial.BundleVersion != 2 || initial.BundleRevision != 1 {
+	if initial.Registered || initial.PublicKey != "" || len(initial.BundleHash) != 64 || initial.BundleVersion != 2 || initial.BundleRevision != 2 {
 		t.Fatalf("unexpected initial PQC registration state: %+v", initial)
 	}
 
@@ -770,7 +800,7 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	var advanced struct {
 		BundleRevision int64 `json:"bundle_revision"`
 	}
-	if err := json.Unmarshal(bundleUpdate.Body.Bytes(), &advanced); err != nil || advanced.BundleRevision != 2 {
+	if err := json.Unmarshal(bundleUpdate.Body.Bytes(), &advanced); err != nil || advanced.BundleRevision != initial.BundleRevision+1 {
 		t.Fatalf("concurrent bundle update revision=%d err=%v, want 2", advanced.BundleRevision, err)
 	}
 	stale := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, firstPayload)

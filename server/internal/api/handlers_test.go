@@ -1033,7 +1033,21 @@ func TestLegacyBundleMigrationClearsServerKeyAndStopsReturningIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	salt := base64.RawURLEncoding.EncodeToString([]byte("legacy-salt-12345"))
-	if _, err := srv.store.DB.Exec(`UPDATE users SET bundle_version = 1, sync_key = ?, kdf_salt = ?, totp_secret = ?, totp_verified = 1 WHERE user_id = ?`, "legacy-server-held-key", salt, secret, userID); err != nil {
+	legacyUser, err := srv.store.GetUserByID(userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyTx, err := srv.store.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacyTx.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision) VALUES (?, ?)`, userID, legacyUser.BundleRevision); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacyTx.Exec(`UPDATE users SET bundle_version = 1, sync_key = ?, kdf_salt = ?, totp_secret = ?, totp_verified = 1, bundle_revision = bundle_revision + 1 WHERE user_id = ?`, "legacy-server-held-key", salt, secret, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyTx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1051,22 +1065,24 @@ func TestLegacyBundleMigrationClearsServerKeyAndStopsReturningIt(t *testing.T) {
 	if err := json.Unmarshal(legacyLogin.Body.Bytes(), &legacyResponse); err != nil {
 		t.Fatal(err)
 	}
-	if legacyResponse["sync_key"] != "legacy-server-held-key" || legacyResponse["bundle_version"] != float64(1) {
+	if legacyResponse["sync_key"] != "legacy-server-held-key" || legacyResponse["bundle_version"] != float64(1) || legacyResponse["bundle_revision"] != float64(2) {
 		t.Fatalf("legacy login compatibility response = %v", legacyResponse)
 	}
 
 	missingSalt := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
-		"enc_key_bundle": testEncryptedBundleEnvelope,
-		"bundle_version": 2,
+		"enc_key_bundle":           testEncryptedBundleEnvelope,
+		"bundle_version":           2,
+		"expected_bundle_revision": 2,
 	})
 	if missingSalt.Code != http.StatusConflict {
 		t.Fatalf("v1 -> v2 migration without a client-held KDF salt should fail, got %d %s", missingSalt.Code, missingSalt.Body.String())
 	}
 	migratedSalt := base64.RawURLEncoding.EncodeToString([]byte("new-v2-salt-1234"))
 	migration := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
-		"enc_key_bundle": testEncryptedBundleEnvelope,
-		"bundle_version": 2,
-		"kdf_salt":       migratedSalt,
+		"enc_key_bundle":           testEncryptedBundleEnvelope,
+		"bundle_version":           2,
+		"kdf_salt":                 migratedSalt,
+		"expected_bundle_revision": 2,
 	})
 	if migration.Code != http.StatusOK {
 		t.Fatalf("legacy account migration failed: %d %s", migration.Code, migration.Body.String())
@@ -1076,8 +1092,9 @@ func TestLegacyBundleMigrationClearsServerKeyAndStopsReturningIt(t *testing.T) {
 		t.Fatalf("migrated account still has server key or lost KEK salt: version=%d sync_key=%q salt=%q err=%v", user.BundleVersion, user.SyncKey, user.KdfSalt, err)
 	}
 	updatedV2 := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
-		"enc_key_bundle": testEncryptedBundleEnvelope,
-		"bundle_version": 2,
+		"enc_key_bundle":           testEncryptedBundleEnvelope,
+		"bundle_version":           2,
+		"expected_bundle_revision": 3,
 	})
 	if updatedV2.Code != http.StatusOK {
 		t.Fatalf("existing v2 bundle update failed: %d %s", updatedV2.Code, updatedV2.Body.String())

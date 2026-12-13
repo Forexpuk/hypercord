@@ -21,7 +21,7 @@ import {
 import { sendWsEvent } from "@/lib/ws-send";
 import { playSoundpadEffect } from "@/lib/soundpad-effects";
 import { normalizeSharedMediaURL, type SharedMediaQueueItem, type SharedMediaState } from "@/lib/shared-media-types";
-import type { SessionData } from "@/lib/app-types";
+import type { OutboxItem, SessionData } from "@/lib/app-types";
 import type { ClientSettings } from "@/components/SettingsModal";
 import type { BoardStroke, WbElement } from "@/components/WhiteboardModal";
 
@@ -95,9 +95,11 @@ export interface UseWebSocketConnectionParams {
   syncVisibleReadReceipts: () => void;
   restoreOutboxForUser: (userId: string, deviceId: string) => void;
   flushOutbox: (ws: WebSocket | null) => void;
+  sendOutboxItemOverWs: (ws: WebSocket | null, item: OutboxItem) => void;
   markMessageDelivered: (msgId: string, seq?: number) => void;
   reconcileDeliveredMessages?: (persisted: Array<{ message_id: string; seq?: number }>) => void;
   markMessageFailed: (msgId: string) => void;
+  rebaseOutboxMessage: (msgId: string) => OutboxItem | null;
   handleIncomingTyping: (channelId: string, userId: string, active: boolean) => void;
   clearPeerTyping: (channelId: string, userId: string) => void;
   handleIncomingCallSignal: (payload: Record<string, unknown>, sess: SessionData) => void;
@@ -157,9 +159,11 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     syncVisibleReadReceipts,
     restoreOutboxForUser,
     flushOutbox,
+    sendOutboxItemOverWs,
     markMessageDelivered,
     reconcileDeliveredMessages,
     markMessageFailed,
+    rebaseOutboxMessage,
     handleIncomingTyping,
     clearPeerTyping,
     handleIncomingCallSignal,
@@ -378,6 +382,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     clearPeerTyping,
     decodeWireMessage,
     flushOutbox,
+    sendOutboxItemOverWs,
     handleIncomingCallSignal,
     handleIncomingCallClaimed,
     handleIncomingSfuEvent,
@@ -388,6 +393,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     loadChannelMessages,
     markMessageDelivered,
     markMessageFailed,
+    rebaseOutboxMessage,
     persistSession,
     reconcileDeliveredMessages,
     refreshChannels,
@@ -402,6 +408,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     clearPeerTyping,
     decodeWireMessage,
     flushOutbox,
+    sendOutboxItemOverWs,
     handleIncomingCallSignal,
     handleIncomingCallClaimed,
     handleIncomingSfuEvent,
@@ -412,6 +419,7 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
     loadChannelMessages,
     markMessageDelivered,
     markMessageFailed,
+    rebaseOutboxMessage,
     persistSession,
     reconcileDeliveredMessages,
     refreshChannels,
@@ -522,7 +530,21 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
             case "msg.rejected":
             case "msg.uncertain": {
               const mid = String(env.id || p.message_id || "");
-              if (mid) wsHandlersRef.current.markMessageFailed(mid);
+              if (!mid) break;
+              wsHandlersRef.current.markMessageFailed(mid);
+              if (env.t === "msg.rejected" && p.reason === "stale_key_epoch") {
+                void (async () => {
+                  const current = sessionRef.current;
+                  if (!current || current.token !== sess.token || current.deviceId !== sess.deviceId) return;
+                  await wsHandlersRef.current.syncRoomKeys(current);
+                  const latest = sessionRef.current;
+                  if (!latest || latest.token !== sess.token || latest.deviceId !== sess.deviceId) return;
+                  const rebased = wsHandlersRef.current.rebaseOutboxMessage(mid);
+                  if (rebased) wsHandlersRef.current.sendOutboxItemOverWs(wsRef.current, rebased);
+                })().catch((error) => {
+                  console.error("[E2EE] Could not rebase a message after room-key rotation", error);
+                });
+              }
               break;
             }
             case "msg.sync.res": {

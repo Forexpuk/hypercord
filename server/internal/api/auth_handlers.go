@@ -544,11 +544,10 @@ func (s *Server) handlePrelogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user_id":         u.UserID,
-		"kdf_salt":        u.KdfSalt,
-		"enc_key_bundle":  u.EncKeyBundle,
-		"bundle_version":  u.BundleVersion,
-		"bundle_revision": u.BundleRevision,
+		"user_id":        u.UserID,
+		"kdf_salt":       u.KdfSalt,
+		"enc_key_bundle": u.EncKeyBundle,
+		"bundle_version": u.BundleVersion,
 	})
 }
 
@@ -765,6 +764,30 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleGetMyBundle(w http.ResponseWriter, r *http.Request) {
+	userID, _ := r.Context().Value(ctxUserID).(string)
+	if userID == "" {
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+	u, err := s.store.GetUserByID(userID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeErr(w, http.StatusNotFound, "user not found")
+		} else {
+			writeErr(w, http.StatusInternalServerError, "db error")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enc_key_bundle":     u.EncKeyBundle,
+		"bundle_version":     u.BundleVersion,
+		"bundle_revision":    u.BundleRevision,
+		"bundle_cas_version": 1,
+		"kdf_salt":           u.KdfSalt,
+	})
+}
+
 func (s *Server) handleUpdateBundle(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	var req struct {
@@ -782,7 +805,7 @@ func (s *Server) handleUpdateBundle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.BundleVersion == 0 {
-		req.BundleVersion = 1 // Legacy clients can update only legacy accounts.
+		req.BundleVersion = 1
 	}
 	if req.BundleVersion != 1 && req.BundleVersion != 2 {
 		writeErr(w, http.StatusBadRequest, "unsupported bundle version")

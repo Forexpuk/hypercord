@@ -91,6 +91,21 @@ Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_
 
 `bash deploy/tests/caddy-hardening.test.sh` verifies the resolved Compose profile, local-CA HTTPS, TLS 1.2/1.3, HTTP/2 reverse proxying, security headers, HTTP redirect, certificate persistence across container recreation, and configuration reload in an isolated Docker network. Public ACME issuance/renewal, external routing and application WebSocket/voice flows require separate rollout checks.
 
+## Database restore and revision invalidation
+
+A restored database can roll `bundle_revision` backwards even when its SQLite CAS triggers are present. After restoring the `/data` volume, keep the application service stopped and run the maintenance command with a CAS-aware image before starting the service. Use the same Compose project and named `app_data` volume as the deployment; do not start an older image against a restored pre-CAS database.
+
+```bash
+cd /path/to/hypercord/deploy
+# Use the currently approved CAS-aware image and the existing Compose project name.
+: "${COMPOSE_PROJECT_NAME:?set the existing Compose project name}"
+docker compose --project-name "$COMPOSE_PROJECT_NAME" --env-file image.env --file docker-compose.yml \
+  run --rm --no-deps --entrypoint /app/hypercord-server server \
+  --invalidate-bundle-revisions-after-restore
+```
+
+The command refuses to create a new database when `hypercord.db` is missing. It runs the normal schema migration first (which repairs a missing/altered CAS guard and invalidates pre-guard revisions), then performs an additional revision increment for every account. It exits before starting HTTP listeners. Only after it succeeds may the normal server service be started. Keep the restored backup and pre-restore volume until application-level recovery checks pass.
+
 ## One-time server setup
 
 1. Install Docker Engine, the Docker Compose v2 plugin and `flock` (provided by `util-linux`). Confirm `docker compose version` and `flock --version` work.

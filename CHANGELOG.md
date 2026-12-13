@@ -1,5 +1,6 @@
 # Changelog
 
+Security maintenance: [Fail closed across application rollback and database restore](changelogs/2026-12-13-bundle-revision-rollback-guard.md).
 Security maintenance: [Protect PQC enrollment with encrypted-bundle revision CAS](changelogs/2026-12-13-pqc-bundle-revision-cas.md).
 Security maintenance: [Exact Gitleaks baseline for synthetic loopback fixture](changelogs/2026-12-13-gitleaks-loopback-fixture.md).
 

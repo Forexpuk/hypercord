@@ -163,7 +163,17 @@ func TestSetUserKeyRecordGenerationUpgradeRequiresValidPreviousRecord(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`UPDATE users SET pqc_kem_pubkey = ? WHERE user_id = ?`, pqcPublicKey, userID); err != nil {
+	keyTx, err := st.DB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := authorizeBundleRevisionWrite(keyTx, userID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keyTx.Exec(`UPDATE users SET pqc_kem_pubkey = ?, bundle_revision = bundle_revision + 1 WHERE user_id = ?`, pqcPublicKey, userID); err != nil {
+		t.Fatal(err)
+	}
+	if err := keyTx.Commit(); err != nil {
 		t.Fatal(err)
 	}
 	generation2Message, err := e2ee.AccountKeyRecordMessage(userID, 2, identityPub, pqcPublicKey)
