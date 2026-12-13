@@ -125,7 +125,7 @@ jobs:
         shell: bash
         run: |
           (cd android && ./gradlew --dependency-verification=strict :app:exportReleaseRuntimeNoticeInputs --no-configuration-cache --no-daemon --stacktrace)
-          python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/release.json --lock android/app/gradle.lockfile --supplements android/third-party-notices --verification android/gradle/verification-metadata.xml --out android/app/build/generated/licenseAssets/release/hypercord-licenses
+          python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/release.json --lock android/app/gradle.lockfile --supplements legal/third-party/android --verification android/gradle/verification-metadata.xml --out android/app/build/generated/licenseAssets/release/hypercord-licenses
 
       - name: Validate signing secrets and materialize temporary keystore
         env:
@@ -283,7 +283,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo metadata --manifest-path linux/Cargo.toml --locked --format-version 1 --features tauri-gui --filter-platform x86_64-unknown-linux-gnu > "$RUNNER_TEMP/cargo-license-metadata.json"
-          python3 scripts/collect_cargo_notices.py --metadata "$RUNNER_TEMP/cargo-license-metadata.json" --out linux/target/release/licenses --supplements linux/third-party-notices --lock linux/Cargo.lock
+          python3 scripts/collect_cargo_notices.py --metadata "$RUNNER_TEMP/cargo-license-metadata.json" --out linux/target/release/licenses --supplements legal/third-party/linux --lock linux/Cargo.lock
           readelf -d linux/target/release/hypercord-linux > linux/target/release/licenses/ELF_DYNAMIC.txt
           test -s linux/target/release/licenses/RUST_THIRD_PARTY_NOTICES.txt
           test -s linux/target/release/licenses/CARGO_LICENSE_INVENTORY.json

@@ -25,6 +25,7 @@ client/.idea/
 
 # Web (Next.js)
 web/node_modules/
+web/public/fonts/OFL.txt
 web/.next/
 web/out/
 web/.e2e-chat-virtualization/

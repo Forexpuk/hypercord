@@ -1,16 +1,18 @@
 # Changelog
 
+Documentation maintenance: [Centralise legal documents and licence sources](changelogs/2026-12-13-legal-directory-consolidation.md).
+
 Security maintenance: [Exact Gitleaks baseline for synthetic loopback fixture](changelogs/2026-12-13-gitleaks-loopback-fixture.md).
 
-Legal maintenance: [Non-commercial licensing model](changelogs/2026-12-12-noncommercial-license.md) (proposed terms; no licence adoption or product release).
+Legal maintenance: [Non-commercial licensing model](legal/history/2026-12-12-noncommercial-license.md) (proposed terms; no licence adoption or product release).
 
-Legal maintenance: [Independent public licence adoption](changelogs/2026-12-12-independent-public-licence-adoption.md) (no product release or licence adoption).
+Legal maintenance: [Independent public licence adoption](legal/history/2026-12-12-independent-public-licence-adoption.md) (no product release or licence adoption).
 
 Security maintenance: [Dynamic voice media-key acceptance and installation fencing](changelogs/2026-12-12-voice-key-acceptance-guard.md) (no product release).
 
 Security: [Configured WebAuthn origins and default-port normalization](changelogs/2026-12-12-webauthn-origin-policy.md).
 
-Legal maintenance: [Interim copyright reservation](changelogs/2026-12-12-interim-copyright-reservation.md) (no product release or licence adoption).
+Legal maintenance: [Interim copyright reservation](legal/history/2026-12-12-interim-copyright-reservation.md) (no product release or licence adoption).
 
 Storage maintenance: [Upload lifecycle barriers for chunk commit, completion, and deletion](changelogs/2026-12-12-upload-lifecycle-barriers.md) (no product release).
 
@@ -36,7 +38,7 @@ Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-1
 
 Storage maintenance: [Durable blob deletion queue, atomic ID reuse and bounded retry behavior](changelogs/2026-12-12-durable-blob-deletion-retries.md) (no product release).
 
-Architecture maintenance: [Stage 0 boundary specification and import guard](changelogs/2026-12-07-architecture-boundaries-stage0.md) (no product release).
+Architecture maintenance: Stage 0 boundary specification and import guard (no product release).
 
 ## [2.3.0](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/compare/v2.2.1...v2.3.0) (2026-12-07)
 
@@ -170,33 +172,33 @@ Architecture maintenance: [Stage 0 boundary specification and import guard](chan
 - Matched the GHCR image namespace to the personal repository owner and linked the image to the source repository through OCI metadata.
 - Allowed the restricted production SSH command to accept the exact `[bot]` actor suffix used by GitHub Actions workflow dispatches.
 - Isolated private GHCR credentials to a temporary Docker config, mounted read-only into Trivy for remote digest scans, and removed after the job.
-- Full details and owner prerequisites: [`changelogs/2026-11-29-automated-semver-releases.md`](changelogs/2026-11-29-automated-semver-releases.md).
+- Full details and owner prerequisites: `changelogs/2026-11-29-automated-semver-releases.md`.
 
 ## 2026-11-29 — AndroidX dependency-lock regression after AppCompat 1.8.0
 
 - Dependabot PR #18 updated AppCompat to 1.8.0 but dropped AGP 9.5 runtime lock entries for `kotlin-stdlib-common:2.2.10`, breaking Android CI and Java/Kotlin CodeQL with `LockOutOfDateException`.
 - Restored the three required runtime configurations, added a regression test to the required CI job, and added 12 SHA-256 verification records for the new AndroidX dependency graph. All 12 were independently checked against Google Maven / Maven Central sidecars.
 - Clean strict Android lint, 15 JVM tests, Debug and unsigned Release builds passed locally. Python tests 33/33; pinned Trivy scan 0 High/Critical.
-- Follow-up: [PR #21](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/21). Fresh hosted CI and Security checks must pass before merge. Details: [`changelogs/2026-11-29-android-lockfile-regression.md`](changelogs/2026-11-29-android-lockfile-regression.md).
+- Follow-up: [PR #21](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/21). Fresh hosted CI and Security checks must pass before merge. Details: `changelogs/2026-11-29-android-lockfile-regression.md`.
 
 ## 2026-11-29 — Voice call ICE restart recovery
 
 - Prevented ICE recovery from being abandoned when a restart timer overlaps an SDP renegotiation or the signaling WebSocket is temporarily unavailable; restart attempts now defer/retry and unsent local offers are rolled back.
-- Added deterministic ICE/SDP race regression tests. See [`changelogs/2026-11-29-voice-call-ice-restart.md`](changelogs/2026-11-29-voice-call-ice-restart.md).
+- Added deterministic ICE/SDP race regression tests. See `changelogs/2026-11-29-voice-call-ice-restart.md`.
 ## 2026-11-29 — Android AGP 9.5 build and dependency security
 
 - Migrated the Android build to Gradle 9.9.2 and AGP 9.5.3 built-in Kotlin; removed the redundant Kotlin Android plugin and legacy `kotlinOptions` DSL.
 - Fixed the Trivy findings in the build-only Android lint toolchain: Guava `33.7.2-jre` (CVE-2026-102554) and Bouncy Castle `1.85` (CVE-2026-8763, CVE-2026-13506). Dependency locks and strict SHA-256 verification remain enforced.
 - Verified the new artifact checksums against Maven repository sidecars and reran the pinned Trivy source scan: zero High/Critical findings.
 - Local strict Android lint, 15 JVM tests, Debug build and unsigned Release assembly passed. Python 32/32, Go race/vet, Web 103/103 Vitest + 14/14 Node security tests, npm audit, typecheck, production build and server E2E also passed.
-- PR #14 was merged at its earlier head (`e6bdd43`) while the Security gate was failing; follow-up PR [#19](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/19) fixed the Trivy findings and was merged as `efc54aa` after CI, Security and post-merge checks passed. The later AppCompat 1.8.0 lockfile regression is tracked separately above. Details: [`changelogs/2026-11-29-android-agp-9.5-security.md`](changelogs/2026-11-29-android-agp-9.5-security.md).
+- PR #14 was merged at its earlier head (`e6bdd43`) while the Security gate was failing; follow-up PR [#19](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/pull/19) fixed the Trivy findings and was merged as `efc54aa` after CI, Security and post-merge checks passed. The later AppCompat 1.8.0 lockfile regression is tracked separately above. Details: `changelogs/2026-11-29-android-agp-9.5-security.md`.
 
 ## 2026-11-29 — WebSocket fan-out and FCM queue measurements
 
 - Added repeatable Go benchmarks for 10/100/1000-client broadcast fan-out, 10/100/1000-device user rooms, slow consumers and bounded FCM/job queue behavior.
 - Added deterministic benchmark assertions for exactly 128 accepted queue slots and one rejected overflow, plus in-flight worker cancellation.
 - Local measurements are recorded with environment details and remain distinct from production-scale load; no sharding or delivery retries were implemented.
-- See [`changelogs/2026-11-29-websocket-fcm-measurements.md`](changelogs/2026-11-29-websocket-fcm-measurements.md) and [`docs/PLAN-measurement-first-followup.md`](docs/PLAN-measurement-first-followup.md).
+- See `changelogs/2026-11-29-websocket-fcm-measurements.md` and `docs/PLAN-measurement-first-followup.md`.
 
 ## 2026-11-29 — Web and SQLite performance/reliability
 
@@ -208,7 +210,7 @@ Architecture maintenance: [Stage 0 boundary specification and import guard](chan
 - Extracted memoized message-body and reaction components, plus tested message content parsing and scroll-anchor capture/restore. Actual list virtualization remains deferred because of dynamic decrypted-media heights and existing element-based jump/anchor behavior; see the detailed performance changelog.
 - History page loads now merge already-ordered messages instead of sorting the complete state, and ACK sequence updates preserve that order. Hub broadcasts snapshot client pointers under the hub lock and send after releasing it; a per-client send/close guard preserves channel-close safety.
 - Replaced per-token push goroutines with a cancellable four-worker FCM queue (128 queued jobs); queue saturation drops best-effort notifications with an explicit warning. FCM OAuth and send requests now honor worker cancellation.
-- Follow-up verification: 103 Vitest tests, 14 Node security tests, Web typecheck/build, `go test -race -count=1 ./...`, `go vet ./...`, and `git diff --check` passed. Details and remaining work: [`changelogs/2026-11-29-performance-reliability.md`](changelogs/2026-11-29-performance-reliability.md).
+- Follow-up verification: 103 Vitest tests, 14 Node security tests, Web typecheck/build, `go test -race -count=1 ./...`, `go vet ./...`, and `git diff --check` passed. Details and remaining work: `changelogs/2026-11-29-performance-reliability.md`.
 
 ## 2026-11-29 — Admin UI for MCP Keys and Chatbots
 
@@ -216,7 +218,7 @@ Architecture maintenance: [Stage 0 boundary specification and import guard](chan
   - **MCP-ключи** (`web/src/components/AdminMcpKeysTab.tsx`): list active/revoked/expired keys (`GET /api/admin/mcp-keys`), issue keys with owner selection, role-aware presets (`readonly`, `kanban`, `bot`, `operator`, `admin`), granular scopes with admin-only privilege guards, optional channel restrictions, expiration, in-memory one-time secret reveal with copyable `curl` / PowerShell / `hypercord-mcp` config snippets, and two-step revocation (`DELETE /api/admin/mcp-keys/{id}`).
   - **Чат-боты** (`web/src/components/AdminBotsTab.tsx`): create, edit, enable/disable, rotate keys, and delete chatbots (`/api/bots*`), plus one-click client-side E2EE room-key sealing (`sealRoomKey` -> `POST /api/room/keys`) so bots can decrypt chat when configured with `HYPERCORD_ROOM_KEY`.
 - Added `BOT` badges and bot-safe UI behavior (hiding human voice/video call buttons and TOTP reset controls for bots) in `web/src/app/page.tsx`.
-- Extracted shared types, preset/scope parity, and payload validation into `web/src/lib/mcp-admin.ts` with Vitest coverage in `web/src/lib/mcp-admin.test.ts`. See [`changelogs/2026-11-29-mcp-admin-ui.md`](changelogs/2026-11-29-mcp-admin-ui.md).
+- Extracted shared types, preset/scope parity, and payload validation into `web/src/lib/mcp-admin.ts` with Vitest coverage in `web/src/lib/mcp-admin.test.ts`. See `changelogs/2026-11-29-mcp-admin-ui.md`.
 
 
 ## 2026-11-28 — Scoped MCP Server, Kanban Hardening, and Chatbots
@@ -225,7 +227,7 @@ Architecture maintenance: [Stage 0 boundary specification and import guard](chan
 - Added `mcp_api_keys` (SHA-256 hashed keys, prefixes, presets/scopes, channel restrictions, expiration, revocation, cascade revocation on user/bot disable) and admin REST endpoints (`/api/admin/mcp-keys`).
 - Hardened Kanban REST and MCP management (`GetKanbanTask`, true partial `PATCH`, `404` on missing tasks, active assignee validation, full CRUD + move/assign/filter tools with real-time `kanban.updated` WS events).
 - Added full platform MCP management for users, devices, channels, E2EE chat (with optional local client-side E2EE encryption/decryption in `cmd/mcp` via `internal/e2ee`), chatbots (`bots` table, separate `MAX_BOTS` quota, key rotation, room-key grants, login rejection on human auth endpoints), whiteboard, files, soundpad, and runtime diagnostics.
-- Added comprehensive unit, security/negative, regression, concurrency, fuzz, and E2E tests (`internal/e2ee`, `internal/mcp`, `cmd/mcp`, `internal/store`, `internal/api`, `e2e/mcp_e2e_test.go`). See [`changelogs/2026-11-28-mcp-server.md`](changelogs/2026-11-28-mcp-server.md).
+- Added comprehensive unit, security/negative, regression, concurrency, fuzz, and E2E tests (`internal/e2ee`, `internal/mcp`, `cmd/mcp`, `internal/store`, `internal/api`, `e2e/mcp_e2e_test.go`). See `changelogs/2026-11-28-mcp-server.md`.
 
 
 ## 2026-11-28 — CI executable modes and Noble v2 compatibility
@@ -296,7 +298,7 @@ Architecture maintenance: [Stage 0 boundary specification and import guard](chan
 - Added Web/Flutter cryptographic interoperability vectors and real Firefox RTCPeerConnection E2E for P2P transfer and encoded audio/video E2EE.
 - Current local gates: Web typecheck, 72 Web unit/integration tests, 14 media-worker security tests, Next.js production build, Firefox file/P2P/media E2E, 73 Flutter tests, Flutter analyze with 9 info-only diagnostics, Flutter Web release build, 32 MiB native Linux WebRTC DataChannel E2E, Go race tests/vet, actionlint, ShellCheck, npm audit (0 high vulnerabilities) and Gitleaks (0 findings). Android/Windows full builds are delegated to the GitHub CI matrix; local Android SDK licenses are not accepted and no Windows build host is available. Hardware/network 4K120–240 and lossless audio are not yet verified or provided by the current standard codec path.
 - GitHub Free governance limitation: this private organization repository has no enforceable branch protection; GitHub requires Team/Enterprise for enforcement. No paid upgrade will be made. Branch merge remains pending full diff review and an owner-approved policy for the remote check/branch-protection gap.
-- Work ledger: [`docs/PLAN-media-reliability-20261128.md`](docs/PLAN-media-reliability-20261128.md).
+- Work ledger: `docs/PLAN-media-reliability-20261128.md`.
 
 ## 2026-11-27 — CI/CD and security hardening
 
@@ -312,7 +314,7 @@ Architecture maintenance: [Stage 0 boundary specification and import guard](chan
 - Patched Kotlin build-tool BouncyCastle dependencies to 1.85; added ten Android notification and URL-policy unit tests.
 - Added cryptographic, TOTP and Windows URL-policy regression tests.
 - Added release checksums, Android signing support, public artifact provenance and commit-aligned rolling release aliases.
-- Full details: [`changelogs/2026-11-27-ci-cd-hardening.md`](changelogs/2026-11-27-ci-cd-hardening.md).
+- Full details: `changelogs/2026-11-27-ci-cd-hardening.md`.
 
 ### Deployment automation
 

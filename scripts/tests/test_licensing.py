@@ -36,7 +36,7 @@ EXCLUDED_ASSETS_NOTICE = (
 
 class LicensingMetadataTests(unittest.TestCase):
     def test_noncommercial_share_alike_and_joint_relicensing(self) -> None:
-        text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        text = (ROOT / "legal/LICENSE").read_text(encoding="utf-8")
         for phrase in (
             "HYPERCORD NON-COMMERCIAL LICENSE",
             "must be licensed in its entirety under this same version of this License",
@@ -52,24 +52,29 @@ class LicensingMetadataTests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, text)
 
-    def test_all_first_party_license_copies_match(self) -> None:
-        root = (ROOT / "LICENSE").read_bytes()
+    def test_single_canonical_first_party_license_is_in_legal(self) -> None:
+        license_text = (ROOT / "legal/LICENSE").read_text(encoding="utf-8")
+        pointer = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        self.assertIn("legal/LICENSE", pointer)
+        self.assertIn("DRAFT FOR REVIEW — NOT EFFECTIVE", pointer)
+        self.assertIn("not a licence grant", pointer)
         for path in ("linux/LICENSE", "plugins/LICENSE", "plugins/packages/LICENSE"):
             with self.subTest(path=path):
-                self.assertEqual(root, (ROOT / path).read_bytes())
+                self.assertFalse((ROOT / path).exists(), path)
         manifest = tomllib.loads((ROOT / "linux/Cargo.toml").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["package"].get("license-file"), "LICENSE")
+        self.assertEqual(manifest["package"].get("license-file"), "../legal/LICENSE")
         self.assertNotIn("license", manifest["package"])
+        self.assertIn("HYPERCORD NON-COMMERCIAL LICENSE", license_text)
 
     def test_draft_does_not_activate_or_revoke_rights(self) -> None:
-        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        license_text = (ROOT / "legal/LICENSE").read_text(encoding="utf-8")
         draft = [paragraph for paragraph in normalized_paragraphs(license_text)
                  if paragraph.startswith("DRAFT FOR REVIEW")]
         self.assertEqual(draft, [DRAFT_NOTICE])
         adoption = license_text.split("7. Adoption", 1)[1]
         for phrase in ("grants no new rights", "both project authors expressly", "approve its exact text in writing", "necessary permissions for the exact", "without the draft-status line", "Uncleared material must be excluded", "Existing valid rights and third-party licences remain unaffected"):
             self.assertIn(phrase, adoption)
-        for path in ("README.md", "NOTICE.md", "plugins/README.md"):
+        for path in ("README.md", "legal/NOTICE.md", "plugins/README.md"):
             content = (ROOT / path).read_text(encoding="utf-8")
             self.assertIn("All rights reserved in first-party HyperCord material", content)
             self.assertIn("existing valid licences", content)
@@ -79,14 +84,14 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("joint decision rule in Section 5 as mutual commitments", adoption)
 
     def test_commercial_prohibitions_and_narrow_exceptions(self) -> None:
-        license_text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        license_text = (ROOT / "legal/LICENSE").read_text(encoding="utf-8")
         commercial = license_text.split("2. No commercialisation", 1)[1].split("3. Attribution", 1)[0]
         for phrase in ("including either project author", "directly or indirectly", "paid hosting or access", "paid features", "advertising or sponsorship", "paid installation, support or", "custom development", "bundling it into paid offerings", "internal business use without monetising", "general-purpose infrastructure", "unconditional voluntary donations", "no access, features, priority, services or other benefits", "genuinely independent works", "do not contain or adapt protected"):
             self.assertIn(phrase, commercial)
         self.assertNotIn("separate founder", commercial.lower())
 
     def test_attribution_and_derivative_distribution(self) -> None:
-        text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        text = (ROOT / "legal/LICENSE").read_text(encoding="utf-8")
         attribution = text.split("3. Attribution", 1)[1].split("4. Same licence and source", 1)[0]
         for phrase in ("copy, adapt, use or distribute", "copyright and licence notices", "Forexpuk and nexxrt", "https://github.com/nexxrt/safkjkgfasgfkdjalkaffa", "https://github.com/Forexpuk/hypercord", "source or accompanying", "hosted services", "accessible to users", "do not imply official status"):
             self.assertIn(phrase, attribution)
@@ -97,11 +102,11 @@ class LicensingMetadataTests(unittest.TestCase):
                       normalized_paragraphs((ROOT / "README.md").read_text(encoding="utf-8")))
 
     def test_joint_relicensing_requires_affirmative_contributor_permission(self) -> None:
-        text = (ROOT / "LICENSE").read_text(encoding="utf-8")
+        text = (ROOT / "legal/LICENSE").read_text(encoding="utf-8")
         changes = text.split("5. Project licence changes", 1)[1].split("6. Termination", 1)[0]
         for phrase in ("express written agreement of both Forexpuk and nexxrt", "all affected copyright holders", "Neither author may", "without individual notice", "does not revoke or change previously granted rights"):
             self.assertIn(phrase, changes)
-        contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        contributing = (ROOT / "legal/CONTRIBUTING.md").read_text(encoding="utf-8")
         for phrase in ("acting jointly", "express written agreement", "sublicense", "commercial or proprietary terms", "duration of copyright", "does not authorise either author acting alone", "No rights are inferred from silence", "not retroactive"):
             self.assertIn(phrase, contributing)
         template = (ROOT / ".github/PULL_REQUEST_TEMPLATE.md").read_text()
@@ -109,10 +114,10 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("joint relicensing permission for Forexpuk and nexxrt", template)
 
     def test_third_party_material_and_plugin_boundary(self) -> None:
-        text = (ROOT / "LICENSE").read_text()
+        text = (ROOT / "legal/LICENSE").read_text()
         for phrase in ("Third-party material, independently licensed material, fonts, media, logos and", "No rights are granted in material the licensor does not own or control", "Separate third-party components keep their"):
             self.assertIn(phrase, text)
-        notice = (ROOT / "NOTICE.md").read_text()
+        notice = (ROOT / "legal/NOTICE.md").read_text()
         self.assertIn("automated licence scan alone", notice)
         self.assertIn(EXCLUDED_ASSETS_NOTICE, normalized_paragraphs(notice))
         plugins = (ROOT / "plugins/README.md").read_text()
@@ -121,22 +126,28 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("do not contain or adapt protected HyperCord code", plugins)
 
     def test_proposed_scope_has_explicit_boundaries(self) -> None:
-        notice = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
+        notice = (ROOT / "legal/NOTICE.md").read_text(encoding="utf-8")
         scope = notice.split("## Proposed repository scope (Section 1)\n", 1)[1].split("## Third-party components\n", 1)[0]
         candidates, exclusions = scope.split("Exclusions take precedence over those candidate paths:", 1)
-        for path in ("android/", "deploy/", "linux/", "scripts/", "security/", "server/", "web/", "windows/", "plugins/packages/", "plugins/sdk/", "plugins/templates/", "plugins/README.md", "docs/", "changelogs/", ".github/workflows/"):
+        for path in ("android/", "deploy/", "linux/", "scripts/", "security/", "server/", "web/", "windows/", "plugins/packages/", "plugins/sdk/", "plugins/templates/", "plugins/README.md", "docs/", "changelogs/", "legal/", ".github/workflows/"):
             self.assertIn(f"`{path}`", candidates)
-        for path in ("android/gradlew", "android/gradlew.bat", "android/gradle/wrapper/gradle-wrapper.jar", "android/third-party-notices/", "linux/third-party-notices/", "web/public/fonts/", "hypercord_banner.png", "linux/icons/", "web/public/favicon.svg", "web/next-env.d.ts", "web/.next/", "web/out/"):
+        for path in ("android/gradlew", "android/gradlew.bat", "android/gradle/wrapper/gradle-wrapper.jar", "legal/third-party/", "web/public/fonts/", "hypercord_banner.png", "linux/icons/", "web/public/favicon.svg", "web/next-env.d.ts", "web/.next/", "web/out/"):
             self.assertIn(f"`{path}`", exclusions)
         self.assertIn("A matching path is not evidence of ownership.", " ".join(candidates.split()))
         self.assertIn("Keep unverified material outside the grant.", " ".join(exclusions.split()))
         self.assertIn("Existing valid rights remain intact.", " ".join(exclusions.split()))
-        self.assertIn("NOTICE.md#proposed-repository-scope-section-1", (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8"))
+        self.assertIn("NOTICE.md#proposed-repository-scope-section-1", (ROOT / "legal/CONTRIBUTING.md").read_text(encoding="utf-8"))
+
+    def test_github_contribution_pointer_targets_canonical_legal_declaration(self) -> None:
+        pointer = (ROOT / ".github/CONTRIBUTING.md").read_text(encoding="utf-8")
+        self.assertIn("../legal/CONTRIBUTING.md", pointer)
+        self.assertIn("legal/CONTRIBUTING.md", (ROOT / ".github/PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8"))
+        self.assertTrue((ROOT / "legal/README.md").is_file())
 
     def test_obsolete_founder_model_removed(self) -> None:
         for path in ("FOUNDERS_AGREEMENT.md", "GOVERNANCE.md", "docs/PLAN-founder-independence.md", "docs/UPSTREAM_ADMISSION.md", "scripts/upstream_admission.py", "scripts/tests/test_upstream_admission.py"):
             self.assertFalse((ROOT / path).exists(), path)
-        for path in ("LICENSE", "AUTHORS.md", "CONTRIBUTING.md", "NOTICE.md", "README.md", "TRADEMARKS.md", "plugins/README.md", ".github/PULL_REQUEST_TEMPLATE.md", ".github/workflows/ci.yml"):
+        for path in ("LICENSE", "legal/LICENSE", "legal/AUTHORS.md", "legal/CONTRIBUTING.md", "legal/NOTICE.md", "README.md", "legal/TRADEMARKS.md", "plugins/README.md", ".github/PULL_REQUEST_TEMPLATE.md", ".github/workflows/ci.yml"):
             content = (ROOT / path).read_text()
             for stale in ("FOUNDERS_AGREEMENT.md", "GOVERNANCE.md", "Covered Common Material", "Founder Product", "test_upstream_admission.py", "HyperCord Community License"):
                 self.assertNotIn(stale, content, path)
@@ -150,6 +161,11 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn('"license:collect": "node scripts/license/collect.mjs', package)
         self.assertIn('"test:license": "node --test scripts/license/license-inventory.node.mjs"', package)
         self.assertIn("ClientModuleInventoryPlugin", next_config)
+        self.assertIn('"predev": "node scripts/license/prepare-public-notices.mjs"', package)
+        self.assertIn('"prebuild": "node scripts/license/prepare-public-notices.mjs"', package)
+        prepare = (ROOT / "web/scripts/license/prepare-public-notices.mjs").read_text(encoding="utf-8")
+        self.assertIn("legal/third-party/fonts/OFL.txt", prepare)
+        self.assertIn("public/fonts/OFL.txt", prepare)
         self.assertIn("npm run test:license", ci)
         self.assertIn("npm run license:collect", ci)
         self.assertIn("web/out/licenses/CLIENT_LICENSE_INVENTORY.json", ci)
@@ -158,22 +174,21 @@ class LicensingMetadataTests(unittest.TestCase):
 
 
     def test_geist_fonts_retain_upstream_licence(self) -> None:
-        fonts = ROOT / "web" / "public" / "fonts"
-        # Git blob ID of the exact upstream v1.9.0 OFL.txt.
-        data = (fonts / "OFL.txt").read_bytes()
+        # Git blob ID of the exact upstream v1.9.0 OFL.txt, stored only in legal/.
+        data = (ROOT / "legal/third-party/fonts/OFL.txt").read_bytes()
         blob = b"blob " + str(len(data)).encode("ascii") + b"\0" + data
         self.assertEqual(hashlib.sha1(blob).hexdigest(), "04e95fc550855eb44416b9db1f6722f5cb7342db")
-        notice = (ROOT / "NOTICE.md").read_text(encoding="utf-8")
-        self.assertIn("web/public/fonts/OFL.txt", notice)
+        notice = (ROOT / "legal/NOTICE.md").read_text(encoding="utf-8")
+        self.assertIn("third-party/fonts/OFL.txt", notice)
         self.assertIn(EXCLUDED_ASSETS_NOTICE, normalized_paragraphs(notice))
         self.assertIn(
             "The upstream v1.9.0 licence text is preserved verbatim in "
-            "[web/public/fonts/OFL.txt](web/public/fonts/OFL.txt), outside the HNCL grant, "
-            "and is included in the static web distribution.",
+            "[third-party/fonts/OFL.txt](third-party/fonts/OFL.txt), outside the HNCL grant, "
+            "and is copied unchanged into the static web distribution at `web/out/fonts/OFL.txt` during the build.",
             " ".join(notice.split()),
         )
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-        self.assertIn("cmp web/public/fonts/OFL.txt web/out/fonts/OFL.txt", ci)
+        self.assertIn("cmp legal/third-party/fonts/OFL.txt web/out/fonts/OFL.txt", ci)
 
 
     def test_go_notices_are_copied_from_build_toolchain_and_distributed(self) -> None:
