@@ -104,10 +104,16 @@ export function SecurityV2Panel({
   }, [loadStatus]);
 
   useEffect(() => {
-    const refreshSupport = () => setPasskeySupported(isWebAuthnAvailable());
+    let generation = 0;
+    const refreshSupport = () => {
+      const current = ++generation;
+      void isWebAuthnAvailable().then(supported => {
+        if (generation === current) setPasskeySupported(supported);
+      });
+    };
     refreshSupport();
     window.addEventListener("hc-webauthn-support-changed", refreshSupport);
-    return () => window.removeEventListener("hc-webauthn-support-changed", refreshSupport);
+    return () => { ++generation; window.removeEventListener("hc-webauthn-support-changed", refreshSupport); };
   }, []);
 
   const handleGenerateRecoveryCodes = async () => {
@@ -177,13 +183,13 @@ export function SecurityV2Panel({
 
   const handleRegisterPasskey = async () => {
     if (!token || busy) return;
-    if (!isWebAuthnAvailable()) {
-      setPasskeyMsg({key: "settings.securityV2.passkey.unsupported"});
-      return;
-    }
     setBusy(true);
     setPasskeyMsg(null);
     try {
+      if (!await isWebAuthnAvailable()) {
+        setPasskeyMsg({key: "settings.securityV2.passkey.unsupported"});
+        return;
+      }
       const beginRes = await fetch("/api/auth/passkeys/register/begin", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },

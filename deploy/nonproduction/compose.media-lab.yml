@@ -1,0 +1,45 @@
+# Disposable private media acceptance profile only. No public media ingress.
+# Use with compose.vps.yml on test-only internal bridge networks.
+services:
+  nonprod-app:
+    environment:
+      SFU_UDP_PORT: ${NONPROD_SFU_UDP_PORT:?Set inventory UDP mux port}
+      SFU_TCP_PORT: ${NONPROD_SFU_TCP_PORT:?Set inventory TCP mux port}
+      SFU_TCP_MUX: "true"
+      SFU_NAT_1TO1_IP: "off"
+      SFU_FORCE_TURN: "false"
+      SFU_TURN_HOST: ${NONPROD_TURN_HOST:?Set independent TURN hostname}
+      TURN_HOST: ${NONPROD_TURN_HOST:?Set independent TURN hostname}
+      TURN_PORT: ${NONPROD_TURN_PORT:?Set inventory TURN port}
+      TURN_TLS_PORT: ${NONPROD_TURN_TLS_PORT:?Set inventory TURN TLS port}
+    networks:
+      media_lab: {}
+  nonprod-turn:
+    image: coturn/coturn:4.19-alpine@sha256:974824bdefa8759b7aa4508daf5066fdd9f5411e925055b6132fb2904aecca01
+    pull_policy: never
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777
+    volumes:
+      - ${NONPROD_TURN_CONFIG:?Set private lab TURN config}:/etc/coturn/turnserver.conf:ro
+      - ${NONPROD_TURN_TLS_DIR:?Set independent lab TLS directory}:/qa/tls:ro
+    command: ["-c", "/etc/coturn/turnserver.conf", "--pidfile=/tmp/turnserver.pid"]
+    networks:
+      media_lab:
+        aliases:
+          - ${NONPROD_TURN_HOST:?Set independent TURN hostname}
+    cpus: 0.5
+    mem_limit: 128m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  media_lab:
+    internal: true

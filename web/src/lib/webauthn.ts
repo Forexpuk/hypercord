@@ -131,7 +131,7 @@ function parseTimeout(value: unknown): number {
   return timeout;
 }
 
-export function isWebAuthnAvailable(): boolean {
+export async function isWebAuthnAvailable(): Promise<boolean> {
   if (
     typeof window === "undefined" ||
     !window.isSecureContext ||
@@ -144,8 +144,9 @@ export function isWebAuthnAvailable(): boolean {
   }
 
   const android = getAndroidBridge();
-  if (android && (typeof android.isWebAuthnSupported !== "function" || !android.isWebAuthnSupported())) {
-    return false;
+  if (android) {
+    try { return typeof android.isWebAuthnSupported === "function" && await android.isWebAuthnSupported() === true; }
+    catch { return false; }
   }
   return true;
 }

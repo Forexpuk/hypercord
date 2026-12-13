@@ -3,5 +3,4 @@
 HYPERCORD_DEPLOY_DIR=/opt/hypercord
 # Preserve the project name used by the existing Compose deployment or Docker volumes.
 HYPERCORD_COMPOSE_PROJECT=deploy
-HYPERCORD_BACKUP_RETENTION_DAYS=14
 HYPERCORD_BACKUP_IMAGE=alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2

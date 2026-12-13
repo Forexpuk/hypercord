@@ -29,6 +29,7 @@ make_fixture() {
   printf 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n' > "$app/deploy/image.env"
   printf 'stale backup payload\n' > "$app/backups/hypercord-data-stale.tar.gz"
   touch -d '30 days ago' "$app/backups/hypercord-data-stale.tar.gz"
+  chmod 600 "$app/backups/hypercord-data-stale.tar.gz"
   chmod 600 "$app/.env" "$app/firebase-sa.json" "$app/deploy/image.env"
   printf '%s' "$app"
 }
@@ -74,6 +75,8 @@ case "${1:-}" in
       exit 0
     fi
     if [[ "$args" == *" up -d --no-deps "* ]]; then
+      if [[ "${FAKE_REGISTRY_AFTER_PULL:-false}" == true && "$args" != *" --pull never "* ]]; then exit 1; fi
+      if [[ "${FAKE_RESTART_FAIL:-false}" == true ]]; then exit 1; fi
       rm -f "$state/server-stopped"
       touch "$state/server-running"
       exit 0
@@ -83,7 +86,14 @@ case "${1:-}" in
   inspect)
     format="${3:-}"
     if [[ "$format" == *'.Config.Image'* ]]; then printf '%s\n' "$FAKE_RUNNING_IMAGE"; exit 0; fi
-    if [[ "$format" == *'.Image'* ]]; then printf '%s\n' "$FAKE_RUNNING_IMAGE_ID"; exit 0; fi
+    if [[ "$format" == *'.Image'* ]]; then
+      if [[ -f "$state/server-running" && "${FAKE_RECOVERED_IMAGE_MISMATCH:-false}" == true ]]; then
+        printf 'sha256:%064d\n' 0
+      else
+        printf '%s\n' "$FAKE_RUNNING_IMAGE_ID"
+      fi
+      exit 0
+    fi
     if [[ "$format" == *'.Mounts'* ]]; then printf 'deploy_app_data\n'; exit 0; fi
     if [[ "$format" == *'.State.Health'* ]]; then
       count=0
@@ -169,7 +179,6 @@ run_deploy() {
     SSH_ORIGINAL_COMMAND="deploy $actor $digest" \
     HYPERCORD_DEPLOY_DIR="$app" \
     HYPERCORD_DEPLOY_CONFIG="$TMP/no-config" \
-    HYPERCORD_BACKUP_RETENTION_DAYS=14 \
     HYPERCORD_BACKUP_IMAGE="$backup_image" \
     DOCKER_BIN="$docker_bin" \
     FAKE_DOCKER_STATE="$state" \
@@ -199,8 +208,9 @@ state="$TMP/success-state"
 if run_deploy "$app" "$state" healthy; then :; else fail 'successful deployment returned non-zero'; fi
 assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'new immutable image reference was not recorded'
 backup_count="$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' | wc -l)"
-assert_eq "$backup_count" '1' 'data-volume backup was not created or stale backup was not pruned after success'
-backup_mode="$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' -printf '%m')"
+assert_eq "$backup_count" '2' 'data-volume backup was not created or pre-existing backup was removed after success'
+[[ -f "$app/backups/hypercord-data-stale.tar.gz" ]] || fail 'pre-existing stale backup was removed after success'
+backup_mode="$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' -printf '%m\n' | sort -u)"
 assert_eq "$backup_mode" '600' 'backup archive must be owner-readable and writable only'
 config_path="$(cat "$state/docker-config-path")"
 [[ -n "$config_path" && ! -e "$config_path" ]] || fail 'temporary Docker credential directory was not removed'
@@ -210,7 +220,74 @@ fi
 [[ "$(stat -c %a "$app/deploy/image.env")" == '600' ]] || fail 'image.env must be owner-readable only'
 grep -Fq 'alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2' "$state/commands.log" || fail 'backup container did not use the pinned utility image'
 
-# Failure: the new image is unhealthy, so the previous digest must be restored and restarted.
+# The candidate was fetched before downtime; a later registry failure must not stop rollout.
+app="$(make_fixture offline-registry-start)"
+state="$TMP/offline-registry-start-state"
+FAKE_REGISTRY_AFTER_PULL=true run_deploy "$app" "$state" healthy || fail 'cached candidate startup depended on registry availability'
+assert_eq "$(grep -c 'pull server' "$state/commands.log")" 1 'candidate pulled more than once'
+[[ ! -e "$app/deploy/recovery-required" ]] || fail 'successful cached startup left a recovery fence'
+
+# Inject a one-shot sync failure after the fence rename. All other syncs use the real tool.
+mkdir "$TMP/fault-bin"
+real_sync="$(command -v sync)"
+cat > "$TMP/fault-bin/sync" <<'SYNC'
+#!/usr/bin/env bash
+set -eu
+if [[ "$*" == "-f $HYPERCORD_DEPLOY_DIR/deploy" && -f "$HYPERCORD_DEPLOY_DIR/deploy/recovery-required" && ! -e "$FAKE_DOCKER_STATE/sync-fault" ]]; then
+  touch "$FAKE_DOCKER_STATE/sync-fault"
+  exit 1
+fi
+exec "$REAL_SYNC" "$@"
+SYNC
+chmod 755 "$TMP/fault-bin/sync"
+app="$(make_fixture prestart-fence-sync)"
+state="$TMP/prestart-fence-sync-state"
+if PATH="$TMP/fault-bin:$PATH" REAL_SYNC="$real_sync" run_deploy "$app" "$state" healthy; then fail 'injected sync failure unexpectedly succeeded'; fi
+[[ -f "$state/sync-fault" && -f "$state/server-running" ]] || fail 'previous service not recovered after sync failure'
+[[ ! -e "$app/deploy/recovery-required" ]] || fail 'healthy pre-start recovery left fence'
+assert_eq "$(grep -c 'up -d --no-deps' "$state/commands.log")" 1 'unexpected candidate execution'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'previous image reference not preserved'
+
+app="$(make_fixture prestart-recovery-fails)"
+state="$TMP/prestart-recovery-fails-state"
+if PATH="$TMP/fault-bin:$PATH" REAL_SYNC="$real_sync" FAKE_RESTART_FAIL=true run_deploy "$app" "$state" healthy; then fail 'failed recovery unexpectedly succeeded'; fi
+[[ -s "$app/deploy/recovery-required" ]] || fail 'failed recovery removed fence'
+[[ -f "$state/server-stopped" ]] || fail 'failed recovery reported server running'
+
+app="$(make_fixture prestart-wrong-recovery-image)"
+state="$TMP/prestart-wrong-recovery-image-state"
+if PATH="$TMP/fault-bin:$PATH" REAL_SYNC="$real_sync" FAKE_RECOVERED_IMAGE_MISMATCH=true run_deploy "$app" "$state" healthy; then fail 'wrong recovered image unexpectedly succeeded'; fi
+[[ -s "$app/deploy/recovery-required" && -f "$state/server-running" ]] || fail 'unverified recovered image removed fence'
+
+app="$(make_fixture prestart-unhealthy-recovery)"
+state="$TMP/prestart-unhealthy-recovery-state"
+if PATH="$TMP/fault-bin:$PATH" REAL_SYNC="$real_sync" run_deploy "$app" "$state" unhealthy-then-healthy; then fail 'unhealthy recovery unexpectedly succeeded'; fi
+[[ -s "$app/deploy/recovery-required" ]] || fail 'unhealthy recovery removed fence'
+
+# Deliver TERM to a disposable copy at the first two completion-state transitions.
+# No live service or production configuration is used by this fixture.
+original_script="$SCRIPT"
+for transition in 1 2; do
+  SCRIPT="$TMP/interrupt-completion-$transition.sh"
+  awk -v target="$transition" '
+    /^# The candidate has passed health/ { completion=1 }
+    { print }
+    completion && /^[a-z_]+=[01]$/ { count++; if(count==target) { print "kill -TERM \"$$\""; injected=1 } }
+    completion && /^unset COMPOSE_IMAGE_ENV$/ && !injected { print "kill -TERM \"$$\""; injected=1 }
+    END { if (!injected) exit 1 }
+  ' "$original_script" > "$SCRIPT"
+  chmod 700 "$SCRIPT"
+  app="$(make_fixture completion-interrupt-$transition)"
+  state="$TMP/completion-interrupt-$transition-state"
+  if run_deploy "$app" "$state" healthy; then fail 'completion interruption unexpectedly succeeded'; else result=$?; fi
+  assert_eq "$result" 143 'completion interruption must exit with TERM status'
+  assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'completion interruption restored stale reference'
+  assert_eq "$(grep -c 'up -d --no-deps' "$state/commands.log")" 1 'completion interruption restarted old binary'
+  [[ -f "$state/server-running" && -s "$app/deploy/recovery-required" ]] || fail 'completion interruption lost running candidate or fence'
+done
+SCRIPT="$original_script"
+
+# Once a candidate may have migrated data, do not restart an old binary.
 app="$(make_fixture rollback)"
 state="$TMP/rollback-state"
 if run_deploy "$app" "$state" unhealthy-then-healthy; then
@@ -219,15 +296,18 @@ else
   result=$?
 fi
 assert_eq "$result" '1' 'unhealthy release must fail the deployment job'
-assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'previous immutable image reference was not restored'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' 'candidate image reference must remain available for recovery'
+[[ -s "$app/deploy/recovery-required" ]] || fail 'durable recovery fence missing'
+[[ "$(stat -c %a "$app/deploy/recovery-required")" == 600 ]] || fail 'recovery fence is not private'
+[[ -f "$state/server-stopped" ]] || fail 'unhealthy candidate was not stopped'
 [[ -f "$app/backups/hypercord-data-stale.tar.gz" ]] || fail 'old backup was pruned before a successful deployment'
 rollback_backup_count="$(find "$app/backups" -maxdepth 1 -type f -name 'hypercord-data-*.tar.gz' | wc -l)"
 assert_eq "$rollback_backup_count" '2' 'failed deployment must retain both the previous backup and the new pre-deploy backup'
 rollback_starts="$(grep -c 'up -d --no-deps' "$state/commands.log")"
-if [[ "$rollback_starts" != '2' ]]; then
-  cat "$state/commands.log" >&2
-  fail "expected new start and rollback restart (got $rollback_starts)"
-fi
+assert_eq "$rollback_starts" '1' 'old binary must not start on potentially migrated data'
+before="$(sha256sum "$state/commands.log")"
+if run_deploy "$app" "$state" healthy; then fail 'unresolved recovery accepted a retry'; fi
+assert_eq "$(sha256sum "$state/commands.log")" "$before" 'retry touched Docker despite recovery fence'
 
 # If Compose partially stops the current container and then fails, rollback must still restart it.
 app="$(make_fixture partial-stop-failure)"
@@ -334,6 +414,28 @@ fi
 [[ "$result" -ne 0 ]] || fail 'volume-list error did not fail deployment'
 if grep -q 'up -d --no-deps' "$state/commands.log"; then
   fail 'deployment started with an unverified data volume'
+fi
+
+# Same-VPS deployments have several app_data volumes. When the expected
+# production volume is present, only that volume may be backed up.
+app="$(make_fixture same-vps-volumes)"
+state="$TMP/same-vps-volumes-state"
+if ! run_deploy "$app" "$state" healthy false true $'hypercord-dev_app_data\nhypercord-stage_app_data\ndeploy_app_data' false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 false; then
+  fail 'existing production volume could not be recovered with DEV/STAGE volumes present'
+fi
+grep -Fq 'type=volume,src=deploy_app_data,dst=/data,readonly' "$state/commands.log" || fail 'production backup did not select the expected volume'
+if grep -Eq 'type=volume,src=hypercord-(dev|stage)_app_data' "$state/commands.log"; then
+  fail 'production deployment attempted to back up nonproduction data'
+fi
+
+# Other contours alone never authorize creating an empty production volume.
+app="$(make_fixture nonproduction-only-volumes)"
+state="$TMP/nonproduction-only-volumes-state"
+if run_deploy "$app" "$state" healthy false false $'hypercord-dev_app_data\nhypercord-stage_app_data' false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 false; then
+  fail 'nonproduction volumes were accepted as a substitute for production data'
+fi
+if grep -Eq 'up -d --no-deps|type=volume,src=' "$state/commands.log"; then
+  fail 'deployment changed state without the expected production volume'
 fi
 
 # A volume from another Compose project must not be replaced by a new empty volume.
@@ -443,6 +545,15 @@ wait "$LOCK_PID" || true
 LOCK_PID=''
 [[ "$result" -ne 0 ]] || fail 'concurrent deployment lock was not enforced'
 [[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked while another deployment held the lock'
+
+# Authorized cutover fences the old SSH mutation path even with a token.
+app="$(make_fixture stage-gated-cutover)"
+state="$TMP/stage-gated-cutover-state"
+printf 'stage-gated-v1\n' > "$app/deploy/promotion-only"
+chmod 600 "$app/deploy/promotion-only"
+if run_deploy "$app" "$state" healthy; then fail 'legacy direct deployment bypassed cutover'; fi
+[[ ! -f "$state/commands.log" ]] || fail 'legacy cutover rejection contacted Docker'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'legacy cutover rejection changed image reference'
 
 # Empty stdin must reject a smoke probe before Docker, locks, backups or image changes.
 app="$(make_fixture missing-token)"

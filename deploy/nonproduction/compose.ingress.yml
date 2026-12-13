@@ -1,0 +1,18 @@
+# Explicit infrastructure cutover overlay only; never used by a release job.
+# Preserve the production project name and the original Compose file.
+services:
+  caddy:
+    networks:
+      default:
+        gw_priority: 1
+      hc_dev_edge: {}
+      hc_stage_edge: {}
+    volumes:
+      - ${NONPROD_CADDY_CONFIG:?Set the reviewed generated Caddyfile path}:/etc/caddy/Caddyfile:ro
+networks:
+  hc_dev_edge:
+    external: true
+    name: hypercord-dev_edge
+  hc_stage_edge:
+    external: true
+    name: hypercord-stage_edge

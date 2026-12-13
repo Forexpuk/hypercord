@@ -14,16 +14,36 @@ interface LinkPreviewData {
 
 const previewCache = new Map<string, LinkPreviewData | null>();
 
+function parsePreviewUrl(url: string): URL | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 function extractYoutubeId(url: string): string | null {
-  const m = url.match(/(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-  return m ? m[1] : null;
+  const parsed = parsePreviewUrl(url);
+  if (!parsed) return null;
+  let id: string | null = null;
+  if (parsed.hostname === "youtu.be") {
+    id = parsed.pathname.slice(1);
+  } else if (["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com"].includes(parsed.hostname)) {
+    if (parsed.pathname === "/watch") id = parsed.searchParams.get("v");
+    else if (parsed.pathname.startsWith("/shorts/")) id = parsed.pathname.slice("/shorts/".length);
+  }
+  return id && /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : null;
 }
 
 function isGifUrl(url: string): boolean {
-  return (
-    /\.(gif)(\?|$)/i.test(url) ||
-    /media\d*\.giphy\.com\/media\//i.test(url) ||
-    /media\.tenor\.com\//i.test(url)
+  const parsed = parsePreviewUrl(url);
+  return !!parsed && (
+    parsed.pathname.toLowerCase().endsWith(".gif") ||
+    (/^media[0-9]*\.giphy\.com$/.test(parsed.hostname) && parsed.pathname.startsWith("/media/")) ||
+    parsed.hostname === "media.tenor.com"
   );
 }
 

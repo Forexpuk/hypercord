@@ -1,3 +1,6 @@
+import { getAndroidBridge } from "@/lib/android-bridge";
+export { getAndroidBridge, type HyperCordAndroidBridge } from "@/lib/android-bridge";
+
 class WebSoundManager {
   private ctx: AudioContext | null = null;
   private ringTimer: ReturnType<typeof setInterval> | null = null;
@@ -155,26 +158,6 @@ class WebSoundManager {
 
 export const soundManager = new WebSoundManager();
 
-export interface HyperCordAndroidBridge {
-  isWebAuthnSupported?: () => boolean;
-  showNotification?: (title: string, body: string, kind?: string) => void;
-  setSession?: (token: string, userId: string, baseUrl: string) => void;
-  clearSession?: () => void;
-  setCallNotifyMode?: (mode: string) => void;
-  getFcmToken?: () => string | null;
-  getInstallationId?: () => string | null;
-  getServerUrl?: () => string | null;
-  setServerUrl?: (capabilityToken: string, url: string) => boolean;
-  saveKek?: (capabilityToken: string, kekB64: string) => boolean;
-  loadKek?: (capabilityToken: string) => string | null;
-  clearKek?: (capabilityToken: string) => void;
-}
-
-export function getAndroidBridge(): HyperCordAndroidBridge | null {
-  if (typeof window === "undefined") return null;
-  return (window as unknown as { HyperCordAndroid?: HyperCordAndroidBridge }).HyperCordAndroid || null;
-}
-
 export async function requestNotifyPermission(): Promise<NotificationPermission | "unsupported"> {
   if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
   try {
@@ -189,7 +172,8 @@ export function showBrowserNotification(title: string, body: string, kind = "mes
   const android = getAndroidBridge();
   if (android?.showNotification) {
     try {
-      android.showNotification(title, body, kind);
+      // Do not duplicate a notification when an asynchronous native reply is lost.
+      void Promise.resolve(android.showNotification(title, body, kind)).catch(() => {});
       return;
     } catch {}
   }

@@ -250,5 +250,29 @@
     "Message": "feat: add /goyda tricolor, auto-scroll, shared media player, right-side files drawer, soundpad, whiteboard, MCP",
     "Tags": [],
     "Fingerprint": "f4f8cdb0c32bb04a9ca05b3c66f800cecbe41382:server/internal/api/handlers.go:generic-api-key:956"
+  },
+  {
+    "RuleID": "curl-auth-user",
+    "Description": "Discovered a potential basic authorization token provided in a curl command, which could compromise the curl accessed resource.",
+    "StartLine": 198,
+    "EndLine": 198,
+    "StartColumn": 22,
+    "EndColumn": 66,
+    "Match": "[REDACTED: synthetic nonrelease loopback fixture]",
+    "Secret": "[REDACTED]",
+    "File": ".github/workflows/oci-transport-fixture.yml",
+    "SymlinkFile": "",
+    "Commit": "36ae4d55c639ed95d15bf92d0f36f9a23acfe208",
+    "Link": "https://github.com/Forexpuk/hypercord/blob/36ae4d55c639ed95d15bf92d0f36f9a23acfe208/.github/workflows/oci-transport-fixture.yml#L198",
+    "Entropy": 3.756796,
+    "Author": "Forexpuk",
+    "Email": "362463852+Forexpuk@users.noreply.github.com",
+    "Date": "2026-12-12T19:35:28Z",
+    "Message": "[no-release] test: verify hosted OCI archive transport",
+    "Tags": [
+      "reviewed-false-positive",
+      "test-fixture"
+    ],
+    "Fingerprint": "36ae4d55c639ed95d15bf92d0f36f9a23acfe208:.github/workflows/oci-transport-fixture.yml:curl-auth-user:198"
   }
 ]

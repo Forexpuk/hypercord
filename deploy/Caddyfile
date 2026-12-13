@@ -1,4 +1,26 @@
+# Remove only response metadata that identifies server/proxy software.
+# Keep application, caching, CORS, security and upgrade headers intact.
+(strip_server_fingerprint) {
+    header {
+        -Server
+        -X-Server
+        -X-Powered-By
+        -X-AspNet-Version
+        -X-AspNetMvc-Version
+        -X-Generator
+        -X-Runtime
+        -Via
+        -X-Backend-Server
+        -X-Served-By
+        -X-Nextjs-*
+        -X-Upstream-Server
+        -Proxy-Status
+    }
+}
+
 {$DOMAIN} {
+    import strip_server_fingerprint
+
     tls {
         protocols tls1.2 tls1.3
         curves x25519mlkem768 x25519 secp384r1 secp256r1
@@ -16,4 +38,15 @@
     reverse_proxy server:8080 {
         flush_interval -1
     }
+
+    handle_errors {
+        import strip_server_fingerprint
+        respond "" {err.status_code}
+    }
+}
+
+# Explicit redirect so automatic HTTP-to-HTTPS responses also use the filter.
+http://{$DOMAIN} {
+    import strip_server_fingerprint
+    redir https://{$DOMAIN}{uri} 308
 }

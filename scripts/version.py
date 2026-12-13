@@ -7,6 +7,8 @@ import argparse
 import json
 import re
 import sys
+import subprocess
+import tempfile
 from pathlib import Path
 
 SEMVER_RE = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
@@ -161,6 +163,60 @@ def check_tag(root: Path, tag: str) -> tuple[str, int]:
     return version, build_number
 
 
+# Only data files consumed by check_repository are materialized. Do not
+# execute or import the selected commit's own version checker.
+_REQUIRED_VERSION_FILES = (
+    "VERSION", CORE_VERSION_PATH.as_posix(), ".release-please-manifest.json",
+    "web/package.json", "web/package-lock.json", "android/app/build.gradle.kts",
+    "Directory.Build.props", "windows/HyperCord.csproj", "Dockerfile",
+)
+_OPTIONAL_VERSION_FILES = ("client/pubspec.yaml", "linux/build.rs", "linux/tauri.conf.json")
+_MAX_VERSION_BLOB_BYTES = 8 * 1024 * 1024
+
+
+def check_commit_tag(repo: Path, commit: str, tree: str, tag: str) -> tuple[str, int]:
+    """Apply this trusted checker to immutable metadata in a selected Git tree."""
+    if not all(re.fullmatch(r"[0-9a-f]{40}", value) for value in (commit, tree)):
+        raise ValueError("Expected full Git commit and tree identities")
+
+    def git(*args: str) -> bytes:
+        try:
+            return subprocess.check_output(["git", "--no-replace-objects", *args], cwd=repo, timeout=15)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            raise ValueError("Unable to read selected Git metadata") from exc
+
+    if (git("rev-parse", "--verify", f"{commit}^{{commit}}").decode().strip() != commit
+            or git("rev-parse", "--verify", f"{commit}^{{tree}}").decode().strip() != tree):
+        raise ValueError("Selected commit/tree identity mismatch")
+    with tempfile.TemporaryDirectory(prefix="hypercord-version-") as temp:
+        root = Path(temp)
+        for name in (*_REQUIRED_VERSION_FILES, *_OPTIONAL_VERSION_FILES):
+            record = git("ls-tree", "--full-tree", "-z", tree, "--", name)
+            if not record:
+                if name in _REQUIRED_VERSION_FILES:
+                    raise ValueError(f"Missing required version metadata: {name}")
+                continue
+            entries = record.rstrip(b"\0").split(b"\0")
+            if len(entries) != 1:
+                raise ValueError(f"Ambiguous version metadata: {name}")
+            metadata, path = entries[0].split(b"\t", 1)
+            mode, kind, oid = metadata.split()
+            if (path != name.encode() or mode not in (b"100644", b"100755") or kind != b"blob"
+                    or not re.fullmatch(rb"[0-9a-f]{40}", oid)):
+                raise ValueError(f"Version metadata must be a regular blob: {name}")
+            object_id = oid.decode("ascii")
+            size = int(git("cat-file", "-s", object_id))
+            if not 0 <= size <= _MAX_VERSION_BLOB_BYTES:
+                raise ValueError(f"Version metadata exceeds size limit: {name}")
+            raw = git("cat-file", "blob", object_id)
+            if len(raw) != size:
+                raise ValueError(f"Version metadata size mismatch: {name}")
+            output = root / name
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(raw)
+        return check_tag(root, tag)
+
+
 def set_version(root: Path, new_version: str) -> tuple[str, int]:
     _, new_build_number = parse_version(new_version)
     # VERSION is canonical. Do not require every mirror to be consistent
@@ -232,6 +288,10 @@ def main(argv: list[str] | None = None) -> int:
     get_parser.add_argument("field", choices=("version", "build-number"))
     tag_parser = subparsers.add_parser("check-tag", help="require a tag matching VERSION")
     tag_parser.add_argument("tag")
+    commit_parser = subparsers.add_parser("check-commit-tag", help="validate a tag against selected Git tree metadata")
+    commit_parser.add_argument("commit")
+    commit_parser.add_argument("tree")
+    commit_parser.add_argument("tag")
     set_parser = subparsers.add_parser("set", help="advance all mirrored project versions")
     set_parser.add_argument("version")
     args = parser.parse_args(argv)
@@ -247,6 +307,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "check-tag":
             version, build_number = check_tag(args.root, args.tag)
             print(f"Release tag {args.tag} matches HyperCord {version} (build {build_number})")
+        elif args.command == "check-commit-tag":
+            version, build_number = check_commit_tag(args.root, args.commit, args.tree, args.tag)
+            print(f"Release tag {args.tag} matches selected commit {args.commit}: {version} (build {build_number})")
         elif args.command == "set":
             version, build_number = set_version(args.root, args.version)
             print(f"Updated HyperCord version metadata to {version} (build {build_number})")

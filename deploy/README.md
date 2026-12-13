@@ -91,7 +91,12 @@ Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_
 
 `bash deploy/tests/caddy-hardening.test.sh` verifies the resolved Compose profile, local-CA HTTPS, TLS 1.2/1.3, HTTP/2 reverse proxying, security headers, HTTP redirect, certificate persistence across container recreation, and configuration reload in an isolated Docker network. Public ACME issuance/renewal, external routing and application WebSocket/voice flows require separate rollout checks.
 
-## One-time server setup
+## Legacy installation reference (pre-cutover only)
+
+This section records the pre-cutover installation contract. Do not install
+or authorize the old mutating forced command for the three-contour system.
+Use the reviewed STAGE-gated cutover contract in
+[Nonproduction deployment](nonproduction/README.md) instead.
 
 1. Install Docker Engine, the Docker Compose v2 plugin and `flock` (provided by `util-linux`). Confirm `docker compose version` and `flock --version` work.
 2. Create the deployment directory and copy the production Compose/Caddy/coturn files plus `render-coturn-config.sh`, `migrate-turn-secret.sh`, and `rotate-turn-secret.sh` from the approved release. Preserve the current `.env`, `firebase-sa.json`, Docker Compose project name and named volumes. Before starting the updated server, enforce the runtime-file ownership contract (the container runs as UID/GID 10001):
@@ -106,8 +111,8 @@ Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_
    sudo chmod 0440 /opt/hypercord/deploy/coturn/turnserver.conf
    ```
 3. Do not create image.env manually for the first deployment. The root-owned deployment script writes a pending image environment file for validation and pull, leaving the active rollback reference untouched until the offline data backup has been created and verified. Existing image.env values must be either an immutable ghcr.io/nexxrt/hypercord@sha256:<64 lowercase hex> digest or the exact local bootstrap rollback tag.
-4. The first automated deployment can migrate the existing locally built server without a manual container recreation. Before stopping it, the script reads the running container immutable image config ID, creates hypercord-local:rollback-<full 64-hex image ID>, and verifies that the tag resolves to the same ID. It then stops only server, backs up and validates the existing /data volume archive, switches to the scanned GHCR digest, and health-checks the new container. If rollout fails, it restores the local image tag and restarts the previous server. Caddy, coturn, the Compose project, and the existing named volume are not recreated. Verify /healthz, login, messaging, uploads and calls after the first rollout.
-5. Install the deployment command and the exact sudoers rule as root.
+4. The first automated deployment can migrate the existing locally built server without a manual container recreation. Before stopping it, the script reads the running container immutable image config ID, creates hypercord-local:rollback-<full 64-hex image ID>, and verifies that the tag resolves to the same ID. It then stops only server, backs up and validates the existing /data volume archive, switches to the scanned GHCR digest, and health-checks the new container. If failure occurs before candidate execution, it may recover the previous server. Once the candidate may have executed, the updated legacy script stops it, preserves the candidate reference and pre-deploy backup, and requires operator recovery instead of automatically restarting an old binary on potentially migrated data. Caddy, coturn, the Compose project, and the existing named volume are not recreated. Verify /healthz, login, messaging, uploads and calls after the first rollout.
+5. Historical pre-cutover deployment command installation (reference only; do not apply for STAGE-gated production).
 
    Install the script and validate the sudoers file:
 
@@ -118,7 +123,7 @@ Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_
    sudo visudo -cf /etc/sudoers.d/hypercord-deploy
    ```
 
-   The sudoers rule must remain exact: no wildcard arguments, shell, editor, Docker binary or general root command. The script and optional /etc/hypercord-deploy.conf must be root-owned and not writable by hypercord-deploy. The config file is optional; defaults are /opt/hypercord, Compose project deploy and 14-day backup retention.
+   The sudoers rule must remain exact: no wildcard arguments, shell, editor, Docker binary or general root command. The script and optional /etc/hypercord-deploy.conf must be root-owned and not writable by hypercord-deploy. The config file is optional; defaults are /opt/hypercord and Compose project deploy.
 
 6. Create a dedicated ED25519 SSH key only for GitHub Actions. Disable password and keyboard-interactive SSH authentication and require public-key authentication. Keep the account password unusable: if the host's PAM/sshd refuses public-key login for a locked shadow entry, set a generated high-entropy password hash that is never retained; never assign a human-known password. Make /home/hypercord-deploy and .ssh root-owned and not writable by the account; keep shell startup files root-owned as well. On hosts where sshd reads authorized_keys with the target account's group permissions, use /home/hypercord-deploy as root:root 0755, .ssh as root:hypercord-deploy 0710, and authorized_keys as root:hypercord-deploy 0640. Verify the account can read the key but cannot write it; root:root 0700/0600 can prevent sshd from opening the file on such hosts. Install exactly one public key in the root-owned authorized_keys file using the restriction in deploy/authorized_keys.example:
 
@@ -132,24 +137,37 @@ Caddy uses a read-only root filesystem, `no-new-privileges`, and only `NET_BIND_
 
 ## GitHub configuration
 
-The existing `production` Environment is restricted to `v*` tags. Keep the following four secrets in that Environment only; do not add them at repository scope. GitHub currently lists all four secret names. The manually dispatched `Production SSH smoke` workflow can validate them against a valid release tag while automatic deployment is disabled. The release workflow repeats the same no-token SSH check as a prerequisite whenever automatic deployment is enabled:
+The legacy `production` Environment contract for the manual no-token diagnostic is restricted to `v*` tags. Verify actual Environment settings before use; these are requirements, not evidence that the Environment or secrets currently exist. Keep the following four secrets in that Environment only; do not add them at repository scope. The manually dispatched `Production SSH smoke` workflow can validate them against a valid release tag without deployment:
 
 - `PRODUCTION_HOST` — DNS name or IPv4 address, without a port.
 - `PRODUCTION_USER` — restricted deployment account.
 - `PRODUCTION_SSH_PRIVATE_KEY` — dedicated private key corresponding to the forced-command public key; no passphrase.
 - `PRODUCTION_SSH_KNOWN_HOSTS` — previously verified host key line(s), not output blindly copied from `ssh-keyscan`.
 
-Keep the repository-level Actions variable `AUTO_DEPLOY_ENABLED` absent until the restricted SSH smoke test has passed on a valid Release Please `v*` tag and the owner explicitly authorizes the first production rollout. After a valid tag exists, run `gh workflow run production-smoke.yml --ref vX.Y.Z` (replace the ref with the exact existing release tag). The smoke test sends no GHCR token and requires the forced command to reject before creating a deployment lock, calling Docker, backing up data or changing the image. The first eligible deployment performs the one-time local-image rollback bootstrap and offline volume backup automatically. The deployment job remains skipped by default. Keep this switch at repository level because GitHub evaluates a job-level `if` before the runner declares its Environment; Environment-level variables are not available at that point.
+Keep the repository-level Actions variable `AUTO_DEPLOY_ENABLED` absent.
+In the three-contour transition, Release refuses the legacy enabled flag
+before resolving a candidate and contains no automatic production SSH
+deployment. The separate STAGE-gated production promotion implementation is
+prepared but disabled; owner-authorized operational cutover and full
+acceptance are required before activation. Do not install or activate the legacy direct
+deployment command for automated release. Existing installed commands
+remain subject to an explicit, reviewed cutover; a repository edit does
+not remove old remote sudo permissions.
 
-The deployment job uses the short-lived `GITHUB_TOKEN` with `packages: read` to pull the private GHCR package. The package must grant access to this repository. No long-lived GHCR PAT is stored on the server.
+For the legacy diagnostic only, after a valid tag exists, run
+`gh workflow run production-smoke.yml --ref vX.Y.Z` (replace the ref with
+the exact existing release tag). The smoke test sends no GHCR token and
+requires the forced command to reject before creating a deployment lock,
+calling Docker, backing up data or changing the image. This is not
+authorization to roll out an image.
 
 ## Release flow
 
-1. A stable vMAJOR.MINOR.PATCH tag must point to a commit already merged into main and match the pending Release Please draft.
+1. A reserved immutable vMAJOR.MINOR.PATCH Git tag must point to the exact main dispatch commit and match the unpublished Release Please draft.
 2. CI and Security must pass for the exact release commit. The server image build does not depend on Android signing or Windows packaging jobs.
-3. The image is pushed to GHCR with BuildKit SBOM/provenance metadata and scanned for both supported platforms. The workflow passes the immutable digest to the production job.
-4. Before enabling automatic deployment, manually run `production-smoke.yml` against an existing valid `v*` tag. It validates the release ref and runs the no-token SSH probe in the `production` Environment without publishing artifacts or changing production data.
-5. If `AUTO_DEPLOY_ENABLED=true`, `release.yml` repeats the same SSH smoke test after CI/Security and before the production job; the deployment job depends on that successful result and then invokes the forced SSH command with the short-lived GHCR token after the image scan. Otherwise the image is published but the server is not touched. Android/Windows artifact publication remains a separate release result; missing Android signing material must not block a validated server rollout.
+3. The candidate image is pushed to GHCR, its exact digest and platform identities are verified, new builds are attested, existing provenance is verified, and both supported platforms are scanned. The candidate runtime job tests that exact digest. Client artifacts are assembled into an attested, attempt-bound manifest, not published as stable releases.
+4. The independent nonproduction rollout workflow, once explicitly authorized and configured, may deploy the same digest through DEV and STAGE. The signed STAGE acceptance lease is described in [Nonproduction deployment](nonproduction/README.md).
+5. Release does not deploy to PROD; a legacy enabled flag is rejected. The separate main-only production promotion workflow requires live signed STAGE acceptance, separate PROD approval, exact predecessor and fail-closed recovery. The implementation is tested in disposable Docker and SSH labs, not on the deployed VPS; do not activate before operational cutover and full acceptance. Final publication is a separate disabled workflow consuming the successful PROD promotion and signed client manifest digest. Server aliases and client release publication have separate gates; no stable release is written by candidate build. See the [accepted publication and credential contract](nonproduction/README.md#release-candidate-and-accepted-publication-prepared-disabled).
 
 
 
@@ -159,7 +177,7 @@ The health check currently validates the server and SQLite query path. It does n
 
 For separately provisioned encrypted off-site copies of completed deployment archives, see [Encrypted off-site backups](offsite-backup.md). This is an opt-in procedure; it does not run during deployment or replace a scheduled consistent snapshot policy.
 
-- Backups are stored in `/opt/hypercord/backups` (or the configured app directory) with directory mode `0700` and archive mode `0600`; files older than the configured retention are pruned only after the new server passes its health check. Failed rollouts retain both the previous and current pre-deployment backups.
+- Backups are stored in `/opt/hypercord/backups` (or the configured app directory) with directory mode `0700` and archive mode `0600`. Failed rollouts retain both the previous and current pre-deployment backups. Deployment performs no age-based pruning: no local backup retention window is currently enforced. Monitor free space and do not delete archives until a separately approved retention policy and verified off-site recovery process exist.
 - Do not automatically restore a database backup merely because the previous binary failed to start. First inspect migration compatibility and application logs. Restore the data archive only under an explicit recovery procedure, with the server stopped and a second copy of the current volume preserved.
 - Keep the previous image in GHCR for rollback. Do not run `docker image prune -a` as part of deployment.
 - A change to the Caddyfile, coturn configuration, ports, project name or volume topology is an infrastructure change and requires separate review; this image rollout does not overwrite those server-specific files.
@@ -183,12 +201,11 @@ authenticated active DAST separately against a disposable staging deployment,
 with test accounts and synthetic data. Never point an active scan at production.
 
 An optional VirusTotal hash-reputation check can be enabled for the three main
-release binaries by setting the `release-management` Environment secret
+release binaries by setting the `release-candidate` Environment secret
 `VT_API_KEY` and the Environment variable `VT_REPUTATION_SCAN_ENABLED=true`.
 The workflow only queries existing SHA-256 records; it never uploads binaries.
-A malicious detection blocks publication, a suspicious result produces a
-warning, and an unknown hash is reported as unknown rather than treated as
-clean. Enable this only with an API plan whose terms and quota permit CI use;
+A malicious or suspicious detection blocks publication pending triage;
+an unknown hash is reported as unknown rather than treated as clean. Enable this only with an API plan whose terms and quota permit CI use;
 the public API is rate-limited and is not intended for commercial CI/CD use.
 Do not upload private builds or customer data to public scanning services.
 

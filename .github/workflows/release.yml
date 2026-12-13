@@ -4,7 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing Release Please version tag to build and deploy
+        description: Existing Release Please draft version tag to build as a candidate
+        required: false
+        type: string
+      expected_source_sha:
+        description: Optional full commit SHA reserved by release management
+        required: false
+        type: string
+      expected_workflow_sha:
+        description: Optional exact trusted main workflow SHA observed by release management
         required: false
         type: string
 
@@ -20,11 +28,25 @@ jobs:
     name: Validate release tag
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    environment: release-management
+    environment: release-candidate
     outputs:
       release_tag: ${{ steps.resolve.outputs.release_tag }}
       release_sha: ${{ steps.resolve.outputs.release_sha }}
+      release_tree: ${{ steps.resolve.outputs.release_tree }}
+      workflow_sha: ${{ steps.resolve.outputs.workflow_sha }}
+      workflow_tree: ${{ steps.resolve.outputs.workflow_tree }}
     steps:
+      - name: Refuse legacy direct production deployment
+        env:
+          LEGACY_PROD: ${{ vars.AUTO_DEPLOY_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$LEGACY_PROD" != true ]] || {
+            echo '::error::Legacy direct production deployment is disabled. A separately authorized STAGE-gated promotion is required.'
+            exit 1
+          }
+
       - name: Checkout full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,39 +58,51 @@ jobs:
         shell: bash
         env:
           REQUESTED_TAG: ${{ inputs.release_tag }}
+          EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+          EXPECTED_WORKFLOW_SHA: ${{ inputs.expected_workflow_sha }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF" == refs/heads/main ]] || { echo '::error::Release workflows must be dispatched from main.'; exit 1; }
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Release workflows must be dispatched from canonical main.'; exit 1; }
+          workflow_sha="$GITHUB_WORKFLOW_SHA"
+          [[ "$workflow_sha" =~ ^[0-9a-f]{40}$ && "$workflow_sha" == "$GITHUB_SHA" && "$(git rev-parse HEAD)" == "$workflow_sha" ]] || { echo '::error::Release checkout differs from the trusted workflow commit.'; exit 1; }
+          if [[ -n "${EXPECTED_WORKFLOW_SHA:-}" ]]; then
+            [[ "$EXPECTED_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$workflow_sha" == "$EXPECTED_WORKFLOW_SHA" && -n "${EXPECTED_SOURCE_SHA:-}" ]] || {
+              echo '::error::Release workflow differs from the reserved workflow commit, or its source reservation is missing.'; exit 1;
+            }
+          fi
+          workflow_tree="$(git rev-parse --verify 'HEAD^{tree}')"
+          [[ "$workflow_tree" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid workflow tree identity.'; exit 1; }
           release_tag="${REQUESTED_TAG:-}"
-          [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo '::error::Expected a canonical vMAJOR.MINOR.PATCH tag.'; exit 1; }
+          [[ "$release_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo '::error::Expected a canonical vMAJOR.MINOR.PATCH tag.'; exit 1; }
           release_sha="$(git rev-parse "refs/tags/$release_tag^{commit}")"
-          printf 'release_tag=%s\nrelease_sha=%s\n' "$release_tag" "$release_sha" >> "$GITHUB_OUTPUT"
+          if [[ -n "${EXPECTED_SOURCE_SHA:-}" ]]; then
+            [[ "$EXPECTED_SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$release_sha" == "$EXPECTED_SOURCE_SHA" ]] || {
+              echo '::error::Release tag differs from the reserved source commit.'; exit 1;
+            }
+          fi
+          # Historical source is not admitted until the complete trusted
+          # build, scan and signing policy is migrated and verified.
+          [[ "$release_sha" == "$workflow_sha" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          release_tree="$(git rev-parse --verify "$release_sha^{tree}")"
+          [[ "$release_tree" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid release tree identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release admission checkout is not clean.'; exit 1; }
+          printf 'release_tag=%s\nrelease_sha=%s\nrelease_tree=%s\nworkflow_sha=%s\nworkflow_tree=%s\n' "$release_tag" "$release_sha" "$release_tree" "$workflow_sha" "$workflow_tree" >> "$GITHUB_OUTPUT"
 
       - name: Validate canonical version and release tag
-        run: |
-          python3 scripts/version.py check
-          python3 scripts/version.py check-tag "${{ steps.resolve.outputs.release_tag }}"
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ steps.resolve.outputs.release_sha }}
+          RELEASE_TREE: ${{ steps.resolve.outputs.release_tree }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
+        run: python3 -I scripts/version.py check-commit-tag "$RELEASE_SHA" "$RELEASE_TREE" "$RELEASE_TAG"
 
       - name: Require the Release Please draft release
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_DRAFT_READ_TOKEN }}
           RELEASE_TAG: ${{ steps.resolve.outputs.release_tag }}
-          GRAPHQL_QUERY: 'query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){tagName isDraft}}}'
         shell: bash
-        run: |
-          owner="${GITHUB_REPOSITORY%%/*}"
-          name="${GITHUB_REPOSITORY#*/}"
-          release_json="$(gh api graphql \
-            -f query="$GRAPHQL_QUERY" \
-            -F owner="$owner" -F name="$name" -F tag="${RELEASE_TAG:-$GITHUB_REF_NAME}")" || {
-            echo '::error::Versioned releases must be created by Release Please. No draft GitHub Release exists for this tag.'
-            exit 1
-          }
-          release_state="$(jq -r '.data.repository.release.isDraft // false' <<<"$release_json")"
-          if [[ "$release_state" != true ]]; then
-            echo '::error::This versioned release is already published or is not a Release Please draft. Published releases are immutable; use a new version.'
-            exit 1
-          fi
+        run: bash deploy/nonproduction/read-release-draft.sh "$RELEASE_TAG" >/dev/null
 
       - name: Require release commit to be on main
         shell: bash
@@ -81,30 +115,68 @@ jobs:
 
   ci:
     name: Required CI
+    needs: [validate-tag]
     uses: ./.github/workflows/ci.yml
+    with:
+      release_sha: ${{ needs.validate-tag.outputs.release_sha }}
+      release_tree: ${{ needs.validate-tag.outputs.release_tree }}
+      workflow_sha: ${{ needs.validate-tag.outputs.workflow_sha }}
+      workflow_tree: ${{ needs.validate-tag.outputs.workflow_tree }}
     permissions:
       actions: read
       contents: read
 
   security:
     name: Required security checks
+    needs: [validate-tag]
     uses: ./.github/workflows/security.yml
+    with:
+      release_sha: ${{ needs.validate-tag.outputs.release_sha }}
+      release_tree: ${{ needs.validate-tag.outputs.release_tree }}
+      workflow_sha: ${{ needs.validate-tag.outputs.workflow_sha }}
+      workflow_tree: ${{ needs.validate-tag.outputs.workflow_tree }}
     permissions:
       actions: read
       contents: read
 
-  android-release:
-    name: Build signed Android release
+  android-build:
+    name: Build unsigned Android release
     needs: [validate-tag, ci, security]
     runs-on: ubuntu-latest
-    environment: android-signing
     timeout-minutes: 35
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.unsigned.outputs.artifact-id }}
+      artifact_digest: ${{ steps.unsigned.outputs.artifact-digest }}
     steps:
       - name: Checkout release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
 
       - name: Set up JDK 17
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -127,72 +199,160 @@ jobs:
           (cd android && ./gradlew --dependency-verification=strict :app:exportReleaseRuntimeNoticeInputs --no-configuration-cache --no-daemon --stacktrace)
           python3 scripts/collect_android_notices.py collect --manifest android/app/build/license-inputs/release.json --lock android/app/gradle.lockfile --supplements android/third-party-notices --verification android/gradle/verification-metadata.xml --out android/app/build/generated/licenseAssets/release/hypercord-licenses
 
-      - name: Validate signing secrets and materialize temporary keystore
+      - name: Build unsigned release APK
+        working-directory: android
+        run: ./gradlew --dependency-verification=strict :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify packaged release Android licence notices
+        run: python3 scripts/collect_android_notices.py verify --apk android/app/build/outputs/apk/release/app-release-unsigned.apk --out android/app/build/generated/licenseAssets/release/hypercord-licenses
+
+      - name: Stage unsigned Android artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/unsigned"
+          cp android/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/unsigned/HyperCord-android-unsigned.apk"
+
+      - name: Upload unsigned Android release
+        id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-android-unsigned-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned/HyperCord-android-unsigned.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  android-release:
+    name: Sign Android release on isolated runner
+    needs: [validate-tag, android-build]
+    runs-on: ubuntu-latest
+    environment: android-signing
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted signing policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
+
+      - name: Validate unsigned artifact identity
+        shell: bash
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.android-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.android-build.outputs.artifact_digest }}
+        run: python scripts/release_signing_input.py identity android
+
+      - name: Download exact raw unsigned artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.android-build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/unsigned-archive
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Extract only verified unsigned release files
+        shell: bash
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.android-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.android-build.outputs.artifact_digest }}
+        run: python scripts/release_signing_input.py extract android "$RUNNER_TEMP/unsigned-archive" "$RUNNER_TEMP/signing-input"
+
+      - name: Set up JDK 17 for APK signing
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure pinned Android signing tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            sdkmanager 'build-tools;36.0.0'
+          fi
+
+      - name: Sign and verify exact unsigned APK
+        shell: bash
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        shell: bash
         run: |
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::Missing required android-signing environment secret: $name"
-              exit 1
-            fi
-          done
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/hypercord-release.jks"
-          chmod 600 "$RUNNER_TEMP/hypercord-release.jks"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/hypercord-release.jks" >> "$GITHUB_ENV"
-
-      - name: Build signed release APK
-        working-directory: android
-        env:
-          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/hypercord-release.jks
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: ./gradlew --dependency-verification=strict :app:assembleRelease --no-daemon --stacktrace
-
-      - name: Verify packaged release Android licence notices
-        run: python3 scripts/collect_android_notices.py verify --apk android/app/build/outputs/apk/release/app-release.apk --out android/app/build/generated/licenseAssets/release/hypercord-licenses
-
-      - name: Verify APK signature and prepare release artifact
-        shell: bash
-        run: |
-          APK="android/app/build/outputs/apk/release/app-release.apk"
-          test -s "$APK"
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
-          test -x "$APKSIGNER"
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          set -euo pipefail
           mkdir -p release
-          cp "$APK" release/HyperCord-android.apk
+          bash scripts/sign-release-android.sh "$RUNNER_TEMP/signing-input/HyperCord-android-unsigned.apk" release/HyperCord-android.apk
 
       - name: Upload signed Android release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hypercord-android-release
+          name: hypercord-android-release-${{ github.run_attempt }}
           path: release/HyperCord-android.apk
           if-no-files-found: error
           retention-days: 14
 
-      - name: Remove temporary Android signing keystore
-        if: ${{ always() }}
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/hypercord-release.jks"
-
-  windows-release:
-    name: Build Windows x64 release
+  windows-build:
+    name: Build unsigned Windows x64 release
     needs: [validate-tag, ci, security]
     runs-on: windows-latest
-    environment: windows-signing
     timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.unsigned.outputs.artifact-id }}
+      artifact_digest: ${{ steps.unsigned.outputs.artifact-digest }}
     steps:
       - name: Checkout release commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
 
       - name: Set up .NET 10 LTS
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -217,15 +377,102 @@ jobs:
       - name: Collect exact Windows publish package notice candidates
         run: python scripts/collect_windows_notices.py --assets windows/obj/project.assets.json --lock windows/packages.lock.json --runtime-inputs windows/obj/hypercord-runtime-notice-inputs.txt --out artifacts/windows/HyperCord-windows-notices.zip
 
+      - name: Stage unsigned Windows release files
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $output = Join-Path $env:RUNNER_TEMP 'unsigned'
+          New-Item -ItemType Directory -Path $output | Out-Null
+          Copy-Item artifacts/windows/HyperCord.exe (Join-Path $output 'HyperCord-win-x64.exe')
+          Copy-Item artifacts/windows/HyperCord-windows-notices.zip (Join-Path $output 'HyperCord-windows-notices.zip')
+
+      - name: Upload unsigned Windows release
+        id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hypercord-windows-unsigned-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/unsigned/HyperCord-win-x64.exe
+            ${{ runner.temp }}/unsigned/HyperCord-windows-notices.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-release:
+    name: Sign Windows release on isolated runner
+    needs: [validate-tag, windows-build]
+    runs-on: windows-latest
+    environment: windows-signing
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted signing policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
+
+      - name: Validate unsigned artifact identity
+        shell: bash
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.windows-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.windows-build.outputs.artifact_digest }}
+        run: python scripts/release_signing_input.py identity windows
+
+      - name: Download exact raw unsigned artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.windows-build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/unsigned-archive
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Extract only verified unsigned release files
+        shell: bash
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.windows-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.windows-build.outputs.artifact_digest }}
+        run: python scripts/release_signing_input.py extract windows "$RUNNER_TEMP/unsigned-archive" "$RUNNER_TEMP/signing-input"
+
       - name: Prepare Windows release artifact (optional Authenticode signing)
         env:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force release | Out-Null
-          Copy-Item artifacts/windows/HyperCord.exe release/HyperCord-win-x64.exe
-          Copy-Item artifacts/windows/HyperCord-windows-notices.zip release/HyperCord-windows-notices.zip
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory release | Out-Null
+          $inputDir = Join-Path $env:RUNNER_TEMP 'signing-input'
+          Copy-Item (Join-Path $inputDir 'HyperCord-win-x64.exe') release/HyperCord-win-x64.exe
+          Copy-Item (Join-Path $inputDir 'HyperCord-windows-notices.zip') release/HyperCord-windows-notices.zip
+          if ((Get-AuthenticodeSignature release/HyperCord-win-x64.exe).Status -ne 'NotSigned') {
+            throw 'Unexpected already signed Windows input.'
+          }
+          $hasPfx = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)
+          $hasPassword = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)
+          if ($hasPfx -ne $hasPassword) { throw 'Incomplete Windows signing configuration.' }
           if (-not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64) -and -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PASSWORD)) {
             $pfxPath = Join-Path $env:RUNNER_TEMP "hypercord-code-sign.pfx"
             try {
@@ -234,7 +481,9 @@ jobs:
               if (-not $signtool) { throw "signtool.exe not found on runner." }
               & $signtool sign /fd SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD /tr http://timestamp.digicert.com /td SHA256 release/HyperCord-win-x64.exe
               if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed with exit code $LASTEXITCODE" }
-              Write-Host "Authenticode signature applied to release/HyperCord-win-x64.exe"
+              & $signtool verify /pa release/HyperCord-win-x64.exe
+              if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed with exit code $LASTEXITCODE" }
+              Write-Host "Authenticode signature applied and verified on release/HyperCord-win-x64.exe"
             } finally {
               Remove-Item -Path $pfxPath -Force -ErrorAction SilentlyContinue
             }
@@ -245,7 +494,7 @@ jobs:
       - name: Upload Windows release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hypercord-windows-release
+          name: hypercord-windows-release-${{ github.run_attempt }}
           path: |
             release/HyperCord-win-x64.exe
             release/HyperCord-windows-notices.zip
@@ -263,6 +512,28 @@ jobs:
         with:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
 
       - name: Install Linux WebKitGTK and tray build dependencies
         shell: bash
@@ -298,7 +569,7 @@ jobs:
       - name: Upload Linux release
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hypercord-linux-release
+          name: hypercord-linux-release-${{ github.run_attempt }}
           path: release/HyperCord-linux-x86_64.tar.gz
           if-no-files-found: error
           retention-days: 14
@@ -314,6 +585,28 @@ jobs:
         with:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -351,7 +644,7 @@ jobs:
       - name: Upload MCP and monitor migration CLI binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hypercord-mcp-cli-release
+          name: hypercord-mcp-cli-release-${{ github.run_attempt }}
           path: |
             release/hypercord-mcp-linux-amd64
             release/hypercord-mcp-linux-arm64
@@ -365,76 +658,202 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  publish:
-    name: Publish versioned release and rolling aliases
-    needs: [validate-tag, android-release, windows-release, linux-release, mcp-cli-release, container-publish]
+  source-sbom:
+    name: Generate isolated release source SBOM
+    needs: [validate-tag, ci, security]
     runs-on: ubuntu-latest
-    environment: release-management
     timeout-minutes: 20
     permissions:
-      actions: read
-      contents: write
-      attestations: write
-      id-token: write
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      source_sha: ${{ steps.sbom.outputs.source_sha }}
+      attempt: ${{ steps.sbom.outputs.attempt }}
+      sha256: ${{ steps.sbom.outputs.sha256 }}
     steps:
-      - name: Checkout release commit with tag write access
+      - name: Checkout exact release source without write credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.validate-tag.outputs.release_sha }}
           fetch-depth: 0
-          persist-credentials: true
+          persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
+
+      - name: Generate source SBOM including development dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trivy-cache" "$RUNNER_TEMP/source-sbom"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-cache,dst=/cache" \
+            --mount "type=bind,src=$RUNNER_TEMP/source-sbom,dst=/reports" \
+            -w /work \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            fs --config "" --ignorefile "" --cache-dir /cache/trivy --no-progress --include-dev-deps --scanners vuln --pkg-types os,library \
+            --format cyclonedx --output /reports/hypercord-sbom.cdx.json /work
+
+      - name: Record source SBOM identity
+        id: sbom
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/source-sbom/hypercord-sbom.cdx.json"
+          [[ -f "$file" && ! -L "$file" && -s "$file" ]]
+          jq -es 'length == 1 and (.[0] | type == "object" and .bomFormat == "CycloneDX" and (.specVersion | type == "string" and length > 0))' "$file" >/dev/null
+          [[ "$(git rev-parse HEAD)" == "$RELEASE_SHA" && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,18}$ ]]
+          digest="$(sha256sum "$file" | awk '{print $1}')"
+          [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+          printf 'source_sha=%s\nattempt=%s\nsha256=%s\n' "$RELEASE_SHA" "$GITHUB_RUN_ATTEMPT" "$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Upload immutable source SBOM
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-source-sbom-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-sbom/hypercord-sbom.cdx.json
+          if-no-files-found: error
+          retention-days: 14
+
+  prepare-publication:
+    name: Prepare verified release publication bundle
+    needs: [validate-tag, android-release, windows-release, linux-release, mcp-cli-release, container-publish, candidate-runtime, source-sbom]
+    runs-on: ubuntu-latest
+    environment: release-candidate
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+      attestations: write
+      id-token: write
+    steps:
+      - name: Checkout trusted publication policy without write credentials
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.workflow_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
 
       - name: Download signed Android artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hypercord-android-release
+          name: hypercord-android-release-${{ github.run_attempt }}
           path: release
 
       - name: Download Windows WebView2 artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hypercord-windows-release
+          name: hypercord-windows-release-${{ github.run_attempt }}
           path: release
 
       - name: Download Linux Rust/Tauri artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hypercord-linux-release
+          name: hypercord-linux-release-${{ github.run_attempt }}
           path: release
 
       - name: Download MCP and monitor migration CLI artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: hypercord-mcp-cli-release
+          name: hypercord-mcp-cli-release-${{ github.run_attempt }}
           path: release
 
-      - name: Generate source SBOM including development dependencies
+      - name: Validate source SBOM identity
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          SBOM_SOURCE_SHA: ${{ needs.source-sbom.outputs.source_sha }}
+          SBOM_ATTEMPT: ${{ needs.source-sbom.outputs.attempt }}
+          SBOM_ARTIFACT_ID: ${{ needs.source-sbom.outputs.artifact_id }}
+          SBOM_SHA256: ${{ needs.source-sbom.outputs.sha256 }}
         shell: bash
         run: |
-          mkdir -p "$RUNNER_TEMP/trivy-cache"
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE:/work" \
-            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
-            -w /work \
-            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
-            fs --include-dev-deps --scanners vuln --pkg-types os,library \
-            --format cyclonedx --output /work/release/hypercord-sbom.cdx.json /work
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$SBOM_SOURCE_SHA" == "$RELEASE_SHA" ]]
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,18}$ && "$SBOM_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" ]]
+          [[ "$SBOM_ARTIFACT_ID" =~ ^[1-9][0-9]{0,18}$ && "$SBOM_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ ! -e "$RUNNER_TEMP/source-sbom" && ! -L "$RUNNER_TEMP/source-sbom" ]]
+
+      - name: Download exact source SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.source-sbom.outputs.artifact_id }}
+          path: ${{ runner.temp }}/source-sbom
+          merge-multiple: true
+          digest-mismatch: error
+
+      - name: Verify and retain source SBOM
+        env:
+          SBOM_SHA256: ${{ needs.source-sbom.outputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          incoming="$RUNNER_TEMP/source-sbom"
+          file="$incoming/hypercord-sbom.cdx.json"
+          target=release/hypercord-sbom.cdx.json
+          [[ -d "$incoming" && ! -L "$incoming" && -f "$file" && ! -L "$file" && -s "$file" ]]
+          [[ "$(find "$incoming" -mindepth 1 -maxdepth 1 -printf x)" == x ]]
+          [[ "$SBOM_SHA256" =~ ^[0-9a-f]{64}$ && "$(sha256sum "$file" | awk '{print $1}')" == "$SBOM_SHA256" ]]
+          jq -es 'length == 1 and (.[0] | type == "object" and .bomFormat == "CycloneDX" and (.specVersion | type == "string" and length > 0))' "$file" >/dev/null
+          [[ -d release && ! -L release && ! -e "$target" && ! -L "$target" ]]
+          cp --no-clobber "$file" "$target"
+          [[ "$(sha256sum "$target" | awk '{print $1}')" == "$SBOM_SHA256" ]]
 
       - name: Preserve Release Please release notes
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
+          GH_TOKEN: ${{ secrets.RELEASE_DRAFT_READ_TOKEN }}
           RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
-          GRAPHQL_QUERY: 'query($owner:String!,$name:String!,$tag:String!){repository(owner:$owner,name:$name){release(tagName:$tag){description}}}'
         shell: bash
         run: |
-          owner="${GITHUB_REPOSITORY%%/*}"
-          name="${GITHUB_REPOSITORY#*/}"
-          gh api graphql \
-            -f query="$GRAPHQL_QUERY" \
-            -F owner="$owner" -F name="$name" -F tag="${RELEASE_TAG:-$GITHUB_REF_NAME}" \
-            --jq '.data.repository.release.description // ""' > release/RELEASE_NOTES.md
+          set -euo pipefail
+          bash deploy/nonproduction/read-release-draft.sh "$RELEASE_TAG" |
+            jq -er '.body | select(type == "string" and length > 0)' > release/RELEASE_NOTES.md
           test -n "$(tr -d '[:space:]' < release/RELEASE_NOTES.md)"
-          test -s release/RELEASE_NOTES.md
 
       - name: Generate artifact checksums
         shell: bash
@@ -480,7 +899,7 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          [[ -n "${VT_API_KEY:-}" ]] || { echo '::error::VT_REPUTATION_SCAN_ENABLED is true but VT_API_KEY is missing from the release-management Environment.'; exit 1; }
+          [[ -n "${VT_API_KEY:-}" ]] || { echo '::error::VT_REPUTATION_SCAN_ENABLED is true but VT_API_KEY is missing from the release-candidate Environment.'; exit 1; }
           [[ "$VT_API_KEY" =~ ^[A-Za-z0-9_-]+$ ]] || {
             echo '::error::VT_API_KEY contains characters unsafe for a curl config value.'
             exit 1
@@ -521,6 +940,22 @@ jobs:
             sleep 16
           done
 
+      - name: Record exact release bundle manifest
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          INDEX_DIGEST: ${{ needs.container-publish.outputs.digest }}
+          OCI_BUILD_INVOCATION: ${{ needs.container-publish.outputs.build_invocation }}
+          OCI_BUILD_WORKFLOW_SHA: ${{ needs.container-publish.outputs.build_workflow_sha }}
+        run: python3 deploy/nonproduction/release_bundle.py record release
+
+      - name: Record source binding for client manifest
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+        shell: bash
+        run: bash deploy/nonproduction/record-release-source-binding.sh client-manifest > "$RUNNER_TEMP/client-source-binding.json"
+
       - name: Attest release artifacts
         if: ${{ github.repository_visibility == 'public' }}
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -544,130 +979,81 @@ jobs:
             release/HyperCord-windows-notices.zip.sha256
             release/HyperCord-linux-x86_64.tar.gz.sha256
             release/hypercord-sbom.cdx.json
-
-      - name: Move rolling channel tags to this release commit
-        shell: bash
-        env:
-          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
-        run: |
-          release_sha="${RELEASE_SHA:-$GITHUB_SHA}"
-          git tag --force android-latest "$release_sha"
-          git tag --force windows-latest "$release_sha"
-          git tag --force linux-latest "$release_sha"
-          git push --force origin refs/tags/android-latest refs/tags/windows-latest refs/tags/linux-latest
-
-      - name: Update Android latest release alias
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-          tag_name: android-latest
-          target_commitish: ${{ needs.validate-tag.outputs.release_sha }}
-          name: HyperCord Android (latest)
-          body: Rolling alias for ${{ needs.validate-tag.outputs.release_tag }}. The APK is signed; verify HyperCord-android.apk.sha256 before installation.
-          fail_on_unmatched_files: true
-          overwrite_files: true
-          make_latest: false
-          files: |
-            release/HyperCord-android.apk
-            release/HyperCord-android.apk.sha256
-
-      - name: Update Windows latest release alias
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-          tag_name: windows-latest
-          target_commitish: ${{ needs.validate-tag.outputs.release_sha }}
-          name: HyperCord Windows (WebView2, latest)
-          body: Rolling alias for ${{ needs.validate-tag.outputs.release_tag }}. Verify HyperCord-win-x64.exe.sha256 before use.
-          fail_on_unmatched_files: true
-          overwrite_files: true
-          make_latest: false
-          files: |
-            release/HyperCord-win-x64.exe
-            release/HyperCord-windows-notices.zip
-            release/HyperCord-win-x64.exe.sha256
-            release/HyperCord-windows-notices.zip.sha256
-
-      - name: Update Linux latest release alias
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-          tag_name: linux-latest
-          target_commitish: ${{ needs.validate-tag.outputs.release_sha }}
-          name: HyperCord Linux (Rust / Tauri v2, latest)
-          body: Rolling alias for ${{ needs.validate-tag.outputs.release_tag }}. Verify HyperCord-linux-x86_64.tar.gz.sha256 before installation.
-          fail_on_unmatched_files: true
-          overwrite_files: true
-          make_latest: false
-          files: |
-            release/HyperCord-linux-x86_64.tar.gz
-            release/HyperCord-linux-x86_64.tar.gz.sha256
-
-      - name: Publish immutable versioned release
-        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
-        with:
-          token: ${{ secrets.RELEASE_PLEASE_TOKEN }}
-          tag_name: ${{ needs.validate-tag.outputs.release_tag }}
-          name: HyperCord ${{ needs.validate-tag.outputs.release_tag }}
-          body_path: release/RELEASE_NOTES.md
-          draft: false
-          overwrite_files: true
-          fail_on_unmatched_files: true
-          make_latest: true
-          files: |
-            release/HyperCord-android.apk
-            release/HyperCord-win-x64.exe
-            release/HyperCord-windows-notices.zip
-            release/HyperCord-linux-x86_64.tar.gz
-            release/hypercord-mcp-linux-amd64
-            release/hypercord-mcp-linux-arm64
-            release/hypercord-mcp-windows-amd64.exe
-            release/hypercord-mcp-darwin-arm64
-            release/hypercord-monitor-migrate-linux-amd64
-            release/hypercord-monitor-migrate-linux-arm64
-            release/hypercord-go-LICENSE.txt
-            release/hypercord-go-PATENTS.txt
-            release/hypercord-go-THIRD_PARTY_NOTICES.txt
-            release/HyperCord-android.apk.sha256
-            release/HyperCord-win-x64.exe.sha256
-            release/HyperCord-windows-notices.zip.sha256
-            release/HyperCord-linux-x86_64.tar.gz.sha256
-            release/hypercord-sbom.cdx.json
             release/hypercord-sbom.cdx.json.sha256
             release/SHA256SUMS
+            release/RELEASE_NOTES.md
+            release/release-manifest.json
 
-  container-publish:
-    name: Container / Publish immutable GHCR image
-    # Server deployment is independent of mobile client signing. The image is
-    # built only from the validated release commit and still passes both scans.
+      - name: Attest source binding for client manifest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: release/release-manifest.json
+          predicate-type: https://github.com/Forexpuk/hypercord/attestations/release-source/v1
+          predicate-path: ${{ runner.temp }}/client-source-binding.json
+          push-to-registry: false
+          create-storage-record: false
+
+      - name: Verify client manifest provenance and source binding before custody
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        shell: bash
+        run: bash deploy/nonproduction/verify-release-provenance.sh release/release-manifest.json "$RELEASE_SHA" "$GITHUB_WORKFLOW_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+
+      - name: Upload immutable candidate publication bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle-${{ github.run_id }}-${{ github.run_attempt }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 30
+
+  container-resolve:
+    name: Container / Resolve immutable aliases with read access
     needs: [validate-tag, ci, security]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
     env:
       DOCKER_CONFIG: ${{ github.workspace }}/../hypercord-docker-config
     permissions:
       contents: read
-      packages: write
+      packages: read
     outputs:
-      digest: ${{ steps.build.outputs.digest }}
+      digest: ${{ steps.plan.outputs.digest }}
+      disposition: ${{ steps.plan.outputs.disposition }}
+      attempt: ${{ steps.plan.outputs.attempt }}
     steps:
-      - name: Checkout release source
+      - name: Checkout trusted OCI policy
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.validate-tag.outputs.release_sha }}
+          ref: ${{ needs.validate-tag.outputs.workflow_sha }}
           persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
 
       - name: Prepare isolated Docker credentials directory
         shell: bash
         run: install -d -m 700 "$DOCKER_CONFIG"
-
-      - name: Set up QEMU for ARM64 image builds
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        with:
-          platforms: arm64
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Authenticate to GitHub Container Registry
         env:
@@ -678,50 +1064,397 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           chmod 600 "$DOCKER_CONFIG/config.json"
 
-      - name: Build and publish immutable release image
-        id: build
+      - name: Resolve immutable candidate build disposition
+        id: plan
         env:
           IMAGE: ghcr.io/nexxrt/hypercord
           RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
           RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
         shell: bash
         run: |
-          existing_manifest="$RUNNER_TEMP/hypercord-existing-version-index.json"
-          inspect_error="$RUNNER_TEMP/hypercord-existing-version-index.err"
-          release_tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
-          release_sha="${RELEASE_SHA:-$GITHUB_SHA}"
-          if docker buildx imagetools inspect --raw "$IMAGE:$release_tag" > "$existing_manifest" 2> "$inspect_error"; then
-            # A previous attempt may have promoted the version tag before a later
-            # job failed. Reuse and re-scan that exact immutable digest; never rebuild
-            # and silently move an already-created version tag.
-            digest="$(sha256sum "$existing_manifest" | awk '{print "sha256:" $1}')"
-            echo "Reusing existing version tag $IMAGE:$release_tag at $digest."
-          else
-            if ! grep -Eiq 'manifest unknown|no such manifest|not found|404' "$inspect_error"; then
-              cat "$inspect_error" >&2
-              echo '::error::Could not safely determine whether the versioned GHCR tag already exists.'
-              exit 1
-            fi
-            docker buildx build \
-              --platform linux/amd64,linux/arm64 \
-              --build-arg HYPERCORD_VERSION="$(cat VERSION)" \
-              --build-arg HYPERCORD_REVISION="$release_sha" \
-              --push \
-              --pull \
-              --provenance=true \
-              --sbom=true \
-              --tag "$IMAGE:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-              --metadata-file "$RUNNER_TEMP/hypercord-image-metadata.json" \
-              .
-            digest="$(jq -r '.["containerimage.digest"] // empty' "$RUNNER_TEMP/hypercord-image-metadata.json")"
-            echo "Published isolated candidate $IMAGE:candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT."
+          set -euo pipefail
+          digest="$(bash deploy/nonproduction/resolve-release-image.sh "$IMAGE" "$RELEASE_TAG" "$RELEASE_SHA")"
+          disposition=build
+          if [[ -n "$digest" ]]; then
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            disposition=reuse
           fi
-          if [[ ! "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
-            echo '::error::Could not resolve a valid OCI image digest.'
-            exit 1
-          fi
-          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,18}$ ]]
+          printf 'digest=%s\ndisposition=%s\nattempt=%s\n' "$digest" "$disposition" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Remove temporary GitHub Container Registry credentials
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          docker logout ghcr.io || true
+          rm -rf "$DOCKER_CONFIG"
+
+  container-build:
+    name: Container / Build OCI archive without registry credentials
+    needs: [validate-tag, container-resolve]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      source_sha: ${{ steps.context.outputs.source_sha }}
+      attempt: ${{ steps.context.outputs.attempt }}
+      digest: ${{ steps.export.outputs.digest }}
+      artifact_id: ${{ steps.unsigned.outputs.artifact-id }}
+      artifact_digest: ${{ steps.unsigned.outputs.artifact-digest }}
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.release_sha }}
+          persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
+
+      - name: Verify same-attempt OCI build disposition
+        id: context
+        env:
+          PLAN_ATTEMPT: ${{ needs.container-resolve.outputs.attempt }}
+          DISPOSITION: ${{ needs.container-resolve.outputs.disposition }}
+          PLAN_DIGEST: ${{ needs.container-resolve.outputs.digest }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PLAN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,18}$ && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          case "$DISPOSITION" in
+            build) [[ -z "$PLAN_DIGEST" ]] ;;
+            reuse) [[ "$PLAN_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] ;;
+            *) exit 1 ;;
+          esac
+          printf 'source_sha=%s\nattempt=%s\n' "$RELEASE_SHA" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU for ARM64 image builds
+        if: ${{ needs.container-resolve.outputs.disposition == 'build' }}
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        if: ${{ needs.container-resolve.outputs.disposition == 'build' }}
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build immutable OCI archive without registry credentials
+        id: export
+        if: ${{ needs.container-resolve.outputs.disposition == 'build' }}
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          mkdir "$RUNNER_TEMP/oci-build"
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --build-arg HYPERCORD_VERSION="$(cat VERSION)" \
+            --build-arg HYPERCORD_REVISION="$RELEASE_SHA" \
+            --pull --provenance=true --sbom=true \
+            --output "type=oci,dest=$RUNNER_TEMP/oci-build/image.tar" \
+            --metadata-file "$RUNNER_TEMP/hypercord-image-metadata.json" \
+            .
+          digest="$(jq -er '.["containerimage.digest"]' "$RUNNER_TEMP/hypercord-image-metadata.json")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && -s "$RUNNER_TEMP/oci-build/image.tar" ]]
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Upload immutable unsigned OCI archive
+        id: unsigned
+        if: ${{ needs.container-resolve.outputs.disposition == 'build' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-oci-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/oci-build/image.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  container-publish:
+    name: Container / Publish and attest verified immutable OCI candidate
+    # Server deployment is independent of client signing. This runner never
+    # executes the source Dockerfile or build scripts.
+    needs: [validate-tag, container-resolve, container-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DOCKER_CONFIG: ${{ github.workspace }}/../hypercord-docker-config
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+      attestations: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      build_invocation: ${{ steps.provenance.outputs.build_invocation }}
+      build_workflow_sha: ${{ steps.provenance.outputs.build_workflow_sha }}
+      amd64_manifest: ${{ steps.platforms.outputs.amd64_manifest }}
+      amd64_image: ${{ steps.platforms.outputs.amd64_image }}
+      arm64_manifest: ${{ steps.platforms.outputs.arm64_manifest }}
+      arm64_image: ${{ steps.platforms.outputs.arm64_image }}
+    steps:
+      - name: Checkout trusted OCI policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
+
+      - name: Validate exact OCI artifact identity and attempt
+        env:
+          PLAN_ATTEMPT: ${{ needs.container-resolve.outputs.attempt }}
+          DISPOSITION: ${{ needs.container-resolve.outputs.disposition }}
+          PLAN_DIGEST: ${{ needs.container-resolve.outputs.digest }}
+          BUILD_ATTEMPT: ${{ needs.container-build.outputs.attempt }}
+          BUILD_SOURCE: ${{ needs.container-build.outputs.source_sha }}
+          BUILD_DIGEST: ${{ needs.container-build.outputs.digest }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          UNSIGNED_ARTIFACT_ID: ${{ needs.container-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.container-build.outputs.artifact_digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$PLAN_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$BUILD_ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,18}$ ]]
+          [[ "$BUILD_SOURCE" == "$RELEASE_SHA" && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          case "$DISPOSITION" in
+            build)
+              [[ -z "$PLAN_DIGEST" && "$BUILD_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+              python3 scripts/release_signing_input.py identity oci
+              ;;
+            reuse)
+              [[ "$PLAN_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && -z "$BUILD_DIGEST" && -z "$UNSIGNED_ARTIFACT_ID" && -z "$UNSIGNED_ARTIFACT_DIGEST" ]]
+              ;;
+            *) exit 1 ;;
+          esac
+
+      - name: Download exact raw OCI archive artifact
+        if: ${{ needs.container-resolve.outputs.disposition == 'build' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.container-build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/oci-archive
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Stage verified OCI layout before registry authentication
+        if: ${{ needs.container-resolve.outputs.disposition == 'build' }}
+        env:
+          UNSIGNED_ARTIFACT_ID: ${{ needs.container-build.outputs.artifact_id }}
+          UNSIGNED_ARTIFACT_DIGEST: ${{ needs.container-build.outputs.artifact_digest }}
+          BUILD_DIGEST: ${{ needs.container-build.outputs.digest }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/release_signing_input.py extract oci "$RUNNER_TEMP/oci-archive" "$RUNNER_TEMP/oci-input"
+          python3 scripts/release_oci_input.py "$RUNNER_TEMP/oci-input/image.tar" "$BUILD_DIGEST" "$RELEASE_SHA" "$RELEASE_TAG" --stage "$RUNNER_TEMP/oci-layout"
+
+      - name: Scan pinned OCI transport before registry access
+        if: ${{ needs.container-resolve.outputs.disposition == 'build' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          docker run --rm \
+            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            image --platform linux/amd64 --image-src remote --scanners vuln --pkg-types os,library \
+            --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 \
+            ghcr.io/regclient/regctl@sha256:bca3e56b307cc7eaae19b9d804a32254f00a042aaa9eabca9b786ac137494100
+
+      - name: Prepare isolated Docker credentials directory
+        shell: bash
+        run: install -d -m 700 "$DOCKER_CONFIG"
+
+      - name: Authenticate to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          install -d -m 700 "$DOCKER_CONFIG"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          chmod 600 "$DOCKER_CONFIG/config.json"
+
+      - name: Publish or reuse exact immutable OCI candidate
+        id: build
+        env:
+          IMAGE: ghcr.io/nexxrt/hypercord
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          DISPOSITION: ${{ needs.container-resolve.outputs.disposition }}
+          PLAN_DIGEST: ${{ needs.container-resolve.outputs.digest }}
+          BUILD_DIGEST: ${{ needs.container-build.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_tag="$RELEASE_TAG"
+          release_sha="$RELEASE_SHA"
+          [[ "$release_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$release_sha" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]{0,18}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]{0,18}$ ]]
+          attempt_tag="candidate-$release_sha-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          current="$(bash deploy/nonproduction/resolve-release-image.sh "$IMAGE" "$release_tag" "$release_sha")"
+          [[ "$current" == "$PLAN_DIGEST" ]] || { echo '::error::Immutable aliases changed after preflight.'; exit 1; }
+          case "$DISPOSITION" in
+            build)
+              [[ -z "$current" && "$BUILD_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && -d "$RUNNER_TEMP/oci-layout" ]]
+              error="$RUNNER_TEMP/hypercord-attempt-lookup.err"
+              if docker buildx imagetools inspect --raw "$IMAGE:$attempt_tag" >/dev/null 2> "$error"; then
+                echo '::error::Attempt-specific candidate already exists; refusing overwrite.'; exit 1
+              elif ! grep -Eiq 'manifest unknown|no such manifest|not found|404' "$error"; then
+                cat "$error" >&2; exit 1
+              fi
+              docker run --rm --user "$(id -u):$(id -g)" --env HOME=/tmp \
+                --mount "type=bind,src=$DOCKER_CONFIG,dst=/tmp/.docker,readonly" \
+                --mount "type=bind,src=$RUNNER_TEMP/oci-layout,dst=/layout,readonly" \
+                ghcr.io/regclient/regctl@sha256:bca3e56b307cc7eaae19b9d804a32254f00a042aaa9eabca9b786ac137494100 \
+                image copy "ocidir:///layout@$BUILD_DIGEST" "$IMAGE:$attempt_tag"
+              digest="$BUILD_DIGEST"
+              published_digest="$(docker buildx imagetools inspect --raw "$IMAGE:$attempt_tag" | sha256sum | awk '{print "sha256:" $1}')"
+              [[ "$published_digest" == "$digest" ]] || { echo '::error::Published candidate digest mismatch.'; exit 1; }
+              fresh=true
+              ;;
+            reuse)
+              [[ "$current" =~ ^sha256:[0-9a-f]{64}$ && -z "$BUILD_DIGEST" ]]
+              digest="$current"
+              fresh=false
+              ;;
+            *) exit 1 ;;
+          esac
+          printf 'digest=%s\nfresh=%s\n' "$digest" "$fresh" >> "$GITHUB_OUTPUT"
           echo "Release candidate digest: $IMAGE@$digest"
+
+      - name: Verify candidate index and platform source identity
+        id: platforms
+        env:
+          IMAGE: ghcr.io/nexxrt/hypercord
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$RELEASE_SHA" =~ ^[a-f0-9]{40}$ && "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          index_file="$RUNNER_TEMP/hypercord-candidate-index.json"
+          docker buildx imagetools inspect --raw "$IMAGE@$IMAGE_DIGEST" > "$index_file"
+          [[ "$(sha256sum "$index_file" | awk '{print "sha256:" $1}')" == "$IMAGE_DIGEST" ]] || { echo '::error::Candidate index digest mismatch.'; exit 1; }
+          for arch in amd64 arm64; do
+            platform_digest="$(jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] | if length == 1 then .[0].digest else error("Expected exactly one platform manifest") end' "$index_file")"
+            [[ "$platform_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            docker buildx imagetools inspect --format '{{json .Image}}' "$IMAGE@$platform_digest" | jq -e --arg arch "$arch" --arg sha "$RELEASE_SHA" --arg version "${RELEASE_TAG#v}" '
+              .os == "linux" and .architecture == $arch and
+              .config.Labels["org.opencontainers.image.revision"] == $sha and
+              .config.Labels["org.opencontainers.image.version"] == $version
+            ' > /dev/null || { echo "::error::Candidate source/version identity mismatch for linux/$arch."; exit 1; }
+            platform_file="$RUNNER_TEMP/hypercord-platform-$arch.json"
+            docker buildx imagetools inspect --raw "$IMAGE@$platform_digest" > "$platform_file"
+            [[ "$(sha256sum "$platform_file" | awk '{print "sha256:" $1}')" == "$platform_digest" ]]
+            config_digest="$(jq -er '.config.digest' "$platform_file")"
+            [[ "$config_digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            printf '%s_manifest=%s\n%s_image=%s\n' "$arch" "$platform_digest" "$arch" "$config_digest" >> "$GITHUB_OUTPUT"
+            echo "Verified linux/$arch $platform_digest for $RELEASE_SHA ($RELEASE_TAG)."
+          done
+
+      - name: Record source binding for newly built OCI candidate
+        if: ${{ steps.build.outputs.fresh == 'true' }}
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+        shell: bash
+        run: bash deploy/nonproduction/record-release-source-binding.sh oci > "$RUNNER_TEMP/oci-source-binding.json"
+
+      - name: Attest only newly built immutable OCI candidate
+        if: ${{ steps.build.outputs.fresh == 'true' }}
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/nexxrt/hypercord
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: false
+
+      - name: Attest source binding only for newly built immutable OCI candidate
+        if: ${{ steps.build.outputs.fresh == 'true' }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ghcr.io/nexxrt/hypercord
+          subject-digest: ${{ steps.build.outputs.digest }}
+          predicate-type: https://github.com/Forexpuk/hypercord/attestations/release-source/v1
+          predicate-path: ${{ runner.temp }}/oci-source-binding.json
+          push-to-registry: false
+          create-storage-record: false
+
+      - name: Verify trusted OCI build provenance including reuse
+        id: provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          FRESH: ${{ steps.build.outputs.fresh }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          subject="oci://ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST"
+          # Historical source is still not admitted. Reuse discovers the
+          # original workflow identity independently, then pins both predicates.
+          [[ "$GITHUB_WORKFLOW_SHA" == "$GITHUB_SHA" && "$RELEASE_SHA" == "$GITHUB_SHA" && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          build_workflow_sha="$RELEASE_SHA"
+          case "$FRESH" in
+            true)
+              bash deploy/nonproduction/verify-release-provenance.sh "$subject" "$RELEASE_SHA" "$build_workflow_sha" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+              invocation="https://github.com/Forexpuk/hypercord/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+              ;;
+            false)
+              original="$(bash deploy/nonproduction/resolve-original-oci-build.sh "$subject" "$RELEASE_SHA")"
+              read -r invocation build_workflow_sha <<< "$original"
+              [[ "$original" == "$invocation $build_workflow_sha" && "$build_workflow_sha" == "$RELEASE_SHA" ]]
+              ;;
+            *) echo '::error::Invalid candidate build disposition.'; exit 1 ;;
+          esac
+          [[ "$invocation" =~ ^https://github\.com/Forexpuk/hypercord/actions/runs/[1-9][0-9]{0,18}/attempts/[1-9][0-9]{0,18}$ ]]
+          printf 'build_invocation=%s\nbuild_workflow_sha=%s\n' "$invocation" "$build_workflow_sha" >> "$GITHUB_OUTPUT"
 
       - name: Scan both published image platforms by immutable digest
         env:
@@ -739,6 +1472,40 @@ jobs:
               --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 \
               "ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST"
           done
+
+      - name: Publish verified reusable candidate tag after security scans
+        env:
+          IMAGE: ghcr.io/nexxrt/hypercord
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[0-9a-f]{64}$ && "$RELEASE_SHA" =~ ^[0-9a-f]{40}$ && "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          candidate_tag="candidate-verified-$RELEASE_SHA"
+          [[ "$(docker buildx imagetools inspect --raw "$IMAGE@$IMAGE_DIGEST" | sha256sum | awk '{print "sha256:" $1}')" == "$IMAGE_DIGEST" ]]
+          candidate_present=false
+          # The workflow is serialized. Recheck all permanent aliases after
+          # provenance verification; never replace an existing differing digest.
+          for tag in "$RELEASE_TAG" "sha-$RELEASE_SHA" "$candidate_tag"; do
+            manifest="$RUNNER_TEMP/hypercord-verified-$tag.json"
+            inspect_error="$RUNNER_TEMP/hypercord-verified-$tag.err"
+            if docker buildx imagetools inspect --raw "$IMAGE:$tag" > "$manifest" 2> "$inspect_error"; then
+              [[ "$(sha256sum "$manifest" | awk '{print "sha256:" $1}')" == "$IMAGE_DIGEST" ]] || {
+                echo "::error::Conflicting existing release aliases for $RELEASE_SHA; refusing reusable candidate publication."; exit 1;
+              }
+              if [[ "$tag" == "$candidate_tag" ]]; then candidate_present=true; fi
+            elif ! grep -Eiq 'manifest unknown|no such manifest|not found|404' "$inspect_error"; then
+              cat "$inspect_error" >&2
+              echo '::error::Could not safely determine whether a release alias exists.'; exit 1
+            fi
+          done
+          if [[ "$candidate_present" == false ]]; then
+            docker buildx imagetools create --tag "$IMAGE:$candidate_tag" "$IMAGE@$IMAGE_DIGEST"
+          fi
+          [[ "$(docker buildx imagetools inspect --raw "$IMAGE:$candidate_tag" | sha256sum | awk '{print "sha256:" $1}')" == "$IMAGE_DIGEST" ]]
+          echo "Verified reusable candidate $IMAGE:$candidate_tag at $IMAGE_DIGEST."
 
       - name: Record Alpine source provenance for both candidate platforms
         env:
@@ -766,60 +1533,10 @@ jobs:
       - name: Upload candidate Alpine source inventories
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hypercord-alpine-source-inventory
+          name: hypercord-alpine-source-inventory-${{ github.run_attempt }}
           path: alpine-release-inventory/
           if-no-files-found: error
           retention-days: 90
-
-      - name: Promote scanned digest to version and commit tags
-        env:
-          IMAGE: ghcr.io/nexxrt/hypercord
-          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
-          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
-          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::Invalid scanned image digest.'; exit 1; }
-          release_tag="${RELEASE_TAG:-$GITHUB_REF_NAME}"
-          release_sha="${RELEASE_SHA:-$GITHUB_SHA}"
-          tags=("$release_tag" "sha-$release_sha")
-          declare -A tag_state=()
-
-          # Preflight every target before writing any tag. This prevents a
-          # partially promoted release if the second tag is already immutable.
-          for tag in "${tags[@]}"; do
-            safe_tag="${tag//[^A-Za-z0-9_.-]/_}"
-            manifest_file="$RUNNER_TEMP/hypercord-existing-$safe_tag.json"
-            inspect_error="$RUNNER_TEMP/hypercord-existing-$safe_tag.err"
-            if docker buildx imagetools inspect --raw "$IMAGE:$tag" > "$manifest_file" 2> "$inspect_error"; then
-              existing_digest="$(sha256sum "$manifest_file" | awk '{print "sha256:" $1}')"
-              if [[ "$existing_digest" != "$IMAGE_DIGEST" ]]; then
-                echo "::error::Refusing to overwrite immutable tag $tag: it already resolves to $existing_digest, not $IMAGE_DIGEST."
-                exit 1
-              fi
-              tag_state["$tag"]=present
-              echo "Tag $tag already points to the verified digest."
-            else
-              if ! grep -Eiq 'manifest unknown|no such manifest|not found|404' "$inspect_error"; then
-                cat "$inspect_error" >&2
-                echo "::error::Could not safely determine whether immutable tag $tag already exists."
-                exit 1
-              fi
-              tag_state["$tag"]=absent
-            fi
-          done
-
-          for tag in "${tags[@]}"; do
-            if [[ "${tag_state[$tag]}" == absent ]]; then
-              docker buildx imagetools create --tag "$IMAGE:$tag" "$IMAGE@$IMAGE_DIGEST"
-            fi
-            promoted_digest="$(docker buildx imagetools inspect --raw "$IMAGE:$tag" | sha256sum | awk '{print "sha256:" $1}')"
-            if [[ "$promoted_digest" != "$IMAGE_DIGEST" ]]; then
-              echo "::error::Promoted tag $tag resolves to $promoted_digest, not the scanned digest $IMAGE_DIGEST."
-              exit 1
-            fi
-          done
 
       - name: Remove temporary GitHub Container Registry credentials
         if: ${{ always() }}
@@ -828,104 +1545,121 @@ jobs:
           docker logout ghcr.io || true
           rm -rf "$DOCKER_CONFIG"
 
-  production-ssh-smoke:
-    name: Production / Restricted SSH smoke test
-    if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}
-    needs: [validate-tag, ci, security]
+  candidate-runtime:
+    name: Container / Test the exact published release candidate
+    needs: [validate-tag, ci, security, container-publish]
     runs-on: ubuntu-latest
-    environment:
-      name: production
-    timeout-minutes: 3
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout release commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.validate-tag.outputs.release_sha }}
-          persist-credentials: false
-
-      - name: Run no-deployment SSH probe
-        uses: ./.github/actions/production-ssh-smoke
-        with:
-          production-host: ${{ secrets.PRODUCTION_HOST }}
-          production-user: ${{ secrets.PRODUCTION_USER }}
-          ssh-private-key: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
-          ssh-known-hosts: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
-
-  deploy-production:
-    name: Production / Deploy immutable image
-    if: ${{ vars.AUTO_DEPLOY_ENABLED == 'true' }}
-    # Do not couple server rollout to Android/Windows artifact publication.
-    # A signed-client release can be repaired independently without blocking
-    # a validated server image from reaching production.
-    needs: [validate-tag, ci, security, container-publish, production-ssh-smoke]
-    runs-on: ubuntu-latest
-    environment:
-      name: production
-    timeout-minutes: 15
-    concurrency:
-      group: hypercord-production-deploy
-      cancel-in-progress: false
+    timeout-minutes: 20
     permissions:
       contents: read
       packages: read
+      attestations: read
     steps:
-      - name: Validate production deployment secrets
+      - name: Checkout trusted runtime acceptance policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate-tag.outputs.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify exact release checkout
+        shell: bash
         env:
-          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
-          PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
-          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
-          PRODUCTION_SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TREE: ${{ needs.validate-tag.outputs.release_tree }}
+          WORKFLOW_SHA: ${{ needs.validate-tag.outputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ needs.validate-tag.outputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Release checkout differs from the admitted identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Release checkout is not clean.'; exit 1; }
+
+      - name: Prepare disposable classic Docker image store
         shell: bash
         run: |
-          for name in PRODUCTION_HOST PRODUCTION_USER PRODUCTION_SSH_PRIVATE_KEY PRODUCTION_SSH_KNOWN_HOSTS; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::Missing production Environment secret: $name"
-              exit 1
-            fi
-          done
-          [[ "$PRODUCTION_HOST" =~ ^[A-Za-z0-9.-]+$ ]] || { echo '::error::PRODUCTION_HOST must be a DNS name or IPv4 address without a port.'; exit 1; }
-          [[ "$PRODUCTION_USER" =~ ^[A-Za-z_][A-Za-z0-9_-]*$ ]] || { echo '::error::Invalid PRODUCTION_USER.'; exit 1; }
+          set -euo pipefail
+          sudo -n env GITHUB_ACTIONS="$GITHUB_ACTIONS" RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            RUNNER_OS="$RUNNER_OS" GITHUB_REPOSITORY="$GITHUB_REPOSITORY" \
+            /usr/bin/python3 -B scripts/prepare-ci-classic-docker.py
 
-      - name: Install dedicated SSH identity and pinned host keys
+      - name: Verify trusted provenance and pull exact candidate without build or tag resolution
+        id: candidate
         env:
-          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
-          PRODUCTION_SSH_PRIVATE_KEY: ${{ secrets.PRODUCTION_SSH_PRIVATE_KEY }}
-          PRODUCTION_SSH_KNOWN_HOSTS: ${{ secrets.PRODUCTION_SSH_KNOWN_HOSTS }}
-        shell: bash
-        run: |
-          install -d -m 700 "$RUNNER_TEMP/hypercord-ssh"
-          printf '%s\n' "$PRODUCTION_SSH_PRIVATE_KEY" > "$RUNNER_TEMP/hypercord-ssh/id_ed25519"
-          printf '%s\n' "$PRODUCTION_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/hypercord-ssh/known_hosts"
-          chmod 600 "$RUNNER_TEMP/hypercord-ssh/id_ed25519" "$RUNNER_TEMP/hypercord-ssh/known_hosts"
-          ssh-keygen -y -f "$RUNNER_TEMP/hypercord-ssh/id_ed25519" > /dev/null
-          ssh-keygen -F "$PRODUCTION_HOST" -f "$RUNNER_TEMP/hypercord-ssh/known_hosts" > /dev/null
-
-      - name: Deploy release digest through the restricted SSH command
-        env:
-          PRODUCTION_HOST: ${{ secrets.PRODUCTION_HOST }}
-          PRODUCTION_USER: ${{ secrets.PRODUCTION_USER }}
           GHCR_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           IMAGE_DIGEST: ${{ needs.container-publish.outputs.digest }}
+          OCI_BUILD_INVOCATION: ${{ needs.container-publish.outputs.build_invocation }}
+          OCI_BUILD_WORKFLOW_SHA: ${{ needs.container-publish.outputs.build_workflow_sha }}
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          AMD64_IMAGE: ${{ needs.container-publish.outputs.amd64_image }}
         shell: bash
         run: |
-          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo '::error::Invalid image digest output.'; exit 1; }
-          printf '%s\n' "$GHCR_TOKEN" | ssh \
-            -i "$RUNNER_TEMP/hypercord-ssh/id_ed25519" \
-            -o IdentitiesOnly=yes \
-            -o BatchMode=yes \
-            -o PasswordAuthentication=no \
-            -o KbdInteractiveAuthentication=no \
-            -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$RUNNER_TEMP/hypercord-ssh/known_hosts" \
-            -o GlobalKnownHostsFile=/dev/null \
-            -o ConnectTimeout=15 \
-            -o ServerAliveInterval=15 \
-            -o ServerAliveCountMax=3 \
-            "$PRODUCTION_USER@$PRODUCTION_HOST" \
-            "deploy $GITHUB_ACTOR $IMAGE_DIGEST"
+          set -euo pipefail
+          [[ "$IMAGE_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$GITHUB_WORKFLOW_SHA" == "$(git rev-parse HEAD)" ]]
+          image="ghcr.io/nexxrt/hypercord@$IMAGE_DIGEST"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG="$(mktemp -d)"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash deploy/nonproduction/verify-release-provenance.sh "oci://$image" "$RELEASE_SHA" "$OCI_BUILD_WORKFLOW_SHA" --invocation "$OCI_BUILD_INVOCATION"
+          docker pull --platform linux/amd64 "$image"
+          [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image")" == "$RELEASE_SHA" ]]
+          [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")" == "${RELEASE_TAG#v}" ]]
+          image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+          [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ && "$image_id" == "$AMD64_IMAGE" ]]
+          printf 'image_id=%s\n' "$image_id" >> "$GITHUB_OUTPUT"
 
-      - name: Remove temporary SSH identity
-        if: ${{ always() }}
-        run: rm -rf "$RUNNER_TEMP/hypercord-ssh"
+      - name: Pull pinned acceptance lab dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          caddy_image="$(sed -n 's/^    image: \(caddy:.*\)$/\1/p' deploy/docker-compose.yml)"
+          turn_image="$(sed -n 's/^    image: \(coturn\/coturn:.*\)$/\1/p' deploy/docker-compose.yml)"
+          [[ "$caddy_image" =~ ^caddy:[^@]+@sha256:[a-f0-9]{64}$ ]]
+          [[ "$turn_image" =~ ^coturn/coturn:[^@]+@sha256:[a-f0-9]{64}$ ]]
+          docker pull "$caddy_image"
+          docker pull "$turn_image"
+
+      - name: Run disposable same-host, HTTPS and media acceptance on candidate
+        env:
+          IMAGE_ID: ${{ steps.candidate.outputs.image_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash deploy/nonproduction/vps-smoke.sh "$IMAGE_ID"
+          python3 deploy/nonproduction/tests/rollout-e2e.py "$IMAGE_ID"
+          python3 deploy/nonproduction/tests/production-rollout-e2e.py "$IMAGE_ID"
+          bash deploy/nonproduction/ingress-smoke.sh "$IMAGE_ID"
+          bash deploy/nonproduction/media-lab-smoke.sh "$IMAGE_ID"
+
+      - name: Record verified candidate evidence
+        env:
+          RELEASE_SHA: ${{ needs.validate-tag.outputs.release_sha }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.release_tag }}
+          INDEX_DIGEST: ${{ needs.container-publish.outputs.digest }}
+          OCI_BUILD_INVOCATION: ${{ needs.container-publish.outputs.build_invocation }}
+          OCI_BUILD_WORKFLOW_SHA: ${{ needs.container-publish.outputs.build_workflow_sha }}
+          AMD64_MANIFEST: ${{ needs.container-publish.outputs.amd64_manifest }}
+          AMD64_IMAGE: ${{ needs.container-publish.outputs.amd64_image }}
+          ARM64_MANIFEST: ${{ needs.container-publish.outputs.arm64_manifest }}
+          ARM64_IMAGE: ${{ needs.container-publish.outputs.arm64_image }}
+          TESTED_IMAGE: ${{ steps.candidate.outputs.image_id }}
+        run: python3 deploy/nonproduction/candidate_evidence.py record "$RUNNER_TEMP/candidate.json"
+
+      - name: Upload immutable candidate evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate.json
+          if-no-files-found: error
+          retention-days: 30

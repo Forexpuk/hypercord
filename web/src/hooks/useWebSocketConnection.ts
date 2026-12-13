@@ -227,14 +227,22 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
 
   useEffect(() => {
     if (!wsConnected || !session) return;
+    const controller = new AbortController();
+    let inFlight = false;
+    let registered = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const registerFcm = async () => {
-      const bridge = getAndroidBridge();
-      const tok = bridge?.getFcmToken?.();
-      if (!tok) return false;
-      const installationId = bridge?.getInstallationId?.() || "";
+      if (controller.signal.aborted || inFlight || registered) return;
+      inFlight = true;
       try {
+        const bridge = getAndroidBridge();
+        const tok = await bridge?.getFcmToken?.();
+        if (!tok || controller.signal.aborted) return;
+        const installationId = await bridge?.getInstallationId?.() || "";
+        if (controller.signal.aborted) return;
         const res = await fetch("/api/push/register", {
           method: "POST",
+          signal: controller.signal,
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${session.token}`,
@@ -245,18 +253,19 @@ export function useWebSocketConnection(params: UseWebSocketConnectionParams) {
             ...(installationId ? { installation_id: installationId } : {}),
           }),
         });
-        return res.ok;
-      } catch {
-        return false;
-      }
+        registered = res.ok;
+      } catch {} finally { inFlight = false; }
     };
-    registerFcm().then((ok) => {
-      if (!ok) {
-        setTimeout(() => {
-          registerFcm().catch(() => {});
-        }, 2500);
-      }
+    const onBridgeReady = () => { void registerFcm(); };
+    window.addEventListener("hc-native-bridge-ready", onBridgeReady);
+    void registerFcm().then(() => {
+      if (!registered && !controller.signal.aborted) retry = setTimeout(onBridgeReady, 2500);
     });
+    return () => {
+      controller.abort();
+      clearTimeout(retry);
+      window.removeEventListener("hc-native-bridge-ready", onBridgeReady);
+    };
   }, [wsConnected, session]);
 
   useEffect(() => {

@@ -65,5 +65,19 @@ rm "$app/backups/$archive"
 printf 'invalid gzip fixture' > "$app/backups/$archive"
 expect_failure 'corrupt archive' "${backup[@]}"
 restic "${restic_args[@]}" snapshots --json --tag hypercord-data | jq -e 'length == 1' >/dev/null
+# The current production rollout uses random archive names and records SHA-256.
+new_archive=data-abcd1234.tar.gz
+cp -- "$qa/restored.tar.gz" "$app/backups/$new_archive"
+new_sha=$(sha256sum "$app/backups/$new_archive" | cut -d ' ' -f1)
+new_backup=(bash "$repo/deploy/offsite-backup.sh" "$app" "$new_archive" "$qa/repo-file" "$qa/password")
+expect_failure 'new archive missing recorded SHA-256' "${new_backup[@]}"
+expect_failure 'new archive incorrect recorded SHA-256' "${new_backup[@]}" "$(printf '%064d' 0)"
+restic "${restic_args[@]}" snapshots --json --tag hypercord-data | jq -e 'length == 1' >/dev/null
+"${new_backup[@]}" "$new_sha"
+new_snapshot=$(restic "${restic_args[@]}" snapshots --json --tag hypercord-data |
+  jq -er --arg path "/$new_archive" '[.[] | select(.paths == [$path])] | if length == 1 then .[0].id else error("expected exact snapshot") end')
+restic "${restic_args[@]}" dump "$new_snapshot" "/$new_archive" > "$qa/restored-new.tar.gz"
+cmp "$app/backups/$new_archive" "$qa/restored-new.tar.gz"
+restic "${restic_args[@]}" check --read-data
 [[ -z $(find "$app/backups" -maxdepth 1 -name '.offsite.*' -print -quit) ]]
 printf 'Encrypted backup, full repository check, byte-identical archive restore, SQLite integrity and attachment recovery: PASS\n'

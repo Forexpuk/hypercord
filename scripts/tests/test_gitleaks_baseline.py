@@ -5,6 +5,9 @@ import hashlib
 import json
 import subprocess
 import tempfile
+import os
+import re
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -24,6 +27,7 @@ EXPECTED = {
     "240150765ad62bdf5222aefa3d5a8588d2b58900:server/internal/e2ee/testdata/pqc-wire-interop-v3.json:generic-api-key:4": "deterministic-test-vector",
     "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:357": "test-fixture",
     "98ecb23217be8074758bc04d8aad846b06db773a:scripts/tests/test_installers.py:generic-api-key:365": "test-fixture",
+    "36ae4d55c639ed95d15bf92d0f36f9a23acfe208:.github/workflows/oci-transport-fixture.yml:curl-auth-user:198": "test-fixture",
 }
 
 
@@ -42,7 +46,7 @@ class GitleaksBaselineTests(unittest.TestCase):
         for fingerprint, classification in EXPECTED.items():
             with self.subTest(fingerprint=fingerprint):
                 entry = self.by_fingerprint[fingerprint]
-                self.assertEqual(entry["RuleID"], "generic-api-key")
+                self.assertEqual(entry["RuleID"], fingerprint.rsplit(":", 2)[-2])
                 self.assertIn("reviewed-false-positive", entry["Tags"])
                 self.assertIn(classification, entry["Tags"])
                 self.assertEqual(entry["Secret"], "[REDACTED]")
@@ -93,6 +97,81 @@ class GitleaksSourceAllowlistTests(unittest.TestCase):
                             f["RuleID"] == "generic-api-key" and f["File"].endswith(name)
                             and f["StartLine"] == 2 for f in findings
                         ), name == "unrelated.go", "public vector allowance must be path-scoped")
+
+
+class ReleaseScannerPolicyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        workflow = (ROOT / '.github/workflows/security.yml').read_text()
+        cls.job = re.split(r'^  [a-z][a-z0-9-]+:\n', workflow.split('  secrets:\n', 1)[1], maxsplit=1, flags=re.M)[0]
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.source = self.root / 'selected-source'
+        self.source.mkdir()
+        self.env = dict(os.environ, POLICY_ROOT=str(ROOT), RUNNER_TEMP=temp.name, RELEASE_SCAN='true')
+
+    def execute(self, step, expected):
+        body = self.job.split('      - name: '+step+'\n', 1)[1].split('\n\n      - name:', 1)[0]
+        shell = textwrap.dedent(body.split('        run: |\n',1)[1])
+        result = subprocess.run(['bash','-c',shell], cwd=self.source, env=self.env,
+                                capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, expected, 'Unexpected scanner exit status: '+step)
+
+    def test_release_uses_trusted_config_and_rejects_source_ignore_file(self):
+        (self.source/'.gitleaks.toml').write_text('not a valid TOML policy\n')
+        self.execute('Refuse source-controlled Gitleaks ignore file', 0)
+        self.execute('Scan current source tree', 0)
+        ignore = self.source/'.gitleaksignore'
+        ignore.touch()
+        self.execute('Refuse source-controlled Gitleaks ignore file', 1)
+        ignore.unlink()
+        ignore.symlink_to(self.source/'missing')
+        self.execute('Refuse source-controlled Gitleaks ignore file', 1)
+
+    def test_public_vector_exception_is_exact_and_new_findings_fail(self):
+        # Public RFC 6238 vector and deterministic synthetic control; no live credentials.
+        public = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ'
+        control = hashlib.sha256(b'HyperCord public release scanner control').hexdigest()
+        path = self.source/'server/internal/totp/totp_test.go'
+        path.parent.mkdir(parents=True)
+        path.write_text(f'secret := "{public}"\n')
+        self.execute('Scan current source tree', 0)
+        path.write_text(f'secret := "{public}"\napiKey = "{control}"\n')
+        self.execute('Scan current source tree', 1)
+        path.write_text(f'secret := "{public}"\n')
+        (self.source/'unrelated.go').write_text(f'secret := "{public}"\n')
+        self.execute('Scan current source tree', 1)
+
+    def test_release_current_tree_ignores_inline_suppression(self):
+        value = hashlib.sha256(b'Public synthetic inline scanner control').hexdigest()
+        (self.source/'unrelated.go').write_text(f'apiKey = "{value}" // gitleaks:allow\n')
+        self.execute('Scan current source tree', 1)
+        self.env['RELEASE_SCAN'] = 'false'
+        self.execute('Scan current source tree', 0)
+
+    def test_history_uses_trusted_baseline_and_fails_new_synthetic_finding(self):
+        def git(*args):
+            subprocess.run(['git', *args], cwd=self.source, check=True, capture_output=True)
+        git('init','-q')
+        git('config','user.name','Synthetic fixture')
+        git('config','user.email','fixture@example.invalid')
+        (self.source/'clean.txt').write_text('public text\n')
+        (self.source/'.gitleaks-baseline.json').write_text('not a valid baseline\n')
+        git('add','.')
+        git('commit','-qm','clean fixture')
+        self.execute('Scan Git history against reviewed redacted baseline', 0)
+        control = hashlib.sha256(b'HyperCord public historical scanner control').hexdigest()
+        path = self.source/'unrelated.go'
+        path.write_text(f'apiKey = "{control}"\n')
+        git('add','unrelated.go')
+        git('commit','-qm','synthetic control')
+        self.execute('Scan Git history against reviewed redacted baseline', 1)
+        result = json.loads((self.root/'gitleaks-history.json').read_text())
+        self.assertTrue(any(f['File']=='unrelated.go' and f['RuleID']=='generic-api-key' for f in result))
+        self.assertTrue(all(f['Secret']=='REDACTED' for f in result))
 
 
 if __name__ == "__main__":

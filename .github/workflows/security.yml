@@ -10,6 +10,19 @@ on:
     - cron: '17 4 * * 1'
   workflow_dispatch:
   workflow_call:
+    inputs:
+      release_sha:
+        required: true
+        type: string
+      release_tree:
+        required: true
+        type: string
+      workflow_sha:
+        required: true
+        type: string
+      workflow_tree:
+        required: true
+        type: string
 
 permissions:
   actions: read
@@ -28,7 +41,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.workflow_sha || '' }}
           persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Set up Go for actionlint
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -85,8 +122,72 @@ jobs:
       - name: Checkout full history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.workflow_sha || '' }}
+          fetch-depth: ${{ inputs.release_sha != '' && 1 || 0 }}
+          persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
+      - name: Reserve separate selected scan source path
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ ! -e _release_scan_source && ! -L _release_scan_source ]]
+
+      - name: Checkout separate selected scan source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha }}
+          path: _release_scan_source
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify separate selected scan source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        working-directory: _release_scan_source
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -100,16 +201,43 @@ jobs:
       - name: Validate reviewed Gitleaks baseline metadata
         run: python3 -m unittest discover -s scripts/tests -p 'test_gitleaks_baseline.py' -v
 
+      - name: Refuse source-controlled Gitleaks ignore file
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        working-directory: _release_scan_source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ ! -e .gitleaksignore && ! -L .gitleaksignore ]]
+
       - name: Scan current source tree
-        run: gitleaks dir . --config .gitleaks.toml --redact --no-banner
+        working-directory: ${{ inputs.release_sha != '' && '_release_scan_source' || '.' }}
+        env:
+          POLICY_ROOT: ${{ github.workspace }}
+          RELEASE_SCAN: ${{ inputs.release_sha != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$RELEASE_SCAN" == true ]]; then
+            args+=(--ignore-gitleaks-allow)
+          fi
+          gitleaks dir . --config "$POLICY_ROOT/.gitleaks.toml" --gitleaks-ignore-path "$POLICY_ROOT" --redact --no-banner "${args[@]}"
 
       - name: Scan Git history against reviewed redacted baseline
+        working-directory: ${{ inputs.release_sha != '' && '_release_scan_source' || '.' }}
+        env:
+          POLICY_ROOT: ${{ github.workspace }}
+          RELEASE_SCAN: ${{ inputs.release_sha != '' }}
         shell: bash
         run: |
           set -euo pipefail
           report="$RUNNER_TEMP/gitleaks-history.json"
           status=0
-          gitleaks git . --baseline-path .gitleaks-baseline.json --redact --no-banner \
+          args=()
+          if [[ "$RELEASE_SCAN" == true ]]; then
+            args+=(--ignore-gitleaks-allow)
+          fi
+          gitleaks git . --config "$POLICY_ROOT/.gitleaks.toml" --gitleaks-ignore-path "$POLICY_ROOT" --baseline-path "$POLICY_ROOT/.gitleaks-baseline.json" --redact --no-banner "${args[@]}" \
             --report-format json --report-path "$report" || status=$?
           if [[ -s "$report" ]]; then
             python3 - "$report" <<'PY'
@@ -128,6 +256,58 @@ jobs:
           fi
           exit "$status"
 
+  source-policy:
+    name: Source / Clean vulnerability and misconfiguration scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha || '' }}
+          persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
+      - name: Scan clean selected source and development dependencies with Trivy
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trivy-cache"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-cache,dst=/cache" \
+            -w /work \
+            aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            fs --config "" --ignorefile "" --cache-dir /cache/trivy --no-progress --include-dev-deps --scanners vuln,misconfig \
+            --pkg-types os,library --severity CRITICAL,HIGH \
+            --ignore-unfixed --exit-code 1 /work
+
+
   dependencies:
     name: Dependencies / Vulnerability and SBOM
     runs-on: ubuntu-latest
@@ -136,7 +316,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_sha || '' }}
           persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -161,41 +365,56 @@ jobs:
 
       - name: Install locked Web dependencies
         working-directory: web
-        run: npm ci
+        run: npm ci --ignore-scripts --include=dev
 
       - name: Audit Web dependency tree
         working-directory: web
         run: npm audit --audit-level=high
 
+      - name: Verify resolved dependency source integrity
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.release_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse --verify HEAD)" == "$SOURCE_SHA" ]] || { echo '::error::Dependency inventory checkout differs from the selected source.'; exit 1; }
+          git diff --quiet HEAD -- || { echo '::error::Dependency resolution changed tracked source.'; exit 1; }
+
       - name: Scan all source and development dependencies with Trivy
         shell: bash
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/trivy-cache"
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE:/work" \
-            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-cache,dst=/cache" \
             -w /work \
             aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
-            fs --include-dev-deps --scanners vuln,misconfig \
+            fs --config "" --ignorefile "" --cache-dir /cache/trivy --no-progress --include-dev-deps --scanners vuln,misconfig \
             --pkg-types os,library --severity CRITICAL,HIGH \
             --ignore-unfixed --exit-code 1 /work
 
       - name: Generate CycloneDX SBOM including development dependencies
         shell: bash
         run: |
-          docker run --rm \
-            -v "$GITHUB_WORKSPACE:/work" \
-            -v "$RUNNER_TEMP/trivy-cache:/root/.cache" \
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dependency-reports"
+          docker run --rm --user "$(id -u):$(id -g)" \
+            --env HOME=/tmp \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-cache,dst=/cache" \
+            --mount "type=bind,src=$RUNNER_TEMP/dependency-reports,dst=/reports" \
             -w /work \
             aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
-            fs --include-dev-deps --scanners vuln --pkg-types os,library \
-            --format cyclonedx --output /work/hypercord-sbom.cdx.json /work
+            fs --config "" --ignorefile "" --cache-dir /cache/trivy --no-progress --include-dev-deps --scanners vuln --pkg-types os,library \
+            --format cyclonedx --output /reports/hypercord-sbom.cdx.json /work
 
       - name: Upload source SBOM
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hypercord-source-sbom
-          path: hypercord-sbom.cdx.json
+          path: ${{ runner.temp }}/dependency-reports/hypercord-sbom.cdx.json
           if-no-files-found: error
           retention-days: 14
 
@@ -208,7 +427,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_sha || '' }}
           persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -230,7 +473,7 @@ jobs:
 
       - name: Install locked Web dependencies
         working-directory: web
-        run: npm ci
+        run: npm ci --ignore-scripts --include=dev
 
       - name: Set up Java
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -273,31 +516,45 @@ jobs:
           cargo install cargo-license --version 0.7.0 --locked
 
       - name: Generate Cargo dependency licence inventory
-        run: cargo license --all-features --json --manifest-path linux/Cargo.toml --color never > cargo-license-report.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/license-reports"
+          cargo license --all-features --json --manifest-path linux/Cargo.toml --color never > "$RUNNER_TEMP/license-reports/cargo-license-report.json"
+
+      - name: Verify resolved dependency source integrity
+        shell: bash
+        env:
+          SOURCE_SHA: ${{ inputs.release_sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse --verify HEAD)" == "$SOURCE_SHA" ]] || { echo '::error::Dependency inventory checkout differs from the selected source.'; exit 1; }
+          git diff --quiet HEAD -- || { echo '::error::Dependency resolution changed tracked source.'; exit 1; }
 
       - name: Scan Go, npm, Gradle, NuGet and OS package licences with Trivy
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/trivy-license-cache" "$HOME/.gradle/caches" "$HOME/.nuget/packages"
+          mkdir -p "$RUNNER_TEMP/trivy-license-cache" "$RUNNER_TEMP/license-reports" "$HOME/.gradle/caches" "$HOME/.nuget/packages"
           docker run --rm \
-            -v "$GITHUB_WORKSPACE:/work" \
-            -v "$HOME/go/pkg/mod:/root/go/pkg/mod:ro" \
-            -v "$HOME/.gradle/caches:/root/.gradle/caches:ro" \
-            -v "$HOME/.nuget/packages:/root/.nuget/packages:ro" \
-            -v "$RUNNER_TEMP/trivy-license-cache:/root/.cache" \
+            --mount "type=bind,src=$GITHUB_WORKSPACE,dst=/work,readonly" \
+            --mount "type=bind,src=$HOME/go/pkg/mod,dst=/root/go/pkg/mod,readonly" \
+            --mount "type=bind,src=$HOME/.gradle/caches,dst=/root/.gradle/caches,readonly" \
+            --mount "type=bind,src=$HOME/.nuget/packages,dst=/root/.nuget/packages,readonly" \
+            --mount "type=bind,src=$RUNNER_TEMP/trivy-license-cache,dst=/root/.cache" \
+            --mount "type=bind,src=$RUNNER_TEMP/license-reports,dst=/reports" \
             -w /work \
             aquasec/trivy@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
-            fs --scanners license --include-dev-deps --pkg-types os,library \
-            --format json --output /work/trivy-license-report.json /work
+            fs --config "" --ignorefile "" --no-progress --scanners license --include-dev-deps --pkg-types os,library \
+            --format json --output /reports/trivy-license-report.json /work
 
       - name: Upload third-party licence inventory reports
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hypercord-third-party-license-inventory
           path: |
-            trivy-license-report.json
-            cargo-license-report.json
+            ${{ runner.temp }}/license-reports/trivy-license-report.json
+            ${{ runner.temp }}/license-reports/cargo-license-report.json
           if-no-files-found: error
           retention-days: 30
 
@@ -310,10 +567,77 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.workflow_sha || '' }}
           persist-credentials: false
 
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
+      - name: Reserve separate selected scan source path
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ ! -e _release_scan_source && ! -L _release_scan_source ]]
+
+      - name: Checkout separate selected scan source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha }}
+          path: _release_scan_source
+          persist-credentials: false
+
+      - name: Verify separate selected scan source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        working-directory: _release_scan_source
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
+
       - name: Scan source tree and verify YARA pipeline
-        run: bash scripts/scan-yara.sh .
+        working-directory: ${{ inputs.release_sha != '' && '_release_scan_source' || '.' }}
+        env:
+          POLICY_ROOT: ${{ github.workspace }}
+        shell: bash
+        run: bash "$POLICY_ROOT/scripts/scan-yara.sh" . "$POLICY_ROOT/security/yara"
 
   codeql:
     name: CodeQL / ${{ matrix.language }}
@@ -333,7 +657,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_sha || '' }}
           persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Set up Go
         if: matrix.language == 'go'
@@ -379,10 +727,48 @@ jobs:
           output: sarif-results
           upload: never
 
+      - name: Bind release SARIF to selected source and workflow attempt
+        if: ${{ inputs.release_sha != '' }}
+        shell: python
+        env:
+          SOURCE_SHA: ${{ inputs.release_sha }}
+          SOURCE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CODEQL_LANGUAGE: ${{ matrix.language }}
+        run: |
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+          env = os.environ
+          identity = {key.lower(): env[key] for key in ('SOURCE_SHA', 'SOURCE_TREE', 'WORKFLOW_SHA', 'WORKFLOW_TREE')}
+          identity.update(run_id=env['GITHUB_RUN_ID'], attempt=env['GITHUB_RUN_ATTEMPT'])
+          if not all(re.fullmatch(r'[0-9a-f]{40}', identity[k]) for k in ('source_sha', 'source_tree', 'workflow_sha', 'workflow_tree')):
+              raise SystemExit('Invalid CodeQL source or workflow identity')
+          if not all(re.fullmatch(r'[1-9][0-9]{0,18}', identity[k]) for k in ('run_id', 'attempt')):
+              raise SystemExit('Invalid CodeQL attempt identity')
+          if identity['workflow_sha'] != env['GITHUB_WORKFLOW_SHA'] or identity['workflow_sha'] != env['GITHUB_SHA']:
+              raise SystemExit('Unexpected CodeQL workflow identity')
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+          if git('rev-parse', '--verify', 'HEAD') != identity['source_sha'] or git('rev-parse', '--verify', 'HEAD^{tree}') != identity['source_tree']:
+              raise SystemExit('Unexpected CodeQL source checkout')
+          subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'], check=True)
+          names = {'go': 'go.sarif', 'javascript-typescript': 'javascript.sarif', 'java-kotlin': 'java.sarif', 'csharp': 'csharp.sarif'}
+          language = env['CODEQL_LANGUAGE']
+          report = Path('sarif-results') / names[language]
+          if report.parent.is_symlink() or report.is_symlink() or not report.is_file() or set(report.parent.iterdir()) != {report}:
+              raise SystemExit('Unexpected CodeQL report output')
+          with report.open('rb') as stream:
+              digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+          record = dict(identity, schema=1, language=language, report=report.name, sha256=digest)
+          with (report.parent / 'source-identity.json').open('x', encoding='utf-8') as stream:
+              json.dump(record, stream, sort_keys=True)
+              stream.write('\n')
+
       - name: Upload CodeQL SARIF
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: codeql-${{ matrix.language }}-sarif
+          name: ${{ inputs.release_sha != '' && format('codeql-{0}-sarif-attempt-{1}', matrix.language, github.run_attempt) || format('codeql-{0}-sarif', matrix.language) }}
           path: sarif-results
           if-no-files-found: error
           retention-days: 14
@@ -395,7 +781,31 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.release_sha || '' }}
           persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: source
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Set up .NET 10
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -428,10 +838,48 @@ jobs:
           output: sarif-results
           upload: never
 
+      - name: Bind release SARIF to selected source and workflow attempt
+        if: ${{ inputs.release_sha != '' }}
+        shell: python
+        env:
+          SOURCE_SHA: ${{ inputs.release_sha }}
+          SOURCE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CODEQL_LANGUAGE: csharp
+        run: |
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+          env = os.environ
+          identity = {key.lower(): env[key] for key in ('SOURCE_SHA', 'SOURCE_TREE', 'WORKFLOW_SHA', 'WORKFLOW_TREE')}
+          identity.update(run_id=env['GITHUB_RUN_ID'], attempt=env['GITHUB_RUN_ATTEMPT'])
+          if not all(re.fullmatch(r'[0-9a-f]{40}', identity[k]) for k in ('source_sha', 'source_tree', 'workflow_sha', 'workflow_tree')):
+              raise SystemExit('Invalid CodeQL source or workflow identity')
+          if not all(re.fullmatch(r'[1-9][0-9]{0,18}', identity[k]) for k in ('run_id', 'attempt')):
+              raise SystemExit('Invalid CodeQL attempt identity')
+          if identity['workflow_sha'] != env['GITHUB_WORKFLOW_SHA'] or identity['workflow_sha'] != env['GITHUB_SHA']:
+              raise SystemExit('Unexpected CodeQL workflow identity')
+          def git(*args):
+              return subprocess.check_output(['git', *args], text=True).strip()
+          if git('rev-parse', '--verify', 'HEAD') != identity['source_sha'] or git('rev-parse', '--verify', 'HEAD^{tree}') != identity['source_tree']:
+              raise SystemExit('Unexpected CodeQL source checkout')
+          subprocess.run(['git', 'diff', '--quiet', 'HEAD', '--'], check=True)
+          names = {'go': 'go.sarif', 'javascript-typescript': 'javascript.sarif', 'java-kotlin': 'java.sarif', 'csharp': 'csharp.sarif'}
+          language = env['CODEQL_LANGUAGE']
+          report = Path('sarif-results') / names[language]
+          if report.parent.is_symlink() or report.is_symlink() or not report.is_file() or set(report.parent.iterdir()) != {report}:
+              raise SystemExit('Unexpected CodeQL report output')
+          with report.open('rb') as stream:
+              digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+          record = dict(identity, schema=1, language=language, report=report.name, sha256=digest)
+          with (report.parent / 'source-identity.json').open('x', encoding='utf-8') as stream:
+              json.dump(record, stream, sort_keys=True)
+              stream.write('\n')
+
       - name: Upload CodeQL SARIF
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: codeql-csharp-sarif
+          name: ${{ inputs.release_sha != '' && format('codeql-csharp-sarif-attempt-{0}', github.run_attempt) || 'codeql-csharp-sarif' }}
           path: sarif-results
           if-no-files-found: error
           retention-days: 14
@@ -445,24 +893,64 @@ jobs:
       - name: Checkout SARIF gate script and tests
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.workflow_sha || '' }}
           persist-credentials: false
+
+      - name: Verify admitted release source
+        if: ${{ inputs.release_sha != '' || inputs.release_tree != '' || inputs.workflow_sha != '' || inputs.workflow_tree != '' || startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+        shell: bash
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          RELEASE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+          CHECKOUT_ROLE: workflow
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Forexpuk/hypercord && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" == refs/heads/main && "$GITHUB_WORKFLOW_REF" == Forexpuk/hypercord/.github/workflows/release.yml@refs/heads/main ]] || { echo '::error::Invalid release workflow context.'; exit 1; }
+          [[ "$WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_TREE" =~ ^[0-9a-f]{40}$ && "$WORKFLOW_SHA" == "$GITHUB_SHA" && "$WORKFLOW_SHA" == "$GITHUB_WORKFLOW_SHA" ]] || { echo '::error::Invalid trusted workflow identity.'; exit 1; }
+          [[ "$RELEASE_SHA" == "$WORKFLOW_SHA" && "$RELEASE_TREE" == "$WORKFLOW_TREE" ]] || { echo '::error::Historical release source is not yet admitted.'; exit 1; }
+          case "$CHECKOUT_ROLE" in
+            workflow) expected_sha="$WORKFLOW_SHA"; expected_tree="$WORKFLOW_TREE" ;;
+            source) expected_sha="$RELEASE_SHA"; expected_tree="$RELEASE_TREE" ;;
+            *) echo '::error::Invalid checkout role.'; exit 1 ;;
+          esac
+          [[ "$(git rev-parse --verify HEAD)" == "$expected_sha" && "$(git rev-parse --verify 'HEAD^{tree}')" == "$expected_tree" ]] || { echo '::error::Required checks received the wrong checkout identity.'; exit 1; }
+          checkout_status="$(git status --porcelain --untracked-files=all --ignore-submodules=none)"
+          [[ -z "$checkout_status" ]] || { echo '::error::Required checks received a dirty checkout.'; exit 1; }
 
       - name: Download SARIF artifacts from every CodeQL language
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: codeql-*-sarif
-          path: sarif-results
+          pattern: ${{ inputs.release_sha != '' && format('codeql-*-sarif-attempt-{0}', github.run_attempt) || 'codeql-*-sarif' }}
+          path: ${{ runner.temp }}/sarif-results
+          digest-mismatch: error
 
       - name: Test SARIF severity gate
         run: python3 -m unittest discover -s scripts/tests -p 'test_check_sarif_security.py' -v
 
       - name: Fail on CodeQL High/Critical security findings
-        run: python3 scripts/check_sarif_security.py sarif-results
+        env:
+          RELEASE_SCAN: ${{ inputs.release_sha != '' }}
+          SOURCE_SHA: ${{ inputs.release_sha }}
+          SOURCE_TREE: ${{ inputs.release_tree }}
+          WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_TREE: ${{ inputs.workflow_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$RELEASE_SCAN" == true ]]; then
+            args+=(--release-attempt "$GITHUB_RUN_ATTEMPT")
+            args+=(--source-sha "$SOURCE_SHA" --source-tree "$SOURCE_TREE"
+                   --workflow-sha "$WORKFLOW_SHA" --workflow-tree "$WORKFLOW_TREE" --run-id "$GITHUB_RUN_ID")
+          fi
+          python3 scripts/check_sarif_security.py "$RUNNER_TEMP/sarif-results" --require-codeql-set --summary-only "${args[@]}"
 
   security-gate:
     name: Security / security-gate
     if: ${{ always() }}
-    needs: [workflow-audit, secrets, dependencies, licenses, yara, codeql, codeql-windows, codeql-gate]
+    needs: [workflow-audit, secrets, source-policy, dependencies, licenses, yara, codeql, codeql-windows, codeql-gate]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -470,6 +958,7 @@ jobs:
         env:
           WORKFLOW_AUDIT_RESULT: ${{ needs.workflow-audit.result }}
           SECRETS_RESULT: ${{ needs.secrets.result }}
+          SOURCE_POLICY_RESULT: ${{ needs.source-policy.result }}
           DEPENDENCIES_RESULT: ${{ needs.dependencies.result }}
           LICENSES_RESULT: ${{ needs.licenses.result }}
           YARA_RESULT: ${{ needs.yara.result }}
@@ -480,7 +969,7 @@ jobs:
         run: |
           failed=0
           for result in \
-            "$WORKFLOW_AUDIT_RESULT" "$SECRETS_RESULT" "$DEPENDENCIES_RESULT" \
+            "$WORKFLOW_AUDIT_RESULT" "$SECRETS_RESULT" "$SOURCE_POLICY_RESULT" "$DEPENDENCIES_RESULT" \
             "$LICENSES_RESULT" "$YARA_RESULT" "$CODEQL_RESULT" "$CODEQL_WINDOWS_RESULT" "$CODEQL_GATE_RESULT"; do
             if [[ "$result" != "success" ]]; then
               printf 'Required security job result: %s\n' "$result"

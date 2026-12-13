@@ -1,0 +1,56 @@
+{$DOMAIN} {
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+    }
+
+    reverse_proxy server:8080 {
+        flush_interval -1
+    }
+}
+
+gazenwagen.nexxrt.com {
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        X-Robots-Tag "noindex, nofollow"
+    }
+
+    @backend {
+        path /api/* /ws /mcp /healthz /captcha
+    }
+    handle @backend {
+        reverse_proxy server:8080 {
+            flush_interval -1
+        }
+    }
+
+    handle {
+        root * /srv/gazenwagen-staging/web
+        try_files {path} /index.html
+        file_server
+    }
+}
+
+orch.nexxrt.com {
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+    }
+
+    @backend {
+        path /api/* /health/* /metrics
+    }
+    handle @backend {
+        reverse_proxy hyper-orch-api:8080 {
+            flush_interval -1
+        }
+    }
+
+    handle {
+        reverse_proxy hyper-orch-web:80
+    }
+}

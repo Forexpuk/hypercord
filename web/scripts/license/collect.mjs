@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,6 +26,32 @@ function mapIdentifier(identifier, keys) {
   return keys.filter((key) => normalized.includes(key + "/") || normalized.endsWith(key))
     .sort((a, b) => b.length - a.length)[0] ?? null;
 }
+// Validate the open file, not just its pathname. Read at most MAX_FILE bytes
+// plus one sentinel byte and fail if the entry changes during collection.
+function readPackageFile(file, expected, label) {
+  if (!expected.isFile()) fail("unsafe " + label);
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const before = fstatSync(fd);
+    if (!before.isFile() || before.dev !== expected.dev || before.ino !== expected.ino) fail("unsafe " + label);
+    if (before.size > MAX_FILE) fail("oversized " + label);
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const chunk = Buffer.alloc(Math.min(64 * 1024, MAX_FILE + 1 - total));
+      const count = readSync(fd, chunk, 0, chunk.length, null);
+      if (!count) break;
+      total += count;
+      if (total > MAX_FILE) fail("oversized " + label);
+      chunks.push(chunk.subarray(0, count));
+    }
+    const after = fstatSync(fd);
+    if (total !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) fail("changed " + label);
+    return Buffer.concat(chunks, total);
+  } finally {
+    closeSync(fd);
+  }
+}
 function noticeFiles(root) {
   const found = [];
   let visited = 0;
@@ -45,8 +71,7 @@ function noticeFiles(root) {
         continue;
       }
       if (!stat.isFile() || (!insideNoticeDir && !NOTICE.test(entry.name))) continue;
-      if (stat.size > MAX_FILE) fail("oversized notice file: " + relative);
-      const data = readFileSync(file);
+      const data = readPackageFile(file, stat, "notice file: " + relative);
       if (!data.length || data.every((b) => [0, 9, 10, 13, 32].includes(b))) fail("empty notice file: " + relative);
       found.push({ path: relative, data });
     }
@@ -81,7 +106,8 @@ export function collect({ root, lock, modules }) {
     if (!inside(path.resolve(root, "node_modules"), directory) || lstatSync(directory).isSymbolicLink()) fail("unsafe package root: " + key);
     const realDirectory = realpathSync(directory);
     if (!inside(modulesRoot, realDirectory)) fail("package root escapes node_modules: " + key);
-    const manifest = JSON.parse(readFileSync(path.join(realDirectory, "package.json"), "utf8"));
+    const manifestPath = path.join(realDirectory, "package.json");
+    const manifest = JSON.parse(readPackageFile(manifestPath, lstatSync(manifestPath), "package manifest: " + key).toString("utf8"));
     if (manifest.name !== (entry.name ?? expectedName(key)) || manifest.version !== entry.version) fail("package manifest/lock mismatch: " + key);
     if (entry.license && manifest.license && JSON.stringify(entry.license) !== JSON.stringify(manifest.license)) fail("licence metadata mismatch: " + key);
     const files = noticeFiles(realDirectory);

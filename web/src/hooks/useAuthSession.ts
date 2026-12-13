@@ -655,7 +655,7 @@ export function useAuthSession({
   const handlePasskeyLogin = useCallback(
     async (username: string, encryptionPassword: string, confirmEncryptionPassword: string) => {
       setAuthError(null);
-      if (!isWebAuthnAvailable()) {
+      if (!await isWebAuthnAvailable()) {
         const msg = "WebAuthn / Passkeys не поддерживаются этим браузером.";
         setAuthError(msg);
         throw new Error(msg);

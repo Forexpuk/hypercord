@@ -20,7 +20,6 @@ import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 import android.util.Rational
 import android.webkit.CookieManager
-import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
@@ -49,6 +48,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var webView: WebView
+    private lateinit var nativeBridge: AndroidScopedBridge
+    private var nativeBridgeReady = false
     @Volatile
     private var configuredServerUrl: String = AndroidUrlPolicy.DEFAULT_SERVER_URL
     @Volatile
@@ -188,20 +189,24 @@ class MainActivity : AppCompatActivity() {
         settings.allowFileAccess = true
         settings.allowContentAccess = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        settings.userAgentString = settings.userAgentString + " HyperCordAndroid/2.0"
-        configureWebAuthn(settings)
+        settings.userAgentString = settings.userAgentString + " HyperCordAndroid/3.0"
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
 
-        webView.addJavascriptInterface(AndroidBridge(), "HyperCordAndroid")
+        nativeBridge = AndroidScopedBridge(webView, {
+            AndroidScopedBridge.Document(configuredServerUrl, documentGeneration, isTrustedAppPage, nativeDownloadToken)
+        }, ::dispatchNativeRequest)
+        nativeBridgeReady = nativeBridge.install(configuredServerUrl)
+        // Never install the origin-blind legacy interface on unsupported WebViews.
+        if (nativeBridgeReady) configureWebAuthn(settings)
 
         webView.webViewClient = object : WebViewClient() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 documentGeneration++
                 invalidatePendingWebCallbacks()
-                // JavascriptInterface calls run on a background thread. Keep this state
-                // updated on the WebView thread instead of reading WebView.url in the bridge.
+                // Native work is document-bound. Revoke its capability before any
+                // new document can obtain one, including same-origin navigation.
                 webAuthnAssociationGeneration++
                 isTrustedAppPage = AndroidUrlPolicy.isTrustedAppPage(url, configuredServerUrl)
                 webAuthnAssociationOrigin = if (isTrustedAppPage) trustedHttpsOrigin(url) else null
@@ -211,18 +216,20 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
-                val trusted = AndroidUrlPolicy.isTrustedAppPage(url, configuredServerUrl)
+                val trusted = AndroidUrlPolicy.isTrustedAppPage(url, configuredServerUrl) &&
+                    AndroidUrlPolicy.isTrustedAppPage(view?.url, configuredServerUrl)
                 isTrustedAppPage = trusted
                 if (trusted && view != null) {
-                    val token = AndroidDownloadPolicy.newCapabilityToken()
-                    nativeDownloadToken = token
-                    // The random capability exists only in the top-level trusted document.
-                    // Cross-origin iframes can see JavascriptInterface methods but cannot
-                    // read this top-level property due to the same-origin policy.
-                    view.evaluateJavascript(
-                        "Object.defineProperty(window, '__hcNativeDownloadToken', { value: '$token', configurable: true, writable: false });",
-                        null,
-                    )
+                    if (nativeBridgeReady) {
+                        val token = AndroidDownloadPolicy.newCapabilityToken()
+                        nativeDownloadToken = token
+                        // The WebMessageListener independently checks the source origin
+                        // and main frame. The capability also binds requests to this document.
+                        view.evaluateJavascript(
+                            "Object.defineProperty(window, '__hcNativeDownloadToken', { value: '$token', configurable: true, writable: false }); window.dispatchEvent(new Event('hc-native-bridge-ready')); window.dispatchEvent(new Event('hc-webauthn-support-changed'));",
+                            null,
+                        )
+                    }
                     deliverPendingSharedText(view)
                     verifyWebAuthnDomainAssociation(url.orEmpty(), view)
                 } else {
@@ -566,18 +573,18 @@ class MainActivity : AppCompatActivity() {
         webView.evaluateJavascript("window.__hcOnAppForeground && window.__hcOnAppForeground();", null)
     }
 
-    private fun enterPipInternal() {
+    private fun enterPipInternal(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
         ) {
-            try {
+            return try {
                 val params = PictureInPictureParams.Builder()
                     .setAspectRatio(Rational(16, 9))
                     .build()
                 enterPictureInPictureMode(params)
-            } catch (_: Exception) {
-            }
+            } catch (_: Exception) { false }
         }
+        return false
     }
 
     override fun onUserLeaveHint() {
@@ -623,185 +630,141 @@ class MainActivity : AppCompatActivity() {
         webAuthnAssociationOrigin = null
         webAuthnAssociationVerified = false
         nativeDownloadToken = null
+        if (::nativeBridge.isInitialized) nativeBridge.close()
         super.onDestroy()
     }
 
-    inner class AndroidBridge {
-        @JavascriptInterface
-        fun isWebAuthnSupported(): Boolean {
-            return isTrustedAppPage && webAuthnEnabled && webAuthnAssociationVerified
+    private fun dispatchNativeRequest(request: AndroidBridgeProtocol.Request): Any? {
+        val args = request.args
+        val prefs = getSharedPreferences(HyperCordFirebaseService.PREFS, Context.MODE_PRIVATE)
+        return when (request.method) {
+            "isWebAuthnSupported" -> isTrustedAppPage && webAuthnEnabled && webAuthnAssociationVerified
+            "showNotification" -> {
+                NotificationHelper.showPush(this, args.getString(0), args.getString(1), args.getString(2)); true
+            }
+            "getFcmToken" -> prefs.getString(HyperCordFirebaseService.KEY_FCM_TOKEN, null)
+            "getInstallationId" -> prefs.getString(HyperCordFirebaseService.KEY_INSTALLATION_ID, null)
+            "getServerUrl" -> configuredServerUrl
+            "setServerUrl" -> switchNativeServer(args.getString(0))
+            "saveKek" -> AndroidKeystoreVault.saveKek(this, args.getString(0))
+            "loadKek" -> AndroidKeystoreVault.loadKek(this)
+            "clearKek" -> { AndroidKeystoreVault.clearKek(this); true }
+            "setCallNotifyMode" -> { prefs.edit().putString(HyperCordFirebaseService.KEY_CALL_NOTIFY_MODE, args.getString(0)).apply(); true }
+            "setCallActive" -> { inCallActive = args.getBoolean(0); true }
+            "enterPip" -> enterPipInternal()
+            "saveBase64File" -> saveBase64File(request.token, args.getString(0), args.getString(1), args.getString(2))
+            else -> error("Unknown native request")
         }
+    }
 
-        @JavascriptInterface
-        fun showNotification(title: String, body: String, kind: String?) {
-            if (!isTrustedAppPage) return
-            NotificationHelper.showPush(this@MainActivity, title, body, kind ?: "message")
+    // Called only on the UI thread by the origin-scoped transport.
+    private fun switchNativeServer(raw: String): Boolean {
+        val normalized = AndroidUrlPolicy.normalizeServerUrl(raw) ?: return false
+        if (normalized == configuredServerUrl) return true
+        val previous = configuredServerUrl
+        if (!nativeBridge.install(normalized)) {
+            // Re-registration affects subsequent documents, never the existing
+            // document. Revoke its capability and reload only the former origin.
+            nativeBridgeReady = nativeBridge.install(previous)
+            documentGeneration++
+            invalidatePendingWebCallbacks()
+            webAuthnAssociationGeneration++
+            nativeDownloadToken = null
+            isTrustedAppPage = false
+            webAuthnAssociationVerified = false
+            webAuthnAssociationOrigin = null
+            webView.post { webView.loadUrl(previous) }
+            return false
         }
+        nativeBridgeReady = true
+        documentGeneration++
+        invalidatePendingWebCallbacks()
+        webAuthnAssociationGeneration++
+        nativeDownloadToken = null
+        isTrustedAppPage = false
+        webAuthnAssociationVerified = false
+        webAuthnAssociationOrigin = null
+        inCallActive = false
+        configuredServerUrl = normalized
+        getSharedPreferences(HyperCordFirebaseService.PREFS, Context.MODE_PRIVATE)
+            .edit().putString(HyperCordFirebaseService.KEY_SERVER_URL, normalized).apply()
+        webView.post { webView.loadUrl(normalized) }
+        return true
+    }
 
-        @JavascriptInterface
-        fun getFcmToken(): String? {
-            if (!isTrustedAppPage) return null
-            return getSharedPreferences(HyperCordFirebaseService.PREFS, Context.MODE_PRIVATE)
-                .getString(HyperCordFirebaseService.KEY_FCM_TOKEN, null)
+    private fun saveBase64File(
+        capabilityToken: String?,
+        filename: String?,
+        mimeType: String?,
+        base64Data: String?,
+    ): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            !isTrustedAppPage ||
+            !AndroidDownloadPolicy.matchesCapabilityToken(nativeDownloadToken, capabilityToken)
+        ) {
+            return false
         }
+        val encodedData = base64Data ?: return false
+        val expectedSize = AndroidDownloadPolicy.decodedBase64Size(encodedData) ?: return false
 
-        @JavascriptInterface
-        fun getInstallationId(): String? {
-            if (!isTrustedAppPage) return null
-            return getSharedPreferences(HyperCordFirebaseService.PREFS, Context.MODE_PRIVATE)
-                .getString(HyperCordFirebaseService.KEY_INSTALLATION_ID, null)
-        }
-
-        @JavascriptInterface
-        fun getServerUrl(): String {
-            return configuredServerUrl
-        }
-
-        @JavascriptInterface
-        fun setServerUrl(capabilityToken: String?, url: String?): Boolean {
-            if (!isTrustedAppPage || !AndroidDownloadPolicy.matchesCapabilityToken(nativeDownloadToken, capabilityToken)) {
+        var createdUri: Uri? = null
+        var bytes: ByteArray? = null
+        try {
+            val safeName = AndroidDownloadPolicy.sanitizeFilename(filename)
+            val decoded = android.util.Base64.decode(encodedData, android.util.Base64.NO_WRAP)
+            bytes = decoded
+            if (decoded.size != expectedSize || decoded.size > AndroidDownloadPolicy.MAX_BYTES) {
                 return false
             }
-            val normalized = AndroidUrlPolicy.normalizeServerUrl(url) ?: return false
-            configuredServerUrl = normalized
-            getSharedPreferences(HyperCordFirebaseService.PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putString(HyperCordFirebaseService.KEY_SERVER_URL, normalized)
-                .apply()
-            runOnUiThread { webView.loadUrl(normalized) }
+
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, safeName)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, AndroidDownloadPolicy.sanitizeMimeType(mimeType))
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = contentResolver.insert(
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                values,
+            ) ?: throw IllegalStateException("Unable to create Downloads entry")
+            createdUri = uri
+
+            val output = contentResolver.openOutputStream(uri, "w")
+                ?: throw IllegalStateException("Unable to open Downloads entry")
+            output.use {
+                it.write(decoded)
+                it.flush()
+            }
+
+            val publish = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+            }
+            if (contentResolver.update(uri, publish, null, null) <= 0) {
+                throw IllegalStateException("Unable to publish Downloads entry")
+            }
+
+            runOnUiThread {
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    "Сохранено в Загрузки: $safeName",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
             return true
-        }
-
-        @JavascriptInterface
-        fun saveKek(capabilityToken: String?, kekB64: String?): Boolean {
-            if (!isTrustedAppPage || !AndroidDownloadPolicy.matchesCapabilityToken(nativeDownloadToken, capabilityToken)) {
-                return false
+        } catch (_: Exception) {
+            createdUri?.let { uri ->
+                try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}
             }
-            return AndroidKeystoreVault.saveKek(this@MainActivity, kekB64 ?: "")
-        }
-
-        @JavascriptInterface
-        fun loadKek(capabilityToken: String?): String? {
-            if (!isTrustedAppPage || !AndroidDownloadPolicy.matchesCapabilityToken(nativeDownloadToken, capabilityToken)) {
-                return null
+            runOnUiThread {
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    "Ошибка сохранения файла",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
             }
-            return AndroidKeystoreVault.loadKek(this@MainActivity)
-        }
-
-        @JavascriptInterface
-        fun clearKek(capabilityToken: String?) {
-            if (!isTrustedAppPage || !AndroidDownloadPolicy.matchesCapabilityToken(nativeDownloadToken, capabilityToken)) {
-                return
-            }
-            AndroidKeystoreVault.clearKek(this@MainActivity)
-        }
-
-        @JavascriptInterface
-        fun setSession(token: String, userId: String, baseUrl: String) {
-            // Session handled by WebView; FCM token registered via /api/push/register
-        }
-
-        @JavascriptInterface
-        fun setCallNotifyMode(mode: String) {
-            if (!isTrustedAppPage) return
-            getSharedPreferences(HyperCordFirebaseService.PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .putString(HyperCordFirebaseService.KEY_CALL_NOTIFY_MODE, mode)
-                .apply()
-        }
-
-        @JavascriptInterface
-        fun setCallActive(active: Boolean) {
-            if (!isTrustedAppPage) return
-            inCallActive = active
-        }
-
-        @JavascriptInterface
-        fun enterPip() {
-            if (!isTrustedAppPage) return
-            runOnUiThread { enterPipInternal() }
-        }
-
-        @JavascriptInterface
-        fun clearSession() {
-            // Keep FCM token cached, WebView handles /api/push/register cleanup
-        }
-
-        @JavascriptInterface
-        fun saveBase64File(
-            capabilityToken: String?,
-            filename: String?,
-            mimeType: String?,
-            base64Data: String?,
-        ): Boolean {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
-                !isTrustedAppPage ||
-                !AndroidDownloadPolicy.matchesCapabilityToken(nativeDownloadToken, capabilityToken)
-            ) {
-                return false
-            }
-            val encodedData = base64Data ?: return false
-            val expectedSize = AndroidDownloadPolicy.decodedBase64Size(encodedData) ?: return false
-
-            var createdUri: Uri? = null
-            var bytes: ByteArray? = null
-            try {
-                val safeName = AndroidDownloadPolicy.sanitizeFilename(filename)
-                val decoded = android.util.Base64.decode(encodedData, android.util.Base64.NO_WRAP)
-                bytes = decoded
-                if (decoded.size != expectedSize || decoded.size > AndroidDownloadPolicy.MAX_BYTES) {
-                    return false
-                }
-
-                val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, safeName)
-                    put(android.provider.MediaStore.Downloads.MIME_TYPE, AndroidDownloadPolicy.sanitizeMimeType(mimeType))
-                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                    put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val uri = contentResolver.insert(
-                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                    values,
-                ) ?: throw IllegalStateException("Unable to create Downloads entry")
-                createdUri = uri
-
-                val output = contentResolver.openOutputStream(uri, "w")
-                    ?: throw IllegalStateException("Unable to open Downloads entry")
-                output.use {
-                    it.write(decoded)
-                    it.flush()
-                }
-
-                val publish = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
-                }
-                if (contentResolver.update(uri, publish, null, null) <= 0) {
-                    throw IllegalStateException("Unable to publish Downloads entry")
-                }
-
-                runOnUiThread {
-                    android.widget.Toast.makeText(
-                        this@MainActivity,
-                        "Сохранено в Загрузки: $safeName",
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
-                }
-                return true
-            } catch (_: Exception) {
-                createdUri?.let { uri ->
-                    try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}
-                }
-                runOnUiThread {
-                    android.widget.Toast.makeText(
-                        this@MainActivity,
-                        "Ошибка сохранения файла",
-                        android.widget.Toast.LENGTH_SHORT,
-                    ).show()
-                }
-                return false
-            } finally {
-                bytes?.fill(0)
-            }
+            return false
+        } finally {
+            bytes?.fill(0)
         }
     }
 }

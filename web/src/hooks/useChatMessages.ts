@@ -1391,11 +1391,7 @@ export function useChatMessages({
       const pickerWindow = window as unknown as {
         showSaveFilePicker?: (opts?: { suggestedName?: string }) => Promise<SaveHandle>;
       };
-      const androidBridge = getAndroidBridge() as
-        | (ReturnType<typeof getAndroidBridge> & {
-            saveBase64File?: (capabilityToken: string, name: string, mime: string, b64: string) => boolean | void;
-          })
-        | null;
+      const androidBridge = getAndroidBridge();
       const nativeDownloadToken = (window as unknown as { __hcNativeDownloadToken?: string }).__hcNativeDownloadToken;
 
       if (m.file_encryption_version === 2 && typeof pickerWindow.showSaveFilePicker === "function") {
@@ -1527,10 +1523,9 @@ export function useChatMessages({
             binary = parts.join("");
             encoded = btoa(binary);
             binary = "";
-            if (androidBridge.saveBase64File(nativeDownloadToken, filename, "application/octet-stream", encoded) !== false) {
+            if (await androidBridge.saveBase64File(nativeDownloadToken, filename, "application/octet-stream", encoded) !== false) {
               return;
             }
-          } catch {
           } finally {
             binary = "";
             encoded = null;

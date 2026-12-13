@@ -1,0 +1,4 @@
+# Dedicated observation-only account; no deployment or general shell access.
+Defaults:hypercord-publication-verify env_reset, !setenv
+Defaults:hypercord-publication-verify env_keep += "SSH_ORIGINAL_COMMAND"
+hypercord-publication-verify ALL=(root) NOPASSWD: /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-publication.py

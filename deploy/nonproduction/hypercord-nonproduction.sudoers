@@ -1,0 +1,5 @@
+# Fixed argv only; do not grant Docker, a shell, or arbitrary Python.
+Defaults:hypercord-dev-deploy,hypercord-stage-deploy env_reset, !setenv
+Defaults:hypercord-dev-deploy,hypercord-stage-deploy env_keep += "SSH_ORIGINAL_COMMAND"
+hypercord-dev-deploy ALL=(root) NOPASSWD: /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-rollout.py dev
+hypercord-stage-deploy ALL=(root) NOPASSWD: /usr/bin/python3 -I -B /opt/hypercord/nonproduction/remote-rollout.py stage
