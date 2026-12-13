@@ -87,6 +87,17 @@ func TestCollectNoticesFromBuiltBinaries(t *testing.T) {
 			t.Fatalf("go %v: %v\n%s", args, err, data)
 		}
 	}
+	// Go extracts module directories read-only by default. Keep that real
+	// cache behavior during the test, then let Go clean only the private
+	// fixture cache before testing removes its temporary directory.
+	t.Cleanup(func() {
+		cmd := exec.Command("go", "clean", "-modcache")
+		cmd.Dir = app
+		cmd.Env = append(os.Environ(), "GOMODCACHE="+cache, "GOPROXY=off", "GOTOOLCHAIN=local")
+		if data, err := cmd.CombinedOutput(); err != nil {
+			t.Errorf("clean fixture module cache: %v\n%s", err, data)
+		}
+	})
 	goCmd(nil, "mod", "tidy")
 	var bins []string
 	for _, target := range [][2]string{
