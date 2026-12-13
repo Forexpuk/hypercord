@@ -40,6 +40,10 @@ Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-1
 
 Storage maintenance: [Durable blob deletion queue, atomic ID reuse and bounded retry behavior](changelogs/2026-12-12-durable-blob-deletion-retries.md) (no product release).
 
+## Unreleased
+
+- **modules:** serialize enable transitions, make repeated enable idempotent, reject uninstall during an in-flight enable, and revoke partial EventBus subscriptions on every failed enable path, including persistence failure. Enable-failure cleanup no longer depends on `OnDisable` succeeding; disable revocation, KV and webhook admission checks are also updated. See [module lifecycle failure cleanup](changelogs/2026-12-12-module-enable-failure-cleanup.md).
+
 Architecture maintenance: Stage 0 boundary specification and import guard (no product release).
 
 ## [2.3.0](https://github.com/nexxrt/safkjkgfasgfkdjalkaffa/compare/v2.2.1...v2.3.0) (2026-12-07)
