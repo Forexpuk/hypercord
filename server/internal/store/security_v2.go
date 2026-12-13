@@ -256,8 +256,8 @@ func IsValidEncryptedBundleEnvelope(encoded string) bool {
 // RegisterUserPQCKeyAndBundle atomically stores the immutable ML-KEM public
 // key and the encrypted bundle containing its matching private seed. A failed
 // registration can never leave only one half committed.
-func (s *Store) RegisterUserPQCKeyAndBundle(userID string, pub []byte, encBundle string, bundleVersion int, expectedBundleRevision int64, keyRecordSignature []byte) (int64, error) {
-	if userID == "" || len(pub) != 1568 || e2ee.ValidateMLKEM1024PublicKey(pub) != nil || !IsValidEncryptedBundleEnvelope(encBundle) || bundleVersion != 2 || expectedBundleRevision < 1 || len(keyRecordSignature) != 64 {
+func (s *Store) RegisterUserPQCKeyAndBundle(userID string, pub []byte, encBundle string, bundleVersion int, expectedBundleRevision int64, expectedGeneration string, keyRecordSignature []byte) (int64, error) {
+	if userID == "" || len(pub) != 1568 || e2ee.ValidateMLKEM1024PublicKey(pub) != nil || !IsValidEncryptedBundleEnvelope(encBundle) || bundleVersion != 2 || expectedBundleRevision < 1 || !isValidBundleRevisionGeneration(expectedGeneration) || len(keyRecordSignature) != 64 {
 		return 0, ErrConflict
 	}
 	tx, err := s.DB.Begin()
@@ -269,15 +269,22 @@ func (s *Store) RegisterUserPQCKeyAndBundle(userID string, pub []byte, encBundle
 	var existingBundle, existingSignerUserID string
 	var currentBundleVersion int
 	var currentBundleRevision int64
+	var currentBundleRevisionGeneration string
 	var currentKeyGeneration int64
 	var isBot int
-	if err := tx.QueryRow(`SELECT pqc_kem_pubkey, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), key_generation, key_record_signature, is_bot, auth_pubkey, identity_pubkey, key_record_signer_user_id FROM users WHERE user_id = ?`, userID).Scan(&existingPub, &existingBundle, &currentBundleVersion, &currentBundleRevision, &currentKeyGeneration, &existingKeyRecordSignature, &isBot, &authPub, &identityPub, &existingSignerUserID); err != nil {
+	if err := tx.QueryRow(`SELECT pqc_kem_pubkey, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), (SELECT value FROM server_meta WHERE name = 'bundle_revision_generation'), key_generation, key_record_signature, is_bot, auth_pubkey, identity_pubkey, key_record_signer_user_id FROM users WHERE user_id = ?`, userID).Scan(&existingPub, &existingBundle, &currentBundleVersion, &currentBundleRevision, &currentBundleRevisionGeneration, &currentKeyGeneration, &existingKeyRecordSignature, &isBot, &authPub, &identityPub, &existingSignerUserID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return 0, ErrNotFound
 		}
 		return 0, err
 	}
 	if isBot != 0 {
+		return currentBundleRevision, ErrConflict
+	}
+	// Exact retries are read-only, but they must still belong to the current
+	// restore generation. A request from a pre-restore snapshot must not be
+	// acknowledged as current merely because the restored bundle is identical.
+	if !isValidBundleRevisionGeneration(currentBundleRevisionGeneration) || expectedGeneration != currentBundleRevisionGeneration {
 		return currentBundleRevision, ErrConflict
 	}
 	if expectedBundleRevision > currentBundleRevision {
@@ -300,7 +307,7 @@ func (s *Store) RegisterUserPQCKeyAndBundle(userID string, pub []byte, encBundle
 		e2ee.VerifyAccountKeyRecord(userID, 2, authPub, identityPub, pub, keyRecordSignature) != nil {
 		return currentBundleRevision, ErrConflict
 	}
-	if err := authorizeBundleRevisionWrite(tx, userID, currentBundleRevision); err != nil {
+	if err := authorizeBundleRevisionWrite(tx, userID, currentBundleRevision, expectedGeneration); err != nil {
 		return currentBundleRevision, err
 	}
 	res, err := tx.Exec(
@@ -326,12 +333,13 @@ func (s *Store) RegisterUserPQCKeyAndBundle(userID string, pub []byte, encBundle
 // UserPQCRegistrationState is one consistent snapshot used to reconcile a
 // possibly lost atomic PQC-registration response.
 type UserPQCRegistrationState struct {
-	PublicKey          []byte
-	EncryptedBundle    string
-	BundleVersion      int
-	BundleRevision     int64
-	KeyGeneration      int64
-	KeyRecordSignature []byte
+	PublicKey                []byte
+	EncryptedBundle          string
+	BundleVersion            int
+	BundleRevision           int64
+	BundleRevisionGeneration string
+	KeyGeneration            int64
+	KeyRecordSignature       []byte
 }
 
 // GetUserPQCRegistrationState reads the public key and encrypted bundle from
@@ -339,8 +347,9 @@ type UserPQCRegistrationState struct {
 func (s *Store) GetUserPQCRegistrationState(userID string) (UserPQCRegistrationState, error) {
 	var state UserPQCRegistrationState
 	err := s.DB.QueryRow(
-		`SELECT pqc_kem_pubkey, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), key_generation, key_record_signature FROM users WHERE user_id = ?`, userID,
-	).Scan(&state.PublicKey, &state.EncryptedBundle, &state.BundleVersion, &state.BundleRevision, &state.KeyGeneration, &state.KeyRecordSignature)
+		`SELECT u.pqc_kem_pubkey, u.enc_key_bundle, u.bundle_version, COALESCE(u.bundle_revision, 1), m.value, u.key_generation, u.key_record_signature
+		 FROM users u JOIN server_meta m ON m.name = 'bundle_revision_generation' WHERE u.user_id = ?`, userID,
+	).Scan(&state.PublicKey, &state.EncryptedBundle, &state.BundleVersion, &state.BundleRevision, &state.BundleRevisionGeneration, &state.KeyGeneration, &state.KeyRecordSignature)
 	if errors.Is(err, sql.ErrNoRows) {
 		return UserPQCRegistrationState{}, ErrNotFound
 	}

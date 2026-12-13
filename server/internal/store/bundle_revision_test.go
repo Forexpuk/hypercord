@@ -3,10 +3,20 @@ package store
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 )
+
+func currentBundleRevisionGeneration(t *testing.T, st *Store) string {
+	t.Helper()
+	generation, err := st.GetBundleRevisionGeneration()
+	if err != nil || len(generation) != 32 {
+		t.Fatalf("read bundle revision generation: %q %v", generation, err)
+	}
+	return generation
+}
 
 func seedBundleRevisionUser(t *testing.T, st *Store, userID, username string, version int) {
 	t.Helper()
@@ -51,7 +61,7 @@ func TestUpdateUserBundleVersionWithRevisionCAS(t *testing.T) {
 	// Existing clients may omit the revision. The new server serializes that write
 	// against the current database revision and advances the counter, while only
 	// revision-aware callers receive stale-snapshot protection.
-	legacyRevision, err := st.UpdateUserBundleVersionWithRevision("u-v2", `{"v":2,"revisionless":true}`, 2, "", nil)
+	legacyRevision, err := st.UpdateUserBundleVersionWithRevision("u-v2", `{"v":2,"revisionless":true}`, 2, "", nil, currentBundleRevisionGeneration(t, st))
 	if err != nil || legacyRevision != 2 {
 		t.Fatalf("revisionless compatibility update revision=%d err=%v, want success at revision 2", legacyRevision, err)
 	}
@@ -60,11 +70,11 @@ func TestUpdateUserBundleVersionWithRevisionCAS(t *testing.T) {
 	}
 
 	exp1 := int64(1)
-	if revision, err := st.UpdateUserBundleVersionWithRevision("u-v2", `{"v":2,"stale-after-legacy":true}`, 2, "", &exp1); !errors.Is(err, ErrConflict) || revision != 3 {
+	if revision, err := st.UpdateUserBundleVersionWithRevision("u-v2", `{"v":2,"stale-after-legacy":true}`, 2, "", &exp1, currentBundleRevisionGeneration(t, st)); !errors.Is(err, ErrConflict) || revision != 3 {
 		t.Fatalf("stale CAS after legacy write revision=%d err=%v, want ErrConflict at revision 3", revision, err)
 	}
 	exp3 := int64(3)
-	newRev, err := st.UpdateUserBundleVersionWithRevision("u-v2", `{"v":2,"step":"first"}`, 2, "", &exp3)
+	newRev, err := st.UpdateUserBundleVersionWithRevision("u-v2", `{"v":2,"step":"first"}`, 2, "", &exp3, currentBundleRevisionGeneration(t, st))
 	if err != nil || newRev != 4 {
 		t.Fatalf("first CAS update failed: rev=%d err=%v", newRev, err)
 	}
@@ -75,7 +85,7 @@ func TestUpdateUserBundleVersionWithRevisionCAS(t *testing.T) {
 	}
 
 	// Competing write using stale expected revision 3 MUST fail with ErrConflict and leave first write intact.
-	curRev, err := st.UpdateUserBundleVersionWithRevision("u-v2", `{"v":2,"step":"stale"}`, 2, "", &exp3)
+	curRev, err := st.UpdateUserBundleVersionWithRevision("u-v2", `{"v":2,"step":"stale"}`, 2, "", &exp3, currentBundleRevisionGeneration(t, st))
 	if !errors.Is(err, ErrConflict) || curRev != 4 {
 		t.Fatalf("stale CAS write: rev=%d err=%v, want ErrConflict & rev=4", curRev, err)
 	}
@@ -89,7 +99,7 @@ func TestUpdateUserBundleVersionWithRevisionCAS(t *testing.T) {
 
 	// v2 -> v1 downgrade MUST fail even when expected revision matches.
 	exp4 := int64(4)
-	if _, err := st.UpdateUserBundleVersionWithRevision("u-v2", `{"v":1,"downgrade":true}`, 1, "", &exp4); !errors.Is(err, ErrConflict) {
+	if _, err := st.UpdateUserBundleVersionWithRevision("u-v2", `{"v":1,"downgrade":true}`, 1, "", &exp4, currentBundleRevisionGeneration(t, st)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("v2->v1 downgrade returned %v, want ErrConflict", err)
 	}
 
@@ -105,7 +115,7 @@ func TestUpdateUserBundleVersionWithRevisionCAS(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			rev, err := st.UpdateUserBundleVersionWithRevision("u-v2", fmt.Sprintf(`{"v":2,"winner":%d}`, idx), 2, "", &exp4)
+			rev, err := st.UpdateUserBundleVersionWithRevision("u-v2", fmt.Sprintf(`{"v":2,"winner":%d}`, idx), 2, "", &exp4, currentBundleRevisionGeneration(t, st))
 			if err == nil && rev == 5 {
 				wins.Add(1)
 			} else if errors.Is(err, ErrConflict) {
@@ -124,7 +134,7 @@ func TestUpdateUserBundleVersionWithRevisionCAS(t *testing.T) {
 	// One-way v1 -> v2 migration with matching expectedRevision advances revision.
 	seedBundleRevisionUser(t, st, "u-v1", "alice-v1", 1)
 	expV1 := int64(1)
-	revV1, err := st.UpdateUserBundleVersionWithRevision("u-v1", `{"v":2,"migrated":true}`, 2, "MDEyMzQ1Njc4OWFiY2RlZg", &expV1)
+	revV1, err := st.UpdateUserBundleVersionWithRevision("u-v1", `{"v":2,"migrated":true}`, 2, "MDEyMzQ1Njc4OWFiY2RlZg", &expV1, currentBundleRevisionGeneration(t, st))
 	if err != nil || revV1 != 2 {
 		t.Fatalf("v1->v2 migration CAS failed: rev=%d err=%v", revV1, err)
 	}
@@ -157,7 +167,7 @@ func TestRevisionlessBundleWritersSerializeAndAdvanceRevision(t *testing.T) {
 			defer wg.Done()
 			<-start
 			revision, err := st.UpdateUserBundleVersionWithRevision(
-				"u-legacy-race", fmt.Sprintf(`{"v":2,"legacy_writer":%d}`, idx), 2, "", nil,
+				"u-legacy-race", fmt.Sprintf(`{"v":2,"legacy_writer":%d}`, idx), 2, "", nil, currentBundleRevisionGeneration(t, st),
 			)
 			if err != nil {
 				errorsCh <- err
@@ -226,7 +236,7 @@ func TestBundleRevisionWriteGuardBlocksLegacyWritersAndReinstallInvalidatesSnaps
 	}
 
 	expected := int64(1)
-	if revision, err := st.UpdateUserBundleVersionWithRevision("u-guard", `{"v":2,"new-image":true}`, 2, "", &expected); err != nil || revision != 2 {
+	if revision, err := st.UpdateUserBundleVersionWithRevision("u-guard", `{"v":2,"new-image":true}`, 2, "", &expected, currentBundleRevisionGeneration(t, st)); err != nil || revision != 2 {
 		t.Fatalf("new-image CAS update revision=%d err=%v, want 2", revision, err)
 	}
 
@@ -255,7 +265,7 @@ func TestBundleRevisionWriteGuardBlocksLegacyWritersAndReinstallInvalidatesSnaps
 		t.Fatalf("guard reinstall did not preserve data and invalidate snapshots: %q rev=%d", afterReinstall.EncKeyBundle, afterReinstall.BundleRevision)
 	}
 	staleExpected := int64(2)
-	if revision, err := st.UpdateUserBundleVersionWithRevision("u-guard", `{"v":2,"stale-client":true}`, 2, "", &staleExpected); !errors.Is(err, ErrConflict) || revision != 3 {
+	if revision, err := st.UpdateUserBundleVersionWithRevision("u-guard", `{"v":2,"stale-client":true}`, 2, "", &staleExpected, currentBundleRevisionGeneration(t, st)); !errors.Is(err, ErrConflict) || revision != 3 {
 		t.Fatalf("pre-rollback snapshot accepted after guard reinstall: revision=%d err=%v", revision, err)
 	}
 	if _, err := st.DB.Exec(`UPDATE users SET enc_key_bundle = ? WHERE user_id = ?`, legacyWrite, "u-guard"); err == nil {
@@ -271,7 +281,7 @@ func TestBundleRevisionWriteGuardBlocksLegacyWritersAndReinstallInvalidatesSnaps
 
 	// Database restore must invalidate snapshots and clear any transaction-scoped
 	// authorization residue even when the trigger itself is present.
-	if _, err := st.DB.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision) VALUES (?, ?)`, "u-guard", 4); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision, generation) VALUES (?, ?, ?)`, "u-guard", 4, currentBundleRevisionGeneration(t, st)); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.InvalidateBundleRevisionsAfterRestore(); err != nil {
@@ -290,6 +300,13 @@ func TestBundleRevisionWriteGuardBlocksLegacyWritersAndReinstallInvalidatesSnaps
 	}
 	if afterRestore.BundleRevision != 4 {
 		t.Fatalf("restore invalidation revision=%d, want 4", afterRestore.BundleRevision)
+	}
+	if afterRestore.BundleRevisionGeneration == afterReinstall.BundleRevisionGeneration || len(afterRestore.BundleRevisionGeneration) != 32 {
+		t.Fatal("restore did not rotate the bundle revision generation")
+	}
+	postRestoreRevision := afterRestore.BundleRevision
+	if revision, err := st.UpdateUserBundleVersionWithRevision("u-guard", `{"v":2,"pre-restore-generation":true}`, 2, "", &postRestoreRevision, afterReinstall.BundleRevisionGeneration); !errors.Is(err, ErrConflict) || revision != afterRestore.BundleRevision {
+		t.Fatalf("pre-restore generation accepted after restore: revision=%d err=%v", revision, err)
 	}
 }
 
@@ -336,14 +353,31 @@ func TestBundleRevisionWriteGuardRepairsMalformedAuthorizationTable(t *testing.T
 	if after.BundleRevision != before.BundleRevision+1 {
 		t.Fatalf("malformed authorization table repair revision=%d, want %d", after.BundleRevision, before.BundleRevision+1)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision) VALUES (?, ?)`, "u-table-guard", 0); err == nil {
+	generation := currentBundleRevisionGeneration(t, st)
+	if _, err := st.DB.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision) VALUES (?, ?)`, "u-table-guard", after.BundleRevision); err == nil {
+		t.Fatal("repaired authorization table accepted a legacy permit without a restore generation")
+	}
+	if _, err := st.DB.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision, generation) VALUES (?, ?, ?)`, "u-table-guard", 0, generation); err == nil {
 		t.Fatal("repaired authorization table accepted a non-positive expected revision")
 	}
-	if _, err := st.DB.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision) VALUES (?, ?), (?, ?)`, "u-table-guard", after.BundleRevision, "u-table-guard", after.BundleRevision); err == nil {
+	if _, err := st.DB.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision, generation) VALUES (?, ?, ?), (?, ?, ?)`, "u-table-guard", after.BundleRevision, generation, "u-table-guard", after.BundleRevision, generation); err == nil {
 		t.Fatal("repaired authorization table accepted duplicate per-user CAS permits")
 	}
-	if _, err := st.DB.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision) VALUES (?, ?)`, "missing-user", 1); err == nil {
+	if _, err := st.DB.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision, generation) VALUES (?, ?, ?)`, "missing-user", 1, generation); err == nil {
 		t.Fatal("repaired authorization table accepted a permit for a missing user")
+	}
+	staleGeneration := strings.Repeat("0", 32)
+	if staleGeneration == generation {
+		staleGeneration = strings.Repeat("1", 32)
+	}
+	if _, err := st.DB.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision, generation) VALUES (?, ?, ?)`, "u-table-guard", after.BundleRevision, staleGeneration); err != nil {
+		t.Fatalf("insert stale-generation permit fixture: %v", err)
+	}
+	if _, err := st.DB.Exec(`UPDATE users SET enc_key_bundle = ?, bundle_revision = bundle_revision + 1 WHERE user_id = ?`, `{"v":2,"stale-generation":true}`, "u-table-guard"); err == nil {
+		t.Fatal("database trigger accepted a permit from a previous restore generation")
+	}
+	if _, err := st.DB.Exec(`DELETE FROM bundle_revision_write_authorizations WHERE user_id = ?`, "u-table-guard"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -359,7 +393,7 @@ func TestBundleRevisionWriteGuardInvalidatesSnapshotsWhenAuthorizationResidueExi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DB.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision) VALUES (?, ?)`, "u-residue", before.BundleRevision); err != nil {
+	if _, err := st.DB.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision, generation) VALUES (?, ?, ?)`, "u-residue", before.BundleRevision, currentBundleRevisionGeneration(t, st)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -379,5 +413,39 @@ func TestBundleRevisionWriteGuardInvalidatesSnapshotsWhenAuthorizationResidueExi
 	}
 	if _, err := st.DB.Exec(`UPDATE users SET enc_key_bundle = ?, bundle_revision = bundle_revision + 1 WHERE user_id = ?`, `{"v":2,"legacy":true}`, "u-residue"); err == nil {
 		t.Fatal("repaired database accepted an unauthorized legacy bundle write")
+	}
+}
+
+func TestBundleRevisionWriteGuardRepairsMalformedRestoreGeneration(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedBundleRevisionUser(t, st, "u-generation-repair", "generation-repair", 2)
+	before, err := st.GetUserByID("u-generation-repair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB.Exec(`UPDATE server_meta SET value = 'not-a-generation' WHERE name = 'bundle_revision_generation'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	after, err := reopened.GetUserByID("u-generation-repair")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isValidBundleRevisionGeneration(after.BundleRevisionGeneration) || after.BundleRevisionGeneration == "not-a-generation" {
+		t.Fatalf("startup did not repair malformed restore generation: %q", after.BundleRevisionGeneration)
+	}
+	if after.BundleRevision != before.BundleRevision+1 {
+		t.Fatalf("startup did not invalidate revisions after generation repair: before=%d after=%d", before.BundleRevision, after.BundleRevision)
 	}
 }

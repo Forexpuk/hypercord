@@ -122,7 +122,8 @@ func TestAccountKeyRecordRegistrationAndImmutability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fixtureTx.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision) VALUES (?, ?)`, userID, fixtureUser.BundleRevision); err != nil {
+	if _, err := fixtureTx.Exec(`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision, generation)
+		SELECT ?, ?, value FROM server_meta WHERE name = 'bundle_revision_generation' `, userID, fixtureUser.BundleRevision); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := fixtureTx.Exec(`UPDATE users SET pqc_kem_pubkey = ?, bundle_revision = bundle_revision + 1 WHERE user_id = ?`, pqcPublicKey, userID); err != nil {

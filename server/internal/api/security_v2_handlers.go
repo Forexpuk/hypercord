@@ -239,13 +239,14 @@ func (s *Server) handleGetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 	}
 	bundleHash := sha256.Sum256([]byte(state.EncryptedBundle))
 	writeJSON(w, http.StatusOK, map[string]any{
-		"registered":            encoded != "",
-		"pqc_kem_pubkey":        encoded,
-		"enc_key_bundle_sha256": hex.EncodeToString(bundleHash[:]),
-		"bundle_version":        state.BundleVersion,
-		"bundle_revision":       state.BundleRevision,
-		"key_generation":        state.KeyGeneration,
-		"key_record_signature":  base64.RawURLEncoding.EncodeToString(state.KeyRecordSignature),
+		"registered":                 encoded != "",
+		"pqc_kem_pubkey":             encoded,
+		"enc_key_bundle_sha256":      hex.EncodeToString(bundleHash[:]),
+		"bundle_version":             state.BundleVersion,
+		"bundle_revision":            state.BundleRevision,
+		"bundle_revision_generation": state.BundleRevisionGeneration,
+		"key_generation":             state.KeyGeneration,
+		"key_record_signature":       base64.RawURLEncoding.EncodeToString(state.KeyRecordSignature),
 	})
 }
 
@@ -253,12 +254,13 @@ func (s *Server) handleSetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	role, _ := r.Context().Value(ctxRole).(string)
 	var req struct {
-		PQCKEMPubkey           string `json:"pqc_kem_pubkey"`
-		EncKeyBundle           string `json:"enc_key_bundle"`
-		BundleVersion          int    `json:"bundle_version"`
-		ExpectedBundleRevision int64  `json:"expected_bundle_revision"`
-		KeyGeneration          int64  `json:"key_generation"`
-		KeyRecordSignature     string `json:"key_record_signature"`
+		PQCKEMPubkey                     string `json:"pqc_kem_pubkey"`
+		EncKeyBundle                     string `json:"enc_key_bundle"`
+		BundleVersion                    int    `json:"bundle_version"`
+		ExpectedBundleRevision           int64  `json:"expected_bundle_revision"`
+		ExpectedBundleRevisionGeneration string `json:"expected_bundle_revision_generation"`
+		KeyGeneration                    int64  `json:"key_generation"`
+		KeyRecordSignature               string `json:"key_record_signature"`
 	}
 	if err := decodeJSONBody(w, r, &req, 1<<20); err != nil {
 		writeJSONDecodeError(w, err)
@@ -277,8 +279,8 @@ func (s *Server) handleSetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "PQC enrollment must use account key generation 2")
 		return
 	}
-	if req.ExpectedBundleRevision < 1 {
-		writeErr(w, http.StatusConflict, "expected_bundle_revision is required; refresh the encrypted bundle and retry")
+	if req.ExpectedBundleRevision < 1 || req.ExpectedBundleRevisionGeneration == "" {
+		writeErr(w, http.StatusConflict, "expected bundle revision and generation are required; refresh the encrypted bundle and retry")
 		return
 	}
 	keyRecordSignature, sigErr := base64.RawURLEncoding.DecodeString(strings.TrimSpace(req.KeyRecordSignature))
@@ -303,11 +305,26 @@ func (s *Server) handleSetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "PQC account key record signature does not match the stored public keys")
 		return
 	}
-	newBundleRevision, err := s.store.RegisterUserPQCKeyAndBundle(userID, pub, req.EncKeyBundle, req.BundleVersion, req.ExpectedBundleRevision, keyRecordSignature)
+	newBundleRevision, err := s.store.RegisterUserPQCKeyAndBundle(userID, pub, req.EncKeyBundle, req.BundleVersion, req.ExpectedBundleRevision, req.ExpectedBundleRevisionGeneration, keyRecordSignature)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrConflict):
-			writeJSON(w, http.StatusConflict, map[string]any{"error": "PQC public key is immutable or bundle revision conflicts", "bundle_revision": newBundleRevision})
+			current, currentErr := s.store.GetUserByID(userID)
+			if currentErr != nil {
+				if errors.Is(currentErr, store.ErrNotFound) {
+					writeErr(w, http.StatusNotFound, "user not found")
+				} else {
+					writeErr(w, http.StatusInternalServerError, "bundle revision state unavailable")
+				}
+				return
+			}
+			newBundleRevision = current.BundleRevision
+			currentGeneration := current.BundleRevisionGeneration
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"error":                      "PQC public key is immutable or bundle revision conflicts",
+				"bundle_revision":            newBundleRevision,
+				"bundle_revision_generation": currentGeneration,
+			})
 		case errors.Is(err, store.ErrNotFound):
 			writeErr(w, http.StatusNotFound, "user not found")
 		default:
@@ -319,7 +336,8 @@ func (s *Server) handleSetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "alg": "ML-KEM-1024", "bytes": len(pub), "bundle_version": req.BundleVersion,
 		"key_generation": 2, "key_record_signature": base64.RawURLEncoding.EncodeToString(keyRecordSignature),
-		"bundle_revision": newBundleRevision,
+		"bundle_revision":            newBundleRevision,
+		"bundle_revision_generation": req.ExpectedBundleRevisionGeneration,
 	})
 }
 
@@ -818,16 +836,17 @@ func (s *Server) handlePasskeyLoginFinish(w http.ResponseWriter, r *http.Request
 	}
 	s.auditLog(r, u.UserID, u.Role, "passkey.login", cred.CredID, "ok", "device="+devID)
 	response := map[string]any{
-		"user_id":         u.UserID,
-		"username":        u.Username,
-		"role":            u.Role,
-		"device_id":       devID,
-		"session_token":   rawTok,
-		"expires_at":      exp,
-		"enc_key_bundle":  u.EncKeyBundle,
-		"kdf_salt":        u.KdfSalt,
-		"bundle_version":  u.BundleVersion,
-		"bundle_revision": u.BundleRevision,
+		"user_id":                    u.UserID,
+		"username":                   u.Username,
+		"role":                       u.Role,
+		"device_id":                  devID,
+		"session_token":              rawTok,
+		"expires_at":                 exp,
+		"enc_key_bundle":             u.EncKeyBundle,
+		"kdf_salt":                   u.KdfSalt,
+		"bundle_version":             u.BundleVersion,
+		"bundle_revision":            u.BundleRevision,
+		"bundle_revision_generation": u.BundleRevisionGeneration,
 	}
 	if u.BundleVersion < 2 {
 		response["sync_key"] = u.SyncKey

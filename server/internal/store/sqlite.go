@@ -3,8 +3,10 @@ package store
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,33 +45,34 @@ type Store struct {
 }
 
 type User struct {
-	UserID                string          `json:"user_id"`
-	Username              string          `json:"username"`
-	DisplayName           string          `json:"display_name"`
-	Bio                   string          `json:"bio"`
-	AvatarColor           string          `json:"avatar_color"`
-	AvatarURL             string          `json:"avatar_url"`
-	Role                  string          `json:"role"`
-	KdfSalt               string          `json:"kdf_salt"`
-	AuthPubkey            []byte          `json:"auth_pubkey"`
-	IdentityPubkey        []byte          `json:"identity_pubkey"`
-	PQCKEMPubkey          []byte          `json:"-"`
-	KeyGeneration         int64           `json:"key_generation"`
-	KeyRecordSignature    []byte          `json:"-"`
-	KeyRecordSignerUserID string          `json:"-"`
-	EncKeyBundle          string          `json:"enc_key_bundle"`
-	BundleVersion         int             `json:"bundle_version"`
-	BundleRevision        int64           `json:"bundle_revision"`
-	SyncKey               string          `json:"-"`
-	TotpSecret            string          `json:"-"`
-	TotpVerified          bool            `json:"totp_verified"`
-	StatusText            string          `json:"status_text"`
-	StatusColor           string          `json:"status_color"`
-	CreatedAt             int64           `json:"created_at"`
-	Disabled              bool            `json:"disabled"`
-	IsBot                 bool            `json:"is_bot"`
-	PermissionsJSON       string          `json:"-"`
-	Permissions           UserPermissions `json:"permissions"`
+	UserID                   string          `json:"user_id"`
+	Username                 string          `json:"username"`
+	DisplayName              string          `json:"display_name"`
+	Bio                      string          `json:"bio"`
+	AvatarColor              string          `json:"avatar_color"`
+	AvatarURL                string          `json:"avatar_url"`
+	Role                     string          `json:"role"`
+	KdfSalt                  string          `json:"kdf_salt"`
+	AuthPubkey               []byte          `json:"auth_pubkey"`
+	IdentityPubkey           []byte          `json:"identity_pubkey"`
+	PQCKEMPubkey             []byte          `json:"-"`
+	KeyGeneration            int64           `json:"key_generation"`
+	KeyRecordSignature       []byte          `json:"-"`
+	KeyRecordSignerUserID    string          `json:"-"`
+	EncKeyBundle             string          `json:"enc_key_bundle"`
+	BundleVersion            int             `json:"bundle_version"`
+	BundleRevision           int64           `json:"bundle_revision"`
+	BundleRevisionGeneration string          `json:"-"`
+	SyncKey                  string          `json:"-"`
+	TotpSecret               string          `json:"-"`
+	TotpVerified             bool            `json:"totp_verified"`
+	StatusText               string          `json:"status_text"`
+	StatusColor              string          `json:"status_color"`
+	CreatedAt                int64           `json:"created_at"`
+	Disabled                 bool            `json:"disabled"`
+	IsBot                    bool            `json:"is_bot"`
+	PermissionsJSON          string          `json:"-"`
+	Permissions              UserPermissions `json:"permissions"`
 }
 
 type Device struct {
@@ -467,6 +470,7 @@ CREATE TABLE IF NOT EXISTS mcp_key_room_keys (
   grant_batch_id     TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (key_id, epoch)
 );
+CREATE INDEX IF NOT EXISTS idx_mcp_key_room_keys_epoch ON mcp_key_room_keys(epoch);
 
 CREATE TABLE IF NOT EXISTS room_key_grant_batches (
   batch_id           TEXT PRIMARY KEY,
@@ -549,6 +553,11 @@ CREATE TABLE IF NOT EXISTS server_counters (
   name       TEXT PRIMARY KEY,
   val        INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS server_meta (
+  name  TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS modules (
@@ -731,6 +740,7 @@ WHEN COALESCE(NEW.bundle_revision, 0) != COALESCE(OLD.bundle_revision, 0) + 1
         SELECT 1 FROM bundle_revision_write_authorizations a
         WHERE a.user_id = OLD.user_id
           AND a.expected_revision = OLD.bundle_revision
+          AND a.generation = (SELECT value FROM server_meta WHERE name = 'bundle_revision_generation')
     )
 BEGIN
     SELECT RAISE(ABORT, 'bundle revision guard: bundle changes require monotonic revision and transaction-scoped CAS authorization');
@@ -752,15 +762,16 @@ END;
 // The database trigger consumes it after the matching user-row update. Legacy
 // binaries cannot create this permit and therefore cannot write even if they
 // increment bundle_revision themselves.
-func authorizeBundleRevisionWrite(tx *sql.Tx, userID string, expectedRevision int64) error {
-	if tx == nil || userID == "" || expectedRevision < 1 {
+func authorizeBundleRevisionWrite(tx *sql.Tx, userID string, expectedRevision int64, expectedGeneration string) error {
+	if tx == nil || userID == "" || expectedRevision < 1 || !isValidBundleRevisionGeneration(expectedGeneration) {
 		return ErrConflict
 	}
 	res, err := tx.Exec(
-		`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision)
-		 SELECT user_id, COALESCE(bundle_revision, 1) FROM users
-		 WHERE user_id = ? AND COALESCE(bundle_revision, 1) = ?`,
-		userID, expectedRevision,
+		`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision, generation)
+		 SELECT u.user_id, COALESCE(u.bundle_revision, 1), m.value
+		 FROM users u JOIN server_meta m ON m.name = 'bundle_revision_generation'
+		 WHERE u.user_id = ? AND COALESCE(u.bundle_revision, 1) = ? AND m.value = ?`,
+		userID, expectedRevision, expectedGeneration,
 	)
 	if err != nil {
 		return err
@@ -787,7 +798,7 @@ func bundleRevisionAuthorizationTableValid(tx *sql.Tx) (bool, error) {
 		return false, err
 	}
 	normalizedSQL := strings.ToLower(strings.Join(strings.Fields(createSQL), " "))
-	if !strings.Contains(normalizedSQL, "check (expected_revision > 0)") {
+	if !strings.Contains(normalizedSQL, "check (expected_revision > 0)") || !strings.Contains(normalizedSQL, "check (length(generation) = 32)") {
 		return false, nil
 	}
 
@@ -819,7 +830,7 @@ func bundleRevisionAuthorizationTableValid(tx *sql.Tx) (bool, error) {
 	if err := columns.Close(); err != nil {
 		return false, err
 	}
-	if len(found) != 2 || found[0].name != "user_id" || found[0].columnType != "TEXT" || found[0].notNull != 1 || found[0].primaryKey != 1 || found[0].defaultVal.Valid || found[1].name != "expected_revision" || found[1].columnType != "INTEGER" || found[1].notNull != 1 || found[1].primaryKey != 0 || found[1].defaultVal.Valid {
+	if len(found) != 3 || found[0].name != "user_id" || found[0].columnType != "TEXT" || found[0].notNull != 1 || found[0].primaryKey != 1 || found[0].defaultVal.Valid || found[1].name != "expected_revision" || found[1].columnType != "INTEGER" || found[1].notNull != 1 || found[1].primaryKey != 0 || found[1].defaultVal.Valid || found[2].name != "generation" || found[2].columnType != "TEXT" || found[2].notNull != 1 || found[2].primaryKey != 0 || found[2].defaultVal.Valid {
 		return false, nil
 	}
 
@@ -860,9 +871,21 @@ func (s *Store) ensureBundleRevisionWriteGuard() error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS server_meta (name TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
+		return fmt.Errorf("create server metadata table: %w", err)
+	}
+	initialGeneration, err := newBundleRevisionGeneration()
+	if err != nil {
+		return fmt.Errorf("generate bundle revision generation: %w", err)
+	}
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO server_meta (name, value) VALUES ('bundle_revision_generation', ?)`, initialGeneration); err != nil {
+		return fmt.Errorf("initialize bundle revision generation: %w", err)
+	}
+
 	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS bundle_revision_write_authorizations (
 		user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
-		expected_revision INTEGER NOT NULL CHECK (expected_revision > 0)
+		expected_revision INTEGER NOT NULL CHECK (expected_revision > 0),
+		generation TEXT NOT NULL CHECK (length(generation) = 32)
 	)`); err != nil {
 		return fmt.Errorf("create bundle revision authorization table: %w", err)
 	}
@@ -874,10 +897,16 @@ func (s *Store) ensureBundleRevisionWriteGuard() error {
 		{name: "users_bundle_revision_write_guard", sql: bundleRevisionWriteGuardSQL},
 		{name: "users_bundle_revision_write_authorization_cleanup", sql: bundleRevisionWriteAuthorizationCleanupSQL},
 	}
-	guardValid, err := bundleRevisionAuthorizationTableValid(tx)
+	var currentGeneration string
+	if err := tx.QueryRow(`SELECT value FROM server_meta WHERE name = 'bundle_revision_generation'`).Scan(&currentGeneration); err != nil {
+		return fmt.Errorf("read bundle revision generation: %w", err)
+	}
+	guardValid := isValidBundleRevisionGeneration(currentGeneration)
+	tableValid, err := bundleRevisionAuthorizationTableValid(tx)
 	if err != nil {
 		return fmt.Errorf("verify bundle revision authorization table: %w", err)
 	}
+	guardValid = guardValid && tableValid
 	if guardValid {
 		// A CAS authorization is one-shot and must never survive a committed
 		// transaction. Treat any row found at startup as possible rollback or
@@ -921,12 +950,20 @@ func (s *Store) ensureBundleRevisionWriteGuard() error {
 		}
 		if _, err := tx.Exec(`CREATE TABLE bundle_revision_write_authorizations (
 			user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
-			expected_revision INTEGER NOT NULL CHECK (expected_revision > 0)
+			expected_revision INTEGER NOT NULL CHECK (expected_revision > 0),
+			generation TEXT NOT NULL CHECK (length(generation) = 32)
 		)`); err != nil {
 			return fmt.Errorf("recreate bundle revision authorization table: %w", err)
 		}
 		if _, err := tx.Exec(`UPDATE users SET bundle_revision = COALESCE(bundle_revision, 1) + 1`); err != nil {
 			return fmt.Errorf("invalidate pre-guard bundle revisions: %w", err)
+		}
+		generation, err := newBundleRevisionGeneration()
+		if err != nil {
+			return fmt.Errorf("rotate bundle revision generation after guard repair: %w", err)
+		}
+		if _, err := tx.Exec(`UPDATE server_meta SET value = ? WHERE name = 'bundle_revision_generation'`, generation); err != nil {
+			return fmt.Errorf("rotate bundle revision generation after guard repair: %w", err)
 		}
 		for _, definition := range definitions {
 			if _, err := tx.Exec(definition.sql); err != nil {
@@ -937,10 +974,48 @@ func (s *Store) ensureBundleRevisionWriteGuard() error {
 	return tx.Commit()
 }
 
+func isValidBundleRevisionGeneration(value string) bool {
+	if len(value) != 32 || value != strings.ToLower(value) {
+		return false
+	}
+	raw, err := hex.DecodeString(value)
+	return err == nil && len(raw) == 16
+}
+
+// newBundleRevisionGeneration returns a cryptographically random restore epoch.
+// Numeric bundle revisions are scoped to this generation; the pair prevents a
+// database restore from reissuing a revision that a client already observed.
+func newBundleRevisionGeneration() (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(raw[:]), nil
+}
+
+func (s *Store) GetBundleRevisionGeneration() (string, error) {
+	var generation string
+	err := s.DB.QueryRow(`SELECT value FROM server_meta WHERE name = 'bundle_revision_generation'`).Scan(&generation)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("bundle revision generation is unavailable")
+	}
+	if err != nil {
+		return "", err
+	}
+	if !isValidBundleRevisionGeneration(generation) {
+		return "", fmt.Errorf("bundle revision generation is invalid")
+	}
+	return generation, nil
+}
+
 // InvalidateBundleRevisionsAfterRestore invalidates every session snapshot after a database
-// backup restore. Operations must run it after restore and before serving traffic when the
-// restored database already contains the current CAS triggers.
+// restore. The fresh generation is the durable CAS namespace boundary: even if a restored
+// numeric revision equals one held by a client before restore, its generation cannot match.
 func (s *Store) InvalidateBundleRevisionsAfterRestore() error {
+	generation, err := newBundleRevisionGeneration()
+	if err != nil {
+		return fmt.Errorf("generate post-restore bundle revision generation: %w", err)
+	}
 	tx, err := s.DB.Begin()
 	if err != nil {
 		return err
@@ -950,6 +1025,10 @@ func (s *Store) InvalidateBundleRevisionsAfterRestore() error {
 		return err
 	}
 	if _, err := tx.Exec(`UPDATE users SET bundle_revision = COALESCE(bundle_revision, 1) + 1`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO server_meta (name, value) VALUES ('bundle_revision_generation', ?)
+		ON CONFLICT(name) DO UPDATE SET value = excluded.value`, generation); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -1164,9 +1243,9 @@ func (s *Store) GetUserByUsername(username string) (User, error) {
 	var u User
 	var disabled, verified, isBot int
 	err := s.DB.QueryRow(
-		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
+		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), (SELECT value FROM server_meta WHERE name = 'bundle_revision_generation'), sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users WHERE username = ?`, username,
-	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.BundleRevision, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
+	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.BundleRevision, &u.BundleRevisionGeneration, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -1187,9 +1266,9 @@ func getUserByID(q interface {
 	var u User
 	var disabled, verified, isBot int
 	err := q.QueryRow(
-		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
+		`SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), (SELECT value FROM server_meta WHERE name = 'bundle_revision_generation'), sync_key, totp_secret, totp_verified, status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users WHERE user_id = ?`, userID,
-	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.BundleRevision, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
+	).Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.BundleRevision, &u.BundleRevisionGeneration, &u.SyncKey, &u.TotpSecret, &verified, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return u, ErrNotFound
 	}
@@ -1205,10 +1284,10 @@ func (s *Store) ListActiveUsers() ([]User, error) {
 }
 
 func (s *Store) ListUsers(includeDisabled bool) ([]User, error) {
-	query := `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), status_text, status_color, created_at, disabled, is_bot, permissions_json
+	query := `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), (SELECT value FROM server_meta WHERE name = 'bundle_revision_generation'), status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users WHERE disabled = 0 ORDER BY created_at ASC`
 	if includeDisabled {
-		query = `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), status_text, status_color, created_at, disabled, is_bot, permissions_json
+		query = `SELECT user_id, username, display_name, bio, avatar_color, avatar_url, role, kdf_salt, auth_pubkey, identity_pubkey, pqc_kem_pubkey, key_generation, key_record_signature, key_record_signer_user_id, enc_key_bundle, bundle_version, COALESCE(bundle_revision, 1), (SELECT value FROM server_meta WHERE name = 'bundle_revision_generation'), status_text, status_color, created_at, disabled, is_bot, permissions_json
 		 FROM users ORDER BY created_at ASC`
 	}
 	rows, err := s.DB.Query(query)
@@ -1220,7 +1299,7 @@ func (s *Store) ListUsers(includeDisabled bool) ([]User, error) {
 	for rows.Next() {
 		var u User
 		var disabled, isBot int
-		if err := rows.Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.BundleRevision, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON); err != nil {
+		if err := rows.Scan(&u.UserID, &u.Username, &u.DisplayName, &u.Bio, &u.AvatarColor, &u.AvatarURL, &u.Role, &u.KdfSalt, &u.AuthPubkey, &u.IdentityPubkey, &u.PQCKEMPubkey, &u.KeyGeneration, &u.KeyRecordSignature, &u.KeyRecordSignerUserID, &u.EncKeyBundle, &u.BundleVersion, &u.BundleRevision, &u.BundleRevisionGeneration, &u.StatusText, &u.StatusColor, &u.CreatedAt, &disabled, &isBot, &u.PermissionsJSON); err != nil {
 			return nil, err
 		}
 		u.Disabled = disabled != 0
@@ -1235,7 +1314,7 @@ func (s *Store) ListUsers(includeDisabled bool) ([]User, error) {
 // New callers should use UpdateUserBundleVersionWithRevision with an expected
 // revision to receive stale-snapshot protection.
 func (s *Store) UpdateUserBundleVersion(userID, encKeyBundle string, bundleVersion int, kdfSalt string) error {
-	_, err := s.UpdateUserBundleVersionWithRevision(userID, encKeyBundle, bundleVersion, kdfSalt, nil)
+	_, err := s.UpdateUserBundleVersionWithRevision(userID, encKeyBundle, bundleVersion, kdfSalt, nil, "")
 	return err
 }
 
@@ -1243,8 +1322,8 @@ func (s *Store) UpdateUserBundleVersion(userID, encKeyBundle string, bundleVersi
 // advances the monotonic revision. Callers that supply expectedRevision get strict CAS;
 // revisionless legacy callers are serialized against the current database revision for API
 // compatibility, but do not receive stale-client protection.
-func (s *Store) UpdateUserBundleVersionWithRevision(userID, encKeyBundle string, bundleVersion int, kdfSalt string, expectedRevision *int64) (int64, error) {
-	if expectedRevision != nil && *expectedRevision < 1 {
+func (s *Store) UpdateUserBundleVersionWithRevision(userID, encKeyBundle string, bundleVersion int, kdfSalt string, expectedRevision *int64, expectedGeneration string) (int64, error) {
+	if expectedRevision != nil && (*expectedRevision < 1 || expectedGeneration == "") {
 		return 0, ErrConflict
 	}
 	tx, err := s.DB.Begin()
@@ -1256,26 +1335,37 @@ func (s *Store) UpdateUserBundleVersionWithRevision(userID, encKeyBundle string,
 	// Make the authorization insert the transaction's first statement. INSERT ... SELECT
 	// acquires SQLite's write reservation before reading the current revision, so concurrent
 	// legacy writers serialize and each permit is bound to the exact row revision being changed.
-	var permit sql.Result
+	var permitRows int64
 	if expectedRevision == nil {
-		permit, err = tx.Exec(
-			`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision)
-			 SELECT user_id, COALESCE(bundle_revision, 1) FROM users WHERE user_id = ?`,
+		permit, permitErr := tx.Exec(
+			`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision, generation)
+			 SELECT u.user_id, COALESCE(u.bundle_revision, 1), m.value
+			 FROM users u JOIN server_meta m ON m.name = 'bundle_revision_generation'
+			 WHERE u.user_id = ?`,
 			userID,
 		)
+		if permitErr != nil {
+			return 0, permitErr
+		}
+		permitRows, err = permit.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
 	} else {
-		permit, err = tx.Exec(
-			`INSERT INTO bundle_revision_write_authorizations (user_id, expected_revision)
-			 SELECT user_id, COALESCE(bundle_revision, 1) FROM users WHERE user_id = ? AND COALESCE(bundle_revision, 1) = ?`,
-			userID, *expectedRevision,
-		)
-	}
-	if err != nil {
-		return 0, err
-	}
-	permitRows, err := permit.RowsAffected()
-	if err != nil {
-		return 0, err
+		if err := authorizeBundleRevisionWrite(tx, userID, *expectedRevision, expectedGeneration); err != nil {
+			if errors.Is(err, ErrConflict) {
+				var currentRevision int64
+				if lookupErr := tx.QueryRow(`SELECT COALESCE(bundle_revision, 1) FROM users WHERE user_id = ?`, userID).Scan(&currentRevision); lookupErr != nil {
+					if errors.Is(lookupErr, sql.ErrNoRows) {
+						return 0, ErrNotFound
+					}
+					return 0, lookupErr
+				}
+				return currentRevision, ErrConflict
+			}
+			return 0, err
+		}
+		permitRows = 1
 	}
 
 	var currentVersion int
@@ -1973,6 +2063,39 @@ func (s *Store) insertSystemMessageForUser(actorUserID, role, sessionHash string
 	m.IsSystem = true
 	m.HasFile = false
 	m.ExpiresAt = nil
+	currentEpoch, epochErr := maxRoomKeyEpochTx(tx)
+	if epochErr != nil {
+		return 0, false, epochErr
+	}
+	if currentEpoch > 0 && m.KeyEpoch != currentEpoch {
+		// System call-control messages are encrypted payloads too. Only an
+		// exact already-committed retry may cross an epoch rotation; a new
+		// call_ended event must use the current room key epoch.
+		existingSeq, found, lookupErr := findExactMessageRetryWith(tx, m)
+		if lookupErr != nil {
+			return 0, false, lookupErr
+		}
+		if !found {
+			return 0, false, ErrRoomKeyEpochMismatch
+		}
+		if sessionHash != "" && expiresAt <= time.Now().Unix() {
+			return 0, false, ErrSessionAuthorityDenied
+		}
+		if commitErr := tx.Commit(); commitErr != nil {
+			if sessionHash != "" {
+				return 0, false, commitErr
+			}
+			retrySeq, retryFound, retryErr := s.findExactMessageRetry(m)
+			if retryErr != nil {
+				return 0, false, errors.Join(commitErr, retryErr)
+			}
+			if retryFound {
+				return retrySeq, false, nil
+			}
+			return 0, false, commitErr
+		}
+		return existingSeq, false, nil
+	}
 	seq, inserted, err = insertMessageWith(tx, m)
 	if err != nil {
 		return 0, false, err

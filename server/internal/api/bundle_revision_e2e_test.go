@@ -19,7 +19,11 @@ func TestBundleUpdateHTTPRevisionCAS(t *testing.T) {
 	}
 	initialRevision := int64(1)
 	initialEnvelope := testEncryptedBundleEnvelope
-	if revision, err := srv.store.UpdateUserBundleVersionWithRevision(userID, initialEnvelope, 2, "MDEyMzQ1Njc4OWFiY2RlZg", &initialRevision); err != nil || revision != 2 {
+	bundleGeneration, err := srv.store.GetBundleRevisionGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revision, err := srv.store.UpdateUserBundleVersionWithRevision(userID, initialEnvelope, 2, "MDEyMzQ1Njc4OWFiY2RlZg", &initialRevision, bundleGeneration); err != nil || revision != 2 {
 		t.Fatalf("initialize v2 bundle revision=%d err=%v, want revision 2", revision, err)
 	}
 
@@ -37,9 +41,10 @@ func TestBundleUpdateHTTPRevisionCAS(t *testing.T) {
 		BundleVersion    int    `json:"bundle_version"`
 		BundleRevision   int64  `json:"bundle_revision"`
 		BundleCASVersion int    `json:"bundle_cas_version"`
+		BundleGeneration string `json:"bundle_revision_generation"`
 		KDFSalt          string `json:"kdf_salt"`
 	}
-	if err := json.Unmarshal(snapshot.Body.Bytes(), &snapshotBody); err != nil || snapshotBody.EncryptedBundle != initialEnvelope || snapshotBody.BundleVersion != 2 || snapshotBody.BundleRevision != 2 || snapshotBody.BundleCASVersion != 1 || snapshotBody.KDFSalt != "MDEyMzQ1Njc4OWFiY2RlZg" {
+	if err := json.Unmarshal(snapshot.Body.Bytes(), &snapshotBody); err != nil || snapshotBody.EncryptedBundle != initialEnvelope || snapshotBody.BundleVersion != 2 || snapshotBody.BundleRevision != 2 || snapshotBody.BundleCASVersion != 2 || snapshotBody.BundleGeneration != bundleGeneration || snapshotBody.KDFSalt != "MDEyMzQ1Njc4OWFiY2RlZg" {
 		t.Fatalf("unexpected authenticated bundle snapshot: %+v err=%v", snapshotBody, err)
 	}
 	prelogin := doJSON(t, h, http.MethodGet, "/api/auth/prelogin?username=cas-member", "", nil)
@@ -56,13 +61,20 @@ func TestBundleUpdateHTTPRevisionCAS(t *testing.T) {
 	if _, exposed := preloginBody["bundle_cas_version"]; exposed {
 		t.Fatal("unauthenticated prelogin exposed the bundle CAS capability")
 	}
+	if _, exposed := preloginBody["bundle_revision"]; exposed {
+		t.Fatal("unauthenticated prelogin exposed the cumulative bundle write revision")
+	}
+	if _, exposed := preloginBody["bundle_revision_generation"]; exposed {
+		t.Fatal("unauthenticated prelogin exposed the bundle revision generation")
+	}
 
 	// 1. Update with matching expected_bundle_revision=2 succeeds and returns revision 3.
 	secondEnvelope := `{"n":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB","c":"BBBBBBBBBBBBBBBBBBBBBB"}`
 	ok1 := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
-		"enc_key_bundle":           secondEnvelope,
-		"bundle_version":           2,
-		"expected_bundle_revision": 2,
+		"enc_key_bundle":                      secondEnvelope,
+		"bundle_version":                      2,
+		"expected_bundle_revision":            2,
+		"expected_bundle_revision_generation": bundleGeneration,
 	})
 	if ok1.Code != http.StatusOK {
 		t.Fatalf("first CAS update status=%d %s", ok1.Code, ok1.Body.String())
@@ -78,17 +90,19 @@ func TestBundleUpdateHTTPRevisionCAS(t *testing.T) {
 	// 2. Stale update still expecting revision 2 MUST return 409 and preserve secondEnvelope.
 	staleEnvelope := `{"n":"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC","c":"CCCCCCCCCCCCCCCCCCCCCC"}`
 	conflict := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
-		"enc_key_bundle":           staleEnvelope,
-		"bundle_version":           2,
-		"expected_bundle_revision": 2,
+		"enc_key_bundle":                      staleEnvelope,
+		"bundle_version":                      2,
+		"expected_bundle_revision":            2,
+		"expected_bundle_revision_generation": bundleGeneration,
 	})
 	if conflict.Code != http.StatusConflict {
 		t.Fatalf("stale CAS update status=%d, want 409 (%s)", conflict.Code, conflict.Body.String())
 	}
 	var bodyConflict struct {
-		BundleRevision int64 `json:"bundle_revision"`
+		BundleRevision int64  `json:"bundle_revision"`
+		Generation     string `json:"bundle_revision_generation"`
 	}
-	if err := json.Unmarshal(conflict.Body.Bytes(), &bodyConflict); err != nil || bodyConflict.BundleRevision != 3 {
+	if err := json.Unmarshal(conflict.Body.Bytes(), &bodyConflict); err != nil || bodyConflict.BundleRevision != 3 || bodyConflict.Generation != bundleGeneration {
 		t.Fatalf("unexpected conflict response: %s", conflict.Body.String())
 	}
 	u, err := srv.store.GetUserByID(userID)
@@ -101,9 +115,10 @@ func TestBundleUpdateHTTPRevisionCAS(t *testing.T) {
 
 	// 3. Reconciled retry with expected_bundle_revision=3 succeeds and advances to 4.
 	ok2 := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
-		"enc_key_bundle":           staleEnvelope,
-		"bundle_version":           2,
-		"expected_bundle_revision": 3,
+		"enc_key_bundle":                      staleEnvelope,
+		"bundle_version":                      2,
+		"expected_bundle_revision":            3,
+		"expected_bundle_revision_generation": bundleGeneration,
 	})
 	if ok2.Code != http.StatusOK {
 		t.Fatalf("reconciled CAS update status=%d %s", ok2.Code, ok2.Body.String())
@@ -126,9 +141,10 @@ func TestBundleUpdateHTTPRevisionCAS(t *testing.T) {
 	}
 	// A revision-aware client holding revision 4 must now detect the legacy write.
 	staleAfterLegacy := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
-		"enc_key_bundle":           staleEnvelope,
-		"bundle_version":           2,
-		"expected_bundle_revision": 4,
+		"enc_key_bundle":                      staleEnvelope,
+		"bundle_version":                      2,
+		"expected_bundle_revision":            4,
+		"expected_bundle_revision_generation": bundleGeneration,
 	})
 	if staleAfterLegacy.Code != http.StatusConflict {
 		t.Fatalf("CAS update after legacy write status=%d, want 409: %s", staleAfterLegacy.Code, staleAfterLegacy.Body.String())
@@ -206,7 +222,11 @@ func TestBundleUpdateHTTPRevisionCASConcurrentDevices(t *testing.T) {
 	}
 
 	initialRevision := int64(1)
-	if revision, err := srv.store.UpdateUserBundleVersionWithRevision(userID, testEncryptedBundleEnvelope, 2, "MDEyMzQ1Njc4OWFiY2RlZg", &initialRevision); err != nil || revision != 2 {
+	bundleGeneration, err := srv.store.GetBundleRevisionGeneration()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if revision, err := srv.store.UpdateUserBundleVersionWithRevision(userID, testEncryptedBundleEnvelope, 2, "MDEyMzQ1Njc4OWFiY2RlZg", &initialRevision, bundleGeneration); err != nil || revision != 2 {
 		t.Fatalf("initialize shared bundle revision=%d err=%v, want 2", revision, err)
 	}
 	for name, token := range map[string]string{"first device": firstToken, "second device": secondToken} {
@@ -233,12 +253,14 @@ func TestBundleUpdateHTTPRevisionCASConcurrentDevices(t *testing.T) {
 	go func() {
 		r := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", firstToken, map[string]any{
 			"enc_key_bundle": firstEnvelope, "bundle_version": 2, "expected_bundle_revision": 2,
+			"expected_bundle_revision_generation": bundleGeneration,
 		})
 		responses <- response{device: "first", status: r.Code, body: r.Body.String()}
 	}()
 	go func() {
 		r := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", secondToken, map[string]any{
 			"enc_key_bundle": secondEnvelope, "bundle_version": 2, "expected_bundle_revision": 2,
+			"expected_bundle_revision_generation": bundleGeneration,
 		})
 		responses <- response{device: "second", status: r.Code, body: r.Body.String()}
 	}()
@@ -279,14 +301,16 @@ func TestBundleUpdateHTTPRevisionCASConcurrentDevices(t *testing.T) {
 	}
 	latest := doJSON(t, h, http.MethodGet, "/api/users/me/bundle", loserToken, nil)
 	var latestBody struct {
-		Bundle   string `json:"enc_key_bundle"`
-		Revision int64  `json:"bundle_revision"`
+		Bundle     string `json:"enc_key_bundle"`
+		Revision   int64  `json:"bundle_revision"`
+		Generation string `json:"bundle_revision_generation"`
 	}
-	if err := json.Unmarshal(latest.Body.Bytes(), &latestBody); err != nil || latest.Code != http.StatusOK || latestBody.Bundle != winnerEnvelope || latestBody.Revision != 3 {
+	if err := json.Unmarshal(latest.Body.Bytes(), &latestBody); err != nil || latest.Code != http.StatusOK || latestBody.Bundle != winnerEnvelope || latestBody.Revision != 3 || latestBody.Generation != bundleGeneration {
 		t.Fatalf("losing device failed to read winner snapshot: status=%d body=%+v err=%v", latest.Code, latestBody, err)
 	}
 	rebased := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", loserToken, map[string]any{
 		"enc_key_bundle": mergedEnvelope, "bundle_version": 2, "expected_bundle_revision": latestBody.Revision,
+		"expected_bundle_revision_generation": latestBody.Generation,
 	})
 	if rebased.Code != http.StatusOK {
 		t.Fatalf("rebased second-device update failed: %d %s", rebased.Code, rebased.Body.String())
