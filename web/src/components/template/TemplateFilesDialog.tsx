@@ -118,15 +118,19 @@ export function TemplateFilesDialog({
     if (!open) return;
     const node = modalContentRef.current;
     if (!node) return;
+    const media = window.matchMedia("(max-width: 520px)");
     const update = () => {
-      const next = node.getBoundingClientRect().width <= 520;
+      const width = node.getBoundingClientRect().width;
+      // StudioDialog opens in a passive effect, after this component's layout
+      // effect. A closed native dialog reports zero width; don't interpret
+      // that transient state as a compact window.
+      const next = width > 0 ? width <= 520 : media.matches;
       compactViewportRef.current = next;
       setCompactViewport(current => current === next ? current : next);
     };
     update();
     const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
     observer?.observe(node);
-    const media = window.matchMedia("(max-width: 520px)");
     media.addEventListener("change", update);
     window.addEventListener("resize", update);
     return () => {

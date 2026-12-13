@@ -102,6 +102,8 @@ export async function runRC9StudioLayoutFlow(savedHeight = false): Promise<strin
     await assertChrome(files.dlg);
     const first=files.dlg.querySelector<HTMLButtonElement>('[data-testid="files-list-item"]')!;
     first.click();
+    await wait(() => first.getAttribute("aria-pressed") === "true" &&
+      !q<HTMLButtonElement>("#file-download").disabled, "select file before download");
     q<HTMLButtonElement>("#file-download").click();
     if(!downloaded||downloaded!==messages.find(m=>m.message_id===downloaded?.message_id))throw Error("File selection/download changed");
     files.dlg.querySelector<HTMLButtonElement>(".modal-head button.x")!.click();
