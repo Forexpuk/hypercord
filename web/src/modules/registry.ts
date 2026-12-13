@@ -20,7 +20,7 @@ import {
   type ScopedCoreAPI,
   type ScopedModuleStorage,
 } from "./contracts";
-import { ModuleEventBus } from "./event-bus";
+import { ModuleEventBus, snapshotEventPayload } from "./event-bus";
 import { selectCatalogModules } from "./catalog-projection";
 import { DEFAULT_REGISTRY_COMPATIBILITY, type RegistryCompatibility } from "./registry-compatibility";
 import { describeDeclarativeWidget } from "./declarative-widget";
@@ -294,8 +294,9 @@ export function createScopedCoreAPI(
         );
       }
       // ARCH-08: Server-ack-first! Never publish locally before server authorizes & accepts the event.
+      const eventPayload = snapshotEventPayload(payload);
       const correlationId = opts?.eventId || generateModuleEventId();
-      const ack = await transport.emitEvent(moduleId, topic, payload, {
+      const ack = await transport.emitEvent(moduleId, topic, eventPayload, {
         ...opts,
         eventId: correlationId,
       });
@@ -310,7 +311,7 @@ export function createScopedCoreAPI(
           audience: opts?.audience?.scope || "self",
           channelId: opts?.audience?.channel_id,
           timestamp,
-          payload,
+          payload: eventPayload,
         });
       }
       return { eventId: finalEventId, timestamp };
@@ -1078,13 +1079,27 @@ export class ModuleRuntimeController {
   handleModuleWsEvent(eventType: string, payload: Record<string, unknown>): void {
     if (eventType === "module.updated") {
       void this.refreshModules();
+      let eventPayload: Record<string, unknown>;
+      try {
+        eventPayload = snapshotEventPayload(payload);
+      } catch {
+        console.warn("Ignoring unsupported module update payload");
+        return;
+      }
       this.bus.publish({
         topic: "core.module.updated",
         sourceModule: "core",
         timestamp: Math.floor(Date.now() / 1000),
-        payload,
+        payload: eventPayload,
       });
     } else if (eventType === "module.event") {
+      let eventPayload: Record<string, unknown>;
+      try {
+        eventPayload = snapshotEventPayload((payload.payload as Record<string, unknown>) ?? {});
+      } catch {
+        console.warn("Ignoring unsupported module event payload");
+        return;
+      }
       const eventId = typeof payload.event_id === "string" && payload.event_id ? payload.event_id : undefined;
       if (eventId && !this.deduper.mark(eventId)) {
         return;
@@ -1097,7 +1112,7 @@ export class ModuleRuntimeController {
         audience: typeof payload.audience === "string" ? payload.audience : undefined,
         channelId: typeof payload.channel_id === "string" ? payload.channel_id : undefined,
         timestamp: Number(payload.timestamp || Math.floor(Date.now() / 1000)),
-        payload: (payload.payload as Record<string, unknown>) || {},
+        payload: eventPayload,
       });
     }
   }

@@ -179,6 +179,55 @@ describe("PR 4 Modular Runtime, Lifecycle, Storage, EventBus, and Architecture B
     expect(received).toHaveLength(2);
   });
 
+  it("snapshots supported event data before transport and preserves server acknowledgment ordering", async () => {
+    const bus = new ModuleEventBus();
+    const received: Record<string, unknown>[] = [];
+    const state = makeModule("community.snapshot");
+    let acknowledge!: (value: { eventId: string }) => void;
+    const transport: CoreAPITransport = {
+      invokeAction: vi.fn(async () => ({})),
+      emitEvent: vi.fn(() => new Promise<{ eventId: string }>((resolve) => { acknowledge = resolve; })),
+      kvGet: vi.fn(async () => null),
+      kvSet: vi.fn(async () => ({ module_id: state.module_id, scope: "me", key: "k", value: 1 })),
+      kvDelete: vi.fn(async () => {}),
+    };
+    const api = createScopedCoreAPI(() => state, bus, transport, makeMemoryStorage());
+    bus.subscribe("listener", "mod.community.snapshot.*", ({ payload }) => received.push(payload));
+    class Draft { title = "Notes"; }
+    await expect(api.emit("mod.community.snapshot.ready", { draft: new Draft() })).rejects.toThrow(TypeError);
+    expect(transport.emitEvent).not.toHaveBeenCalled();
+    expect(received).toHaveLength(0);
+    const payload = { draft: { title: "Notes" } };
+    const pending = api.emit("mod.community.snapshot.ready", payload, { eventId: "snapshot-1" });
+    expect(transport.emitEvent).toHaveBeenCalledTimes(1);
+    expect(received).toHaveLength(0);
+    payload.draft.title = "Updated notes";
+    expect(transport.emitEvent).toHaveBeenCalledWith(state.module_id, "mod.community.snapshot.ready",
+      { draft: { title: "Notes" } }, expect.objectContaining({ eventId: "snapshot-1" }));
+    acknowledge({ eventId: "snapshot-1" });
+    await expect(pending).resolves.toMatchObject({ eventId: "snapshot-1" });
+    expect(received).toEqual([{ draft: { title: "Notes" } }]);
+  });
+
+  it("validates incoming event records before delivery and deduplication", () => {
+    const ctrl = new ModuleRuntimeController(vi.fn(async () => ({})));
+    const received: Record<string, unknown>[] = [];
+    const unsubscribe = ctrl.bus.subscribe("observer", "mod.community.notes.*", ({ payload }) => received.push(payload));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const event = { event_id: "notes-1", module_id: "community.notes", topic: "mod.community.notes.changed" };
+    try {
+      ctrl.handleModuleWsEvent("module.event", { ...event, payload: ["Notes"] });
+      expect(received).toHaveLength(0);
+      expect(warn).toHaveBeenCalledTimes(1);
+      ctrl.handleModuleWsEvent("module.event", { ...event, payload: { title: "Notes" } });
+      ctrl.handleModuleWsEvent("module.event", { ...event, payload: { title: "Notes" } });
+      expect(received).toEqual([{ title: "Notes" }]);
+    } finally {
+      unsubscribe();
+      warn.mockRestore();
+    }
+  });
+
   it("HC-37 & HC-38: tri-state fail-closed registry and explicit adapter lifecycle with rollback, disable-while-activating, and cleanup", async () => {
     let failFetch = true;
     let activateMode: "throw" | "hang" | "ok" = "throw";

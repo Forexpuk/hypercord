@@ -1,5 +1,7 @@
 # Changelog
 
+Compatibility and performance maintenance: [EventBus typed-nil slice preservation and history snapshot lock scope](changelogs/2026-12-12-eventbus-typed-nil-compatibility.md) (no product release).
+
 Documentation maintenance: [Centralise legal documents and licence sources](changelogs/2026-12-13-legal-directory-consolidation.md).
 Security maintenance: [Revoke SFU peers independently of the voice roster](changelogs/2026-12-13-sfu-peer-revocation.md) (no product release).
 Security maintenance: [Enforce MCP channel grants at mutation boundaries](changelogs/2026-12-13-mcp-channel-grant-enforcement.md).
