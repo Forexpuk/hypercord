@@ -67,6 +67,11 @@ case "${1:-}" in
       [[ "$FAKE_PULL_FAIL" != true ]] || exit 1
       exit 0
     fi
+    if [[ "$args" == *" run --rm --no-deps -T --pull never server /app/hypercord-server --migrate-only "* ]]; then
+      touch "$state/migrate-only-ran"
+      [[ "${FAKE_MIGRATE_FAIL:-false}" != true ]] || exit 1
+      exit 0
+    fi
     if [[ "$args" == *" stop server "* ]]; then
       touch "$state/server-stopped"
       rm -f "$state/server-running"
@@ -175,7 +180,7 @@ DOCKER
 }
 
 run_deploy() {
-  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" actor="${12:-hypercord-test-actor}" pull_fail="${13:-false}" new_guard_version="${14:-2}" previous_guard_version="${15:-2}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" actor="${12:-hypercord-test-actor}" pull_fail="${13:-false}" new_guard_version="${14:-2}" previous_guard_version="${15:-2}" migrate_fail="${16:-false}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   local docker_bin
   docker_bin="$(make_fake_docker)"
   printf 'synthetic-ghcr-token\n' | \
@@ -196,6 +201,7 @@ run_deploy() {
     FAKE_NEW_GUARD_VERSION="$new_guard_version" \
     FAKE_PREVIOUS_GUARD_VERSION="$previous_guard_version" \
     FAKE_PULL_FAIL="$pull_fail" \
+    FAKE_MIGRATE_FAIL="$migrate_fail" \
     FAKE_VOLUME_EXISTS="$volume_exists" \
     FAKE_VOLUME_LIST="$volume_list" \
     FAKE_VOLUME_LIST_FAIL="$volume_list_fail" \
@@ -224,6 +230,34 @@ if grep -q 'synthetic-ghcr-token' "$state/commands.log"; then
 fi
 [[ "$(stat -c %a "$app/deploy/image.env")" == '600' ]] || fail 'image.env must be owner-readable only'
 grep -Fq 'alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2' "$state/commands.log" || fail 'backup container did not use the pinned utility image'
+grep -Fq 'run --rm --no-deps -T --pull never server /app/hypercord-server --migrate-only' "$state/commands.log" || fail 'existing data volume did not receive an offline migration pass'
+backup_line="$(grep -n 'run --rm --pull=missing' "$state/commands.log" | head -1 | cut -d: -f1)"
+migrate_line="$(grep -n 'server /app/hypercord-server --migrate-only' "$state/commands.log" | head -1 | cut -d: -f1)"
+start_line="$(grep -n 'up -d --no-deps server' "$state/commands.log" | head -1 | cut -d: -f1)"
+(( backup_line < migrate_line && migrate_line < start_line )) || fail 'offline migration did not run after backup and before server startup'
+
+# Offline migration failure aborts before the new server starts and restores the previous image.
+app="$(make_fixture migration-failure)"
+state="$TMP/migration-failure-state"
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb false hypercord-test-actor false 2 2 true; then
+  fail 'offline migration failure unexpectedly succeeded'
+else
+  result=$?
+fi
+assert_eq "$result" '1' 'offline migration failure must fail the deployment job'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'offline migration failure did not restore the previous image reference'
+[[ -f "$state/migrate-only-ran" ]] || fail 'offline migration command was not invoked'
+rollback_starts="$(grep -c 'up -d --no-deps' "$state/commands.log")"
+assert_eq "$rollback_starts" '1' 'offline migration failure should restart the previous image exactly once'
+[[ ! -f "$state/server-stopped" ]] || fail 'previous server remained stopped after offline migration failure'
+
+# A fresh deployment with no existing data volume lets the server perform its initial migrations.
+app="$(make_fixture fresh-volume)"
+state="$TMP/fresh-volume-state"
+if run_deploy "$app" "$state" healthy false false "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 false sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb false hypercord-test-actor false 2 2 false; then :; else fail 'fresh-volume deployment failed'; fi
+if grep -q 'server /app/hypercord-server --migrate-only' "$state/commands.log"; then
+  fail 'fresh empty volume unexpectedly ran the offline legacy-data migration'
+fi
 
 # A new image without the generation-bound database guard is rejected before downtime.
 app="$(make_fixture missing-new-bundle-cas-guard)"

@@ -255,23 +255,3 @@ func matchTOTPLoginStep(secret, code string, now time.Time) (int64, bool) {
 	}
 	return matchedStep, matchedStep >= 0
 }
-
-func tempTOTPCodeCollidesWithTOTP(secret, code string, issuedAt, expiresAt int64) bool {
-	if secret == "" || len(code) != 6 || issuedAt <= 0 || expiresAt < issuedAt {
-		return false
-	}
-	// At any instant in the reset-code lifetime, the TOTP verifier accepts
-	// currentStep-1 through currentStep+1. Check the union of those windows.
-	firstStep := issuedAt/30 - 1
-	if firstStep < 0 {
-		firstStep = 0
-	}
-	lastStep := expiresAt/30 + 1
-	for step := firstStep; step <= lastStep; step++ {
-		expected, err := totp.CodeAt(secret, time.Unix(step*30, 0))
-		if err == nil && subtle.ConstantTimeCompare([]byte(expected), []byte(code)) == 1 {
-			return true
-		}
-	}
-	return false
-}

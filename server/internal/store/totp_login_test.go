@@ -10,112 +10,6 @@ import (
 	"hypercord/server/internal/totp"
 )
 
-func TestCompleteTOTPLoginConsumesCollidingResetCodeAndTOTPAtomically(t *testing.T) {
-	st, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	seedTempTotpUser(t, st, "u-collision", "collision-user", false, false)
-
-	now := time.Now().UTC().Truncate(time.Second)
-	secret, err := totp.GenerateSecret()
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, err := totp.CodeAt(secret, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 0, totp_last_step = 0, totp_reset_required = 1, temp_totp_code = ?, temp_totp_expires_at = ? WHERE user_id = ?`, secret, code, now.Unix()+900, "u-collision"); err != nil {
-		t.Fatal(err)
-	}
-
-	result, err := st.completeTOTPLoginWithClock(
-		"u-collision", code, "", "collision-token-1",
-		Device{DeviceID: "dev-u-collision", UserID: "u-collision", DeviceName: "test"},
-		time.Hour, false, true, func() time.Time { return now },
-	)
-	if err != nil || result.UsedTemp || !result.UsedTOTP || result.TOTPReplay || result.ExpiresAt != now.Unix()+int64(time.Hour/time.Second) {
-		t.Fatalf("colliding reset/TOTP login = %+v, err=%v", result, err)
-	}
-	var lastStep int64
-	var tempCode string
-	var verified int
-	if err := st.DB.QueryRow(`SELECT totp_last_step, temp_totp_code, totp_verified FROM users WHERE user_id = ?`, "u-collision").Scan(&lastStep, &tempCode, &verified); err != nil {
-		t.Fatal(err)
-	}
-	matchedStep, ok := matchTOTPLoginStep(secret, code, now)
-	if !ok || lastStep != matchedStep || tempCode != "" || verified != 1 {
-		t.Fatalf("atomic credential state lastStep=%d temp=%q verified=%d matched=%d ok=%v", lastStep, tempCode, verified, matchedStep, ok)
-	}
-
-	replay, err := st.completeTOTPLoginWithClock(
-		"u-collision", code, "", "collision-token-2",
-		Device{DeviceID: "dev-u-collision", UserID: "u-collision", DeviceName: "test"},
-		time.Hour, true, false, func() time.Time { return now },
-	)
-	if err != nil || !replay.TOTPReplay || replay.ExpiresAt != 0 {
-		t.Fatalf("second use of colliding credential = %+v, err=%v; want replay rejection", replay, err)
-	}
-	var sessions int
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE token_hash LIKE 'collision-token-%'`).Scan(&sessions); err != nil || sessions != 1 {
-		t.Fatalf("collision created %d sessions, err=%v; want exactly one", sessions, err)
-	}
-}
-
-func TestCompleteTOTPLoginRejectsLegacyMixedVersionReplay(t *testing.T) {
-	st, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	seedTempTotpUser(t, st, "u-rolling", "rolling-user", false, false)
-
-	issuedAt := time.Unix(1_800_000_000, 0).UTC()
-	secret, err := totp.GenerateSecret()
-	if err != nil {
-		t.Fatal(err)
-	}
-	code, err := totp.CodeAt(secret, issuedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec("UPDATE users SET totp_secret = ?, totp_verified = 1, totp_last_step = 0, totp_reset_required = 1, temp_totp_code = ?, temp_totp_expires_at = ? WHERE user_id = ?", secret, code, issuedAt.Unix()+900, "u-rolling"); err != nil {
-		t.Fatal(err)
-	}
-	oldStep, ok := matchTOTPLoginStep(secret, code, issuedAt)
-	if !ok {
-		t.Fatal("test code did not match the issued TOTP window")
-	}
-	// Simulate an older server consuming only the TOTP step while leaving the
-	// colliding temporary reset code in the users row.
-	if err := st.ConsumeTOTPStep("u-rolling", oldStep); err != nil {
-		t.Fatalf("simulate old server TOTP consumption: %v", err)
-	}
-
-	later := issuedAt.Add(10 * time.Minute) // the TOTP step is now outside +/-1, but reset code remains valid.
-	result, err := st.completeTOTPLoginWithClock(
-		"u-rolling", code, "", "rolling-token-1",
-		Device{DeviceID: "dev-u-rolling", UserID: "u-rolling", DeviceName: "test"},
-		time.Hour, true, false, func() time.Time { return later },
-	)
-	if err != nil || result.UsedTemp || !result.TOTPReplay || result.ExpiresAt != 0 {
-		t.Fatalf("mixed-version replay result = %+v, err=%v; want consumed reset code and rejected login", result, err)
-	}
-	var tempCode string
-	var sessions int
-	if err := st.DB.QueryRow(`SELECT temp_totp_code FROM users WHERE user_id = ?`, "u-rolling").Scan(&tempCode); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE token_hash LIKE 'rolling-token-%'`).Scan(&sessions); err != nil {
-		t.Fatal(err)
-	}
-	if tempCode != "" || sessions != 0 {
-		t.Fatalf("mixed-version replay left temp=%q and sessions=%d; want consumed temp and no session", tempCode, sessions)
-	}
-}
-
 func TestCompleteTOTPLoginMatchesWindowOnlyAfterWriteLock(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {
@@ -207,7 +101,7 @@ func TestCompleteTOTPLoginMatchesWindowOnlyAfterWriteLock(t *testing.T) {
 	}
 }
 
-func TestCompleteTOTPLoginRejectsConsumedFutureStepAfterClockRollback(t *testing.T) {
+func TestCompleteTOTPLoginRejectsConsumedStepAfterClockRollback(t *testing.T) {
 	st, err := Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -215,28 +109,40 @@ func TestCompleteTOTPLoginRejectsConsumedFutureStepAfterClockRollback(t *testing
 	defer st.Close()
 	seedTempTotpUser(t, st, "u-clock-rollback", "clock-rollback-user", false, false)
 
-	later := time.Unix(1_800_000_600, 0).UTC()
-	futureStep := later.Unix()/30 + 2
-	secret, err := totp.GenerateSecret()
-	if err != nil {
+	now := time.Now().UTC().Truncate(30 * time.Second).Add(15 * time.Second)
+	step := now.Unix() / 30
+	var secret, code string
+	for {
+		secret, err = totp.GenerateSecret()
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, err = totp.CodeAt(secret, time.Unix(step*30, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		previous, previousErr := totp.CodeAt(secret, time.Unix((step-1)*30, 0))
+		next, nextErr := totp.CodeAt(secret, time.Unix((step+1)*30, 0))
+		if previousErr != nil || nextErr != nil {
+			t.Fatalf("generate adjacent TOTP values: previous=%v next=%v", previousErr, nextErr)
+		}
+		if code != previous && code != next {
+			break
+		}
+	}
+	if _, err := st.DB.Exec(`UPDATE users SET totp_secret = ?, totp_verified = 1, totp_last_step = ? WHERE user_id = ?`, secret, step, "u-clock-rollback"); err != nil {
 		t.Fatal(err)
 	}
-	code, err := totp.CodeAt(secret, time.Unix(futureStep*30, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.DB.Exec("UPDATE users SET totp_secret = ?, totp_verified = 1, totp_last_step = ?, totp_reset_required = 1, temp_totp_code = ?, temp_totp_expires_at = ? WHERE user_id = ?", secret, futureStep, code, later.Unix()+900, "u-clock-rollback"); err != nil {
-		t.Fatal(err)
-	}
-	// The database records a future step consumed before the host clock moved
-	// backwards. The matching reset code must not turn that replay into a login.
+
+	// The host clock moved back by one step, but this code's step was already
+	// consumed. It remains inside the verifier's +/-1 window and must be rejected.
 	result, err := st.completeTOTPLoginWithClock(
 		"u-clock-rollback", code, "", "clock-rollback-token",
-		Device{DeviceID: "dev-clock-rollback-new", UserID: "u-clock-rollback", DeviceName: "test"},
-		time.Hour, true, false, func() time.Time { return later.Add(-2 * time.Minute) },
+		Device{DeviceID: "dev-clock-rollback", UserID: "u-clock-rollback", DeviceName: "test"},
+		time.Hour, true, false, func() time.Time { return now.Add(-30 * time.Second) },
 	)
-	if err != nil || result.UsedTemp || !result.TOTPReplay || result.ExpiresAt != 0 {
-		t.Fatalf("clock rollback result = %+v, err=%v; want consumed temp code and replay rejection", result, err)
+	if err != nil || !result.TOTPReplay || result.UsedTOTP || result.ExpiresAt != 0 {
+		t.Fatalf("clock rollback result = %+v, err=%v; want consumed-step replay rejection", result, err)
 	}
 	var sessions int
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE token_hash = ?`, "clock-rollback-token").Scan(&sessions); err != nil || sessions != 0 {
@@ -252,14 +158,14 @@ func TestCompleteTOTPLoginRollsBackCredentialsWhenSessionCreationFails(t *testin
 	defer st.Close()
 	seedTempTotpUser(t, st, "u-session-failure", "session-failure-user", false, false)
 	now := time.Now().UTC().Truncate(time.Second)
-	if err := st.SetTempTotpCodeWithExpiry("u-session-failure", "112233", now.Unix()+600); err != nil {
+	if err := st.SetTempTotpCodeWithExpiry("u-session-failure", "11223344", now.Unix()+600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.DB.Exec(`CREATE TRIGGER fail_totp_session BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'forced session failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = st.completeTOTPLoginWithClock(
-		"u-session-failure", "112233", "", "session-failure-token",
+		"u-session-failure", "11223344", "", "session-failure-token",
 		Device{DeviceID: "dev-session-failure-new", UserID: "u-session-failure", DeviceName: "new device"},
 		time.Hour, false, true, func() time.Time { return now },
 	)
@@ -280,7 +186,7 @@ func TestCompleteTOTPLoginRollsBackCredentialsWhenSessionCreationFails(t *testin
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE token_hash = ?`, "session-failure-token").Scan(&sessionCount); err != nil {
 		t.Fatal(err)
 	}
-	if tempCode != "112233" || newDeviceCount != 0 || deviceName != "" || sessionCount != 0 {
+	if tempCode != "11223344" || newDeviceCount != 0 || deviceName != "" || sessionCount != 0 {
 		t.Fatalf("failed session creation partially committed: temp=%q newDevices=%d oldDeviceName=%q sessions=%d", tempCode, newDeviceCount, deviceName, sessionCount)
 	}
 }
@@ -336,11 +242,11 @@ func TestCompleteTOTPLoginDeviceConflictPreservesResetCode(t *testing.T) {
 	seedTempTotpUser(t, st, "u-device-conflict", "device-conflict-user", false, false)
 	seedTempTotpUser(t, st, "u-other-device-owner", "other-device-owner", false, false)
 	now := time.Now().UTC().Truncate(time.Second)
-	if err := st.SetTempTotpCodeWithExpiry("u-device-conflict", "445566", now.Unix()+600); err != nil {
+	if err := st.SetTempTotpCodeWithExpiry("u-device-conflict", "44556677", now.Unix()+600); err != nil {
 		t.Fatal(err)
 	}
 	_, err = st.completeTOTPLoginWithClock(
-		"u-device-conflict", "445566", "", "device-conflict-token",
+		"u-device-conflict", "44556677", "", "device-conflict-token",
 		Device{DeviceID: "dev-u-other-device-owner", UserID: "u-device-conflict", DeviceName: "foreign device"},
 		time.Hour, false, true, func() time.Time { return now },
 	)
@@ -355,7 +261,7 @@ func TestCompleteTOTPLoginDeviceConflictPreservesResetCode(t *testing.T) {
 	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE token_hash = ?`, "device-conflict-token").Scan(&sessions); err != nil {
 		t.Fatal(err)
 	}
-	if tempCode != "445566" || sessions != 0 {
+	if tempCode != "44556677" || sessions != 0 {
 		t.Fatalf("device conflict consumed reset code or created session: temp=%q sessions=%d", tempCode, sessions)
 	}
 }
@@ -405,58 +311,19 @@ func TestCompleteTOTPLoginAcceptsEightDigitResetCodeWithTOTPValuePrefix(t *testi
 	if storedCode != "" || storedStep != lastStep {
 		t.Fatalf("reset code changed TOTP state unexpectedly: code=%q lastStep=%d", storedCode, storedStep)
 	}
-}
-
-func TestCompleteTOTPLoginRejectsLegacySixDigitResetCodeWhenTOTPConfigured(t *testing.T) {
-	st, err := Open(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer st.Close()
-	seedTempTotpUser(t, st, "u-legacy-reset", "legacy-reset-user", false, false)
-
-	now := time.Now().UTC().Truncate(time.Second)
-	secret, err := totp.GenerateSecret()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for {
-		collision := false
-		for step := now.Unix()/30 - 1; step <= now.Unix()/30+1; step++ {
-			expected, codeErr := totp.CodeAt(secret, time.Unix(step*30, 0))
-			if codeErr != nil {
-				t.Fatal(codeErr)
-			}
-			if expected == "123456" {
-				collision = true
-				break
-			}
-		}
-		if !collision {
-			break
-		}
-		secret, err = totp.GenerateSecret()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := st.DB.Exec("UPDATE users SET totp_secret = ?, totp_verified = 1, totp_reset_required = 1, temp_totp_code = ?, temp_totp_expires_at = ? WHERE user_id = ?", secret, "123456", now.Unix()+600, "u-legacy-reset"); err != nil {
-		t.Fatal(err)
-	}
-	result, err := st.completeTOTPLoginWithClock(
-		"u-legacy-reset", "123456", "", "legacy-reset-token",
-		Device{DeviceID: "dev-u-legacy-reset", UserID: "u-legacy-reset", DeviceName: "test"},
-		time.Hour, false, false, func() time.Time { return now },
+	replay, err := st.completeTOTPLoginWithClock(
+		"u-eight-digit-reset", resetCode, "", "eight-digit-reset-token-replay",
+		Device{DeviceID: "dev-u-eight-digit-reset-replay", UserID: "u-eight-digit-reset", DeviceName: "test"},
+		time.Hour, true, false, func() time.Time { return later },
 	)
-	if err != nil || result.UsedTemp || !result.TOTPReplay || result.ExpiresAt != 0 {
-		t.Fatalf("legacy six-digit reset code = %+v, err=%v; want fail-closed invalidation", result, err)
+	if err != nil || replay.UsedTemp || replay.UsedTOTP || replay.ExpiresAt != 0 {
+		t.Fatalf("replayed eight-digit reset code = %+v, err=%v; want no credential accepted", replay, err)
 	}
-	var storedCode string
-	if err := st.DB.QueryRow("SELECT temp_totp_code FROM users WHERE user_id = ?", "u-legacy-reset").Scan(&storedCode); err != nil || storedCode != "" {
-		t.Fatalf("legacy reset code remained stored: code=%q err=%v", storedCode, err)
+	var sessionCount int
+	if err := st.DB.QueryRow(`SELECT COUNT(*) FROM sessions WHERE user_id = ?`, "u-eight-digit-reset").Scan(&sessionCount); err != nil {
+		t.Fatal(err)
 	}
-	var sessions int
-	if err := st.DB.QueryRow("SELECT COUNT(*) FROM sessions WHERE token_hash = ?", "legacy-reset-token").Scan(&sessions); err != nil || sessions != 0 {
-		t.Fatalf("legacy reset code created %d sessions, err=%v; want 0", sessions, err)
+	if sessionCount != 1 {
+		t.Fatalf("first reset-code use plus replay created %d sessions, want exactly 1", sessionCount)
 	}
 }

@@ -299,6 +299,13 @@ image_env_changed=1
 write_image_env "$new_image"
 COMPOSE_IMAGE_ENV="$PENDING_IMAGE_ENV"
 
+if [[ "$volume_exists" == true ]]; then
+  log 'Applying database migrations offline before starting the new server.'
+  # The old server is stopped and the verified data backup is complete. Run
+  # the new image's startup migrations without opening any application listener.
+  compose run --rm --no-deps -T --pull never server /app/hypercord-server --migrate-only
+fi
+
 log "Starting $new_image."
 # Mark the service as potentially changed before invoking Compose: a failed `up` can
 # still have created or partially replaced a container and must trigger rollback.

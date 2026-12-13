@@ -109,7 +109,7 @@ func TestTempTotpResetHTTPExpiryAndConcurrency(t *testing.T) {
 	}
 }
 
-func TestTempTotpResetCodeAndTOTPCodeCollisionIsSingleUse(t *testing.T) {
+func TestTempTotpResetCodeWithTOTPValuePrefixIsSingleUse(t *testing.T) {
 	srv, h := newTestServer(t, 4)
 	memberToken := createTestSession(t, srv, "totp-collision-member", "member")
 	memberID, _, err := srv.store.ValidateSession(auth.HashString(memberToken), time.Now().Unix())
@@ -121,16 +121,20 @@ func TestTempTotpResetCodeAndTOTPCodeCollisionIsSingleUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(30 * time.Second).Add(15 * time.Second)
-	code, err := totp.CodeAt(secret, now)
+	totpCode, err := totp.CodeAt(secret, now)
 	if err != nil {
 		t.Fatal(err)
+	}
+	resetCode := totpCode + "42"
+	if len(resetCode) != 8 {
+		t.Fatalf("reset code length=%d, want 8", len(resetCode))
 	}
 	if _, err := srv.store.DB.Exec(
 		`UPDATE users
 		 SET totp_secret = ?, totp_verified = 1, totp_last_step = 0,
 		     totp_reset_required = 1, temp_totp_code = ?, temp_totp_expires_at = ?
 		 WHERE user_id = ?`,
-		secret, code, now.Unix()+120, memberID,
+		secret, resetCode, now.Unix()+120, memberID,
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +142,7 @@ func TestTempTotpResetCodeAndTOTPCodeCollisionIsSingleUse(t *testing.T) {
 	first := doJSON(t, h, http.MethodPost, "/api/auth/login-totp", "", map[string]any{
 		"username":  "totp-collision-member",
 		"device_id": uuid.NewString(),
-		"code":      code,
+		"code":      resetCode,
 	})
 	if first.Code != http.StatusOK {
 		t.Fatalf("first TOTP/reset-code collision login status=%d, want 200 (%s)", first.Code, first.Body.String())
@@ -147,10 +151,28 @@ func TestTempTotpResetCodeAndTOTPCodeCollisionIsSingleUse(t *testing.T) {
 	second := doJSON(t, h, http.MethodPost, "/api/auth/login-totp", "", map[string]any{
 		"username":  "totp-collision-member",
 		"device_id": uuid.NewString(),
-		"code":      code,
+		"code":      resetCode,
 	})
 	if second.Code != http.StatusUnauthorized {
-		t.Fatalf("second TOTP/reset-code collision login status=%d, want 401 (%s)", second.Code, second.Body.String())
+		t.Fatalf("second eight-digit reset-code login status=%d, want 401 (%s)", second.Code, second.Body.String())
+	}
+	// The reset credential must not consume the authenticator's six-digit TOTP
+	// step. The authenticator code remains an independent, single-use factor.
+	totpLogin := doJSON(t, h, http.MethodPost, "/api/auth/login-totp", "", map[string]any{
+		"username":  "totp-collision-member",
+		"device_id": uuid.NewString(),
+		"code":      totpCode,
+	})
+	if totpLogin.Code != http.StatusOK {
+		t.Fatalf("independent six-digit TOTP login status=%d, want 200 (%s)", totpLogin.Code, totpLogin.Body.String())
+	}
+	totpReplay := doJSON(t, h, http.MethodPost, "/api/auth/login-totp", "", map[string]any{
+		"username":  "totp-collision-member",
+		"device_id": uuid.NewString(),
+		"code":      totpCode,
+	})
+	if totpReplay.Code != http.StatusUnauthorized {
+		t.Fatalf("replayed six-digit TOTP login status=%d, want 401 (%s)", totpReplay.Code, totpReplay.Body.String())
 	}
 }
 
@@ -161,12 +183,12 @@ func TestVerifyTOTPTemporaryCodeMarksAccountVerifiedAndCreatesSession(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.store.SetTempTotpCode(memberID, "765432"); err != nil {
+	if err := srv.store.SetTempTotpCode(memberID, "76543210"); err != nil {
 		t.Fatal(err)
 	}
 	deviceID := uuid.NewString()
 	response := doJSON(t, h, http.MethodPost, "/api/auth/verify-totp", "", map[string]any{
-		"username": "totp-verify-member", "device_id": deviceID, "code": "765432",
+		"username": "totp-verify-member", "device_id": deviceID, "code": "76543210",
 	})
 	if response.Code != http.StatusOK {
 		t.Fatalf("verify TOTP temporary code status=%d body=%s", response.Code, response.Body.String())

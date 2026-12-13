@@ -367,7 +367,7 @@ export function OnboardingView({
                   <input
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
-                    placeholder="6 цифр, 8 цифр или recovery-код"
+                    placeholder="6 цифр, 8 цифр или код восстановления"
                     autoComplete="one-time-code"
                   />
                 </label>

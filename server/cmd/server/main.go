@@ -29,6 +29,24 @@ func main() {
 	loadDotEnv(".env")
 	loadDotEnv(filepath.Join("..", ".env"))
 
+	if len(os.Args) > 1 && os.Args[1] == "--migrate-only" {
+		if len(os.Args) != 2 {
+			fmt.Fprintln(os.Stderr, "--migrate-only does not accept additional arguments")
+			os.Exit(2)
+		}
+		cfg, err := config.LoadValidated()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "load migration configuration:", err)
+			os.Exit(1)
+		}
+		if err := runMigrationsOnly(cfg.DataDir); err != nil {
+			fmt.Fprintln(os.Stderr, "offline database migration failed:", err)
+			os.Exit(1)
+		}
+		fmt.Fprintln(os.Stdout, "offline database migrations completed")
+		return
+	}
+
 	if len(os.Args) > 1 && os.Args[1] == "--invalidate-bundle-revisions-after-restore" {
 		if len(os.Args) != 2 {
 			fmt.Fprintln(os.Stderr, "usage: hypercord-server --invalidate-bundle-revisions-after-restore")
@@ -324,4 +342,29 @@ func loadDotEnv(path string) {
 			_ = os.Setenv(k, v)
 		}
 	}
+}
+
+// runMigrationsOnly opens the configured data store, applies all startup
+// migrations, and closes it without starting HTTP, WebSocket, push, or MCP
+// listeners. Production deployment runs this while the application is offline.
+func runMigrationsOnly(dataDir string) error {
+	if strings.TrimSpace(dataDir) == "" {
+		return fmt.Errorf("DATA_DIR is required")
+	}
+	dbPath := filepath.Join(dataDir, "hypercord.db")
+	info, err := os.Lstat(dbPath)
+	if err != nil {
+		return fmt.Errorf("inspect existing database: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("existing database must be a regular file")
+	}
+	st, err := store.Open(dataDir)
+	if err != nil {
+		return fmt.Errorf("open store and apply migrations: %w", err)
+	}
+	if err := st.Close(); err != nil {
+		return fmt.Errorf("close migrated store: %w", err)
+	}
+	return nil
 }

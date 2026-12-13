@@ -36,6 +36,7 @@ import type { ClientSettings } from "@/components/SettingsModal";
 import type { BoardStroke } from "@/components/WhiteboardModal";
 import { VideoTile } from "@/components/call/MediaTiles";
 import { TotpResetSetupModal } from "@/components/auth/TotpResetSetupModal";
+import { isTotpResetPromptForSession } from "@/lib/totp-reset";
 import { ServerMonitorModal, type TelemetryPoint } from "@/components/ServerMonitorModal";
 import { TemplateWorkspace } from "@/components/template/TemplateWorkspace";
 import { BUILTIN_MODULE_IDS, useModules } from "@/modules/registry";
@@ -1119,15 +1120,18 @@ export default function HyperCordPage() {
         </div>
       )}
 
-      {auth.totpResetPrompt && (
-        <TotpResetSetupModal
-          apiBase=""
-          token={session.token}
-          initialSecret={auth.totpResetPrompt.secret}
-          initialUri={auth.totpResetPrompt.uri}
-          onDone={() => auth.setTotpResetPrompt(null)}
-        />
-      )}
+      {isTotpResetPromptForSession(auth.totpResetPrompt, session) && (
+          <TotpResetSetupModal
+            key={`${session.userId}:${session.token}`}
+            apiFetch={auth.apiFetch}
+            token={session.token}
+            onDone={() => {
+              if (auth.sessionRef.current?.token === session.token && auth.sessionRef.current?.userId === session.userId) {
+                auth.setTotpResetPrompt(null);
+              }
+            }}
+          />
+        )}
 
       {cipherEmojis && (
         <div

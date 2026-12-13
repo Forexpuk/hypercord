@@ -185,3 +185,44 @@ func TestCleanupInterruptedChunkStagingPreservesUnrelatedArtifacts(t *testing.T)
 		t.Fatal(err)
 	}
 }
+
+func TestRunMigrationsOnlyInstallsTOTPResetCodePolicy(t *testing.T) {
+	dataDir := t.TempDir()
+	st, err := store.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := runMigrationsOnly(dataDir); err != nil {
+		t.Fatalf("runMigrationsOnly() error = %v", err)
+	}
+	st, err = store.Open(dataDir)
+	if err != nil {
+		t.Fatalf("reopen migrated store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	var guardCount int
+	if err := st.DB.QueryRow(`
+		SELECT COUNT(*) FROM sqlite_master
+		WHERE type = 'trigger'
+		  AND name IN ('enforce_temp_totp_reset_code_update', 'enforce_temp_totp_reset_code_insert')
+	`).Scan(&guardCount); err != nil {
+		t.Fatalf("query TOTP reset-code policy triggers: %v", err)
+	}
+	if guardCount != 2 {
+		t.Fatalf("TOTP reset-code policy trigger count = %d, want 2", guardCount)
+	}
+}
+
+func TestRunMigrationsOnlyRequiresExistingDatabase(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := runMigrationsOnly(dataDir); err == nil {
+		t.Fatal("migrate-only accepted a missing database")
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "hypercord.db")); !os.IsNotExist(err) {
+		t.Fatalf("migrate-only created or unexpectedly found a database: stat error=%v", err)
+	}
+}

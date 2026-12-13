@@ -1,47 +1,40 @@
 # Temporary TOTP reset code single-use
 
-- Consume the temporary reset code, matching TOTP step or recovery code, device upsert and session creation in one `BEGIN IMMEDIATE` transaction. If device/session persistence fails, the transaction rolls back and the one-time credential remains available.
-- Read the current TOTP secret and replay watermark only after acquiring the SQLite writer lock. Compute the accepted `currentStep ± 1` window from one post-lock timestamp; clock changes while waiting for the lock cannot widen the accepted window.
-- Generate uniformly random eight-digit numeric administrator reset codes. Authenticator TOTP remains six digits, so the two credential namespaces cannot collide, including during mixed-version server rollouts.
-- Eight-digit codes are disjoint from six-digit authenticator TOTP. However, mixed-version authentication is not safe: old HTTP/MCP issuers can still create six-digit codes, and old login handlers have non-atomic fallback semantics. Stop and drain every pre-change issuer and login handler before routing authentication to the new version.
-- New handlers treat any remaining six-digit reset value as legacy, never as an independent reset credential: it is consumed only when the submitted value independently authenticates a fresh TOTP step; otherwise it is invalidated and the administrator must issue a new eight-digit reset code. The rollout procedure expires outstanding six-digit values before enabling new traffic.
-- Keep reset-code consumption, TOTP replay advancement, device upsert and session creation in the same `BEGIN IMMEDIATE` transaction. A replayed six-digit TOTP value cannot create a session or preserve a colliding legacy reset code.
-- Treat user lookup and recovery-code storage failures as service-unavailable errors, not invalid credentials. These infrastructure failures do not consume the authentication failure budget.
-- Preserve the existing six-digit authenticator TOTP and recovery-code formats. The administrator reset-code format changes to eight digits. No schema migration is required; a one-time data cleanup of outstanding six-digit reset codes is required during upgrade.
+## Reason
+
+Six-digit administrator reset codes shared the authenticator TOTP namespace. A legacy issuer could therefore create a reset credential that also authenticated as a TOTP value. Handling that collision with a permanent consumption-event journal would add unnecessary database state and migration complexity: the product already uses independent eight-digit reset codes, so the correct invariant is to enforce that format at the database boundary.
+
+## Changes
+
+- Administrator reset codes remain uniformly random eight-digit decimal values with a 15-minute TTL. Authenticator TOTP remains six digits; recovery-code format is unchanged.
+- `SetTempTotpCodeWithExpiry` now accepts only eight ASCII digits. The collision-window scan is removed because the two credential formats are disjoint.
+- Store migration `ensureTOTPResetCodePolicy` installs persistent SQLite `BEFORE INSERT` and `BEFORE UPDATE OF temp_totp_code` triggers. It invalidates existing malformed or non-eight-digit reset codes and rejects future legacy six-digit writes, including writes from an older server binary after application rollback.
+- Existing eight-digit reset codes remain valid across the migration. Older login handlers can consume them through the existing temporary-code fallback; old issuers cannot reintroduce six-digit codes.
+- `--migrate-only` applies the normal store migrations and exits without opening application listeners. It refuses to create a missing database.
+- `remote-deploy.sh` now performs: stop old server → create and verify offline data backup → run `--migrate-only` against the existing volume → start and health-check the new image. A migration failure aborts the rollout and invokes the existing application rollback path.
+- The Web reset-enrollment prompt is bound to the exact bearer token and user ID that received `totp_reset_required`. Logout/account changes clear it; stale HTTP 401 responses cannot log out a newer session. The setup modal retries transient setup failures, aborts stale setup requests and ignores late setup/confirmation responses.
+
+## Security impact
+
+- The TOTP and administrator-reset credential namespaces are disjoint by format.
+- A rollback to an older application image does not remove the database trigger. That image cannot issue a new six-digit reset code; it can still consume a valid eight-digit reset code.
+- A backup restored from before this migration must be migrated with the current image before the server is restarted. The supported restore-maintenance command also applies normal store migrations.
 
 ## Verification
 
-- `TMPDIR=/dev/shm go test -p 1 -parallel=1 ./internal/store -run '^(TestCompleteTOTPLogin|TestSetTempTotpCodeRejectsTOTPValuesWithinResetLifetime|TestGenerateTempTotpCodeAvoidsTOTPWindowCollisions|TestTempTotpCodeAtomicConcurrencyAndReplay|TestTempTotpCodeExpirySupersedeAndTargetValidation)$' -count=1 -timeout=180s` — PASS.
-- `TMPDIR=/dev/shm go test ./internal/api -run '^(TestTempTotpResetCodeAndTOTPCodeCollisionIsSingleUse|TestTempTotpResetHTTPExpiryAndConcurrency|TestVerifyTOTPTemporaryCodeMarksAccountVerifiedAndCreatesSession|TestLoginTOTPRecoveryCodeCreatesOneSessionAndConsumesOnce|TestTOTPLoginUserLookupStorageErrorsReturn503WithoutFailurePenalty|TestTOTPRecoveryCodeStorageFailureReturns503WithoutConsumingFailureBudget)$' -count=1 -timeout=180s` — PASS.
-- `TMPDIR=/dev/shm go test -p 1 -parallel=1 ./internal/api -count=1 -timeout=300s` — PASS (59.078s).
-- `TMPDIR=/dev/shm go test -p 1 -parallel=1 ./internal/mcp -count=1 -timeout=300s` — PASS (15.540s); this verifies the MCP tool package after switching its reset-code path to the collision-safe generator.
-- `TMPDIR=/dev/shm go test -p 1 -parallel=1 ./... -count=1 -timeout=900s` — PASS (509.58s; all packages, including API, SFU, WebSocket and MCP) on the candidate merged with current `main`.
 - `go vet ./...` — PASS.
-- `TMPDIR=/dev/shm go test -race -p 1 -parallel=1 ./internal/store ./internal/api -run 'TOTP|Totp' -count=1 -timeout=600s` — PASS (store 12.819s; API 6.855s). Full Go race suite was not run on this final candidate.
-- `gofmt` on all changed Go files and `git diff --check` — PASS.
-- `npm test` — PASS (90 Vitest files, 670 tests; plus 57 Node security tests). The new TOTP UI/helper regressions account for 3 passing tests.
-- `npm run typecheck` — PASS.
-- `npm run build` — PASS (Next.js 16.4.6 production build and static generation).
-- Final hosted CI and Security checks, including Gitleaks/CodeQL/architecture gates, remain mandatory on the updated PR head before merge.
+- Targeted Go race tests for `internal/store`, `internal/api`, and `cmd/server` covering TOTP, reset-code migration, replay, and `--migrate-only` — PASS. The focused API test also verifies that an eight-digit reset code is single-use while the separate six-digit TOTP step remains independently single-use.
+- Go server and MCP binaries build successfully with the current toolchain.
+- Full local `go test -race -timeout=15m ./cmd/... ./internal/... ./pkg/...` — NOT COMPLETE: two existing non-TOTP tests hit their 15-minute package timeout (`TestDeleteMessageRechecksPersistedAuthority` in `internal/store` and `TestAdmittedMCPPinEditRechecksCommitAuthority` in `internal/ws`) while several race-enabled packages ran concurrently. Their timeout stacks were in SQLite WAL fsync during `Store.Open` on the local `/data` filesystem. This is not a full-suite pass; hosted CI must rerun the full suite before merge.
+- `npm ci` and `npm audit --audit-level=high` — PASS; Web TypeScript, unit tests, Next.js production build, and the complete Firefox client-flow E2E suite — PASS. The E2E includes reset-code guidance, retry after setup failure, authenticated setup/confirmation, and prompt isolation across account switches.
+- Deployment mock tests, Bash syntax, pinned ShellCheck, and Compose configuration with the same project-directory and env-file layout used by production — PASS. Tests verify backup → offline migration → server startup ordering, migration-failure rollback, and fresh-volume behavior.
+- Architecture boundary tests — PASS (6/6); scanner reports 48 existing legacy exceptions and zero new or stale edges. Web license tests and collection — PASS (13 browser packages, no missing licence metadata or notice files).
+- `gofmt` and `git diff --check` — PASS.
+- No production deployment or live database restore has been performed.
 
-## Limitations
+## Limitations and operator actions
 
-- This change covers Go TOTP verification/login endpoints and the Web onboarding reset path. It does not change native-client UI, recovery-code format, or WebAuthn/passkey flows.
-- No browser/native-client E2E or production-database restore test was run specifically for TOTP reset; verification is at Store and HTTP API layers.
-
-## Manual actions
-
-- Expire all outstanding six-digit administrator reset codes during the upgrade. Users who still need a reset must receive a fresh eight-digit code through the new administrator flow.
-- Before enabling the new version, stop all old server instances and old HTTP/MCP reset-code issuers, wait for in-flight authentication requests to finish, and keep old handlers out of service. For a single-instance deployment, stop the old server completely before continuing. Do not route login traffic to old and new versions concurrently.
-- With all old issuers stopped and the SQLite database offline, expire outstanding six-digit reset codes once using the installation’s normal offline SQLite maintenance procedure (do not put production paths or secrets in source control):
-
-  ```sql
-  BEGIN IMMEDIATE;
-  UPDATE users
-     SET temp_totp_code = '', temp_totp_expires_at = 0
-   WHERE totp_reset_required = 1
-     AND temp_totp_code GLOB '[0-9][0-9][0-9][0-9][0-9][0-9]';
-  COMMIT;
-  ```
-
-- Start only the new version. If a user still needs a reset, issue a fresh eight-digit code through the new HTTP or MCP administrator flow. Do not roll back to an old version while new-version login traffic is active; a rollback requires the same stop/drain boundary before old handlers are re-enabled.
+- Existing active legacy six-digit reset codes are invalidated; an administrator must issue a new eight-digit code if an account is still waiting for a reset.
+- A rollback to an older image intentionally makes its legacy six-digit reset-code issuer fail closed at the database layer. Do not remove the SQLite format triggers to restore that legacy behavior.
+- If a pre-migration database backup is restored, stop the server, restore the volume, run `--migrate-only` (or `--invalidate-bundle-revisions-after-restore` where required) with a current image, then start the application.
+- Native-client TOTP enrollment UI and recovery-code format are unchanged.

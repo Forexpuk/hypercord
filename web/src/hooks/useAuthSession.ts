@@ -26,7 +26,6 @@ import {
 } from "@/lib/crypto";
 import { generateMLKEM1024Keypair, sealRoomKeyV3ForRecipient, unsealRoomKeyAny } from "@/lib/pqc-crypto";
 import { unlockLoginBundle } from "@/lib/auth-bundle";
-import { fetchTotpResetPrompt } from "@/lib/totp-reset";
 import { persistBundleWithCAS, preservesRoomKeys, shouldInstallBundleRevision } from "@/lib/bundle-cas";
 import {
   pinVerifiedAccountKeyRecord,
@@ -39,6 +38,7 @@ import { isWebAuthnAvailable, parsePasskeyRequestOptions } from "@/lib/webauthn"
 import { clearDecryptedImageCache } from "@/lib/decrypted-image-cache";
 import { clearSessionClientStorage } from "@/lib/session-cleanup";
 import type { SessionData } from "@/lib/app-types";
+import { createTotpResetPrompt, type TotpResetPromptData } from "@/lib/totp-reset";
 
 export interface PendingTotpState {
   username: string;
@@ -51,12 +51,7 @@ export interface PendingTotpState {
   bundle: UserKeyBundle;
 }
 
-export interface TotpResetPromptState {
-  secret: string;
-  uri: string;
-  code: string;
-  error?: string;
-}
+export type TotpResetPromptState = TotpResetPromptData;
 
 function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
@@ -158,6 +153,7 @@ export function useAuthSession({
         onLogoutCleanupRef.current();
         sessionRef.current = null;
         setSession(null);
+        setTotpResetPrompt(null);
       } else if (ev.data?.type === "channel") {
         onChannelFromBroadcastRef.current(String(ev.data.channelId || "general"));
       }
@@ -166,6 +162,13 @@ export function useAuthSession({
   }, []);
 
   const persistSession = useCallback((s: SessionData | null) => {
+    // A reset-enrollment prompt belongs to exactly one authenticated session.
+    // Clear it before switching accounts or logging out; callers may create a
+    // new prompt for the newly committed session immediately afterwards.
+    const previous = sessionRef.current;
+    if (!s || previous?.token !== s.token || previous?.userId !== s.userId) {
+      setTotpResetPrompt(null);
+    }
     // Keep asynchronous writers on the latest committed session snapshot even
     // before React has rendered the corresponding state update.
     sessionRef.current = s;
@@ -199,6 +202,7 @@ export function useAuthSession({
   const apiFetch = useCallback(
     async (path: string, opts: RequestInit = {}, tok?: string) => {
       const token = tok ?? sessionRef.current?.token;
+      const requestToken = token;
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
         ...(opts.headers as Record<string, string>),
@@ -206,7 +210,10 @@ export function useAuthSession({
       if (token) headers["Authorization"] = `Bearer ${token}`;
       const res = await fetch(path, { ...opts, headers });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 401 && sessionRef.current) {
+      // An old in-flight request must not log out a newer account after a
+      // session switch. Only the currently committed bearer token can expire
+      // the active browser session.
+      if (res.status === 401 && requestToken && sessionRef.current?.token === requestToken) {
         persistSession(null);
       }
       if (!res.ok) {
@@ -223,18 +230,6 @@ export function useAuthSession({
     [persistSession],
   );
 
-  const prepareTotpResetPrompt = useCallback(
-    async (token: string) => {
-      try {
-        setTotpResetPrompt(await fetchTotpResetPrompt(apiFetch, token));
-      } catch {
-        // Keep the required setup visible; the modal retries the authenticated
-        // setup request itself if this prefetch failed transiently.
-        setTotpResetPrompt({ secret: "", uri: "", code: "" });
-      }
-    },
-    [apiFetch],
-  );
 
   const persistBundleCAS = useCallback(
     async (base: SessionData, bundle: UserKeyBundle) => {
@@ -620,17 +615,16 @@ export function useAuthSession({
           bundleRevisionGeneration: requireBundleRevisionGeneration(res.bundle_revision_generation),
           bundle: pendingTotp.bundle,
         };
+        const resetPrompt = createTotpResetPrompt(sess, res);
         setPendingTotp(null);
         persistSession(sess);
-        if (res.totp_reset_required) {
-          await prepareTotpResetPrompt(res.session_token);
-        }
+        if (resetPrompt) setTotpResetPrompt(resetPrompt);
       } catch (e) {
         rethrowCaptchaRequired(e);
         setAuthError((e as Error).message);
       }
     },
-    [apiFetch, pendingTotp, persistSession, prepareTotpResetPrompt],
+    [apiFetch, pendingTotp, persistSession],
   );
 
   const handleLogin = useCallback(
@@ -679,7 +673,7 @@ export function useAuthSession({
           }
         }
         const unlocked = await unlockLoginBundle(res, username, encryptionPassword, confirmEncryptionPassword, apiFetch);
-        persistSession({
+        const sess: SessionData = {
           token: res.session_token,
           userId: res.user_id,
           username: res.username,
@@ -690,16 +684,16 @@ export function useAuthSession({
           bundleRevision: unlocked.bundleRevision,
           bundleRevisionGeneration: unlocked.bundleRevisionGeneration,
           bundle: unlocked.bundle,
-        });
-        if (res.totp_reset_required) {
-          await prepareTotpResetPrompt(res.session_token);
-        }
+        };
+        const resetPrompt = createTotpResetPrompt(sess, res);
+        persistSession(sess);
+        if (resetPrompt) setTotpResetPrompt(resetPrompt);
       } catch (e) {
         rethrowCaptchaRequired(e);
         setAuthError((e as Error).message);
       }
     },
-    [apiFetch, getTabDeviceId, persistSession, prepareTotpResetPrompt],
+    [apiFetch, getTabDeviceId, persistSession],
   );
 
   const handleRegisterPqcKey = useCallback(
