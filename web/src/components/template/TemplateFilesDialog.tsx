@@ -106,6 +106,35 @@ export function TemplateFilesDialog({
   const fileListRef = useRef<HTMLDivElement | null>(null);
   const filePickerRef = useRef<HTMLInputElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const modalContentRef = useRef<HTMLElement | null>(null);
+  const compactViewportRef = useRef(false);
+  const [compactViewport, setCompactViewport] = useState(false);
+
+  // The narrow gallery starts in browse mode: don't spend a decrypt request
+  // on the default desktop selection or let its detail pane displace the
+  // grouped list. ResizeObserver follows both viewport changes and the
+  // user's resizable dialog width.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const node = modalContentRef.current;
+    if (!node) return;
+    const update = () => {
+      const next = node.getBoundingClientRect().width <= 520;
+      compactViewportRef.current = next;
+      setCompactViewport(current => current === next ? current : next);
+    };
+    update();
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
+    observer?.observe(node);
+    const media = window.matchMedia("(max-width: 520px)");
+    media.addEventListener("change", update);
+    window.addEventListener("resize", update);
+    return () => {
+      observer?.disconnect();
+      media.removeEventListener("change", update);
+      window.removeEventListener("resize", update);
+    };
+  }, [open]);
 
   // Mark the current opening as initialized only after its filters and
   // selection have been reset. No request may use a previous opening's
@@ -142,7 +171,9 @@ export function TemplateFilesDialog({
 
   useEffect(() => {
     if (!open) return;
-    const timer = setTimeout(() => searchInputRef.current?.focus({ preventScroll: true }), 25);
+    const timer = setTimeout(() => {
+      if (!compactViewportRef.current) searchInputRef.current?.focus({ preventScroll: true });
+    }, 25);
     let alive = true;
     if (onLoadAllFiles) {
       setLoadingFiles(true);
@@ -242,9 +273,10 @@ export function TemplateFilesDialog({
     if (selectedId) {
       const hit = fileMessages.find((m) => m.message_id === selectedId);
       if (hit) return hit;
+      if (compactViewport) return null;
     }
-    return fileMessages[0];
-  }, [fileMessages, selectedId]);
+    return compactViewport ? null : fileMessages[0];
+  }, [fileMessages, selectedId, compactViewport]);
 
   const thumbnailCandidates = useMemo(() => fileGroups.image.filter(m =>
     m !== selectedFile && !allFilesDeleted && !!m.file_blob_id && !deletedBlobIds?.has(m.file_blob_id) &&
@@ -258,7 +290,7 @@ export function TemplateFilesDialog({
   const selectedIsDeleted = Boolean(selectedFile && (allFilesDeleted ||
     (selectedFile.file_blob_id && deletedBlobIds?.has(selectedFile.file_blob_id))));
   useLayoutEffect(() => {
-    if (!openingReady || !selectedFile) {
+    if (!openingReady || !selectedFile || (compactViewportRef.current && !selectedId)) {
       setPreviewState({ messageId: "", status: "idle" });
       return;
     }
@@ -311,7 +343,7 @@ export function TemplateFilesDialog({
         URL.revokeObjectURL(url);
       }
     };
-  }, [openingReady, selectedFile, selectedIsDeleted, onFetchDecryptedFile]);
+  }, [openingReady, selectedFile, selectedId, compactViewport, selectedIsDeleted, onFetchDecryptedFile]);
 
   // Never associate a retired preview with a new filename or source.
   const visiblePreview: typeof previewState = previewState.source === selectedFile && openingReady && !selectedIsDeleted
@@ -325,7 +357,7 @@ export function TemplateFilesDialog({
 
   return (
     <StudioDialog id="files-dialog" open={open} onClose={onClose} labelledBy="files-title">
-      <section className="modal" data-testid="files-drawer">
+      <section ref={modalContentRef} className="modal" data-testid="files-drawer">
         <header className="modal-head">
           <div className="modal-heading">
             <span className="item-icon">
@@ -459,7 +491,9 @@ export function TemplateFilesDialog({
                       const thumbnail=!isDel&&(isSelected?visiblePreview.imageUrl:thumbnailUrls.get(fm));
                       return <div key={fm.message_id} className={`attachment-entry${image?" attachment-image":""}`} data-file-id={fm.message_id}>
                         <button type="button" data-testid="files-list-item" className="attachment-open" aria-pressed={isSelected}
-                          title={fm.file_name} onClick={()=>setSelectedId(fm.message_id)}>
+                          title={fm.file_name} onClick={() => setSelectedId(current =>
+                            compactViewport && current === fm.message_id ? null : fm.message_id
+                          )}>
                           <span className={image?"attachment-thumb":"attachment-glyph"} aria-hidden="true"
                             data-attachment-thumbnail={image?fm.message_id:undefined}>
                             {thumbnail?<img src={thumbnail} alt="" draggable={false}/>:
@@ -489,7 +523,7 @@ export function TemplateFilesDialog({
               </div>
             </section>
 
-            <aside className="sample-file-detail" aria-label={t("dialogs.files.preview.label")} id="file-detail">
+            <aside className={selectedFile ? "sample-file-detail" : "sample-file-detail is-empty"} aria-label={t("dialogs.files.preview.label")} id="file-detail">
               <p className="group-caption">{t("dialogs.files.preview.title")}</p>
               {!selectedFile ? (
                 <div className="file-preview-box">

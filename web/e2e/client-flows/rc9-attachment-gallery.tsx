@@ -7,7 +7,7 @@ import type {ChatMessage,Member} from "../../src/lib/chat-types";
 import {CoreMessageProvider} from "../../src/lib/localization/core-message-context";
 import {createCoreMessageLookup,LEGACY_RUSSIAN} from "../../src/lib/localization/core-messages";
 
-export async function mountRC9AttachmentGallery(auto=false,locale="en") {
+export async function mountRC9AttachmentGallery(auto=false,locale="en",selectedMessageId?:string) {
   const host=document.createElement("section"),style=document.createElement("style");
   const css=await fetch("/signed-widget-test-theme.css");
   if(!css.ok)throw Error("Missing actual stylesheet");
@@ -58,6 +58,7 @@ export async function mountRC9AttachmentGallery(auto=false,locale="en") {
       <TemplateSvgDefs/><div ref={ref} style={{padding:16}}><button id="gallery-trigger" onClick={()=>setOpen(true)}>Files</button></div>
       <TemplateFilesDialog open={open} onClose={()=>setOpen(false)} messages={messages} channels={channels}
         members={members} activeChannelId="room" deletedBlobIds={deleted} authorityScope={scope}
+        initialSelectedMessageId={selectedMessageId}
         onFetchDecryptedFile={selectedFetch} onFetchThumbnail={fetchThumbnail}
         onSaveFileAs={m=>{actions.push("download:"+m.message_id);}} onJumpToMessage={m=>actions.push("jump:"+m.message_id)}
         onUploadFile={async()=>{}}/>

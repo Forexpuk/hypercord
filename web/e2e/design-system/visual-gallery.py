@@ -25,11 +25,11 @@ server=ThreadingHTTPServer(("127.0.0.1",0),partial(Handler,directory=str(dist)))
 thread=Thread(target=server.serve_forever,daemon=True);thread.start()
 url=f"http://127.0.0.1:{server.server_port}/"
 metrics={}
-def open_gallery(page,auto=False):
+def open_gallery(page,auto=False,selected=None):
     page.route("**/*",lambda r:r.continue_() if r.request.url.startswith(url) else r.abort())
     page.goto(url)
     page.wait_for_function("typeof window.mountRC9AttachmentGallery==='function'")
-    page.evaluate("async auto=>{window.gallery=await window.mountRC9AttachmentGallery(auto,'ru')}",auto)
+    page.evaluate("async ([auto,selected])=>{window.gallery=await window.mountRC9AttachmentGallery(auto,'ru',selected)}",[auto,selected])
     page.locator("#gallery-trigger").click()
     page.wait_for_function("document.querySelector('#files-dialog').open")
 def settle(page):
@@ -155,10 +155,20 @@ try:
                     page.wait_for_function("!document.querySelector('.shell').inert")
                     page.evaluate("openFiles()")
                 else:
-                    open_gallery(page,True)
+                    open_gallery(page,True,selected=None)
                     page.wait_for_function("document.querySelector('#file-list .attachment-thumb img')?.naturalWidth===256")
+                    if w <= 520:
+                        assert not page.locator("#file-detail").is_visible(), (w,h,"default mobile preview should be collapsed")
+                        assert page.evaluate("window.gallery.selectedRequests") == [], (w,h,"default mobile preview must not decrypt")
+                        assert page.evaluate("document.activeElement?.id !== 'file-search'"), (w,h,"mobile browse mode must not pop the keyboard")
                 pair[kind]=page.evaluate("""()=>{const q=s=>{const e=document.querySelector('#files-dialog '+s),r=e.getBoundingClientRect(),c=getComputedStyle(e);return {w:r.width,h:r.height,font:c.fontSize,radius:c.borderRadius,ratio:c.aspectRatio}};return Object.fromEntries(['.attachment-group h4','.attachment-thumb','.attachment-name','.attachment-source'].map(s=>[s,q(s)]))}""")
                 page.screenshot(path=str(output/f"{kind}-{w}x{h}-gallery.png"),animations="disabled")
+                if kind=="product" and w <= 520:
+                    page.locator('[data-file-id="document"] .attachment-open').click()
+                    page.wait_for_function("document.querySelector('#file-detail .file-preview-text')?.textContent==='Document fixture'")
+                    assert page.locator("#file-detail").is_visible()
+                    assert page.evaluate("window.gallery.selectedRequests") == ["document"]
+                    page.screenshot(path=str(output/f"product-{w}x{h}-gallery-selected.png"),animations="disabled")
                 if kind=="product":
                     assert len(urls(page))<=6
                     assert page.evaluate("window.gallery.peak()")<=2
@@ -183,6 +193,14 @@ try:
                 assert a[".attachment-thumb"][field]==b[".attachment-thumb"][field],(w,h,field,a,b)
             metrics[f"{w}x{h}"]=pair
             print(f"{w}x{h}: grouped gallery material, thumbnail aspect, actions and keyboard PASS",flush=True)
+        # A file opened from a message carries an explicit selection and
+        # must still show its preview immediately on narrow screens.
+        page=browser.new_page(viewport={"width":390,"height":844})
+        open_gallery(page,True,selected="document")
+        page.wait_for_function("document.querySelector('#file-detail .file-preview-text')?.textContent==='Document fixture'")
+        assert page.locator("#file-detail").is_visible()
+        assert page.evaluate("window.gallery.selectedRequests")==["document"]
+        page.close()
         browser.close()
 finally:
     server.shutdown();server.server_close();thread.join()
