@@ -32,3 +32,14 @@ Revision CAS in the current application is insufficient if an older image can re
 ## Operational requirement
 
 Application-image rollback is supported: the database trigger remains on the persistent volume and blocks legacy bundle/PQC writes. Database restore is a separate operation and must run the one-shot maintenance command from a CAS-aware image before the service is started. The SQL script remains available only as a low-level option for databases whose CAS authorization table is already present; backups that predate the guard must use the CLI so it can repair the schema before invalidation. The future private `hypercord-operations` repository must include this step in its restore workflow and retain evidence of completion.
+
+
+## Verification continuation — 2026-12-13
+
+- Go module: `go test -parallel=1 ./... -count=1 -timeout=360s` and `go vet ./...` passed across all 21 packages. Targeted race-enabled CAS/PQC store and API tests passed.
+- Web: `npm test` passed (86 Vitest files, 643 tests; 57 Node security tests), `npm run typecheck`, `npm run build`, and the license inventory tests passed. `npm audit --audit-level=high` reported zero vulnerabilities. `npm run license:collect` found 13 browser packages and no missing license metadata or notices.
+- Repository policy checks: Python licensing (11), Android notice collection (11), and OCI platform verification (17) tests passed.
+- Android: strict dependency verification, `:app:lintDebug`, `:app:testDebugUnitTest`, and `:app:assembleDebug` passed. Linux: `cargo test --locked` passed (8 unit tests and 1 CLI integration test).
+- Live Firefox + server E2E passed both browser scenarios. The test proxy committed the encrypted-bundle PUT, dropped its HTTP response, then dropped the first authenticated reconciliation GET response; both clients recovered through bounded room-key synchronization retry and installed the committed key before sending. PQC enrollment response-loss recovery also passed. MCP, Kanban, Web protocol, typing-indicator, and modular-chunk E2E passed.
+- `TestWebBrowserSmokeEdgeE2E` was skipped because `msedge.exe` is unavailable on the Linux test host. Windows-native execution remains covered by the Windows CI job, not by this local run.
+- No product version bump or release was produced by this maintenance change.

@@ -104,3 +104,25 @@ The head `c81b59c` incorporates main `7112835` and preserves explicit history re
 The shared Node 240s run signal can abort any in-flight command; the timings and distinct late command locations are consistent with that deadline, not evidence of an individual browser command failure. A new local regression reproduced the indistinguishable global TimeoutError before the fix. Main integration added four real reload logins, each potentially requiring a fresh 30s TOTP period; the Node budget now reserves those four periods (360s total). The Go subprocess allows 420s including the existing 60s cleanup margin; the two sequential subprocesses plus protocol tests have a 16-minute package budget within the unchanged 20-minute job limit. Individual command timeouts, assertions, coverage, TOTP anti-replay behavior, real browser cases, and required gates remain intact. Global timeout diagnostics no longer masquerade as individual request timeouts; credentials remain redacted.
 
 Local checks on the scoped test-only change: new diagnostic regression failed before the patch; all four driver tests and all 57 Node security tests passed afterward. Syntax checks, gofmt, actionlint, git diff --check and uncached default Go race-enabled E2E passed (19.502s; opt-in Firefox not run in that invocation). Product source is unchanged. The exact updated head still requires both hosted live Firefox scenarios and Quality Gate to pass; do not infer their success from the previous local merge resolution or the diagnostic regression. PR remains Draft, and independent approval is still required. Next: verify current head CI/Security, inspect any further timeout with the new diagnostic, and obtain independent review before merge.
+
+
+## Continuation record — 2026-12-13 (PR #171)
+
+### Current state
+
+- The encrypted-bundle revision CAS, SQLite write guard, rollback fail-closed behavior, restore invalidation, authenticated revision endpoint, and Web reconciliation changes are carried by PR #171.
+- Follow-up review fixes prevent an older asynchronous bundle response from replacing a newer in-memory session revision. Web room-key synchronization now retries transient transport/HTTP failures with bounded exponential backoff and retries reconciliation when browser connectivity returns. Deterministic authorization and validation failures are not retried.
+- The live Firefox test proxy now exercises the ambiguous-commit edge case: it drops the committed bundle PUT response and the first authenticated recovery GET response. The client must recover without relying on another server event.
+- PR #191 was merged to `main` and its legal-directory consolidation was integrated into this branch with a normal merge commit. The `CHANGELOG.md` conflict was resolved by preserving both the legal documentation entry and the cryptographic security entries.
+
+### Verification evidence
+
+- `go test -parallel=1 ./... -count=1 -timeout=360s`: PASS (21 packages). `go vet ./...`: PASS. Targeted race-enabled CAS/PQC store and API tests: PASS.
+- Web `npm test`: PASS (86 Vitest files, 643 tests; 57 Node security tests). TypeScript, Next.js production build, license tests, and dependency audit: PASS; npm audit reported zero vulnerabilities. License collection: 13 browser packages, zero missing notices/metadata.
+- Python repository policy/license tests: PASS (11 licensing, 11 Android notice collection, 17 OCI platform checks). Android strict dependency verification, lint, unit tests, and debug APK build: PASS. Linux `cargo test --locked`: PASS (8 unit tests and 1 CLI integration test).
+- Forced uncached `HC_RUN_BROWSER_E2E=1 go test -race -count=1 -v -timeout=16m ./e2e`: PASS. Both Firefox scenarios passed the double-response-loss recovery case; MCP, Kanban, Web protocol, typing-indicator, and built-chunk tests passed. Edge browser smoke was skipped because `msedge.exe` is unavailable on the Linux host.
+- GitHub CI on the previous PR head `38dd06c` passed `CI / quality-gate`, including Go, Web, Android, Windows, Linux, container scan, and server/Web integration. The Security workflow on that previous head failed only at Android license dependency resolution because Maven Central returned HTTP 429. This is an external registry rate limit; the new merge-synced head still requires its own remote checks.
+
+### Next action
+
+Push the merge-synced PR branch as a fast-forward to `github/fix/bundle-revision-cas`, verify the PR head SHA, and wait for the required `CI / quality-gate` and `Security / security-gate` checks on that exact commit. If Maven Central again returns HTTP 429, rerun the failed security job; do not bypass the gate. Re-fetch all PR review threads and merge PR #171 only after all required checks pass and no unresolved review requests remain. Then proceed to the next open PR, starting with the Windows DPAPI review.

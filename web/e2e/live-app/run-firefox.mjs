@@ -104,11 +104,21 @@ const proxyServer = createServer((req, res) => {
                 bundleResponseDropped: false,
                 bundleRecoveryPending: false,
                 bundleRecoveryRevision: 0,
+                bundleRecoveryReadDropped: false,
                 bundleRecoveryCount: 0,
                 pqcResponseDropped: false,
               });
             } else if (browserId && captureBundleRead && bundleRecoveryPendingAtRequest && Number.isSafeInteger(Number(payload.bundle_revision))) {
               const current = browserSessions.get(browserId);
+              if (current?.bundleRecoveryPending === true && current.bundleRecoveryReadDropped !== true) {
+                browserSessions.set(browserId, { ...current, bundleRecoveryReadDropped: true });
+                // The write committed, its response was lost, and now the first
+                // authenticated reconciliation snapshot is also lost. The live
+                // client must retry room-key synchronization and install the
+                // already-committed revision without waiting for another event.
+                res.destroy();
+                return;
+              }
               if (current?.bundleRecoveryPending === true && Number(payload.bundle_revision) >= Number(current.bundleRecoveryRevision || 0)) {
                 browserSessions.set(browserId, {
                   ...current,
@@ -661,13 +671,13 @@ try {
     Number((await sessionFor(peer))?.bundleWriteCount || 0) > peerBundleWriteCountBeforeJoin);
   await wait("primary reconciled a committed bundle write after its response was dropped", async () => {
     const state = await sessionFor(primary);
-    return state?.bundleResponseDropped === true && Number(state.bundleRecoveryCount || 0) > 0;
+    return state?.bundleResponseDropped === true && state.bundleRecoveryReadDropped === true && Number(state.bundleRecoveryCount || 0) > 0;
   });
   await wait("peer reconciled a committed bundle write after its response was dropped", async () => {
     const state = await sessionFor(peer);
-    return state?.bundleResponseDropped === true && Number(state.bundleRecoveryCount || 0) > 0;
+    return state?.bundleResponseDropped === true && state.bundleRecoveryReadDropped === true && Number(state.bundleRecoveryCount || 0) > 0;
   });
-  checks.push("both clients recovered a committed bundle write after its HTTP response was dropped");
+  checks.push("both clients recovered a committed bundle write after both the PUT response and first authenticated reconciliation GET response were dropped");
   // The server grant becomes visible before the browser finishes the bundle PUT
   // and React commits the resulting in-memory room key. Wait for both successful
   // CAS responses and two render frames before exercising new-epoch sends.
