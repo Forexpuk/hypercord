@@ -1,5 +1,6 @@
 # Changelog
 
+Security maintenance: [Enforce MCP channel grants at mutation boundaries](changelogs/2026-12-13-mcp-channel-grant-enforcement.md).
 Security maintenance: [Revoke SFU peers independently of the voice roster](changelogs/2026-12-13-sfu-peer-revocation.md) (no product release).
 
 Security maintenance: [Exact Gitleaks baseline for synthetic loopback fixture](changelogs/2026-12-13-gitleaks-loopback-fixture.md).
