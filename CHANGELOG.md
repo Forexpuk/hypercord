@@ -1,5 +1,6 @@
 # Changelog
 
+Security maintenance: [Protect PQC enrollment with encrypted-bundle revision CAS](changelogs/2026-12-13-pqc-bundle-revision-cas.md).
 Security maintenance: [Exact Gitleaks baseline for synthetic loopback fixture](changelogs/2026-12-13-gitleaks-loopback-fixture.md).
 
 Legal maintenance: [Non-commercial licensing model](changelogs/2026-12-12-noncommercial-license.md) (proposed terms; no licence adoption or product release).

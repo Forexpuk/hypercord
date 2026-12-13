@@ -46,6 +46,7 @@ export interface PendingTotpState {
   deviceId: string;
   kekB64: string;
   bundleVersion: number;
+  bundleRevision: number;
   bundle: UserKeyBundle;
 }
 
@@ -54,6 +55,18 @@ export interface TotpResetPromptState {
   uri: string;
   code: string;
   error?: string;
+}
+
+function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function requireBundleRevision(value: unknown): number {
+  const revision = Number(value);
+  if (!Number.isSafeInteger(revision) || revision < 1) {
+    throw new Error("Server returned an invalid encrypted bundle revision.");
+  }
+  return revision;
 }
 
 export interface UseAuthSessionParams {
@@ -199,6 +212,81 @@ export function useAuthSession({
     [persistSession],
   );
 
+  const persistBundleCAS = useCallback(
+    async (base: SessionData, bundle: UserKeyBundle) => {
+      if (base.bundleVersion !== 2 || !base.kekB64) {
+        throw new Error("A server-blind v2 bundle is required for revision-checked updates.");
+      }
+      const save = async (candidate: UserKeyBundle, expectedRevision: number): Promise<SessionData> => {
+        const encryptedBundle = encryptBundle(candidate, b64uDecode(base.kekB64));
+        const response = await apiFetch(
+          "/api/users/me/bundle",
+          {
+            method: "PUT",
+            body: JSON.stringify({
+              enc_key_bundle: encryptedBundle,
+              bundle_version: base.bundleVersion,
+              expected_bundle_revision: expectedRevision,
+            }),
+          },
+          base.token,
+        );
+        return {
+          ...base,
+          bundle: candidate,
+          bundleRevision: requireBundleRevision(response?.bundle_revision ?? expectedRevision + 1),
+        };
+      };
+
+      let updated: SessionData;
+      try {
+        updated = await save(bundle, base.bundleRevision || 1);
+      } catch (error) {
+        if ((error as { status?: number })?.status !== 409) throw error;
+        const latestState = await apiFetch(
+          `/api/auth/prelogin?username=${encodeURIComponent(base.username)}`,
+          {},
+          "",
+        );
+        if (Number(latestState.bundle_version) !== 2) throw error;
+        const latestRevision = requireBundleRevision(latestState.bundle_revision);
+        const latestBundle = decryptBundle(String(latestState.enc_key_bundle || ""), b64uDecode(base.kekB64));
+        if (
+          !equalBytes(authPublicKey(latestBundle), authPublicKey(base.bundle)) ||
+          !equalBytes(identityPublicKey(latestBundle), identityPublicKey(base.bundle)) ||
+          latestBundle.mlkem_seed !== base.bundle.mlkem_seed
+        ) {
+          throw new Error("Account key material changed in another session; re-authenticate before syncing room keys.");
+        }
+        const roomKeys = { ...latestBundle.room_keys };
+        let merged = false;
+        for (const [epoch, key] of Object.entries(bundle.room_keys)) {
+          if (Object.hasOwn(base.bundle.room_keys, epoch)) continue;
+          if (Object.hasOwn(roomKeys, epoch)) {
+            if (roomKeys[epoch] !== key) {
+              throw new Error(`Conflicting room-key material for epoch ${epoch}; refusing to overwrite the server bundle.`);
+            }
+            continue;
+          }
+          roomKeys[epoch] = key;
+          merged = true;
+        }
+        const rebasedBundle = merged ? { ...latestBundle, room_keys: roomKeys } : latestBundle;
+        updated = merged ? await save(rebasedBundle, latestRevision) : {
+          ...base,
+          bundle: latestBundle,
+          bundleRevision: latestRevision,
+        };
+      }
+
+      const current = sessionRef.current;
+      if (!current || current.token !== base.token || current.userId !== base.userId || current.deviceId !== base.deviceId) return;
+      sessionRef.current = updated;
+      persistSession(updated);
+    },
+    [apiFetch, persistSession],
+  );
+
   const syncRoomKeys = useCallback(
     async (sess: SessionData) => {
       const [res, membersRes] = await Promise.all([
@@ -340,21 +428,10 @@ export function useAuthSession({
         }
         if (!merged) return;
         const bundle = { ...current.bundle, room_keys: roomKeys };
-        const updated = { ...current, bundle };
-        sessionRef.current = updated;
-        persistSession(updated);
-        const encB = encryptBundle(bundle, b64uDecode(current.kekB64));
-        await apiFetch(
-          "/api/users/me/bundle",
-          {
-            method: "PUT",
-            body: JSON.stringify({ enc_key_bundle: encB, bundle_version: current.bundleVersion || 1 }),
-          },
-          current.token,
-        );
+        await persistBundleCAS(current, bundle);
       }
     },
-    [apiFetch, persistSession],
+    [apiFetch, persistBundleCAS],
   );
 
   const waitForCaptcha = useCallback(
@@ -430,6 +507,7 @@ export function useAuthSession({
           deviceId,
           kekB64,
           bundleVersion: 2,
+          bundleRevision: requireBundleRevision(res.bundle_revision ?? 1),
           bundle,
         });
       } catch (e) {
@@ -478,6 +556,7 @@ export function useAuthSession({
           deviceId,
           kekB64,
           bundleVersion: 2,
+          bundleRevision: requireBundleRevision(res.bundle_revision ?? 1),
           bundle,
         });
       } catch (e) {
@@ -511,6 +590,7 @@ export function useAuthSession({
           deviceId: res.device_id,
           kekB64: pendingTotp.kekB64,
           bundleVersion: pendingTotp.bundleVersion,
+          bundleRevision: requireBundleRevision(res.bundle_revision ?? pendingTotp.bundleRevision),
           bundle: pendingTotp.bundle,
         };
         setPendingTotp(null);
@@ -577,6 +657,7 @@ export function useAuthSession({
           deviceId: res.device_id,
           kekB64: unlocked.kekB64,
           bundleVersion: unlocked.bundleVersion,
+          bundleRevision: unlocked.bundleRevision,
           bundle: unlocked.bundle,
         });
         if (res.totp_reset_required) {
@@ -599,55 +680,111 @@ export function useAuthSession({
       if (!sess) throw new Error("Нет активной сессии для регистрации PQC-ключа.");
       if (seed64.length !== 64 || publicKey.length !== 1568) throw new Error("Invalid ML-KEM-1024 keypair size.");
       if (!sess.kekB64 || sess.bundleVersion !== 2) throw new Error("A server-blind v2 encrypted bundle is required before registering a PQC key.");
-      if (sess.bundle.mlkem_seed) {
-        const existingSeed = b64uDecode(sess.bundle.mlkem_seed);
-        if (existingSeed.length !== seed64.length || !existingSeed.every((byte, index) => byte === seed64[index])) {
-          throw new Error("ML-KEM private seed is immutable; replacing it requires an explicit key-rotation protocol.");
-        }
+      const seedB64 = b64uEncode(seed64);
+      if (sess.bundle.mlkem_seed && sess.bundle.mlkem_seed !== seedB64) {
+        throw new Error("ML-KEM private seed is immutable; replacing it requires an explicit key-rotation protocol.");
       }
       const derived = generateMLKEM1024Keypair(seed64);
-      if (!derived.publicKey.every((byte, index) => byte === publicKey[index])) {
+      if (!equalBytes(derived.publicKey, publicKey)) {
         throw new Error("ML-KEM public key does not match the private seed.");
       }
-      const nextBundle: UserKeyBundle = { ...sess.bundle, mlkem_seed: b64uEncode(seed64) };
-      const updated: SessionData = { ...sess, bundle: nextBundle };
-      const encB = encryptBundle(nextBundle, b64uDecode(sess.kekB64));
-      const identityPub = identityPublicKey(nextBundle);
-      const keyRecordSignature = signAccountKeyRecord(nextBundle, sess.userId, 2, identityPub, publicKey);
-      const body = {
-        pqc_kem_pubkey: b64uEncode(publicKey),
-        enc_key_bundle: encB,
-        bundle_version: 2,
-        key_generation: 2,
-        key_record_signature: keyRecordSignature,
+
+      const buildRegistration = (sourceBundle: UserKeyBundle, expectedRevision: number) => {
+        if (sourceBundle.mlkem_seed && sourceBundle.mlkem_seed !== seedB64) {
+          throw new Error("Another session registered a different immutable ML-KEM private seed.");
+        }
+        const nextBundle: UserKeyBundle = { ...sourceBundle, mlkem_seed: seedB64 };
+        const encB = encryptBundle(nextBundle, b64uDecode(sess.kekB64));
+        const identityPub = identityPublicKey(nextBundle);
+        const keyRecordSignature = signAccountKeyRecord(nextBundle, sess.userId, 2, identityPub, publicKey);
+        const body = {
+          pqc_kem_pubkey: b64uEncode(publicKey),
+          enc_key_bundle: encB,
+          bundle_version: 2,
+          expected_bundle_revision: expectedRevision,
+          key_generation: 2,
+          key_record_signature: keyRecordSignature,
+        };
+        return { nextBundle, encB, identityPub, keyRecordSignature, body };
       };
+      const isCommitted = (status: Record<string, unknown>, registration: ReturnType<typeof buildRegistration>) =>
+        status?.pqc_kem_pubkey === registration.body.pqc_kem_pubkey &&
+        status?.enc_key_bundle_sha256 === sha256Hex(registration.encB) &&
+        status?.bundle_version === registration.body.bundle_version &&
+        status?.key_generation === registration.body.key_generation &&
+        status?.key_record_signature === registration.keyRecordSignature &&
+        Number.isSafeInteger(Number(status?.bundle_revision)) && Number(status.bundle_revision) >= registration.body.expected_bundle_revision;
+      const sendRegistration = async (registration: ReturnType<typeof buildRegistration>) =>
+        apiFetch("/api/users/me/pqc-key", { method: "PUT", body: JSON.stringify(registration.body) }, sess.token);
+      const readCommittedStatus = async (registration: ReturnType<typeof buildRegistration>) => {
+        const status = await apiFetch("/api/users/me/pqc-key", {}, sess.token);
+        return isCommitted(status, registration) ? requireBundleRevision(status.bundle_revision) : null;
+      };
+
+      let registration = buildRegistration(sess.bundle, sess.bundleRevision || 1);
+      let committedRevision: number;
       try {
-        await apiFetch("/api/users/me/pqc-key", { method: "PUT", body: JSON.stringify(body) }, sess.token);
+        const response = await sendRegistration(registration);
+        committedRevision = requireBundleRevision(response?.bundle_revision ?? registration.body.expected_bundle_revision + 1);
       } catch (error) {
-        // A proxy/transport failure can occur after the atomic DB commit. Verify
-        // both immutable public key and encrypted-bundle digest before treating
-        // any failed response as an idempotent success.
+        let alreadyCommitted: number | null = null;
         try {
-          const status = await apiFetch("/api/users/me/pqc-key", {}, sess.token);
-          if (
-            status?.pqc_kem_pubkey !== body.pqc_kem_pubkey ||
-            status?.enc_key_bundle_sha256 !== sha256Hex(encB) ||
-            status?.bundle_version !== body.bundle_version ||
-            status?.key_generation !== body.key_generation ||
-            status?.key_record_signature !== body.key_record_signature
-          ) throw error;
+          alreadyCommitted = await readCommittedStatus(registration);
         } catch {
           throw error;
         }
+        if (alreadyCommitted !== null) {
+          committedRevision = alreadyCommitted;
+        } else if ((error as { status?: number })?.status === 409) {
+          const latestState = await apiFetch(
+            `/api/auth/prelogin?username=${encodeURIComponent(sess.username)}`,
+            {},
+            "",
+          );
+          if (Number(latestState.bundle_version) !== 2) throw error;
+          const latestRevision = requireBundleRevision(latestState.bundle_revision);
+          const latestBundle = decryptBundle(String(latestState.enc_key_bundle || ""), b64uDecode(sess.kekB64));
+          if (
+            !equalBytes(authPublicKey(latestBundle), authPublicKey(sess.bundle)) ||
+            !equalBytes(identityPublicKey(latestBundle), identityPublicKey(sess.bundle))
+          ) {
+            throw new Error("Account key material changed in another session; re-authenticate before PQC enrollment.");
+          }
+          registration = buildRegistration(latestBundle, latestRevision);
+          try {
+            const response = await sendRegistration(registration);
+            committedRevision = requireBundleRevision(response?.bundle_revision ?? latestRevision + 1);
+          } catch (retryError) {
+            try {
+              const retryCommitted = await readCommittedStatus(registration);
+              if (retryCommitted === null) throw retryError;
+              committedRevision = retryCommitted;
+            } catch {
+              throw retryError;
+            }
+          }
+        } else {
+          throw error;
+        }
       }
+
       await pinVerifiedAccountKeyRecord(
         sess.userId,
-        authPublicKey(nextBundle),
-        identityPub,
+        authPublicKey(registration.nextBundle),
+        registration.identityPub,
         publicKey,
         2,
       );
-      persistSession(updated);
+      const updated: SessionData = {
+        ...sess,
+        bundle: registration.nextBundle,
+        bundleRevision: committedRevision,
+      };
+      const current = sessionRef.current;
+      if (current && current.token === sess.token && current.userId === sess.userId && current.deviceId === sess.deviceId) {
+        sessionRef.current = updated;
+        persistSession(updated);
+      }
     },
     [apiFetch, persistSession],
   );
@@ -702,6 +839,7 @@ export function useAuthSession({
           deviceId: res.device_id,
           kekB64: unlocked.kekB64,
           bundleVersion: unlocked.bundleVersion,
+          bundleRevision: unlocked.bundleRevision,
           bundle: unlocked.bundle,
         });
       } catch (e) {

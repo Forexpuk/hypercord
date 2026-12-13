@@ -10,6 +10,7 @@ export const ADMIN_SESSION: SessionData = {
   deviceId: "dev-1",
   kekB64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
   bundleVersion: 1,
+  bundleRevision: 1,
   bundle: {
     v: 1,
     auth_seed: "seed1",

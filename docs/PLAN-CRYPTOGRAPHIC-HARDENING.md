@@ -14,6 +14,7 @@ Continue the existing HyperCord cryptographic hardening work without changing th
 - Serialize browser TOFU pin read/check/write operations across tabs with the Web Locks API. Fail closed if cross-tab locking is unavailable.
 - Make initial signed account-key-record validation a store boundary invariant, not only an API-handler check.
 - Re-verify both the existing generation-1 record and proposed generation-2 record inside the SQLite transaction that registers ML-KEM-1024 and updates the encrypted bundle.
+- Require the source `bundle_revision` for PQC enrollment and compare-and-set it in that same transaction; return the current revision on conflict and allow only exact-payload idempotent retries without a second revision increment.
 - Verify the previous generation-1 signature before the legacy `SetUserKeyRecord` generation-2 migration path can replace it; only backfill an empty legacy signer after verification.
 - Require the stored signer ID to match the account owner during the generation transition and include it in the conditional update predicate.
 - Make bot owner attestation and bot identity mutation mutually exclusive under the store transaction; add a concurrent API/store regression test.

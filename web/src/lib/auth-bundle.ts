@@ -84,17 +84,21 @@ export async function unlockLoginBundle(
   apiFetch: AuthApiFetch,
   trustStorage?: Storage,
   trustLockManager?: AccountKeyPinLockManager,
-): Promise<{ bundle: UserKeyBundle; bundleVersion: number; kekB64: string }> {
+): Promise<{ bundle: UserKeyBundle; bundleVersion: number; bundleRevision: number; kekB64: string }> {
   const sessionToken = typeof response.session_token === "string" ? response.session_token : "";
   try {
     const bundleVersion = Number(response.bundle_version || 1);
+    const sourceBundleRevision = Number(response.bundle_revision ?? 1);
+    if (!Number.isSafeInteger(sourceBundleRevision) || sourceBundleRevision < 1) {
+      throw new Error("Server returned an invalid encrypted bundle revision.");
+    }
     if (bundleVersion === 2) {
       const salt = b64uDecode(String(response.kdf_salt || ""));
       const kek = await deriveKekFromPassword(encryptionPassword, salt);
       try {
         const bundle = decryptBundle(String(response.enc_key_bundle || ""), kek);
         await ensureAccountKeyRecord(String(response.user_id || ""), sessionToken, bundle, apiFetch, trustStorage, trustLockManager);
-        return { bundle, bundleVersion, kekB64: b64uEncode(kek) };
+        return { bundle, bundleVersion, bundleRevision: sourceBundleRevision, kekB64: b64uEncode(kek) };
       } finally {
         kek.fill(0);
       }
@@ -120,12 +124,17 @@ export async function unlockLoginBundle(
         enc_key_bundle: encryptedBundle,
         bundle_version: 2,
         kdf_salt: kdfSaltB64,
+        expected_bundle_revision: sourceBundleRevision,
       };
+      let bundleRevision = sourceBundleRevision + 1;
       try {
-        await apiFetch("/api/users/me/bundle", {
+        const migrated = await apiFetch("/api/users/me/bundle", {
           method: "PUT",
           body: JSON.stringify(migrationBody),
         }, sessionToken);
+        const returnedRevision = Number(migrated?.bundle_revision ?? bundleRevision);
+        if (!Number.isSafeInteger(returnedRevision) || returnedRevision < 1) throw new Error("Server returned an invalid bundle revision after migration.");
+        bundleRevision = returnedRevision;
       } catch (migrationError) {
         // A transport failure can happen after the database commit. Reconcile
         // against the exact ciphertext and salt before deciding migration failed.
@@ -134,9 +143,12 @@ export async function unlockLoginBundle(
           state.bundle_version !== 2 || state.kdf_salt !== kdfSaltB64 ||
           state.enc_key_bundle !== encryptedBundle
         ) throw migrationError;
+        const reconciledRevision = Number(state.bundle_revision ?? bundleRevision);
+        if (!Number.isSafeInteger(reconciledRevision) || reconciledRevision < 1) throw migrationError;
+        bundleRevision = reconciledRevision;
       }
       await ensureAccountKeyRecord(String(response.user_id || ""), sessionToken, bundle, apiFetch, trustStorage, trustLockManager);
-      return { bundle, bundleVersion: 2, kekB64: b64uEncode(kek) };
+      return { bundle, bundleVersion: 2, bundleRevision, kekB64: b64uEncode(kek) };
     } finally {
       kek.fill(0);
     }

@@ -690,15 +690,16 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 		t.Fatalf("initial PQC status=%d, want 200: %s", before.Code, before.Body.String())
 	}
 	var initial struct {
-		Registered    bool   `json:"registered"`
-		PublicKey     string `json:"pqc_kem_pubkey"`
-		BundleHash    string `json:"enc_key_bundle_sha256"`
-		BundleVersion int    `json:"bundle_version"`
+		Registered     bool   `json:"registered"`
+		PublicKey      string `json:"pqc_kem_pubkey"`
+		BundleHash     string `json:"enc_key_bundle_sha256"`
+		BundleVersion  int    `json:"bundle_version"`
+		BundleRevision int64  `json:"bundle_revision"`
 	}
 	if err := json.Unmarshal(before.Body.Bytes(), &initial); err != nil {
 		t.Fatal(err)
 	}
-	if initial.Registered || initial.PublicKey != "" || len(initial.BundleHash) != 64 || initial.BundleVersion != 2 {
+	if initial.Registered || initial.PublicKey != "" || len(initial.BundleHash) != 64 || initial.BundleVersion != 2 || initial.BundleRevision != 1 {
 		t.Fatalf("unexpected initial PQC registration state: %+v", initial)
 	}
 
@@ -715,7 +716,18 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	firstPayload := map[string]any{
 		"pqc_kem_pubkey": firstEncoded,
 		"enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`,
-		"bundle_version": 2, "key_generation": 2, "key_record_signature": firstRecordSignature,
+		"bundle_version": 2, "expected_bundle_revision": initial.BundleRevision,
+		"key_generation": 2, "key_record_signature": firstRecordSignature,
+	}
+	missingRevisionPayload := make(map[string]any, len(firstPayload)-1)
+	for key, value := range firstPayload {
+		if key != "expected_bundle_revision" {
+			missingRevisionPayload[key] = value
+		}
+	}
+	missingRevision := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, missingRevisionPayload)
+	if missingRevision.Code != http.StatusConflict {
+		t.Fatalf("PQC enrollment without expected revision status=%d, want 409: %s", missingRevision.Code, missingRevision.Body.String())
 	}
 	if _, err := srv.store.DB.Exec(`CREATE TRIGGER fail_pqc_bundle_update BEFORE UPDATE OF pqc_kem_pubkey ON users BEGIN SELECT RAISE(ABORT, 'injected atomic PQC registration failure'); END`); err != nil {
 		t.Fatal(err)
@@ -743,9 +755,56 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	if _, err := srv.store.DB.Exec(`DROP TRIGGER fail_pqc_bundle_update`); err != nil {
 		t.Fatal(err)
 	}
+
+	// Another session advances the encrypted bundle after this client loaded
+	// revision 1. The stale PQC request must conflict without overwriting it.
+	interveningBundle := `{"n":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB","c":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"}`
+	bundleUpdate := doJSON(t, h, http.MethodPut, "/api/users/me/bundle", token, map[string]any{
+		"enc_key_bundle":           interveningBundle,
+		"bundle_version":           2,
+		"expected_bundle_revision": initial.BundleRevision,
+	})
+	if bundleUpdate.Code != http.StatusOK {
+		t.Fatalf("concurrent bundle update status=%d, want 200: %s", bundleUpdate.Code, bundleUpdate.Body.String())
+	}
+	var advanced struct {
+		BundleRevision int64 `json:"bundle_revision"`
+	}
+	if err := json.Unmarshal(bundleUpdate.Body.Bytes(), &advanced); err != nil || advanced.BundleRevision != 2 {
+		t.Fatalf("concurrent bundle update revision=%d err=%v, want 2", advanced.BundleRevision, err)
+	}
+	stale := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, firstPayload)
+	if stale.Code != http.StatusConflict {
+		t.Fatalf("stale PQC enrollment status=%d, want 409: %s", stale.Code, stale.Body.String())
+	}
+	var staleConflict struct {
+		BundleRevision int64 `json:"bundle_revision"`
+	}
+	if err := json.Unmarshal(stale.Body.Bytes(), &staleConflict); err != nil || staleConflict.BundleRevision != advanced.BundleRevision {
+		t.Fatalf("stale PQC conflict revision=%d err=%v, want current revision %d", staleConflict.BundleRevision, err, advanced.BundleRevision)
+	}
+	staleState := doJSON(t, h, http.MethodGet, "/api/users/me/pqc-key", token, nil)
+	var staleRegistration struct {
+		Registered     bool  `json:"registered"`
+		BundleRevision int64 `json:"bundle_revision"`
+	}
+	if staleState.Code != http.StatusOK || json.Unmarshal(staleState.Body.Bytes(), &staleRegistration) != nil || staleRegistration.Registered || staleRegistration.BundleRevision != advanced.BundleRevision {
+		t.Fatalf("stale PQC request mutated registration/revision: %d %s", staleState.Code, staleState.Body.String())
+	}
+
+	// The client reloads and merges the current encrypted bundle before retrying.
+	mergedBundle := `{"n":"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC","c":"CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"}`
+	firstPayload["enc_key_bundle"] = mergedBundle
+	firstPayload["expected_bundle_revision"] = advanced.BundleRevision
 	first := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, firstPayload)
 	if first.Code != http.StatusOK {
 		t.Fatalf("initial PQC registration status=%d, want 200: %s", first.Code, first.Body.String())
+	}
+	var firstResult struct {
+		BundleRevision int64 `json:"bundle_revision"`
+	}
+	if err := json.Unmarshal(first.Body.Bytes(), &firstResult); err != nil || firstResult.BundleRevision != advanced.BundleRevision+1 {
+		t.Fatalf("PQC registration revision=%d err=%v, want %d", firstResult.BundleRevision, err, advanced.BundleRevision+1)
 	}
 	registeredRecord := doJSON(t, h, http.MethodGet, "/api/users/me/key-record", token, nil)
 	var registeredRecordState struct {
@@ -764,7 +823,8 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	bundleReplacement := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, map[string]any{
 		"pqc_kem_pubkey": firstEncoded,
 		"enc_key_bundle": `{"n":"BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB","c":"AAAAAAAAAAAAAAAAAAAAAA"}`,
-		"bundle_version": 2, "key_generation": 2, "key_record_signature": firstRecordSignature,
+		"bundle_version": 2, "expected_bundle_revision": advanced.BundleRevision,
+		"key_generation": 2, "key_record_signature": firstRecordSignature,
 	})
 	if bundleReplacement.Code != http.StatusConflict {
 		t.Fatalf("same-public-key bundle replacement status=%d, want 409: %s", bundleReplacement.Code, bundleReplacement.Body.String())
@@ -781,7 +841,7 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	conflict := doJSON(t, h, http.MethodPut, "/api/users/me/pqc-key", token, map[string]any{
 		"pqc_kem_pubkey": base64.RawURLEncoding.EncodeToString(secondPublic),
 		"enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`,
-		"bundle_version": 2, "key_generation": 2,
+		"bundle_version": 2, "expected_bundle_revision": advanced.BundleRevision, "key_generation": 2,
 		"key_record_signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(authPrivateKey, secondRecordMessage)),
 	})
 	if conflict.Code != http.StatusConflict {
@@ -795,14 +855,14 @@ func TestPQCRegistrationIsImmutableAndReadable(t *testing.T) {
 	if err := json.Unmarshal(after.Body.Bytes(), &initial); err != nil {
 		t.Fatal(err)
 	}
-	if !initial.Registered || initial.PublicKey != firstEncoded {
-		t.Fatalf("PQC public key changed after rejected replacement: %+v", initial)
+	if !initial.Registered || initial.PublicKey != firstEncoded || initial.BundleRevision != advanced.BundleRevision+1 {
+		t.Fatalf("PQC public key/revision changed after rejected replacement: %+v", initial)
 	}
 	storedUser, err := srv.store.GetUserByUsername("pqc-registration-admin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if storedUser.EncKeyBundle != `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}` || storedUser.BundleVersion != 2 {
+	if storedUser.EncKeyBundle != mergedBundle || storedUser.BundleVersion != 2 || storedUser.BundleRevision != advanced.BundleRevision+1 {
 		t.Fatalf("encrypted bundle changed after rejected replacement: version=%d bundle=%q", storedUser.BundleVersion, storedUser.EncKeyBundle)
 	}
 	bundleDigest := sha256.Sum256([]byte(storedUser.EncKeyBundle))

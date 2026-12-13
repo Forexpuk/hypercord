@@ -688,7 +688,7 @@ func TestV16SecurityControlsPQCValidationCSPAndConcurrency(t *testing.T) {
 	rrGoodPQC := doJSONReq(h, http.MethodPut, "/api/users/me/pqc-key", adminTok, map[string]any{
 		"pqc_kem_pubkey": base64.RawURLEncoding.EncodeToString(validMLKEM),
 		"enc_key_bundle": `{"n":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","c":"AAAAAAAAAAAAAAAAAAAAAA"}`,
-		"bundle_version": 2, "key_generation": 2,
+		"bundle_version": 2, "expected_bundle_revision": 1, "key_generation": 2,
 		"key_record_signature": base64.RawURLEncoding.EncodeToString(ed25519.Sign(adminPrivateKey, pqcRecordMessage)),
 	}, nil)
 	if rrGoodPQC.Code != http.StatusOK {

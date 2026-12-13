@@ -25,6 +25,7 @@ function makeSession(role: "admin" | "member" = "member"): SessionData {
     deviceId: "dev-1",
     kekB64: "",
     bundleVersion: 1,
+  bundleRevision: 1,
     bundle: {
       v: 1,
       auth_seed: "",

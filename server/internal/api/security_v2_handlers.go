@@ -243,6 +243,7 @@ func (s *Server) handleGetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 		"pqc_kem_pubkey":        encoded,
 		"enc_key_bundle_sha256": hex.EncodeToString(bundleHash[:]),
 		"bundle_version":        state.BundleVersion,
+		"bundle_revision":       state.BundleRevision,
 		"key_generation":        state.KeyGeneration,
 		"key_record_signature":  base64.RawURLEncoding.EncodeToString(state.KeyRecordSignature),
 	})
@@ -252,11 +253,12 @@ func (s *Server) handleSetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 	userID, _ := r.Context().Value(ctxUserID).(string)
 	role, _ := r.Context().Value(ctxRole).(string)
 	var req struct {
-		PQCKEMPubkey       string `json:"pqc_kem_pubkey"`
-		EncKeyBundle       string `json:"enc_key_bundle"`
-		BundleVersion      int    `json:"bundle_version"`
-		KeyGeneration      int64  `json:"key_generation"`
-		KeyRecordSignature string `json:"key_record_signature"`
+		PQCKEMPubkey           string `json:"pqc_kem_pubkey"`
+		EncKeyBundle           string `json:"enc_key_bundle"`
+		BundleVersion          int    `json:"bundle_version"`
+		ExpectedBundleRevision int64  `json:"expected_bundle_revision"`
+		KeyGeneration          int64  `json:"key_generation"`
+		KeyRecordSignature     string `json:"key_record_signature"`
 	}
 	if err := decodeJSONBody(w, r, &req, 1<<20); err != nil {
 		writeJSONDecodeError(w, err)
@@ -273,6 +275,10 @@ func (s *Server) handleSetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.KeyGeneration != 2 {
 		writeErr(w, http.StatusBadRequest, "PQC enrollment must use account key generation 2")
+		return
+	}
+	if req.ExpectedBundleRevision < 1 {
+		writeErr(w, http.StatusConflict, "expected_bundle_revision is required; refresh the encrypted bundle and retry")
 		return
 	}
 	keyRecordSignature, sigErr := base64.RawURLEncoding.DecodeString(strings.TrimSpace(req.KeyRecordSignature))
@@ -297,10 +303,11 @@ func (s *Server) handleSetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "PQC account key record signature does not match the stored public keys")
 		return
 	}
-	if err := s.store.RegisterUserPQCKeyAndBundle(userID, pub, req.EncKeyBundle, req.BundleVersion, keyRecordSignature); err != nil {
+	newBundleRevision, err := s.store.RegisterUserPQCKeyAndBundle(userID, pub, req.EncKeyBundle, req.BundleVersion, req.ExpectedBundleRevision, keyRecordSignature)
+	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrConflict):
-			writeErr(w, http.StatusConflict, "PQC public key is immutable or bundle version conflicts")
+			writeJSON(w, http.StatusConflict, map[string]any{"error": "PQC public key is immutable or bundle revision conflicts", "bundle_revision": newBundleRevision})
 		case errors.Is(err, store.ErrNotFound):
 			writeErr(w, http.StatusNotFound, "user not found")
 		default:
@@ -312,6 +319,7 @@ func (s *Server) handleSetMyPQCKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "alg": "ML-KEM-1024", "bytes": len(pub), "bundle_version": req.BundleVersion,
 		"key_generation": 2, "key_record_signature": base64.RawURLEncoding.EncodeToString(keyRecordSignature),
+		"bundle_revision": newBundleRevision,
 	})
 }
 

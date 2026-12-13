@@ -80,19 +80,23 @@ describe("server-blind login bundle handling", () => {
       user_id: userId,
       session_token: "session-token",
       bundle_version: 1,
+      bundle_revision: 1,
       enc_key_bundle: encryptBundle(bundle, legacySyncKey),
       sync_key: b64uEncode(legacySyncKey),
     };
     const migrations: Record<string, unknown>[] = [];
+    let committedState: Record<string, unknown> = {};
     const keyRecordAPI = makeAccountKeyRecordAPI(bundle, userId);
     const apiFetch = vi.fn(async (path: string, opts?: RequestInit, token?: string) => {
       if (path === "/api/auth/prelogin?username=alice") {
         expect(token).toBe("");
-        return { ...migrations[0] };
+        return { ...committedState };
       }
       if (path === "/api/users/me/bundle") {
         expect(token).toBe("session-token");
-        migrations.push(JSON.parse(String(opts?.body)) as Record<string, unknown>);
+        const body = JSON.parse(String(opts?.body)) as Record<string, unknown>;
+        migrations.push(body);
+        committedState = { ...body, bundle_revision: 2 };
         // Simulate a proxy failure after the server committed the migration.
         throw new Error("connection reset after commit");
       }
@@ -111,11 +115,12 @@ describe("server-blind login bundle handling", () => {
     );
 
     expect(unlocked.bundleVersion).toBe(2);
+    expect(unlocked.bundleRevision).toBe(2);
     expect(unlocked.bundle).toEqual(bundle);
     const migration = migrations[0];
     expect(migration).not.toHaveProperty("password");
     expect(migration).not.toHaveProperty("sync_key");
-    expect(migration).toMatchObject({ bundle_version: 2 });
+    expect(migration).toMatchObject({ bundle_version: 2, expected_bundle_revision: 1 });
     expect(typeof migration.kdf_salt).toBe("string");
     expect(typeof migration.enc_key_bundle).toBe("string");
     expect(decryptBundle(String(migration.enc_key_bundle), b64uDecode(unlocked.kekB64))).toEqual(bundle);
@@ -134,6 +139,7 @@ describe("server-blind login bundle handling", () => {
       user_id: userId,
       session_token: "v2-session",
       bundle_version: 2,
+      bundle_revision: 7,
       kdf_salt: b64uEncode(salt),
       enc_key_bundle: encryptBundle(bundle, kek),
     };
@@ -149,6 +155,7 @@ describe("server-blind login bundle handling", () => {
       testLockManager(),
     );
     expect(unlocked.bundleVersion).toBe(2);
+    expect(unlocked.bundleRevision).toBe(7);
     expect(unlocked.bundle).toEqual(bundle);
     expect(state.key_generation).toBe(1);
     expect(apiFetch).toHaveBeenCalledTimes(3);
