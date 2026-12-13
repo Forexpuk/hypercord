@@ -42,7 +42,7 @@ func (s *Server) registerChatTools() {
 
 	s.registerTool(ToolDef{
 		Name:          "channels_create",
-		Description:   "Create a new text channel with optional allowed_users ACL (admin only)",
+		Description:   "Create a new text channel with optional allowed_users ACL (unrestricted admin key only)",
 		RequiredScope: ScopeChannelsWrite,
 		AdminOnly:     true,
 		InputSchema: map[string]any{
@@ -54,6 +54,10 @@ func (s *Server) registerChatTools() {
 			},
 		},
 		Handler: func(ctx context.Context, actor *Actor, args map[string]any) (any, error) {
+			// A restricted key cannot pre-authorize a newly generated channel ID.
+			if actor == nil || actor.AllowedChannels != nil {
+				return nil, errForbidden
+			}
 			name, err := reqString(args, "name")
 			if err != nil {
 				return nil, err
@@ -102,6 +106,13 @@ func (s *Server) registerChatTools() {
 			if err != nil {
 				return nil, err
 			}
+			allowed, err := actor.CanAccessChannel(s.store, channelID)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				return nil, errForbidden
+			}
 			cur, err := s.store.GetChannel(channelID)
 			if err != nil {
 				return nil, err
@@ -126,6 +137,9 @@ func (s *Server) registerChatTools() {
 			} else {
 				if err := s.store.UpdateChannel(channelID, name, allowedUsers); err != nil {
 					return nil, err
+				}
+				if s.hub != nil {
+					s.hub.EvictUnauthorizedVoiceUsers(channelID)
 				}
 			}
 			s.broadcastEvent("channel.updated", map[string]any{})
@@ -154,8 +168,18 @@ func (s *Server) registerChatTools() {
 			if err != nil {
 				return nil, err
 			}
+			allowed, err := actor.CanAccessChannel(s.store, channelID)
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				return nil, errForbidden
+			}
 			if err := s.store.DeleteChannel(channelID); err != nil {
 				return nil, err
+			}
+			if s.hub != nil {
+				s.hub.EvictVoiceChannel(channelID)
 			}
 			s.broadcastEvent("channel.updated", map[string]any{})
 			return map[string]any{"ok": true, "channel_id": channelID}, nil
