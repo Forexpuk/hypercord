@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import subprocess
 import tomllib
 import unittest
 from pathlib import Path
@@ -172,6 +173,24 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("npm run license:collect", docker)
         self.assertIn("out/licenses/THIRD_PARTY_NOTICES.txt", docker)
         self.assertIn("COPY legal/third-party/fonts/OFL.txt /src/legal/third-party/fonts/OFL.txt", docker)
+
+        source = ROOT / "legal/third-party/fonts/OFL.txt"
+        generated = ROOT / "web/public/fonts/OFL.txt"
+        previous = generated.read_bytes() if generated.exists() else None
+        try:
+            subprocess.run(
+                ["node", "scripts/license/prepare-public-notices.mjs"],
+                cwd=ROOT / "web",
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(generated.read_bytes(), source.read_bytes())
+        finally:
+            if previous is None:
+                generated.unlink(missing_ok=True)
+            else:
+                generated.write_bytes(previous)
 
 
     def test_geist_fonts_retain_upstream_licence(self) -> None:
