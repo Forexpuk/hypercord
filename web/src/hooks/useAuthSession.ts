@@ -13,7 +13,6 @@ import {
   identityPublicKey,
   randomBytes,
   safeUUID,
-  sha256Hex,
   signAccountKeyRecord,
   roomKeyEnvelopeHashMatches,
   collectRoomKeyEpochGrantProofs,
@@ -27,6 +26,7 @@ import {
 } from "@/lib/crypto";
 import { generateMLKEM1024Keypair, sealRoomKeyV3ForRecipient, unsealRoomKeyAny } from "@/lib/pqc-crypto";
 import { unlockLoginBundle } from "@/lib/auth-bundle";
+import { persistBundleWithCAS, preservesRoomKeys, shouldInstallBundleRevision } from "@/lib/bundle-cas";
 import {
   pinVerifiedAccountKeyRecord,
   verifyAndPinMemberKeyRecords,
@@ -46,6 +46,7 @@ export interface PendingTotpState {
   deviceId: string;
   kekB64: string;
   bundleVersion: number;
+  bundleRevision: number;
   bundle: UserKeyBundle;
 }
 
@@ -54,6 +55,25 @@ export interface TotpResetPromptState {
   uri: string;
   code: string;
   error?: string;
+}
+
+function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function requireBundleRevision(value: unknown): number {
+  const revision = Number(value);
+  if (!Number.isSafeInteger(revision) || revision < 1) {
+    throw new Error("Server returned an invalid encrypted bundle revision.");
+  }
+  return revision;
+}
+
+function requireBundleRevisionGeneration(value: unknown): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{32}$/.test(value)) {
+    throw new Error("Server returned an invalid encrypted bundle restore generation.");
+  }
+  return value;
 }
 
 export interface UseAuthSessionParams {
@@ -86,7 +106,6 @@ export function useAuthSession({
   onInitialChannelRestoredRef.current = onInitialChannelRestored;
 
   useEffect(() => {
-    sessionRef.current = session;
     const android = getAndroidBridge();
     if (session?.token) {
       android?.setSession?.(session.token, session.userId, window.location.origin);
@@ -136,6 +155,7 @@ export function useAuthSession({
         clearDecryptedImageCache();
         clearSessionClientStorage(localStorage);
         onLogoutCleanupRef.current();
+        sessionRef.current = null;
         setSession(null);
       } else if (ev.data?.type === "channel") {
         onChannelFromBroadcastRef.current(String(ev.data.channelId || "general"));
@@ -145,6 +165,9 @@ export function useAuthSession({
   }, []);
 
   const persistSession = useCallback((s: SessionData | null) => {
+    // Keep asynchronous writers on the latest committed session snapshot even
+    // before React has rendered the corresponding state update.
+    sessionRef.current = s;
     setSession(s);
     if (s) {
       // Never persist bearer tokens, private key bundles, or KEKs in browser storage.
@@ -197,6 +220,83 @@ export function useAuthSession({
       return data;
     },
     [persistSession],
+  );
+
+  const persistBundleCAS = useCallback(
+    async (base: SessionData, bundle: UserKeyBundle) => {
+      if (base.bundleVersion !== 2 || !base.kekB64) {
+        throw new Error("A server-blind v2 bundle is required for revision-checked updates.");
+      }
+      const baseGeneration = requireBundleRevisionGeneration(base.bundleRevisionGeneration);
+      const readLatest = async () => {
+        const latestState = await apiFetch("/api/users/me/bundle", {}, base.token);
+        if (latestState.bundle_cas_version !== 2) {
+          throw new Error("The server does not advertise generation-bound bundle CAS; refusing to write encrypted key material.");
+        }
+        if (Number(latestState.bundle_version) !== 2) {
+          throw new Error("The server bundle format changed; re-authenticate before syncing room keys.");
+        }
+        const generation = requireBundleRevisionGeneration(latestState.bundle_revision_generation);
+        if (generation !== baseGeneration) {
+          throw new Error("The encrypted bundle restore generation changed; re-authenticate before syncing room keys.");
+        }
+        const latestBundle = decryptBundle(String(latestState.enc_key_bundle || ""), b64uDecode(base.kekB64!));
+        if (
+          !equalBytes(authPublicKey(latestBundle), authPublicKey(base.bundle)) ||
+          !equalBytes(identityPublicKey(latestBundle), identityPublicKey(base.bundle)) ||
+          (base.bundle.mlkem_seed !== undefined && latestBundle.mlkem_seed !== base.bundle.mlkem_seed)
+        ) {
+          throw new Error("Account key material changed in another session; re-authenticate before syncing room keys.");
+        }
+        return {
+          bundle: latestBundle,
+          revision: requireBundleRevision(latestState.bundle_revision),
+          generation,
+        };
+      };
+      const result = await persistBundleWithCAS({
+        baseBundle: base.bundle,
+        candidateBundle: bundle,
+        baseRevision: base.bundleRevision || 1,
+        baseGeneration,
+        save: async (candidate, expectedRevision, expectedGeneration) => {
+          const encryptedBundle = encryptBundle(candidate, b64uDecode(base.kekB64!));
+          const response = await apiFetch(
+            "/api/users/me/bundle",
+            {
+              method: "PUT",
+              body: JSON.stringify({
+                enc_key_bundle: encryptedBundle,
+                bundle_version: base.bundleVersion,
+                expected_bundle_revision: expectedRevision,
+                expected_bundle_revision_generation: expectedGeneration,
+              }),
+            },
+            base.token,
+          );
+          try {
+            if (requireBundleRevisionGeneration(response?.bundle_revision_generation) !== expectedGeneration) {
+              throw new Error("Server changed the encrypted bundle restore generation during write.");
+            }
+            return requireBundleRevision(response?.bundle_revision);
+          } catch {
+            throw Object.assign(new Error("Server omitted or changed the committed bundle CAS metadata."), { status: 502 });
+          }
+        },
+        readLatest,
+      });
+
+      const current = sessionRef.current;
+      if (!current || current.token !== base.token || current.userId !== base.userId || current.deviceId !== base.deviceId) return;
+      if (!shouldInstallBundleRevision(current.bundleRevision, result.revision)) return;
+      persistSession({
+        ...current,
+        bundle: result.bundle,
+        bundleRevision: result.revision,
+        bundleRevisionGeneration: result.generation,
+      });
+    },
+    [apiFetch, persistSession],
   );
 
   const syncRoomKeys = useCallback(
@@ -340,21 +440,10 @@ export function useAuthSession({
         }
         if (!merged) return;
         const bundle = { ...current.bundle, room_keys: roomKeys };
-        const updated = { ...current, bundle };
-        sessionRef.current = updated;
-        persistSession(updated);
-        const encB = encryptBundle(bundle, b64uDecode(current.kekB64));
-        await apiFetch(
-          "/api/users/me/bundle",
-          {
-            method: "PUT",
-            body: JSON.stringify({ enc_key_bundle: encB, bundle_version: current.bundleVersion || 1 }),
-          },
-          current.token,
-        );
+        await persistBundleCAS(current, bundle);
       }
     },
-    [apiFetch, persistSession],
+    [apiFetch, persistBundleCAS],
   );
 
   const waitForCaptcha = useCallback(
@@ -430,6 +519,7 @@ export function useAuthSession({
           deviceId,
           kekB64,
           bundleVersion: 2,
+          bundleRevision: requireBundleRevision(res.bundle_revision ?? 1),
           bundle,
         });
       } catch (e) {
@@ -478,6 +568,7 @@ export function useAuthSession({
           deviceId,
           kekB64,
           bundleVersion: 2,
+          bundleRevision: requireBundleRevision(res.bundle_revision ?? 1),
           bundle,
         });
       } catch (e) {
@@ -511,6 +602,8 @@ export function useAuthSession({
           deviceId: res.device_id,
           kekB64: pendingTotp.kekB64,
           bundleVersion: pendingTotp.bundleVersion,
+          bundleRevision: requireBundleRevision(res.bundle_revision ?? pendingTotp.bundleRevision),
+          bundleRevisionGeneration: requireBundleRevisionGeneration(res.bundle_revision_generation),
           bundle: pendingTotp.bundle,
         };
         setPendingTotp(null);
@@ -577,6 +670,8 @@ export function useAuthSession({
           deviceId: res.device_id,
           kekB64: unlocked.kekB64,
           bundleVersion: unlocked.bundleVersion,
+          bundleRevision: unlocked.bundleRevision,
+          bundleRevisionGeneration: unlocked.bundleRevisionGeneration,
           bundle: unlocked.bundle,
         });
         if (res.totp_reset_required) {
@@ -599,55 +694,170 @@ export function useAuthSession({
       if (!sess) throw new Error("Нет активной сессии для регистрации PQC-ключа.");
       if (seed64.length !== 64 || publicKey.length !== 1568) throw new Error("Invalid ML-KEM-1024 keypair size.");
       if (!sess.kekB64 || sess.bundleVersion !== 2) throw new Error("A server-blind v2 encrypted bundle is required before registering a PQC key.");
-      if (sess.bundle.mlkem_seed) {
-        const existingSeed = b64uDecode(sess.bundle.mlkem_seed);
-        if (existingSeed.length !== seed64.length || !existingSeed.every((byte, index) => byte === seed64[index])) {
-          throw new Error("ML-KEM private seed is immutable; replacing it requires an explicit key-rotation protocol.");
-        }
+      const seedB64 = b64uEncode(seed64);
+      if (sess.bundle.mlkem_seed && sess.bundle.mlkem_seed !== seedB64) {
+        throw new Error("ML-KEM private seed is immutable; replacing it requires an explicit key-rotation protocol.");
       }
       const derived = generateMLKEM1024Keypair(seed64);
-      if (!derived.publicKey.every((byte, index) => byte === publicKey[index])) {
+      if (!equalBytes(derived.publicKey, publicKey)) {
         throw new Error("ML-KEM public key does not match the private seed.");
       }
-      const nextBundle: UserKeyBundle = { ...sess.bundle, mlkem_seed: b64uEncode(seed64) };
-      const updated: SessionData = { ...sess, bundle: nextBundle };
-      const encB = encryptBundle(nextBundle, b64uDecode(sess.kekB64));
-      const identityPub = identityPublicKey(nextBundle);
-      const keyRecordSignature = signAccountKeyRecord(nextBundle, sess.userId, 2, identityPub, publicKey);
-      const body = {
-        pqc_kem_pubkey: b64uEncode(publicKey),
-        enc_key_bundle: encB,
-        bundle_version: 2,
-        key_generation: 2,
-        key_record_signature: keyRecordSignature,
+
+      const sessionGeneration = requireBundleRevisionGeneration(sess.bundleRevisionGeneration);
+      const preservesSessionRoomKeys = (sourceBundle: UserKeyBundle) => preservesRoomKeys(sess.bundle, sourceBundle);
+      const buildRegistration = (sourceBundle: UserKeyBundle, expectedRevision: number, expectedGeneration: string) => {
+        if (!preservesSessionRoomKeys(sourceBundle)) {
+          throw new Error("The latest encrypted bundle no longer contains every accepted session room key; re-authenticate before PQC enrollment.");
+        }
+        if (sourceBundle.mlkem_seed && sourceBundle.mlkem_seed !== seedB64) {
+          throw new Error("Another session registered a different immutable ML-KEM private seed.");
+        }
+        const nextBundle: UserKeyBundle = { ...sourceBundle, mlkem_seed: seedB64 };
+        const encB = encryptBundle(nextBundle, b64uDecode(sess.kekB64));
+        const identityPub = identityPublicKey(nextBundle);
+        const keyRecordSignature = signAccountKeyRecord(nextBundle, sess.userId, 2, identityPub, publicKey);
+        const body = {
+          pqc_kem_pubkey: b64uEncode(publicKey),
+          enc_key_bundle: encB,
+          bundle_version: 2,
+          expected_bundle_revision: expectedRevision,
+          expected_bundle_revision_generation: expectedGeneration,
+          key_generation: 2,
+          key_record_signature: keyRecordSignature,
+        };
+        return { nextBundle, encB, identityPub, keyRecordSignature, body };
       };
+      const isCommitted = (status: Record<string, unknown>, registration: ReturnType<typeof buildRegistration>) =>
+        status?.pqc_kem_pubkey === registration.body.pqc_kem_pubkey &&
+        status?.bundle_version === registration.body.bundle_version &&
+        status?.key_generation === registration.body.key_generation &&
+        status?.key_record_signature === registration.keyRecordSignature &&
+        status?.bundle_revision_generation === registration.body.expected_bundle_revision_generation &&
+        Number.isSafeInteger(Number(status?.bundle_revision)) && Number(status.bundle_revision) > registration.body.expected_bundle_revision;
+      const sendRegistration = async (registration: ReturnType<typeof buildRegistration>) =>
+        apiFetch("/api/users/me/pqc-key", { method: "PUT", body: JSON.stringify(registration.body) }, sess.token);
+      const readCommittedStatus = async (registration: ReturnType<typeof buildRegistration>) => {
+        const status = await apiFetch("/api/users/me/pqc-key", {}, sess.token);
+        if (!isCommitted(status, registration)) return null;
+        const latestState = await apiFetch("/api/users/me/bundle", {}, sess.token);
+        if (latestState.bundle_cas_version !== 2 || Number(latestState.bundle_version) !== 2) return null;
+        if (requireBundleRevisionGeneration(latestState.bundle_revision_generation) !== registration.body.expected_bundle_revision_generation) return null;
+        const revision = requireBundleRevision(latestState.bundle_revision);
+        const statusRevision = requireBundleRevision(status.bundle_revision);
+        if (revision < statusRevision) return null;
+        const latestBundle = decryptBundle(String(latestState.enc_key_bundle || ""), b64uDecode(sess.kekB64));
+        if (latestBundle.mlkem_seed !== seedB64) return null;
+        if (!preservesRoomKeys(registration.nextBundle, latestBundle) || !preservesSessionRoomKeys(latestBundle)) return null;
+        if (
+          !equalBytes(authPublicKey(latestBundle), authPublicKey(sess.bundle)) ||
+          !equalBytes(identityPublicKey(latestBundle), identityPublicKey(sess.bundle))
+        ) {
+          throw new Error("Account key material changed in another session; re-authenticate before reconciling PQC enrollment.");
+        }
+        return { bundle: latestBundle, revision, generation: registration.body.expected_bundle_revision_generation };
+      };
+
+      const initialState = await apiFetch("/api/users/me/bundle", {}, sess.token);
+      if (initialState.bundle_cas_version !== 2 || Number(initialState.bundle_version) !== 2) {
+        throw new Error("The server does not support the authenticated bundle CAS contract; refusing PQC enrollment.");
+      }
+      const initialGeneration = requireBundleRevisionGeneration(initialState.bundle_revision_generation);
+      if (initialGeneration !== sessionGeneration) {
+        throw new Error("The encrypted bundle restore generation changed; re-authenticate before PQC enrollment.");
+      }
+      const initialRevision = requireBundleRevision(initialState.bundle_revision);
+      if (initialRevision < (sess.bundleRevision || 1)) {
+        throw new Error("The server bundle revision moved backwards; re-authenticate before PQC enrollment.");
+      }
+      const initialBundle = decryptBundle(String(initialState.enc_key_bundle || ""), b64uDecode(sess.kekB64));
+      if (
+        !equalBytes(authPublicKey(initialBundle), authPublicKey(sess.bundle)) ||
+        !equalBytes(identityPublicKey(initialBundle), identityPublicKey(sess.bundle)) ||
+        !preservesSessionRoomKeys(initialBundle) ||
+        (initialBundle.mlkem_seed !== undefined && initialBundle.mlkem_seed !== seedB64)
+      ) {
+        throw new Error("Account key material changed in another session; re-authenticate before PQC enrollment.");
+      }
+      let registration = buildRegistration(initialBundle, initialRevision, initialGeneration);
+      let committedRevision: number;
       try {
-        await apiFetch("/api/users/me/pqc-key", { method: "PUT", body: JSON.stringify(body) }, sess.token);
+        const response = await sendRegistration(registration);
+        if (requireBundleRevisionGeneration(response?.bundle_revision_generation) !== initialGeneration) {
+          throw new Error("Server changed the encrypted bundle restore generation during PQC enrollment.");
+        }
+        committedRevision = requireBundleRevision(response?.bundle_revision);
       } catch (error) {
-        // A proxy/transport failure can occur after the atomic DB commit. Verify
-        // both immutable public key and encrypted-bundle digest before treating
-        // any failed response as an idempotent success.
+        let alreadyCommitted: { bundle: UserKeyBundle; revision: number } | null = null;
         try {
-          const status = await apiFetch("/api/users/me/pqc-key", {}, sess.token);
-          if (
-            status?.pqc_kem_pubkey !== body.pqc_kem_pubkey ||
-            status?.enc_key_bundle_sha256 !== sha256Hex(encB) ||
-            status?.bundle_version !== body.bundle_version ||
-            status?.key_generation !== body.key_generation ||
-            status?.key_record_signature !== body.key_record_signature
-          ) throw error;
+          alreadyCommitted = await readCommittedStatus(registration);
         } catch {
           throw error;
         }
+        if (alreadyCommitted !== null) {
+          committedRevision = alreadyCommitted.revision;
+          registration = { ...registration, nextBundle: alreadyCommitted.bundle };
+        } else if ((error as { status?: number })?.status === 409) {
+          const latestState = await apiFetch(
+            "/api/users/me/bundle",
+            {},
+            sess.token,
+          );
+          if (latestState.bundle_cas_version !== 2 || Number(latestState.bundle_version) !== 2) throw error;
+          if (requireBundleRevisionGeneration(latestState.bundle_revision_generation) !== sessionGeneration) {
+            throw new Error("The encrypted bundle restore generation changed; re-authenticate before PQC enrollment.");
+          }
+          const latestRevision = requireBundleRevision(latestState.bundle_revision);
+          const latestBundle = decryptBundle(String(latestState.enc_key_bundle || ""), b64uDecode(sess.kekB64));
+          const preservesCurrentSessionRoomKeys = preservesSessionRoomKeys(latestBundle);
+          if (
+            !equalBytes(authPublicKey(latestBundle), authPublicKey(sess.bundle)) ||
+            !equalBytes(identityPublicKey(latestBundle), identityPublicKey(sess.bundle)) ||
+            !preservesCurrentSessionRoomKeys ||
+            (sess.bundle.mlkem_seed !== undefined && latestBundle.mlkem_seed !== sess.bundle.mlkem_seed)
+          ) {
+            throw new Error("Account key material changed in another session; re-authenticate before PQC enrollment.");
+          }
+          registration = buildRegistration(latestBundle, latestRevision, sessionGeneration);
+          try {
+            const response = await sendRegistration(registration);
+            if (requireBundleRevisionGeneration(response?.bundle_revision_generation) !== sessionGeneration) {
+              throw new Error("Server changed the encrypted bundle restore generation during PQC enrollment.");
+            }
+            committedRevision = requireBundleRevision(response?.bundle_revision);
+          } catch (retryError) {
+            try {
+              const retryCommitted = await readCommittedStatus(registration);
+              if (retryCommitted === null) throw retryError;
+              committedRevision = retryCommitted.revision;
+              registration = { ...registration, nextBundle: retryCommitted.bundle };
+            } catch {
+              throw retryError;
+            }
+          }
+        } else {
+          throw error;
+        }
       }
+
       await pinVerifiedAccountKeyRecord(
         sess.userId,
-        authPublicKey(nextBundle),
-        identityPub,
+        authPublicKey(registration.nextBundle),
+        registration.identityPub,
         publicKey,
         2,
       );
-      persistSession(updated);
+      const current = sessionRef.current;
+      if (
+        current && current.token === sess.token && current.userId === sess.userId && current.deviceId === sess.deviceId &&
+        shouldInstallBundleRevision(current.bundleRevision, committedRevision)
+      ) {
+        persistSession({
+          ...current,
+          bundle: registration.nextBundle,
+          bundleRevision: committedRevision,
+          bundleRevisionGeneration: sessionGeneration,
+        });
+      }
     },
     [apiFetch, persistSession],
   );
@@ -702,6 +912,8 @@ export function useAuthSession({
           deviceId: res.device_id,
           kekB64: unlocked.kekB64,
           bundleVersion: unlocked.bundleVersion,
+          bundleRevision: unlocked.bundleRevision,
+          bundleRevisionGeneration: unlocked.bundleRevisionGeneration,
           bundle: unlocked.bundle,
         });
       } catch (e) {
