@@ -171,6 +171,7 @@ class LicensingMetadataTests(unittest.TestCase):
         self.assertIn("web/out/licenses/CLIENT_LICENSE_INVENTORY.json", ci)
         self.assertIn("npm run license:collect", docker)
         self.assertIn("out/licenses/THIRD_PARTY_NOTICES.txt", docker)
+        self.assertIn("COPY legal/third-party/fonts/OFL.txt /src/legal/third-party/fonts/OFL.txt", docker)
 
 
     def test_geist_fonts_retain_upstream_licence(self) -> None:

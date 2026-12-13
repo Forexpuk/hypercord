@@ -15,7 +15,7 @@ This directory is the single source of truth for HyperCord legal documents and s
 
 - `third-party/android/` — Android supplementary notice texts and pinned Maven evidence manifest.
 - `third-party/linux/` — exact upstream Rust crate licence texts and provenance manifest.
-- `third-party/fonts/OFL.txt` — original Geist font SIL Open Font License text. The Web build copies it unchanged into `web/out/fonts/OFL.txt`; the generated public copy is not checked in.
+- `third-party/fonts/OFL.txt` — original Geist font SIL Open Font License text. The Web build copies it unchanged into `web/out/fonts/OFL.txt`; the container build context explicitly supplies the same source to the Web builder. The generated public copy is not checked in.
 
 These files retain their original third-party terms. Moving them here does not place them under HNCL or establish that every distribution obligation is satisfied. Generated Go, Windows, Android, Web, container and operating-system notices continue to be collected from their exact build inputs.
 
