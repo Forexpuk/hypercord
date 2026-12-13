@@ -211,7 +211,7 @@ def collect(manifest, lock_text, supplements=None):
     if not manifest["artifacts"]:
         raise ValueError("no resolved runtime artifacts")
     report = {"status": "runtime_candidates_not_legal_clearance", "configuration": configuration, "packages": records}
-    header = b"HyperCord Android dependency notices\nOriginal texts from resolved runtime AAR/JAR artifacts and separately identified publisher-declared supplementary licences; missing attribution texts require review.\nThird-party terms are independent of HCL. This is not a complete notice set.\n"
+    header = b"HyperCord Android dependency notices\nOriginal texts from resolved runtime AAR/JAR artifacts and separately identified publisher-declared supplementary licences; missing attribution texts require review.\nThird-party terms are independent of the HyperCord project licence. This is not a complete notice set.\n"
     return report, header + b"".join(chunks)
 
 

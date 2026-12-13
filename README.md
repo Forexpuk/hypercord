@@ -177,14 +177,24 @@ python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 
 ## License
 
-**Current copyright status.** All rights reserved in first-party HyperCord material by the respective copyright holders, except to the extent rights are available under applicable law, existing valid licences or other authorisations from the relevant rights holders, or the GitHub Terms of Service. While the proposed public licences remain ineffective, public access does not itself grant permission to copy, modify, redistribute, relicense, or commercially exploit protected first-party material outside those permissions. Third-party material remains governed by its own terms. This notice does not claim ownership of material belonging to others, revoke existing rights, or alter the proposed HCL or MIT terms.
+The proposed [HyperCord Non-Commercial License 1.0](LICENSE) (HNCL-1.0)
+allows free use, modification, hosting and distribution, including internal
+business use without monetising HyperCord. Commercialisation of HyperCord
+and derivative works is prohibited. Unconditional voluntary donations and
+genuinely independent commercial plugins are permitted.
 
-The proposed licensing model is documented in the draft [HyperCord Community License](LICENSE).
+Attribution to HyperCord, Forexpuk and nexxrt is mandatory. Distributed forks
+and other covered derivative works must remain under the same licence and
+make their complete corresponding source code publicly available for free.
 
-The proposal covers first-party software and accompanying project documentation in the paths listed by HCL, including `docs/` and the explicitly listed root-level project documents. The plugin developer guide, SDK, fixtures, and starter templates in `plugins/README.md`, `plugins/sdk/`, and `plugins/templates/` are proposed to be licensed separately under MIT in [plugins/LICENSE](plugins/LICENSE). Once approved, developers will be able to reuse the SDK and templates in paid or closed-source independent plugins without royalties or revenue sharing. HCL prohibits standalone resale of HyperCord or a fork and third-party commercial hosted application services (including SaaS and paid managed HyperCord), unless separately authorised in writing under Section 3, to the maximum extent permitted by applicable law. Free self-hosting and non-commercial hosted services, internal corporate use, ordinary infrastructure rental, and paid support for customer-controlled deployments remain permitted. Hosted services must also provide visible HyperCord attribution.
+Project-wide licence changes require the express written agreement of both
+authors and the necessary rights-holder authority. Future terms may be
+published without individual notice; existing valid rights are preserved.
 
-The proposed [Founders Agreement](FOUNDERS_AGREEMENT.md) gives nexxrt and Forexpuk equal separate rights to develop and commercialise independently identified products from expressly admitted common material without further consent, royalties, or mandatory sharing of independent work. The agreement permits qualifying independent product business transfers without a second-Founder veto and unilateral withdrawal with vested rights preserved and the reciprocal common-material pool frozen. New feature work in Forexpuk/hypercord remains with its respective rights holders until agreed integration into the official production upstream with the required express advance grants; a later evidence record does not delay a valid grant; a development-fork merge does not create special founder permissions. The public HCL restrictions remain in force for other recipients once adopted. [Governance](GOVERNANCE.md) distinguishes official-project decisions from independent products and preserves existing repository administration. Official HyperCord branding is shared for official use under the proposed agreement; each Founder may create a distinct independent brand without further consent. See the [upstream admission evidence procedure](docs/UPSTREAM_ADMISSION.md) for recording agreed code transfers.
-
-**Neither draft licence is currently effective.** The HCL and MIT notices require written approval from both equal project co-authors, nexxrt and Forexpuk, and permission from any additional rights holders whose material is included. Do not treat either draft as an effective licence until those approvals are recorded and the relevant material is released under it. HCL additionally requires a verified public-licence rights record for the exact cleared scope under Section 14. Public licence adoption does not require signing the separate Founders Agreement or adopting Governance, and does not activate their proposed permissions. See [AUTHORS.md](AUTHORS.md), [CONTRIBUTING.md](CONTRIBUTING.md), and [NOTICE.md](NOTICE.md).
-
-If adopted, HCL will be a source-available licence, not an OSI-approved Open Source licence. Third-party components retain their own licences and notices.
+**Draft status:** All rights reserved in first-party HyperCord material,
+except for existing valid licences, other permissions, applicable law and
+the GitHub Terms of Service. Third-party material remains governed by its own
+terms. HNCL-1.0 grants no new rights until adopted under Section 7 of LICENSE.
+It is a non-commercial source-available licence, not an OSI-approved
+open-source licence. See [NOTICE.md](NOTICE.md) and
+[CONTRIBUTING.md](CONTRIBUTING.md).

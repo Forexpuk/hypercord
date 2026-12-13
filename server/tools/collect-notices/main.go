@@ -178,7 +178,7 @@ func generate(binaries []string, resolve func(module) (string, error)) ([]byte, 
 	var out bytes.Buffer
 	fmt.Fprintln(&out, "HyperCord Go dependency notices")
 	fmt.Fprintln(&out, "Collected from the exact module versions recorded in the supplied binaries.")
-	fmt.Fprintln(&out, "Third-party terms are independent of HCL. This collection is not legal clearance.")
+	fmt.Fprintln(&out, "Third-party terms are independent of the HyperCord project licence. This collection is not legal clearance.")
 	for _, m := range modules {
 		dir, err := resolve(m)
 		if err != nil {

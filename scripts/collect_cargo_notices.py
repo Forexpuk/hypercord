@@ -114,7 +114,7 @@ def collect(metadata, supplements=None):
     if not records:
         raise ValueError("no resolved third-party crates")
     report = {"status": "candidate_inventory_not_legal_clearance", "packages": records}
-    header = b"HyperCord Rust dependency notices\nTarget-filtered Cargo resolution; includes build/test candidates, not an actual link map.\nThird-party terms are independent of HCL. Supplemental upstream texts are identified by their source URLs. Missing notices and other obligations require review.\n"
+    header = b"HyperCord Rust dependency notices\nTarget-filtered Cargo resolution; includes build/test candidates, not an actual link map.\nThird-party terms are independent of the HyperCord project licence. Supplemental upstream texts are identified by their source URLs. Missing notices and other obligations require review.\n"
     return report, header + b"".join(chunks)
 
 

@@ -1,5 +1,9 @@
 # Changelog
 
+Security maintenance: [Exact Gitleaks baseline for synthetic loopback fixture](changelogs/2026-12-13-gitleaks-loopback-fixture.md).
+
+Legal maintenance: [Non-commercial licensing model](changelogs/2026-12-12-noncommercial-license.md) (proposed terms; no licence adoption or product release).
+
 Legal maintenance: [Independent public licence adoption](changelogs/2026-12-12-independent-public-licence-adoption.md) (no product release or licence adoption).
 
 Security maintenance: [Dynamic voice media-key acceptance and installation fencing](changelogs/2026-12-12-voice-key-acceptance-guard.md) (no product release).
@@ -7,6 +11,8 @@ Security maintenance: [Dynamic voice media-key acceptance and installation fenci
 Security: [Configured WebAuthn origins and default-port normalization](changelogs/2026-12-12-webauthn-origin-policy.md).
 
 Legal maintenance: [Interim copyright reservation](changelogs/2026-12-12-interim-copyright-reservation.md) (no product release or licence adoption).
+
+Security maintenance: [Temporary TOTP reset expiry and upgrade requirements](changelogs/2026-12-12-temporary-totp-reset-expiry.md) (no product release).
 
 Storage maintenance: [Upload lifecycle barriers for chunk commit, completion, and deletion](changelogs/2026-12-12-upload-lifecycle-barriers.md) (no product release).
 
