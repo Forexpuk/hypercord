@@ -195,17 +195,24 @@ func TestMCPChannelMutationsRespectAllowedChannelGrant(t *testing.T) {
 	if _, err := call(restricted, "channels_delete", map[string]any{"channel_id": "outside"}); !errors.Is(err, errForbidden) {
 		t.Fatalf("restricted key delete error=%v, want errForbidden", err)
 	}
+	var channelsBefore int
+	if err := env.store.DB.QueryRow(`SELECT COUNT(*) FROM channels`).Scan(&channelsBefore); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := call(restricted, "channels_create", map[string]any{"name": "Unapproved"}); !errors.Is(err, errForbidden) {
 		t.Fatalf("restricted key create error=%v, want errForbidden", err)
+	}
+	var channelsAfter int
+	if err := env.store.DB.QueryRow(`SELECT COUNT(*) FROM channels`).Scan(&channelsAfter); err != nil {
+		t.Fatal(err)
+	}
+	if channelsAfter != channelsBefore {
+		t.Fatalf("denied channel creation changed channel count from %d to %d", channelsBefore, channelsAfter)
 	}
 	outside, err := env.store.GetChannel("outside")
 	if err != nil || outside.Name != "Outside" || len(outside.AllowedUsers) != 0 {
 		t.Fatalf("out-of-grant mutations changed the channel: %+v err=%v", outside, err)
 	}
-	if _, err := env.store.GetChannel("Unapproved"); err == nil {
-		t.Fatal("denied channel creation persisted a channel")
-	}
-
 	if _, err := call(restricted, "channels_update", map[string]any{"channel_id": "allowed", "name": "Allowed Updated"}); err != nil {
 		t.Fatalf("restricted key could not update a granted channel: %v", err)
 	}
