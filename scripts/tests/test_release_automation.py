@@ -136,7 +136,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         )
         self.assertLess(manager.index('Revalidate release opt-in after acquiring the release lock'), manager.index('Create or update the Release PR and draft tag'))
 
-        release_step = manager.split('      - name: Create or update the Release PR and draft tag\\n', 1)[1].split('\\n      - name:', 1)[0]
+        release_step = manager.split('      - name: Create or update the Release PR and draft tag\n', 1)[1].split('\n      - name:', 1)[0]
         self.assertIn("if: ${{ steps.release-preflight.outputs.enabled == 'true' }}", release_step)
         self.assertIn('token: ${{ secrets.RELEASE_PLEASE_TOKEN }}', release_step)
         self.assertIn("steps.release-preflight.outputs.enabled == 'false'", manager)
