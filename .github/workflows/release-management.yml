@@ -16,6 +16,8 @@ concurrency:
 jobs:
   validate-release-management:
     name: Release / Opt-in policy
+    # Do not allocate a runner when the optional setting is absent.
+    if: ${{ vars.RELEASE_MANAGEMENT_ENABLED != '' }}
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.opt-in.outputs.enabled }}
