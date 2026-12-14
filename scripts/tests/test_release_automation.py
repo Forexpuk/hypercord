@@ -105,7 +105,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn("if: ${{ github.repository == 'Forexpuk/hypercord' }}", policy_header)
         permissions_block = policy_header.split('    permissions:\n', 1)[1].split('\n    runs-on:', 1)[0]
         self.assertEqual(permissions_block, '      contents: read')
-        outputs_block = policy_header.split('    outputs:\n', 1)[1].split('\n    steps:', 1)[0]
+        outputs_block = policy_header.split('    outputs:\n', 1)[1].split('\n    steps:', 1)[0].rstrip('\n')
         self.assertEqual(outputs_block, '      enabled: ${{ steps.opt-in.outputs.enabled }}')
         self.assertIn('id: opt-in', policy)
         self.assertIn('Checkout main for release policy', policy)
