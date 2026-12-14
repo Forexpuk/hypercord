@@ -103,8 +103,11 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
 
         policy_header = policy.split('    steps:\n', 1)[0]
         self.assertIn("if: ${{ github.repository == 'Forexpuk/hypercord' }}", policy_header)
-        self.assertIn('permissions:\n      contents: read', policy_header)
-        self.assertIn('enabled: ${{ steps.opt-in.outputs.enabled }}', policy_header)
+        permissions_block = policy_header.split('    permissions:\n', 1)[1].split('\n    runs-on:', 1)[0]
+        self.assertEqual(permissions_block, '      contents: read')
+        outputs_block = policy_header.split('    outputs:\n', 1)[1].split('\n    steps:', 1)[0]
+        self.assertEqual(outputs_block, '      enabled: ${{ steps.opt-in.outputs.enabled }}')
+        self.assertIn('id: opt-in', policy)
         self.assertIn('Checkout main for release policy', policy)
         self.assertIn('RELEASE_MANAGEMENT_MARKER_REF: HEAD', policy)
         self.assertIn('bash scripts/check_release_management_marker_from_git.sh', policy)
@@ -121,11 +124,21 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('RELEASE_MANAGEMENT_REQUIRE_TOKEN: "true"', preflight_header)
         self.assertIn('RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}', preflight_header)
         self.assertIn('git fetch --no-tags --depth=1 origin main', preflight)
-        self.assertIn('RELEASE_MANAGEMENT_MARKER_REF=FETCH_HEAD', preflight)
-        self.assertIn('bash scripts/check_release_management_marker_from_git.sh', preflight)
+        preflight_lines = [line.strip().rstrip('\\\\').strip() for line in preflight.splitlines()]
+        ref_index = preflight_lines.index('RELEASE_MANAGEMENT_MARKER_REF=FETCH_HEAD')
+        self.assertEqual(
+            preflight_lines[ref_index:ref_index + 3],
+            [
+                'RELEASE_MANAGEMENT_MARKER_REF=FETCH_HEAD',
+                'RELEASE_MANAGEMENT_MARKER_PATH="$RUNNER_TEMP/release-management.enabled"',
+                'bash scripts/check_release_management_marker_from_git.sh',
+            ],
+        )
         self.assertLess(manager.index('Revalidate release opt-in after acquiring the release lock'), manager.index('Create or update the Release PR and draft tag'))
 
-        self.assertIn("if: ${{ steps.release-preflight.outputs.enabled == 'true' }}", manager)
+        release_step = manager.split('      - name: Create or update the Release PR and draft tag\\n', 1)[1].split('\\n      - name:', 1)[0]
+        self.assertIn("if: ${{ steps.release-preflight.outputs.enabled == 'true' }}", release_step)
+        self.assertIn('token: ${{ secrets.RELEASE_PLEASE_TOKEN }}', release_step)
         self.assertIn("steps.release-preflight.outputs.enabled == 'false'", manager)
         self.assertIn("steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created == 'true'", manager)
         self.assertIn("steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created != 'true'", manager)
@@ -224,11 +237,11 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             git('add', '-A')
             git('commit', '-m', 'initial fixture')
 
-            def run_marker(expected_status, expected_output):
+            def run_marker(expected_status, expected_output, ref='HEAD'):
                 output.write_text('', encoding='utf-8')
                 env = os.environ.copy()
                 env['GITHUB_OUTPUT'] = str(output)
-                env['RELEASE_MANAGEMENT_MARKER_REF'] = 'HEAD'
+                env['RELEASE_MANAGEMENT_MARKER_REF'] = ref
                 env['RELEASE_MANAGEMENT_MARKER_PATH'] = str(materialized)
                 env['RELEASE_MANAGEMENT_VALIDATOR_PATH'] = str(validator)
                 result = subprocess.run(
@@ -242,12 +255,20 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             marker.write_bytes(b'true\n')
             git('add', '-A')
             git('commit', '-m', 'enable marker')
+            enabled_commit = git('rev-parse', 'HEAD').stdout.strip()
             run_marker(0, 'enabled=true')
 
             marker.write_bytes(b'false\n')
             git('add', '-A')
             git('commit', '-m', 'disable marker')
+            disabled_commit = git('rev-parse', 'HEAD').stdout.strip()
             run_marker(0, 'enabled=false')
+
+            git('reset', '--hard', enabled_commit)
+            (repo / '.git/FETCH_HEAD').write_text(f"{disabled_commit}\t\tbranch 'main' of local\n", encoding='utf-8')
+            run_marker(0, 'enabled=true', ref='HEAD')
+            run_marker(0, 'enabled=false', ref='FETCH_HEAD')
+            git('reset', '--hard', disabled_commit)
 
             marker.unlink()
             target = repo / 'marker-target'
