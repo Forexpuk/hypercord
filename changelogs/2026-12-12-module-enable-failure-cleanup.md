@@ -53,11 +53,13 @@ Ensure registry resources are released on the existing storage-error return path
 
 Verification on `466b576b9f411d73ae681606fd1081c51c19e8fd`, pre-documentation tree `5619808e93d6543d618904f84c4f1bc8b9711b6e`: the extended test passed 100/100 repetitions under the Go race detector, the complete modules package race tests passed, and Go vet, formatting and diff checks passed. The fixture uses a memory store and local callback. No pre-fix failure execution, external webhook delivery, full server E2E or hosted gate pass is claimed. This limited correction was implemented directly.
 
-## Installation identity consistency
+## Webhook dispatch installation fencing
 
-Retain installation identity as part of the existing webhook admission consistency check. The normal action interface, existing permissions, generation checks and storage error handling are unchanged.
+Webhook secret retrieval now runs outside the registry read lock. The registry checks the captured installation identity, generation and webhook permission before storage access, then repeats that check after storage returns and immediately before dispatch. If the module was disabled, uninstalled, or reinstalled under the same ID while the secret read was in flight, dispatch fails closed; the old manifest URL cannot be paired with the replacement installation's secrets. Storage errors remain fail-closed and no registry lock is held across the storage call.
 
-Verification on `1756a3909b5cf61ff56c4b14bd76b7d7840f15a5`, pre-documentation tree `42495c1508bdedbe947c6be5d97042f0e6ff0d5d`: 100/100 repetitions of the existing normal dispatch fixture passed with the Go race detector, as did full modules package race tests, Go vet, formatting and diff checks. The change is verified by source inspection and normal regression coverage; no targeted vulnerability reproduction, external delivery, full runtime E2E or hosted gate pass is claimed. This limited defensive correction was implemented directly.
+`TestInvokeActionRejectsReinstalledModuleBeforeWebhookDispatch` uses a controlled secret-store barrier to uninstall and reinstall the same module ID with a different webhook URL and signing secret while an old invocation is suspended. It verifies that uninstall is not blocked by secret-store I/O and that the stale invocation is rejected without calling the webhook.
+
+Verification on the local PR integration branch based on `ecb4523e`: the new replacement-installation regression passed 100/100 repetitions with `go test -race`; the complete `internal/modules` race suite passed; focused API module/webhook regressions passed under the race detector; `go vet ./internal/modules ./internal/api`, `gofmt` and `git diff --check` passed. A mutation check that removed the entry-identity comparison caused the new regression to fail with a nil error, proving the test detects the stale-dispatch defect. The test uses an in-memory store and a local webhook callback; it does not make an external HTTP request. This check covers replacement before dispatch validation; it does not claim to serialize an already-dispatched webhook request with a later lifecycle transition. Full repository `go test ./...` and fresh hosted checks for the new commit remain pending.
 
 
 ## Install and uninstall lifecycle fencing — 2026-12-14

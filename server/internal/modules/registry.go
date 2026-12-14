@@ -1995,26 +1995,35 @@ func (r *Registry) InvokeAction(ctx context.Context, moduleID, action string, pa
 		if webhookCaller == nil {
 			return nil, errors.New("webhook caller not configured")
 		}
-		r.mu.RLock()
-		cur, err := r.requirePermissionLocked(moduleID, PermServerWebhook)
-		if err != nil {
-			r.mu.RUnlock()
-			return nil, err
+		// Storage I/O must not hold the registry lock. Revalidate both before
+		// and after loading secrets so a replacement installation cannot pair
+		// its secrets with this invocation's captured manifest and webhook URL.
+		checkCurrentInstallation := func() error {
+			r.mu.RLock()
+			defer r.mu.RUnlock()
+			cur, err := r.requirePermissionLocked(moduleID, PermServerWebhook)
+			if err != nil {
+				return err
+			}
+			if cur != entry || cur.generation != expectedGen {
+				return fmt.Errorf("%w: module %q state changed before webhook dispatch", ErrModuleDisabled, moduleID)
+			}
+			return nil
 		}
-		if cur != entry || cur.generation != expectedGen {
-			r.mu.RUnlock()
-			return nil, fmt.Errorf("%w: module %q state changed before webhook dispatch", ErrModuleDisabled, moduleID)
+		if err := checkCurrentInstallation(); err != nil {
+			return nil, err
 		}
 		var secrets map[string]string
 		if r.store != nil {
 			var err error
 			secrets, err = r.store.GetModuleSecrets(moduleID)
 			if err != nil {
-				r.mu.RUnlock()
 				return nil, fmt.Errorf("load module secrets: %w", err)
 			}
 		}
-		r.mu.RUnlock()
+		if err := checkCurrentInstallation(); err != nil {
+			return nil, err
+		}
 		return webhookCaller(ctx, manifest.Entrypoints.Server.WebhookURL, map[string]any{
 			"module_id": moduleID,
 			"version":   manifest.Version,
