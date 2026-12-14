@@ -24,18 +24,15 @@ jobs:
         run: |
           set -euo pipefail
           case "${RELEASE_MANAGEMENT_ENABLED-}" in
-            "")
-              echo "enabled=false" >> "$GITHUB_OUTPUT"
-              echo "Release management is disabled; set the repository Actions variable RELEASE_MANAGEMENT_ENABLED to exact lowercase true to enable it."
-              ;;
             true)
               echo "enabled=true" >> "$GITHUB_OUTPUT"
               ;;
             false)
               echo "enabled=false" >> "$GITHUB_OUTPUT"
+              echo "Release management is explicitly disabled."
               ;;
             *)
-              echo "::error::RELEASE_MANAGEMENT_ENABLED must be unset or exactly lowercase true or false."
+              echo "::error::RELEASE_MANAGEMENT_ENABLED must be exactly lowercase true or false when set."
               exit 1
               ;;
           esac
