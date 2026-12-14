@@ -2,7 +2,6 @@ package mcp
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/base64"
 	"fmt"
 	"strings"
@@ -441,7 +440,7 @@ func (s *Server) registerUserTools() {
 
 	s.registerTool(ToolDef{
 		Name:          "users_reset_totp",
-		Description:   "Generate a temporary 6-digit recovery TOTP code for a user (admin only)",
+		Description:   "Generate a temporary 8-digit TOTP reset code for a user (admin only)",
 		RequiredScope: ScopeUsersWrite,
 		AdminOnly:     true,
 		InputSchema: map[string]any{
@@ -463,13 +462,8 @@ func (s *Server) registerUserTools() {
 			if u.IsBot {
 				return nil, fmt.Errorf("%w: bots do not use TOTP", errInvalidParams)
 			}
-			b := make([]byte, 4)
-			if _, err := rand.Read(b); err != nil {
-				return nil, err
-			}
-			num := (uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])) % 1000000
-			tempCode := fmt.Sprintf("%06d", num)
-			if err := s.store.SetTempTotpCode(userID, tempCode); err != nil {
+			tempCode, err := s.store.GenerateTempTotpCode(userID)
+			if err != nil {
 				return nil, err
 			}
 			return map[string]any{"ok": true, "user_id": userID, "temp_code": tempCode}, nil

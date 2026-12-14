@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,7 @@ import (
 var (
 	ErrNotFound                 = errors.New("not found")
 	ErrConflict                 = errors.New("resource conflict")
+	ErrTOTPNotVerified          = errors.New("TOTP is not verified")
 	ErrInvalidChannelAccessList = errors.New("invalid channel access list")
 	ErrChannelAccessDenied      = errors.New("channel access denied")
 	ErrSessionAuthorityDenied   = errors.New("session authority denied")
@@ -654,6 +656,9 @@ CREATE TABLE IF NOT EXISTS module_secrets (
 			return fmt.Errorf("migrate %s.%s: %w", migration.table, migration.column, err)
 		}
 	}
+	if err := s.ensureTOTPResetCodePolicy(); err != nil {
+		return fmt.Errorf("install TOTP reset-code policy: %w", err)
+	}
 	if err := s.ensureBundleRevisionWriteGuard(); err != nil {
 		return fmt.Errorf("install bundle revision write guard: %w", err)
 	}
@@ -689,6 +694,96 @@ CREATE TABLE IF NOT EXISTS module_secrets (
 		if _, err := s.DB.Exec(`INSERT OR IGNORE INTO channels (channel_id, name, kind, max_participants, created_by, created_at) VALUES ('voice-general', 'Гостиная', 'voice', 10, 'system', ?)`, now); err != nil {
 			return fmt.Errorf("ensure default voice channel: %w", err)
 		}
+	}
+	return nil
+}
+
+const tempTOTPResetCodeUpdateGuardSQL = `
+CREATE TRIGGER enforce_temp_totp_reset_code_update
+BEFORE UPDATE OF temp_totp_code ON users
+WHEN NEW.temp_totp_code <> '' AND (
+    length(NEW.temp_totp_code) <> 8 OR NEW.temp_totp_code GLOB '*[^0-9]*'
+)
+BEGIN
+    SELECT RAISE(ABORT, 'temporary TOTP reset codes must be eight digits');
+END;
+`
+
+const tempTOTPResetCodeInsertGuardSQL = `
+CREATE TRIGGER enforce_temp_totp_reset_code_insert
+BEFORE INSERT ON users
+WHEN NEW.temp_totp_code <> '' AND (
+    length(NEW.temp_totp_code) <> 8 OR NEW.temp_totp_code GLOB '*[^0-9]*'
+)
+BEGIN
+    SELECT RAISE(ABORT, 'temporary TOTP reset codes must be eight digits');
+END;
+`
+
+// ensureTOTPResetCodePolicy upgrades legacy six-digit reset codes and keeps
+// older application binaries from issuing them again during rollback. New
+// authenticator TOTP values remain six digits; administrator reset credentials
+// are exclusively eight-digit decimal strings. The exact trigger definitions
+// are verified and repaired on every startup, before the server accepts traffic.
+func (s *Store) ensureTOTPResetCodePolicy() error {
+	tx, err := s.DB.Begin()
+	if err != nil {
+		return fmt.Errorf("begin TOTP reset-code policy migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	definitions := []struct {
+		name string
+		sql  string
+	}{
+		{name: "enforce_temp_totp_reset_code_update", sql: tempTOTPResetCodeUpdateGuardSQL},
+		{name: "enforce_temp_totp_reset_code_insert", sql: tempTOTPResetCodeInsertGuardSQL},
+	}
+	guardValid := true
+	for _, definition := range definitions {
+		var existingSQL string
+		err := tx.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?`, definition.name).Scan(&existingSQL)
+		if err != nil {
+			if !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("inspect TOTP reset-code guard %s: %w", definition.name, err)
+			}
+			guardValid = false
+			break
+		}
+		actual := strings.TrimSuffix(strings.ToLower(strings.Join(strings.Fields(existingSQL), " ")), ";")
+		expected := strings.TrimSuffix(strings.ToLower(strings.Join(strings.Fields(definition.sql), " ")), ";")
+		if actual != expected {
+			guardValid = false
+			break
+		}
+	}
+	if !guardValid {
+		for _, definition := range definitions {
+			if _, err := tx.Exec(`DROP TRIGGER IF EXISTS ` + definition.name); err != nil {
+				return fmt.Errorf("drop invalid TOTP reset-code guard %s: %w", definition.name, err)
+			}
+		}
+		for _, definition := range definitions {
+			if _, err := tx.Exec(definition.sql); err != nil {
+				return fmt.Errorf("recreate TOTP reset-code guard %s: %w", definition.name, err)
+			}
+		}
+
+		// A missing or altered guard means older code may have issued legacy
+		// values. Invalidate those before committing the repaired policy. Valid
+		// eight-digit codes are safe to retain across application rollback.
+		if _, err := tx.Exec(`
+			UPDATE users
+			SET temp_totp_code = '', temp_totp_expires_at = 0
+			WHERE temp_totp_code <> '' AND (
+				length(temp_totp_code) <> 8 OR temp_totp_code GLOB '*[^0-9]*'
+			)
+		`); err != nil {
+			return fmt.Errorf("invalidate legacy temporary TOTP reset codes: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit TOTP reset-code policy migration: %w", err)
 	}
 	return nil
 }
@@ -4315,27 +4410,102 @@ func (s *Store) DeletePushTokenIfMatch(deviceID, userID, fcmToken string, update
 const DefaultTempTotpCodeTTL = 15 * time.Minute
 
 func (s *Store) SetTempTotpCode(userID, code string) error {
-	return s.SetTempTotpCodeWithExpiry(userID, code, time.Now().Add(DefaultTempTotpCodeTTL).Unix())
+	return s.setTempTotpCodeWithExpiry(userID, code, 0)
 }
 
 func (s *Store) SetTempTotpCodeWithExpiry(userID, code string, expiresAt int64) error {
-	if userID == "" || code == "" || expiresAt <= 0 {
+	return s.setTempTotpCodeWithExpiry(userID, code, expiresAt)
+}
+
+// GenerateTempTotpCode creates and stores a uniformly random eight-digit
+// reset code. Authenticator TOTP values remain six digits; the persistent
+// SQLite format guard prevents older application binaries from issuing a
+// colliding reset code during rollback.
+func (s *Store) GenerateTempTotpCode(userID string) (string, error) {
+	value, err := rand.Int(rand.Reader, big.NewInt(100_000_000))
+	if err != nil {
+		return "", fmt.Errorf("generate temporary TOTP reset code: %w", err)
+	}
+	code := fmt.Sprintf("%08d", value.Int64())
+	if err := s.SetTempTotpCode(userID, code); err != nil {
+		return "", err
+	}
+	return code, nil
+}
+
+func (s *Store) setTempTotpCodeWithExpiry(userID, code string, expiresAt int64) error {
+	if userID == "" || len(code) != 8 || expiresAt < 0 {
 		return fmt.Errorf("invalid temporary totp parameters")
 	}
-	res, err := s.DB.Exec(
-		`UPDATE users SET temp_totp_code = ?, temp_totp_expires_at = ?, totp_reset_required = 1 WHERE user_id = ? AND disabled = 0 AND is_bot = 0`,
+	for i := 0; i < len(code); i++ {
+		if code[i] < '0' || code[i] > '9' {
+			return fmt.Errorf("invalid temporary totp parameters")
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+	conn, err := s.DB.Conn(ctx)
+	if err != nil {
+		return fmt.Errorf("open temporary TOTP issue transaction: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("begin temporary TOTP issue transaction: %w", err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
+
+	// Sample issue time only after acquiring the writer lock so the persisted
+	// expiry cannot precede the transaction's serialization point.
+	issuedAt := time.Now().UTC().Unix()
+	if issuedAt <= 0 {
+		return fmt.Errorf("invalid temporary TOTP issue clock")
+	}
+	if expiresAt == 0 {
+		expiresAt = issuedAt + int64(DefaultTempTotpCodeTTL/time.Second)
+	}
+	maxExpiresAt := issuedAt + int64(DefaultTempTotpCodeTTL/time.Second)
+	if expiresAt <= issuedAt || expiresAt > maxExpiresAt {
+		return fmt.Errorf("invalid temporary totp expiry")
+	}
+
+	var disabled, isBot int
+	err = conn.QueryRowContext(ctx,
+		"SELECT disabled, is_bot FROM users WHERE user_id = ?",
+		userID,
+	).Scan(&disabled, &isBot)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("read temporary TOTP target: %w", err)
+	}
+	if disabled != 0 || isBot != 0 {
+		return ErrNotFound
+	}
+	res, err := conn.ExecContext(ctx,
+		"UPDATE users SET temp_totp_code = ?, temp_totp_expires_at = ?, totp_reset_required = 1 WHERE user_id = ? AND disabled = 0 AND is_bot = 0",
 		code, expiresAt, userID,
 	)
 	if err != nil {
-		return err
+		return fmt.Errorf("store temporary TOTP reset code: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
-		return err
+		return fmt.Errorf("read temporary TOTP reset result: %w", err)
 	}
 	if n != 1 {
 		return ErrNotFound
 	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("commit temporary TOTP reset code: %w", err)
+	}
+	committed = true
 	return nil
 }
 
