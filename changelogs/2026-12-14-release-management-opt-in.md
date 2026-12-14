@@ -7,6 +7,7 @@ The Release management workflow previously ran on every push to `main` and faile
 ## Changes
 
 - Replaced the inherited Actions-variable toggle with a repository-tracked marker at `.github/release-management.enabled`. Absence disables release management; exact lowercase `true` enables it; exact lowercase `false` disables it; malformed content and symlinks fail closed.
+- Keep the marker policy job limited to `contents: read`. It intentionally runs as a small job on canonical pushes to inspect the tracked file, but does not take the release lock or receive release write permissions.
 - Restrict the policy and manager jobs to the canonical upstream repository `Forexpuk/hypercord`; forks do not run the publisher.
 - Added a repository-local marker validation script and regression tests for absent, enabled, disabled, malformed, symlinked, and missing-credential cases.
 - Revalidate the marker from the current `main` after the manager acquires its concurrency lock and immediately before Release Please. If the marker was removed or disabled while queued, all release actions are skipped.
