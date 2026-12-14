@@ -56,6 +56,6 @@ PR: https://github.com/Forexpuk/hypercord/pull/193
 
 Current branch: `fix/release-management-explicit-opt-in`
 
-Implementation SHA for the workflow, marker script, and regression tests: `f32e7a71fbaaa01bccbc95bf7b8d79e6c2cb9aef`. The current PR head is authoritative for subsequent documentation-only commits.
+Implementation SHA for the workflow, both marker scripts, and regression tests: `53c40212e4a4605f7b23369fb49a88fb749fe2da`. The current PR head is authoritative for subsequent documentation-only commits.
 
 No release, artifact publication, deployment, or live production operation has been performed.
