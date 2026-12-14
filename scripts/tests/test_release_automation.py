@@ -120,6 +120,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn("if: ${{ steps.release-preflight.outputs.enabled == 'true' }}", manager)
         self.assertIn("steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created == 'true'", manager)
         self.assertIn("steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created != 'true'", manager)
+        self.assertIn("steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created != 'true' && steps.release-pr.outputs.exists == 'true'", manager)
 
     def test_release_management_marker_is_fail_closed_and_checks_token_only_when_enabled(self):
         script = ROOT / 'scripts/check_release_management_marker.sh'
