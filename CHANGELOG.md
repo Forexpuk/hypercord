@@ -49,6 +49,10 @@ Security: [WebAuthn Passkeys hardening across web and Android](changelogs/2026-1
 
 Storage maintenance: [Durable blob deletion queue, atomic ID reuse and bounded retry behavior](changelogs/2026-12-12-durable-blob-deletion-retries.md) (no product release).
 
+## Unreleased
+
+- **modules:** reserve module IDs through installation activation and uninstall cleanup/publication; persist installs disabled until `OnEnable` succeeds; revoke partial EventBus subscriptions and leave failed installs disabled when activation or persistence fails; reject overlapping same-module lifecycle, manifest, settings and secret mutations. Webhook dispatch revalidates installation identity before and after secret-store I/O, which runs outside the registry lock, so a stale invocation cannot use replacement-installation secrets. Disable revocation, KV and webhook admission checks remain fail-closed. See [module lifecycle failure cleanup](changelogs/2026-12-12-module-enable-failure-cleanup.md).
+
 Architecture maintenance: Stage 0 boundary specification and import guard (no product release).
 
 ## Unreleased — Windows DPAPI vault hardening

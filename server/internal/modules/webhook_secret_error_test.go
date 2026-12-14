@@ -63,6 +63,19 @@ func TestInvokeActionWebhookFailsClosedOnSecretStoreError(t *testing.T) {
 		if called.Load() != 0 {
 			t.Fatalf("webhookCaller was invoked %d times despite GetModuleSecrets failure", called.Load())
 		}
+
+		// Once persistence recovers, ordinary registry operations must resume.
+		st.secretsErr = nil
+		if _, err := reg.SetEnabled(ctx, mod.ID, false, admin); err != nil {
+			t.Fatalf("disable after storage recovery: %v", err)
+		}
+		if _, err := reg.SetEnabled(ctx, mod.ID, true, admin); err != nil {
+			t.Fatalf("enable after storage recovery: %v", err)
+		}
+		res, err := reg.InvokeAction(ctx, mod.ID, "notify", map[string]any{"k": "v"}, admin)
+		if err != nil || res["ok"] != true || called.Load() != 1 {
+			t.Fatalf("ordinary action after storage recovery: calls=%d, error=%v", called.Load(), err)
+		}
 	})
 
 	t.Run("empty_secrets_without_error_preserves_unsigned_dispatch", func(t *testing.T) {
