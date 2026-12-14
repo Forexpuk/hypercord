@@ -103,6 +103,12 @@ compose() {
     "$@"
 }
 
+verify_existing_database() {
+  "$DOCKER_BIN" run --rm --pull=missing --network none --read-only \
+    --mount "type=volume,src=$volume_name,dst=/data,readonly" \
+    "$BACKUP_IMAGE" sh -ec 'test -f /data/hypercord.db && test ! -L /data/hypercord.db && test -s /data/hypercord.db'
+}
+
 bundle_revision_guard_version() {
   "$DOCKER_BIN" image inspect --format '{{ index .Config.Labels "org.hypercord.bundle-revision-guard" }}' "$1"
 }
@@ -111,6 +117,16 @@ supports_bundle_revision_guard() {
   local version="${1:-}"
   [[ "$version" =~ ^[0-9]+$ ]] || return 1
   (( 10#$version >= 2 ))
+}
+
+offline_migration_version() {
+  "$DOCKER_BIN" image inspect --format '{{ index .Config.Labels "org.hypercord.offline-migrations" }}' "$1"
+}
+
+supports_offline_migrations() {
+  local version="${1:-}"
+  [[ "$version" =~ ^[0-9]+$ ]] || return 1
+  (( 10#$version >= 1 ))
 }
 
 stop_and_remove_failed_container() {
@@ -138,7 +154,11 @@ rollback() {
   set +e
   unset COMPOSE_IMAGE_ENV
   if (( status != 0 )); then
-    log 'Deployment failed; attempting application rollback.'
+    if (( server_stopped )); then
+      log 'Deployment failed; attempting application rollback.'
+    else
+      log 'Deployment failed before downtime; no service was stopped or removed, and the active image reference was left unchanged.'
+    fi
     if [[ -n "$previous_image" ]]; then
       if (( server_stopped )); then
         rollback_guard_version="$(bundle_revision_guard_version "$previous_image" 2>/dev/null || true)"
@@ -215,6 +235,10 @@ new_bundle_revision_guard_version="$(bundle_revision_guard_version "$new_image")
   die 'Could not inspect the new image bundle revision guard capability.'
 supports_bundle_revision_guard "$new_bundle_revision_guard_version" ||
   die 'New image does not declare generation-bound bundle CAS guard version 2 or newer; refusing deployment.'
+new_offline_migration_version="$(offline_migration_version "$new_image")" ||
+  die 'Could not inspect the new image offline database migration capability.'
+supports_offline_migrations "$new_offline_migration_version" ||
+  die 'New image does not declare offline database migration support version 1 or newer; refusing deployment.'
 
 container_ids_output="$(compose ps --all -q server)"
 container_ids=()
@@ -277,6 +301,11 @@ elif [[ -n "$container_id" ]] || (( ${#app_data_volumes[@]} > 0 )); then
 fi
 
 if [[ "$volume_exists" == true ]]; then
+  # Check the mounted database before downtime. If it is missing, empty, or a
+  # symlink, leave the current server untouched instead of rolling back onto an
+  # image whose normal startup could initialize a new empty database.
+  log 'Verifying the existing database file before stopping the server.'
+  verify_existing_database || die 'Existing data volume does not contain a non-empty regular hypercord.db; refusing downtime.'
   # Compose may partially stop the service and still return non-zero; arm rollback first.
   server_stopped=1
   compose stop server
@@ -298,6 +327,13 @@ fi
 image_env_changed=1
 write_image_env "$new_image"
 COMPOSE_IMAGE_ENV="$PENDING_IMAGE_ENV"
+
+if [[ "$volume_exists" == true ]]; then
+  log 'Applying database migrations offline before starting the new server.'
+  # The old server is stopped and the verified data backup is complete. Run
+  # the new image's startup migrations without opening any application listener.
+  compose run --rm --no-deps -T --pull never server /app/hypercord-server --migrate-only
+fi
 
 log "Starting $new_image."
 # Mark the service as potentially changed before invoking Compose: a failed `up` can

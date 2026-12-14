@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -16,21 +15,6 @@ import (
 	"hypercord/server/internal/store"
 	"hypercord/server/internal/totp"
 )
-
-func verifyAndConsumeTOTP(st *store.Store, userID, secret, code string, now time.Time) bool {
-	currentStep := now.Unix() / 30
-	matchedStep := int64(-1)
-	for step := currentStep - 1; step <= currentStep+1; step++ {
-		expected, err := totp.CodeAt(secret, time.Unix(step*30, 0))
-		if err == nil && auth.ConstantTimeEqual(expected, code) && step > matchedStep {
-			matchedStep = step
-		}
-	}
-	if matchedStep < 0 {
-		return false
-	}
-	return st.ConsumeTOTPStep(userID, matchedStep) == nil
-}
 
 type registerReq struct {
 	UserID             string `json:"user_id"`
@@ -310,7 +294,16 @@ func (s *Server) handleVerifyTotp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.store.GetUserByUsername(strings.TrimSpace(req.Username))
-	if err != nil || u.Disabled || u.IsBot {
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.auth.RecordFailure(ip, req.Username)
+			writeErr(w, http.StatusUnauthorized, "user not found")
+			return
+		}
+		writeErr(w, http.StatusServiceUnavailable, "authentication temporarily unavailable")
+		return
+	}
+	if u.Disabled || u.IsBot {
 		s.auth.RecordFailure(ip, req.Username)
 		writeErr(w, http.StatusUnauthorized, "user not found")
 		return
@@ -327,50 +320,7 @@ func (s *Server) handleVerifyTotp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if !errors.Is(deviceErr, store.ErrNotFound) {
-		writeErr(w, http.StatusInternalServerError, "device lookup failed")
-		return
-	}
-	usedTemp := false
-	usedRecovery := false
-	if !verifyAndConsumeTOTP(s.store, u.UserID, u.TotpSecret, req.Code, time.Now()) {
-		usedTemp = s.store.ConsumeTempTotpCode(u.UserID, strings.TrimSpace(req.Code))
-		if !usedTemp {
-			if ok, recErr := s.store.ConsumeTOTPRecoveryCode(u.UserID, auth.HashString(normalizeRecoveryCode(req.Code)), time.Now().Unix()); recErr == nil && ok {
-				usedRecovery = true
-				s.auditLog(r, u.UserID, u.Role, "auth.totp_recovery_used", u.UserID, "ok", "device="+req.DeviceID)
-			}
-		}
-		if !usedTemp && !usedRecovery {
-			s.auth.RecordFailure(ip, req.Username)
-			s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "failed", "invalid_code")
-			writeErr(w, http.StatusUnauthorized, "invalid or already used totp code")
-			return
-		}
-	}
-	if !usedRecovery {
-		s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "ok", "device="+req.DeviceID)
-	}
-	wasVerified := u.TotpVerified
-	if !wasVerified && !usedRecovery {
-		if err := s.store.MarkTotpVerified(u.UserID); err != nil {
-			writeErr(w, http.StatusInternalServerError, "db error")
-			return
-		}
-	}
-	now := time.Now().Unix()
-	if err := s.store.UpsertDevice(store.Device{
-		DeviceID:     req.DeviceID,
-		UserID:       u.UserID,
-		DeviceName:   req.DeviceName,
-		PushPlatform: "none",
-		CreatedAt:    now,
-		LastSeenAt:   now,
-	}); err != nil {
-		if errors.Is(err, store.ErrConflict) {
-			writeErr(w, http.StatusForbidden, "device is not available for this account")
-		} else {
-			writeErr(w, http.StatusInternalServerError, "device upsert failed")
-		}
+		writeErr(w, http.StatusServiceUnavailable, "authentication temporarily unavailable")
 		return
 	}
 
@@ -379,14 +329,38 @@ func (s *Server) handleVerifyTotp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "token error")
 		return
 	}
-	exp := time.Now().Add(auth.SessionTTL).Unix()
-	if err := s.store.CreateSession(tokHash, u.UserID, req.DeviceID, exp); err != nil {
-		writeErr(w, http.StatusInternalServerError, "session error")
+	code := strings.TrimSpace(req.Code)
+	wasVerified := u.TotpVerified
+	result, err := s.store.CompleteTOTPLogin(
+		u.UserID, code, auth.HashString(normalizeRecoveryCode(code)), tokHash,
+		store.Device{DeviceID: req.DeviceID, UserID: u.UserID, DeviceName: req.DeviceName, PushPlatform: "none"},
+		auth.SessionTTL, false, true,
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrTOTPNotVerified):
+			s.auth.RecordFailure(ip, req.Username)
+			writeErr(w, http.StatusUnauthorized, "invalid credentials or TOTP not verified")
+		case errors.Is(err, store.ErrConflict):
+			writeErr(w, http.StatusForbidden, "device is not available for this account")
+		default:
+			writeErr(w, http.StatusServiceUnavailable, "authentication temporarily unavailable")
+		}
 		return
 	}
-
+	if result.TOTPReplay || (!result.UsedTemp && !result.UsedTOTP && !result.UsedRecovery) {
+		s.auth.RecordFailure(ip, req.Username)
+		s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "failed", "invalid_code")
+		writeErr(w, http.StatusUnauthorized, "invalid or already used totp code")
+		return
+	}
+	if result.UsedRecovery {
+		s.auditLog(r, u.UserID, u.Role, "auth.totp_recovery_used", u.UserID, "ok", "device="+req.DeviceID)
+	} else {
+		s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "ok", "device="+req.DeviceID)
+	}
 	s.auth.ClearAccountFailures(u.Username)
-	if !wasVerified && u.Role != "admin" {
+	if !wasVerified && !result.UsedRecovery && u.Role != "admin" {
 		// Only admins distribute sealed room keys; do not trigger key-grant events on non-admin clients.
 		s.hub.BroadcastAdminEvent("room.member_joined", map[string]any{
 			"user_id":         u.UserID,
@@ -405,13 +379,13 @@ func (s *Server) handleVerifyTotp(w http.ResponseWriter, r *http.Request) {
 		"role":                       u.Role,
 		"device_id":                  req.DeviceID,
 		"session_token":              rawTok,
-		"expires_at":                 exp,
+		"expires_at":                 result.ExpiresAt,
 		"enc_key_bundle":             u.EncKeyBundle,
 		"kdf_salt":                   u.KdfSalt,
 		"bundle_version":             u.BundleVersion,
 		"bundle_revision":            u.BundleRevision,
 		"bundle_revision_generation": u.BundleRevisionGeneration,
-		"totp_reset_required":        usedTemp || s.store.GetUserTotpResetRequired(u.UserID),
+		"totp_reset_required":        result.UsedTemp || result.TotpResetRequired,
 	}
 	if u.BundleVersion < 2 {
 		response["sync_key"] = u.SyncKey
@@ -440,9 +414,18 @@ func (s *Server) handleLoginTotp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u, err := s.store.GetUserByUsername(strings.TrimSpace(req.Username))
-	if err != nil || u.Disabled || u.IsBot || !u.TotpVerified {
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			s.auth.RecordFailure(ip, req.Username)
+			writeErr(w, http.StatusUnauthorized, "invalid credentials or TOTP not verified")
+			return
+		}
+		writeErr(w, http.StatusServiceUnavailable, "authentication temporarily unavailable")
+		return
+	}
+	if u.Disabled || u.IsBot || !u.TotpVerified {
 		s.auth.RecordFailure(ip, req.Username)
-		writeErr(w, http.StatusUnauthorized, "invalid credentials or totp not verified")
+		writeErr(w, http.StatusUnauthorized, "invalid credentials or TOTP not verified")
 		return
 	}
 	if req.DeviceID == "" {
@@ -457,43 +440,7 @@ func (s *Server) handleLoginTotp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else if !errors.Is(devErr, store.ErrNotFound) {
-		writeErr(w, http.StatusInternalServerError, "device lookup failed")
-		return
-	}
-	usedTemp := false
-	usedRecovery := false
-	if !verifyAndConsumeTOTP(s.store, u.UserID, u.TotpSecret, req.Code, time.Now()) {
-		usedTemp = s.store.ConsumeTempTotpCode(u.UserID, strings.TrimSpace(req.Code))
-		if !usedTemp {
-			if ok, recErr := s.store.ConsumeTOTPRecoveryCode(u.UserID, auth.HashString(normalizeRecoveryCode(req.Code)), time.Now().Unix()); recErr == nil && ok {
-				usedRecovery = true
-				s.auditLog(r, u.UserID, u.Role, "auth.totp_recovery_used", u.UserID, "ok", "device="+req.DeviceID)
-			}
-		}
-		if !usedTemp && !usedRecovery {
-			s.auth.RecordFailure(ip, req.Username)
-			s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "failed", "invalid_code")
-			writeErr(w, http.StatusUnauthorized, "invalid or already used totp code")
-			return
-		}
-	}
-	if !usedRecovery {
-		s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "ok", "device="+req.DeviceID)
-	}
-	now := time.Now().Unix()
-	if err := s.store.UpsertDevice(store.Device{
-		DeviceID:     req.DeviceID,
-		UserID:       u.UserID,
-		DeviceName:   req.DeviceName,
-		PushPlatform: "none",
-		CreatedAt:    now,
-		LastSeenAt:   now,
-	}); err != nil {
-		if errors.Is(err, store.ErrConflict) {
-			writeErr(w, http.StatusForbidden, "device is not available for this account")
-		} else {
-			writeErr(w, http.StatusInternalServerError, "device upsert failed")
-		}
+		writeErr(w, http.StatusServiceUnavailable, "authentication temporarily unavailable")
 		return
 	}
 
@@ -502,26 +449,50 @@ func (s *Server) handleLoginTotp(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "token error")
 		return
 	}
-	exp := time.Now().Add(auth.SessionTTL).Unix()
-	if err := s.store.CreateSession(tokHash, u.UserID, req.DeviceID, exp); err != nil {
-		writeErr(w, http.StatusInternalServerError, "session error")
+	code := strings.TrimSpace(req.Code)
+	result, err := s.store.CompleteTOTPLogin(
+		u.UserID, code, auth.HashString(normalizeRecoveryCode(code)), tokHash,
+		store.Device{DeviceID: req.DeviceID, UserID: u.UserID, DeviceName: req.DeviceName, PushPlatform: "none"},
+		auth.SessionTTL, true, false,
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound), errors.Is(err, store.ErrTOTPNotVerified):
+			s.auth.RecordFailure(ip, req.Username)
+			writeErr(w, http.StatusUnauthorized, "invalid credentials or TOTP not verified")
+		case errors.Is(err, store.ErrConflict):
+			writeErr(w, http.StatusForbidden, "device is not available for this account")
+		default:
+			writeErr(w, http.StatusServiceUnavailable, "authentication temporarily unavailable")
+		}
 		return
 	}
-
+	if result.TOTPReplay || (!result.UsedTemp && !result.UsedTOTP && !result.UsedRecovery) {
+		s.auth.RecordFailure(ip, req.Username)
+		s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "failed", "invalid_code")
+		writeErr(w, http.StatusUnauthorized, "invalid or already used totp code")
+		return
+	}
+	if result.UsedRecovery {
+		s.auditLog(r, u.UserID, u.Role, "auth.totp_recovery_used", u.UserID, "ok", "device="+req.DeviceID)
+	} else {
+		s.auditLog(r, u.UserID, u.Role, "auth.login_totp", u.Username, "ok", "device="+req.DeviceID)
+	}
 	s.auth.ClearAccountFailures(u.Username)
+
 	response := map[string]any{
 		"user_id":                    u.UserID,
 		"username":                   u.Username,
 		"role":                       u.Role,
 		"device_id":                  req.DeviceID,
 		"session_token":              rawTok,
-		"expires_at":                 exp,
+		"expires_at":                 result.ExpiresAt,
 		"enc_key_bundle":             u.EncKeyBundle,
 		"kdf_salt":                   u.KdfSalt,
 		"bundle_version":             u.BundleVersion,
 		"bundle_revision":            u.BundleRevision,
 		"bundle_revision_generation": u.BundleRevisionGeneration,
-		"totp_reset_required":        usedTemp || s.store.GetUserTotpResetRequired(u.UserID),
+		"totp_reset_required":        result.UsedTemp || result.TotpResetRequired,
 	}
 	if u.BundleVersion < 2 {
 		response["sync_key"] = u.SyncKey
@@ -923,14 +894,8 @@ func (s *Server) handleAdminResetTotp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	targetID := r.PathValue("id")
-	b := make([]byte, 4)
-	if _, err := rand.Read(b); err != nil {
-		writeErr(w, http.StatusInternalServerError, "failed to generate temp code")
-		return
-	}
-	num := (uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])) % 1000000
-	tempCode := fmt.Sprintf("%06d", num)
-	if err := s.store.SetTempTotpCode(targetID, tempCode); err != nil {
+	tempCode, err := s.store.GenerateTempTotpCode(targetID)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			writeErr(w, http.StatusNotFound, "user not found")
 			return

@@ -125,6 +125,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:', image_env)
         self.assertIn('org.opencontainers.image.source=\"https://github.com/Forexpuk/hypercord\"', dockerfile)
         self.assertIn('org.hypercord.bundle-revision-guard=\"2\"', dockerfile)
+        self.assertIn('org.hypercord.offline-migrations=\"1\"', dockerfile)
 
     def test_server_image_publish_and_deploy_do_not_depend_on_client_signing(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
