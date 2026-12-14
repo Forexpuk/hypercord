@@ -25,12 +25,12 @@ The default `GITHUB_TOKEN` is not a drop-in replacement for the Release Please c
 ## Acceptance criteria
 
 - The publisher runs only in canonical repository `Forexpuk/hypercord`; forks skip it. The policy job has only `contents: read` and does not occupy the release lock.
-- If `.github/release-management.enabled` is absent, the policy job reports disabled and the manager is skipped.
+- If `.github/release-management.enabled` is absent, the policy job reports disabled and the manager is skipped. The marker must be a non-executable regular Git blob (mode `100644`) with exact bytes `true\\n` or `false\\n`; symlink, executable, malformed, NUL, or extra-newline markers fail closed.
 - Exact lowercase `true` enables the manager; exact lowercase `false` disables it; uppercase, mixed-case, whitespace, malformed, directory, and symlink markers fail closed.
 - The manager job depends on the validated output and owns the release concurrency group.
 - After acquiring the lock, the manager fetches current `main` and revalidates the marker immediately before Release Please. If the marker was removed or disabled while queued, all release actions are skipped.
 - If enabled but `RELEASE_PLEASE_TOKEN` is missing from the `release-management` Environment, the manager fails before invoking Release Please.
-- Push and manual dispatch use the same policy.
+- The workflow is push-only on canonical `main`; manual dispatch is removed so a branch-sourced workflow definition cannot reach the release Environment. Manual retries use Re-run on an existing main-branch run.
 - Tests execute the marker-validation script and credential guard, and verify workflow bindings and downstream step gates.
 - Runbook and changelog accurately describe the behavior.
 - Exact final PR head passes required CI and Security checks; all review findings are resolved. Merge only through normal repository protections.
@@ -42,6 +42,7 @@ The default `GITHUB_TOKEN` is not a drop-in replacement for the Release Please c
 - [x] Confirmed Release management #101 failed because the Release Please credential was absent.
 - [x] Rejected the inherited-variable opt-in after review identified organization-variable inheritance.
 - [x] Rejected the stale queued-manager path after review identified opt-out could occur while waiting for concurrency.
+- [x] Removed `workflow_dispatch` from the privileged workflow to prevent branch-sourced workflow definitions from reaching the release Environment.
 - [x] Implemented a repository-tracked marker, canonical-repository gate, and post-lock revalidation.
 - [x] Preserved the hard missing-credential failure before Release Please.
 - [x] Added shell-level regression coverage and updated the release runbook, changelog, and task ledger.
