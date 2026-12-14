@@ -23,8 +23,8 @@ func invalidateBundleRevisionsAfterRestore(dataDir string) error {
 	if err != nil {
 		return fmt.Errorf("inspect restored database: %w", err)
 	}
-	if !info.Mode().IsRegular() {
-		return errors.New("restored database must be a regular file")
+	if !info.Mode().IsRegular() || info.Size() == 0 {
+		return errors.New("restored database must be a non-empty regular file")
 	}
 	st, err := store.Open(dataDir)
 	if err != nil {

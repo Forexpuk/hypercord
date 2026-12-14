@@ -67,6 +67,11 @@ case "${1:-}" in
       [[ "$FAKE_PULL_FAIL" != true ]] || exit 1
       exit 0
     fi
+    if [[ "$args" == *" run --rm --no-deps -T --pull never server /app/hypercord-server --migrate-only "* ]]; then
+      touch "$state/migrate-only-ran"
+      [[ "${FAKE_MIGRATE_FAIL:-false}" != true ]] || exit 1
+      exit 0
+    fi
     if [[ "$args" == *" stop server "* ]]; then
       touch "$state/server-stopped"
       rm -f "$state/server-running"
@@ -119,6 +124,14 @@ case "${1:-}" in
         fi
         exit 0
       fi
+      if [[ "$format" == *'org.hypercord.offline-migrations'* ]]; then
+        if [[ "$target" == 'ghcr.io/nexxrt/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ]]; then
+          printf '%s\n' "${FAKE_NEW_OFFLINE_MIGRATION_VERSION:-1}"
+        else
+          printf '%s\n' "${FAKE_PREVIOUS_OFFLINE_MIGRATION_VERSION:-0}"
+        fi
+        exit 0
+      fi
       if [[ "$target" == hypercord-local:rollback-* ]]; then
         [[ -f "$state/bootstrap-tag-created" ]] || exit 1
         printf '%s\n' "$FAKE_RUNNING_IMAGE_ID"
@@ -142,6 +155,13 @@ case "${1:-}" in
     exit 1
     ;;
   run)
+    args=" $* "
+    if [[ "$args" == *" --network none --read-only --mount type=volume,src=deploy_app_data,dst=/data,readonly "* ]]; then
+      touch "$state/database-preflight-ran"
+      [[ "${FAKE_DB_MISSING:-false}" != true ]] || exit 1
+      [[ "${FAKE_DB_EMPTY:-false}" != true ]] || exit 1
+      exit 0
+    fi
     backup_mount=''
     for arg in "$@"; do
       if [[ "$arg" == type=bind,src=*,dst=/backup ]]; then
@@ -175,7 +195,7 @@ DOCKER
 }
 
 run_deploy() {
-  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" actor="${12:-hypercord-test-actor}" pull_fail="${13:-false}" new_guard_version="${14:-2}" previous_guard_version="${15:-2}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" actor="${12:-hypercord-test-actor}" pull_fail="${13:-false}" new_guard_version="${14:-2}" previous_guard_version="${15:-2}" migrate_fail="${16:-false}" database_missing="${17:-false}" database_empty="${18:-false}" new_offline_migration_version="${19:-1}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   local docker_bin
   docker_bin="$(make_fake_docker)"
   printf 'synthetic-ghcr-token\n' | \
@@ -196,10 +216,15 @@ run_deploy() {
     FAKE_NEW_GUARD_VERSION="$new_guard_version" \
     FAKE_PREVIOUS_GUARD_VERSION="$previous_guard_version" \
     FAKE_PULL_FAIL="$pull_fail" \
+    FAKE_MIGRATE_FAIL="$migrate_fail" \
+    FAKE_DB_MISSING="$database_missing" \
+    FAKE_DB_EMPTY="$database_empty" \
+    FAKE_NEW_OFFLINE_MIGRATION_VERSION="$new_offline_migration_version" \
+    FAKE_PREVIOUS_OFFLINE_MIGRATION_VERSION=0 \
     FAKE_VOLUME_EXISTS="$volume_exists" \
     FAKE_VOLUME_LIST="$volume_list" \
     FAKE_VOLUME_LIST_FAIL="$volume_list_fail" \
-    "$SCRIPT"
+    "$SCRIPT" >"$state/deploy.log" 2>&1
 }
 
 # The Actions actor is commonly `github-actions[bot]` for workflow_dispatch.
@@ -224,6 +249,71 @@ if grep -q 'synthetic-ghcr-token' "$state/commands.log"; then
 fi
 [[ "$(stat -c %a "$app/deploy/image.env")" == '600' ]] || fail 'image.env must be owner-readable only'
 grep -Fq 'alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2' "$state/commands.log" || fail 'backup container did not use the pinned utility image'
+[[ -f "$state/database-preflight-ran" ]] || fail 'existing database was not verified before downtime'
+grep -Fq 'run --rm --no-deps -T --pull never server /app/hypercord-server --migrate-only' "$state/commands.log" || fail 'existing data volume did not receive an offline migration pass'
+preflight_line="$(grep -n 'run --rm --pull=missing --network none --read-only --mount' "$state/commands.log" | head -1 | cut -d: -f1)"
+stop_line="$(grep -n 'stop server' "$state/commands.log" | head -1 | cut -d: -f1)"
+backup_line="$(grep -n 'dst=/backup' "$state/commands.log" | head -1 | cut -d: -f1)"
+migrate_line="$(grep -n 'server /app/hypercord-server --migrate-only' "$state/commands.log" | head -1 | cut -d: -f1)"
+start_line="$(grep -n 'up -d --no-deps server' "$state/commands.log" | head -1 | cut -d: -f1)"
+(( preflight_line < stop_line && stop_line < backup_line && backup_line < migrate_line && migrate_line < start_line )) || fail 'database preflight, stop, backup, offline migration and server startup order is incorrect'
+
+# A missing database is rejected before downtime; rollback must not initialize an empty database.
+app="$(make_fixture missing-database)"
+state="$TMP/missing-database-state"
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb false hypercord-test-actor false 2 2 false true; then
+  fail 'deployment unexpectedly accepted a missing database'
+else
+  result=$?
+fi
+assert_eq "$result" '1' 'missing database must abort deployment'
+[[ -f "$state/database-preflight-ran" ]] || fail 'missing database was not checked before downtime'
+if grep -q 'stop server' "$state/commands.log"; then fail 'missing database caused the old server to stop'; fi
+if grep -q 'rm -sf server' "$state/commands.log"; then fail 'missing database caused the old server container to be removed'; fi
+if grep -q 'up -d --no-deps server' "$state/commands.log"; then fail 'missing database caused an unnecessary server restart'; fi
+if grep -q 'server /app/hypercord-server --migrate-only' "$state/commands.log"; then fail 'missing database reached migration-only'; fi
+grep -Fq 'Deployment failed before downtime; no service was stopped or removed, and the active image reference was left unchanged.' "$state/deploy.log" || fail 'missing database failure was not reported as pre-downtime'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'missing database changed the active image reference'
+
+# An empty database file is also rejected before downtime.
+app="$(make_fixture empty-database)"
+state="$TMP/empty-database-state"
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb false hypercord-test-actor false 2 2 false false true; then
+  fail 'deployment unexpectedly accepted an empty database'
+else
+  result=$?
+fi
+assert_eq "$result" '1' 'empty database must abort deployment'
+[[ -f "$state/database-preflight-ran" ]] || fail 'empty database was not checked before downtime'
+if grep -q 'stop server' "$state/commands.log"; then fail 'empty database caused the old server to stop'; fi
+if grep -q 'rm -sf server' "$state/commands.log"; then fail 'empty database caused the old server container to be removed'; fi
+if grep -q 'up -d --no-deps server' "$state/commands.log"; then fail 'empty database caused an unnecessary server restart'; fi
+if grep -q 'server /app/hypercord-server --migrate-only' "$state/commands.log"; then fail 'empty database reached migration-only'; fi
+grep -Fq 'Deployment failed before downtime; no service was stopped or removed, and the active image reference was left unchanged.' "$state/deploy.log" || fail 'empty database failure was not reported as pre-downtime'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'empty database changed the active image reference'
+
+# Offline migration failure aborts before the new server starts and restores the previous image.
+app="$(make_fixture migration-failure)"
+state="$TMP/migration-failure-state"
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb false hypercord-test-actor false 2 2 true; then
+  fail 'offline migration failure unexpectedly succeeded'
+else
+  result=$?
+fi
+assert_eq "$result" '1' 'offline migration failure must fail the deployment job'
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'offline migration failure did not restore the previous image reference'
+[[ -f "$state/migrate-only-ran" ]] || fail 'offline migration command was not invoked'
+rollback_starts="$(grep -c 'up -d --no-deps' "$state/commands.log")"
+assert_eq "$rollback_starts" '1' 'offline migration failure should restart the previous image exactly once'
+[[ ! -f "$state/server-stopped" ]] || fail 'previous server remained stopped after offline migration failure'
+
+# A fresh deployment with no existing data volume lets the server perform its initial migrations.
+app="$(make_fixture fresh-volume)"
+state="$TMP/fresh-volume-state"
+if run_deploy "$app" "$state" healthy false false "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 false sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb false hypercord-test-actor false 2 2 false; then :; else fail 'fresh-volume deployment failed'; fi
+if grep -q 'server /app/hypercord-server --migrate-only' "$state/commands.log"; then
+  fail 'fresh empty volume unexpectedly ran the offline legacy-data migration'
+fi
 
 # A new image without the generation-bound database guard is rejected before downtime.
 app="$(make_fixture missing-new-bundle-cas-guard)"
@@ -236,6 +326,18 @@ if grep -q 'stop server' "$state/commands.log" || grep -q 'up -d --no-deps' "$st
   fail 'unsupported new image changed the running service'
 fi
 
+# A target image without offline migration support is rejected before downtime.
+app="$(make_fixture missing-offline-migration-capability)"
+state="$TMP/missing-offline-migration-capability-state"
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb false hypercord-test-actor false 2 2 false false false 0; then
+  fail 'new image without offline migration support was accepted'
+fi
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'unsupported offline migration image changed the active image reference'
+if grep -q 'stop server' "$state/commands.log" || grep -q 'up -d --no-deps' "$state/commands.log" || [[ -f "$state/database-preflight-ran" ]]; then
+  fail 'image without offline migration support changed the running service or reached database preflight'
+fi
+
+# The previous rollback image deliberately has offline-migration capability 0; CAS guard v2 alone is sufficient for normal restart.
 # Failure: the new image is unhealthy, so the previous digest must be restored and restarted.
 app="$(make_fixture rollback)"
 state="$TMP/rollback-state"
@@ -516,4 +618,4 @@ set -e
 [[ "$result" -ne 0 ]] || fail 'invalid SSH command was accepted'
 [[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked for an invalid SSH command'
 
-printf 'PASS: deployment success, pinned backup image, CAS-capable image preflight, safe/unsafe rollback handling, volume safety, architecture, no-token preflight and forced-command validation\n'
+printf 'PASS: deployment success, pinned backup image, CAS/offline-migration capability preflight, read-only database preflight, safe/unsafe rollback handling, volume safety, architecture, no-token preflight and forced-command validation\n'

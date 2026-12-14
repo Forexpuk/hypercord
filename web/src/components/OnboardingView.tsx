@@ -201,13 +201,14 @@ export function OnboardingView({
                 </button>
               </div>
               <label className="hc-auth-field">
-                Одноразовый код (6 цифр)
+                Код приложения (6 цифр) или временный код (8 цифр)
                 <input
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                   inputMode="numeric"
                   autoComplete="one-time-code"
-                  placeholder="000 000"
+                  maxLength={8}
+                  placeholder="6 или 8 цифр"
                   autoFocus
                   required
                 />
@@ -362,11 +363,11 @@ export function OnboardingView({
 
               {tab === "login" && (
                 <label className="hc-auth-field">
-                  Код Google Authenticator или код восстановления
+                  Код Google Authenticator, временный код администратора или код восстановления
                   <input
                     value={code}
                     onChange={(e) => setCode(e.target.value)}
-                    placeholder="6 цифр или recovery-код"
+                    placeholder="6 цифр, 8 цифр или код восстановления"
                     autoComplete="one-time-code"
                   />
                 </label>

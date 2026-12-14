@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"hypercord/server/internal/store"
@@ -70,5 +72,23 @@ func TestInvalidateBundleRevisionsAfterRestoreRepairsGuardAndInvalidatesSnapshot
 func TestInvalidateBundleRevisionsAfterRestoreRequiresExistingDatabase(t *testing.T) {
 	if err := invalidateBundleRevisionsAfterRestore(t.TempDir()); err == nil {
 		t.Fatal("maintenance command accepted a missing database and could create an empty store")
+	}
+}
+
+func TestInvalidateBundleRevisionsAfterRestoreRejectsEmptyDatabase(t *testing.T) {
+	dataDir := t.TempDir()
+	dbPath := filepath.Join(dataDir, "hypercord.db")
+	if err := os.WriteFile(dbPath, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := invalidateBundleRevisionsAfterRestore(dataDir); err == nil {
+		t.Fatal("restore maintenance accepted an empty database file")
+	}
+	info, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatalf("empty database file was removed: %v", err)
+	}
+	if info.Size() != 0 {
+		t.Fatalf("restore maintenance initialized the empty database: size=%d", info.Size())
 	}
 }

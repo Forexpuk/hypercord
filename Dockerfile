@@ -37,6 +37,7 @@ ARG HYPERCORD_VERSION=dev
 ARG HYPERCORD_REVISION=unknown
 LABEL org.opencontainers.image.title="HyperCord" \
       org.hypercord.bundle-revision-guard="2" \
+      org.hypercord.offline-migrations="1" \
       org.opencontainers.image.source="https://github.com/Forexpuk/hypercord" \
       org.opencontainers.image.version="${HYPERCORD_VERSION}" \
       org.opencontainers.image.revision="${HYPERCORD_REVISION}"
