@@ -7,12 +7,6 @@ on:
 
 permissions: {}
 
-# One release manager at a time. It waits for the complete publication workflow
-# before another main update is allowed to create the next version tag.
-concurrency:
-  group: hypercord-release-management
-  cancel-in-progress: false
-
 jobs:
   validate-release-management:
     name: Release / Opt-in policy
@@ -50,6 +44,10 @@ jobs:
     name: Release / SemVer automation
     needs: validate-release-management
     if: ${{ needs.validate-release-management.outputs.enabled == 'true' }}
+    # Serialize only actual release managers, not disabled policy checks.
+    concurrency:
+      group: hypercord-release-management
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 180
     environment: release-management
