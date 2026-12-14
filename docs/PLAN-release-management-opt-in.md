@@ -51,6 +51,6 @@ PR: https://github.com/Forexpuk/hypercord/pull/193
 
 Current branch: `fix/release-management-explicit-opt-in`
 
-Current head at ledger creation: `ed948072747bc7a8a82a0d5e2e340fc4dd1b0de7`
+Current head at ledger update: `0ffd63901cfd3edb2aec033bc6524671edc883fb`
 
 No release, artifact publication, deployment, or live production operation has been performed.
