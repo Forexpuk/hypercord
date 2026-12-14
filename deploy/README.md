@@ -165,21 +165,13 @@ The deployment job uses the short-lived `GITHUB_TOKEN` with `packages: read` to 
 
 ## Release flow
 
-Release Please automation is opt-in and runs only in the canonical upstream repository `Forexpuk/hypercord`; forks never run this publisher. The workflow checks the repository-tracked marker `.github/release-management.enabled` on `main`. If the file is absent, release management is disabled. To enable it, add a regular file containing exactly `true` and merge that change to `main`. To disable it, remove the file or change its content to exactly `false`. Uppercase, mixed-case, whitespace-padded, malformed, or symlinked markers fail closed.
+Release Please automation is opt-in and runs only on pushes to `main` in the canonical upstream repository `Forexpuk/hypercord`; forks never run this publisher. The workflow intentionally has no `workflow_dispatch` trigger: manually dispatching a workflow from an untrusted branch could execute that branch's workflow definition with access to the release Environment. To retry a failed manager run, use GitHub Actions' **Re-run jobs** on the existing main-branch run, which keeps the trusted main commit.
 
-The lightweight policy job checks the tracked marker on canonical pushes and manual `workflow_dispatch` runs. It deliberately does not use Actions `vars`: organization-level variables can be inherited by repositories, so they are not a repository-local authorization boundary. This small policy job intentionally uses a read-only runner on each canonical run; it does not hold the release concurrency lock or receive write permissions. After acquiring the release concurrency lock, the manager fetches `main` again and revalidates the marker immediately before invoking Release Please. A queued job therefore does not publish after the marker has been removed or disabled.
+The workflow checks the repository-tracked marker `.github/release-management.enabled` in Git. If the file is absent, release management is disabled. To enable it, add a regular, non-executable file (Git mode `100644`) containing exactly one LF-terminated lowercase `true` line and merge that change to `main`. To disable it, remove the file or change its content to exactly one LF-terminated lowercase `false` line. Uppercase, mixed-case, whitespace-padded, extra newline, NUL-containing, malformed, symlinked, executable, or non-regular markers fail closed.
+
+The lightweight policy job checks the tracked marker on canonical pushes. It deliberately does not use Actions `vars`: organization-level variables can be inherited by repositories, so they are not a repository-local authorization boundary. This small policy job intentionally uses a read-only runner on each canonical push; it does not hold the release concurrency lock or receive write permissions. After acquiring the release concurrency lock, the manager fetches `main` again and revalidates the Git object mode and marker bytes immediately before invoking Release Please. A queued job therefore does not publish after the marker has been removed or disabled.
 
 When enabled, configure `RELEASE_PLEASE_TOKEN` as a secret in the `release-management` GitHub Environment. The workflow fails closed if the credential is missing. Do not substitute the default `GITHUB_TOKEN`: events created with it generally do not trigger follow-on workflow runs. See [GitHub's GITHUB_TOKEN documentation](https://docs.github.com/en/actions/concepts/security/github_token).
-
-1. A stable vMAJOR.MINOR.PATCH tag must point to a commit already merged into main and match the pending Release Please draft.
-2. CI and Security must pass for the exact release commit. The server image build does not depend on Android signing or Windows packaging jobs.
-3. The image is pushed to GHCR with BuildKit SBOM/provenance metadata and scanned for both supported platforms. The workflow passes the immutable digest to the production job.
-4. Before enabling automatic deployment, manually run `production-smoke.yml` against an existing valid `v*` tag. It validates the release ref and runs the no-token SSH probe in the `production` Environment without publishing artifacts or changing production data.
-5. If `AUTO_DEPLOY_ENABLED=true`, `release.yml` repeats the same SSH smoke test after CI/Security and before the production job; the deployment job depends on that successful result and then invokes the forced SSH command with the short-lived GHCR token after the image scan. Otherwise the image is published but the server is not touched. Android/Windows artifact publication remains a separate release result; missing Android signing material must not block a validated server rollout.
-
-
-
-The health check currently validates the server and SQLite query path. It does not prove that external Firebase, TURN, Caddy TLS, push delivery, WebRTC or end-to-end user flows work. Perform those checks after the first migration and after infrastructure changes. The new image is staged through a separate pending env file; a failed registry pull does not alter the active image reference or stop the running service.
 
 ## Recovery
 
