@@ -160,6 +160,8 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
 
             target = Path(directory) / 'marker-target'
             target.write_text('true\n', encoding='utf-8')
+            if marker.is_symlink() or marker.exists():
+                marker.unlink()
             marker.symlink_to(target)
             output.write_text('', encoding='utf-8')
             env = os.environ.copy()
