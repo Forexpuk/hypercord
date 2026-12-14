@@ -27,7 +27,7 @@ function hashString(input: string): number {
 
 export function memberDisplayName(member?: Partial<Member> | null, fallback = "Пользователь"): string {
   if (!member) return fallback;
-  return (member.display_name || member.username || fallback).trim();
+  return member.display_name?.trim() || member.username?.trim() || fallback.trim();
 }
 
 export function memberInitials(name: string): string {
@@ -76,8 +76,10 @@ export function TemplateAvatar({
   showStatus?: boolean;
 }) {
   const t = useCoreMessages();
-  const label = name || memberDisplayName(member);
-  const bg = member?.avatar_color || FALLBACK_TONES[hashString(label) % FALLBACK_TONES.length];
+  const label = name || memberDisplayName(member, t("workspace.roster.fallback"));
+  // The fallback colour is independent of the current presentation language.
+  const colourSeed = name || memberDisplayName(member);
+  const bg = member?.avatar_color || FALLBACK_TONES[hashString(colourSeed) % FALLBACK_TONES.length];
   const ringStyle: React.CSSProperties | undefined = speaking
     ? { boxShadow: "0 0 0 2px #4cc38a, 0 0 10px rgba(76, 195, 138, 0.45)" }
     : undefined;

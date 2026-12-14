@@ -425,6 +425,7 @@ describe("v2.2.1 Kanban UI regressions", () => {
     const modalHtml = renderToStaticMarkup(
       <ServerMonitorModal
         isOpen={true}
+        locale="ru"
         onClose={() => {}}
         wsConnected={true}
         pingMs={22}

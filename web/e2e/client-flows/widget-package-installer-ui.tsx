@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { TemplateWorkspace } from "../../src/components/template/TemplateWorkspace";
 import { makeWorkspaceProps, MEMBER_SESSION, DEFAULT_MEMBER_PERMS } from "../../src/components/template/__tests__/workspace-fixture";
+import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "../../src/lib/localization/core-messages";
 import { useModules } from "../../src/modules/registry";
 import type { ClientModuleAdapter } from "../../src/modules/contracts";
 
@@ -97,7 +99,7 @@ export async function runSignedWidgetInstallerUIFlow(): Promise<string[]> {
     if(!css.ok) throw new Error("Missing actual template stylesheet");
     style.textContent=await css.text();
     document.head.appendChild(style);
-    root.render(<Fixture/>);
+    root.render(<CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}><Fixture/></CoreMessageProvider>);
     await waitFor(()=>runtime?.registryState==="ready","registry ready");
     click("Плагины и модули");
     await waitFor(()=>!!host.querySelector<HTMLDialogElement>("#plugins-dialog")?.open,"catalog open");

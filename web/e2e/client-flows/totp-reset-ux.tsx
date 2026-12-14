@@ -132,15 +132,15 @@ export async function runTotpResetUxFlow(): Promise<string[]> {
       </>,
     );
 
-    await wait(() => host.querySelector(".hc-auth-body")?.textContent?.includes("временный код администратора") === true, "sign-in guidance rendered");
+    await wait(() => host.querySelector(".hc-auth-body")?.textContent?.includes("temporary administrator code") === true, "sign-in guidance rendered");
     const signInText = host.querySelector(".hc-auth-body")?.textContent ?? "";
     const signInCode = host.querySelector<HTMLInputElement>('.hc-auth-field input[autocomplete="one-time-code"]');
-    if (!signInText.includes("временный код администратора") || signInCode?.placeholder !== "6 цифр, 8 цифр или код восстановления") {
+    if (!signInText.includes("temporary administrator code") || signInCode?.placeholder !== "6 digits, 8 digits, or recovery code") {
       throw new Error("Ordinary sign-in does not explain the eight-digit administrator reset code");
     }
 
     const modal = () => host.querySelector<HTMLElement>('[data-testid="totp-reset-modal"]')!;
-    const retry = () => Array.from(modal().querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.trim() === "Повторить");
+    const retry = () => Array.from(modal().querySelectorAll<HTMLButtonElement>("button")).find((button) => button.textContent?.trim() === "Retry");
     await wait(() => !!retry(), "setup failure is visible with retry action");
     const firstAttempt = counters();
     if (firstAttempt.setupAttempts !== 1 || setupAuthorizationHistory[0] !== "Bearer synthetic-session-token") {
@@ -148,6 +148,9 @@ export async function runTotpResetUxFlow(): Promise<string[]> {
     }
     retry()!.click();
     await wait(() => modal().textContent?.includes("JBSWY3DPEHPK3PXP") === true, "retry loads replacement authenticator secret");
+    if (!modal().textContent?.includes("Secret key") || !modal().querySelector('[title="Copy key"]')) {
+      throw new Error("Loaded replacement authenticator labels are not localized in embedded English");
+    }
     const code = modal().querySelector<HTMLInputElement>('[data-testid="totp-reset-confirm-input"]')!;
     inputValue(code, "123456");
     const confirm = modal().querySelector<HTMLButtonElement>('[data-testid="totp-reset-confirm-btn"]')!;

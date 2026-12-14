@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { copyToClipboard } from "@/lib/sound";
+import { useCoreMessages } from "@/lib/localization/core-message-context";
 
 type AuthenticatedApiFetch = (
   path: string,
@@ -19,6 +20,7 @@ export function TotpResetSetupModal({
   token: string;
   onDone: () => void;
 }) {
+  const t = useCoreMessages();
   const [secret, setSecret] = useState("");
   const [otpauthUri, setOtpauthUri] = useState("");
   const [qrDataUrl, setQrDataUrl] = useState("");
@@ -64,7 +66,7 @@ export function TotpResetSetupModal({
           typeof data.otpauth_uri !== "string" ||
           !data.otpauth_uri.trim()
         ) {
-          throw new Error("Не удалось подготовить новый TOTP. Повторите попытку.");
+          throw new Error(t("auth.totpReset.setupFailed"));
         }
         if (alive && activeTokenRef.current === token) {
           setSecret(data.totp_secret);
@@ -73,7 +75,7 @@ export function TotpResetSetupModal({
       })
       .catch((error: unknown) => {
         if (alive && !controller.signal.aborted && activeTokenRef.current === token) {
-          setErr(error instanceof Error ? error.message : "Не удалось подготовить новый TOTP. Повторите попытку.");
+          setErr(error instanceof Error ? error.message : t("auth.totpReset.setupFailed"));
         }
       })
       .finally(() => {
@@ -105,19 +107,19 @@ export function TotpResetSetupModal({
   return (
     <div data-testid="totp-reset-modal" className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
       <div className="w-full max-w-sm rounded-2xl border border-white/10 bg-[#242429] p-5 shadow-2xl">
-        <h3 className="text-base font-bold text-[#f3f3f6]">Привязка нового TOTP</h3>
+        <h3 className="text-base font-bold text-[#f3f3f6]">{t("auth.totpReset.title")}</h3>
         <p className="mt-1 text-xs text-[#9e9eaa]">
-          Ваш TOTP был сброшен администратором. Отсканируйте QR-код в Google Authenticator (или введите ключ вручную) и введите 6-значный код.
+          {t("auth.totpReset.description")}
         </p>
         {qrDataUrl && (
           <div className="mt-3 flex justify-center">
-            <img src={qrDataUrl} alt="TOTP QR" className="rounded-lg bg-white p-2" />
+            <img src={qrDataUrl} alt={t("auth.totp.qrAlt")} className="rounded-lg bg-white p-2" />
           </div>
         )}
         {secret && (
           <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-[#1a1a1f] px-3 py-2">
             <div className="min-w-0">
-              <div className="text-[10px] uppercase text-[#8a8a98]">Секретный ключ</div>
+              <div className="text-[10px] uppercase text-[#8a8a98]">{t("auth.totpReset.secretLabel")}</div>
               <div className="truncate select-all font-mono text-xs font-bold text-[#9dc4ef]">{secret}</div>
             </div>
             <button
@@ -129,18 +131,19 @@ export function TotpResetSetupModal({
                 }
               }}
               className="shrink-0 rounded bg-white/10 p-1.5 text-[#e2e2e8] hover:bg-white/15"
-              title="Копировать ключ"
+              title={t("auth.totpReset.copyKey")}
+              aria-label={t("auth.totpReset.copyKey")}
             >
               {copied ? <Check className="h-3.5 w-3.5 text-[#78cdb3]" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
           </div>
         )}
-        {loadingSetup && !secret && <div className="mt-3 text-xs text-[#9e9eaa]" role="status">Подготовка нового TOTP…</div>}
+        {loadingSetup && !secret && <div className="mt-3 text-xs text-[#9e9eaa]" role="status">{t("auth.totpReset.loading")}</div>}
         <input
           data-testid="totp-reset-confirm-input"
           value={code}
           onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-          placeholder="Код из приложения (6 цифр)"
+          placeholder={t("auth.totpReset.codePlaceholder")}
           inputMode="numeric"
           autoComplete="one-time-code"
           disabled={!secret || loadingSetup || confirming}
@@ -151,7 +154,7 @@ export function TotpResetSetupModal({
             {err}
             {!secret && (
               <button type="button" className="ml-2 underline" onClick={() => setSetupAttempt((attempt) => attempt + 1)}>
-                Повторить
+                {t("auth.totpReset.retry")}
               </button>
             )}
           </div>
@@ -176,7 +179,7 @@ export function TotpResetSetupModal({
                 if (activeTokenRef.current === requestToken) onDone();
               } catch {
                 if (activeTokenRef.current === requestToken && !controller.signal.aborted) {
-                  setErr("Не удалось подтвердить код. Проверьте время на устройстве и повторите попытку.");
+                  setErr(t("auth.totpReset.confirmFailed"));
                 }
               } finally {
                 if (activeTokenRef.current === requestToken) setConfirming(false);
@@ -185,7 +188,7 @@ export function TotpResetSetupModal({
             }}
             className="w-full rounded-lg bg-[#6986a8] px-4 py-2 text-xs font-semibold text-white hover:bg-[#7b97b8] disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {confirming ? "Подтверждение…" : "Подтвердить и привязать TOTP"}
+            {confirming ? t("auth.totpReset.confirming") : t("auth.totpReset.confirmButton")}
           </button>
         </div>
       </div>

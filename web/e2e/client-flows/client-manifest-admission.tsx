@@ -2,6 +2,8 @@ import React, { useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { PluginsDialog } from "../../src/components/template/TemplateDialogs";
 import { useModules } from "../../src/modules/registry";
+import { CoreMessageProvider } from "../../src/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "../../src/lib/localization/core-messages";
 import type { ClientModuleAdapter, ModuleManifest } from "../../src/modules/contracts";
 
 export async function runClientManifestAdmissionFlow(): Promise<string[]> {
@@ -58,7 +60,7 @@ export async function runClientManifestAdmissionFlow(): Promise<string[]> {
   const alert = () => host.querySelector("#plugins-local-registry-issue");
   try {
     localStorage.setItem(key, original);
-    root.render(<Fixture />);
+    root.render(<CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}><Fixture /></CoreMessageProvider>);
     await waitFor(() => runtime?.registryState === "ready", "ready");
     require(runtime?.modules.length === 1 && runtime.modules[0].module_id === good.id,
       "Incompatible manifest remains active");

@@ -4,6 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 import { TemplateCallSurface } from "@/components/template/TemplateCallSurface";
 import { EMPTY_AUDIO_DIAGNOSTICS } from "@/hooks/useCallManager";
 import { DEFAULT_CLIENT_SETTINGS } from "@/lib/app-types";
+import { CoreMessageProvider } from "@/lib/localization/core-message-context";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
+
+const renderRu = (ui: React.ReactElement) =>
+  renderToStaticMarkup(
+    <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>{ui}</CoreMessageProvider>,
+  );
 
 const SELF_MEMBER = {
   user_id: "u1",
@@ -99,7 +106,7 @@ const BASE_PROPS = {
 
 describe("PR 3 Active call telemetry HUD, settings popover, P2P speaking & hideable PiP", () => {
   it("shows both local and remote P2P speaking indicators in direct audio calls", () => {
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateCallSurface {...BASE_PROPS} localSpeaking={true} remoteSpeaking={true} />,
     );
     expect(html).toContain('class="call-tile is-speaking" id="call-person-tile"');
@@ -110,7 +117,7 @@ describe("PR 3 Active call telemetry HUD, settings popover, P2P speaking & hidea
   });
 
   it("renders live telemetry HUD for both broadcaster and viewers when video or screenshare is active", () => {
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateCallSurface {...BASE_PROPS} screenOn={true} />,
     );
     expect(html).toContain('data-testid="call-telemetry-hud"');
@@ -124,7 +131,7 @@ describe("PR 3 Active call telemetry HUD, settings popover, P2P speaking & hidea
   });
 
   it("renders inline in-call settings popover with devices and quality controls", () => {
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateCallSurface
         {...BASE_PROPS}
         showStreamSettings={true}

@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import "@/styles/hypercord-template.css";
+import { LocalizationRuntimeProvider } from "@/lib/localization/LocalizationRuntimeProvider";
 
 export const metadata: Metadata = {
   title: "HyperCord",
-  description: "Приватный E2EE мессенджер",
+  description: "Private E2EE messenger",
   manifest: "/manifest.webmanifest",
   icons: {
     icon: "/favicon.svg",
@@ -13,9 +14,9 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="ru" className="dark" data-layout="team" data-compact="false" data-smooth-scroll="true" data-season="off">
+    <html lang="en" dir="ltr" className="dark" data-layout="team" data-compact="false" data-smooth-scroll="true" data-season="off">
       <body className="antialiased selection:bg-indigo-500/40">
-        {children}
+        <LocalizationRuntimeProvider>{children}</LocalizationRuntimeProvider>
       </body>
     </html>
   );

@@ -582,7 +582,7 @@ export function TemplateCallSurface({
 
   const scopeCaption = isVoiceRoom
     ? `${formatCoreMessage(t, "call.scope.sfu", { count: voiceParticipants.length || 1 })}${mediaE2eeActive ? " · E2EE v4" : ""}${streamStats.rttMs !== null ? ` · ${formatCoreMessage(t, "call.units.ms", { value: streamStats.rttMs })}` : ""}`
-    : `${formatCoreMessage(t, "call.scope.p2p", { peer: peerMember ? memberDisplayName(peerMember) : t("call.peer.fallbackLower") })}${mediaE2eeActive ? " · E2EE v4" : ""}${streamStats.rttMs !== null ? ` · ${formatCoreMessage(t, "call.units.ms", { value: streamStats.rttMs })}` : ""}`;
+    : `${formatCoreMessage(t, "call.scope.p2p", { peer: peerMember ? memberDisplayName(peerMember, t("workspace.roster.fallback")) : t("call.peer.fallbackLower") })}${mediaE2eeActive ? " · E2EE v4" : ""}${streamStats.rttMs !== null ? ` · ${formatCoreMessage(t, "call.units.ms", { value: streamStats.rttMs })}` : ""}`;
 
   const stageLabel =
     callStatus === "calling"
@@ -761,7 +761,7 @@ export function TemplateCallSurface({
           >
             <span style={{ flex: "1 1 200px", minWidth: 0 }}>
               <strong>
-                {memberDisplayName(members.find((m) => m.user_id === pendingFileP2PConnect.fromUserId))}
+                {memberDisplayName(members.find((m) => m.user_id === pendingFileP2PConnect.fromUserId), t("workspace.roster.fallback"))}
               </strong>{" "}
               {t("call.p2pConsent.body")}
             </span>

@@ -1,5 +1,7 @@
 # Changelog
 
+Localization maintenance: [Integration with protected main](changelogs/2026-12-13-localization-main-integration.md) (no product release).
+
 Compatibility and performance maintenance: [EventBus typed-nil slice preservation and history snapshot lock scope](changelogs/2026-12-12-eventbus-typed-nil-compatibility.md) (no product release).
 
 Documentation maintenance: [Centralise legal documents and licence sources](changelogs/2026-12-13-legal-directory-consolidation.md).

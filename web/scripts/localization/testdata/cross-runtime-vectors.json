@@ -1,0 +1,28 @@
+{
+  "vectors": [
+    {
+      "name": "canonical Japanese pack",
+      "file": "examples/example-ja.pack.json",
+      "locale": "ja",
+      "digest": "8c7522ab48258557a0ce7f3cec472c27961402eeae1ac8753e8e92a8597d12a0"
+    },
+    {
+      "name": "deprecated iw alias canonicalizes to he",
+      "file": "examples/example-iw-alias.pack.json",
+      "locale": "he",
+      "digest": "3ed19c3840619fdd3d4c78bcaf68a3092d54993394169ed7fa9fc6e6988645dc"
+    },
+    {
+      "name": "numeric message keys preserve Go lexicographic map order",
+      "file": "examples/example-numeric-keys.pack.json",
+      "locale": "fr",
+      "digest": "f7e937eaa03294f6734ef13fcb7d3d2cdb962bfdd28a873807f30673cf417a88"
+    },
+    {
+      "name": "ASCII metadata edge whitespace trims identically in Go and Web",
+      "file": "examples/example-ascii-trim.pack.json",
+      "locale": "ja",
+      "digest": "f3bba0821f98e9fd11b4b20e2572a3e34ab98465181237c414d5e4ea9e39b571"
+    }
+  ]
+}

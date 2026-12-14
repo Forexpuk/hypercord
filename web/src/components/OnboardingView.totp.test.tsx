@@ -18,7 +18,7 @@ describe("TOTP reset-code sign-in affordance", () => {
         onCancelTotp={() => {}}
       />,
     );
-    expect(html).toContain("Код Google Authenticator, временный код администратора или код восстановления");
-    expect(html).toContain("6 цифр, 8 цифр или код восстановления");
+    expect(html).toContain("Authenticator code, temporary administrator code, or recovery code");
+    expect(html).toContain("6 digits, 8 digits, or recovery code");
   });
 });

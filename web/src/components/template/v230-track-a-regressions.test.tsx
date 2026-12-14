@@ -9,7 +9,12 @@ import { TemplateFilesDialog } from "./TemplateFilesDialog";
 import { PluginsDialog, type TemplateUIPrefs } from "./TemplateDialogs";
 import { MarkdownMessage } from "@/components/MarkdownMessage";
 import { CoreMessageProvider } from "@/lib/localization/core-message-context";
-import { createCoreMessageLookup } from "@/lib/localization/core-messages";
+import { createCoreMessageLookup, LEGACY_RUSSIAN } from "@/lib/localization/core-messages";
+
+const renderRu = (ui: React.ReactElement) =>
+  renderToStaticMarkup(
+    <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>{ui}</CoreMessageProvider>,
+  );
 import {
   PLUGIN_MODULE_IDS,
   SOUNDPAD_PLUGIN_MANIFEST,
@@ -89,7 +94,7 @@ describe("v2.3.0 Track A regressions (permissions & immutable system call-ended 
   });
 
   it("shows channel-creation buttons to non-admin members only when can_create_channels is granted", () => {
-    const htmlDenied = renderToStaticMarkup(
+    const htmlDenied = renderRu(
       <TemplateWorkspace
         {...makeWorkspaceProps({
           session: MEMBER_SESSION,
@@ -106,7 +111,7 @@ describe("v2.3.0 Track A regressions (permissions & immutable system call-ended 
         ? { ...m, permissions: { ...DEFAULT_MEMBER_PERMS, can_create_channels: true } }
         : m,
     );
-    const htmlAllowed = renderToStaticMarkup(
+    const htmlAllowed = renderRu(
       <TemplateWorkspace
         {...makeWorkspaceProps({
           session: MEMBER_SESSION,
@@ -120,7 +125,7 @@ describe("v2.3.0 Track A regressions (permissions & immutable system call-ended 
   });
 
   it("exposes admin user permissions subtab inside Settings dialog", () => {
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateSettingsDialog
         open={true}
         initialTab="mcp"
@@ -203,7 +208,7 @@ describe("v2.3.0 Track A regressions (permissions & immutable system call-ended 
     };
 
     // Admin sees delete button for removable Soundpad
-    const adminHtml = renderToStaticMarkup(
+    const adminHtml = renderRu(
       <PluginsDialog
         open={true}
         onClose={() => {}}
@@ -223,7 +228,7 @@ describe("v2.3.0 Track A regressions (permissions & immutable system call-ended 
     expect(adminHtml).toContain('aria-label="Удалить Soundpad (Звуки)"');
 
     // Non-admin with canInstallClientPlugins sees "+" install button and delete on their own local plugin, NOT Soundpad
-    const memberHtml = renderToStaticMarkup(
+    const memberHtml = renderRu(
       <PluginsDialog
         open={true}
         onClose={() => {}}
@@ -246,7 +251,7 @@ describe("v2.3.0 Track A regressions (permissions & immutable system call-ended 
     expect(memberHtml).not.toContain(`module-server-toggle-${validClient.id}`);
 
     // Non-admin WITHOUT canInstallClientPlugins does NOT see "+" install button
-    const restrictedMemberHtml = renderToStaticMarkup(
+    const restrictedMemberHtml = renderRu(
       <PluginsDialog
         open={true}
         onClose={() => {}}
@@ -297,7 +302,7 @@ describe("v2.3.0 Track A regressions (permissions & immutable system call-ended 
       file_name: "spec.pdf",
       file_size: 4096,
     };
-    const html = renderToStaticMarkup(
+    const html = renderRu(
       <TemplateFilesDialog
         open={true}
         onClose={() => {}}
