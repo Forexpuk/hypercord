@@ -96,21 +96,21 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
 
     def test_release_management_uses_repository_marker_and_revalidates_after_lock(self):
         workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
-        policy = workflow.split('  validate-release-management:\\n', 1)[1].split('\\n  manage-release:\\n', 1)[0]
-        manager = workflow.split('  manage-release:\\n', 1)[1]
+        policy = workflow.split('  validate-release-management:\n', 1)[1].split('\n  manage-release:\n', 1)[0]
+        manager = workflow.split('  manage-release:\n', 1)[1]
 
-        policy_header = policy.split('    steps:\\n', 1)[0]
+        policy_header = policy.split('    steps:\n', 1)[0]
         self.assertIn("if: ${{ github.repository == 'Forexpuk/hypercord' }}", policy_header)
         self.assertIn('bash scripts/check_release_management_marker.sh', policy)
         self.assertNotIn('vars.RELEASE_MANAGEMENT_ENABLED', workflow)
 
-        manager_header = manager.split('    steps:\\n', 1)[0]
+        manager_header = manager.split('    steps:\n', 1)[0]
         self.assertIn("github.repository == 'Forexpuk/hypercord'", manager_header)
         self.assertIn("needs.validate-release-management.outputs.enabled == 'true'", manager_header)
-        self.assertIn('concurrency:\\n      group: hypercord-release-management\\n      cancel-in-progress: false', manager_header)
+        self.assertIn('concurrency:\n      group: hypercord-release-management\n      cancel-in-progress: false', manager_header)
 
-        preflight = manager.split('      - name: Revalidate release opt-in after acquiring the release lock\\n', 1)[1].split('\\n      - name:', 1)[0]
-        preflight_header = preflight.split('        run: |\\n', 1)[0]
+        preflight = manager.split('      - name: Revalidate release opt-in after acquiring the release lock\n', 1)[1].split('\n      - name:', 1)[0]
+        preflight_header = preflight.split('        run: |\n', 1)[0]
         self.assertIn('RELEASE_MANAGEMENT_REQUIRE_TOKEN: "true"', preflight_header)
         self.assertIn('RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}', preflight_header)
         self.assertIn('git fetch --no-tags --depth=1 origin main', preflight)
@@ -128,12 +128,12 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             output = Path(directory) / 'github-output'
             cases = (
                 ('missing', None, 0, 'enabled=false'),
-                ('enabled', 'true\\n', 0, 'enabled=true'),
-                ('disabled', 'false\\n', 0, 'enabled=false'),
-                ('uppercase', 'TRUE\\n', 1, ''),
-                ('mixed-case', 'True\\n', 1, ''),
-                ('whitespace', 'true \\n', 1, ''),
-                ('invalid', 'yes\\n', 1, ''),
+                ('enabled', 'true\n', 0, 'enabled=true'),
+                ('disabled', 'false\n', 0, 'enabled=false'),
+                ('uppercase', 'TRUE\n', 1, ''),
+                ('mixed-case', 'True\n', 1, ''),
+                ('whitespace', 'true \n', 1, ''),
+                ('invalid', 'yes\n', 1, ''),
             )
             for name, value, expected_status, expected_output in cases:
                 with self.subTest(case=name):
@@ -154,7 +154,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                     self.assertEqual(output.read_text(encoding='utf-8').strip(), expected_output)
 
             target = Path(directory) / 'marker-target'
-            target.write_text('true\\n', encoding='utf-8')
+            target.write_text('true\n', encoding='utf-8')
             marker.symlink_to(target)
             output.write_text('', encoding='utf-8')
             env = os.environ.copy()
@@ -164,7 +164,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stderr + result.stdout)
 
             marker.unlink()
-            marker.write_text('true\\n', encoding='utf-8')
+            marker.write_text('true\n', encoding='utf-8')
             for token, expected_status, expected_output in (('', 1, ''), ('dedicated-token', 0, 'enabled=true')):
                 with self.subTest(token_present=bool(token)):
                     output.write_text('', encoding='utf-8')
@@ -179,7 +179,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                     self.assertEqual(result.returncode, expected_status, result.stderr + result.stdout)
                     self.assertEqual(output.read_text(encoding='utf-8').strip(), expected_output)
 
-            marker.write_text('false\\n', encoding='utf-8')
+            marker.write_text('false\n', encoding='utf-8')
             output.write_text('', encoding='utf-8')
             env['RELEASE_PLEASE_TOKEN'] = ''
             result = subprocess.run(['bash', str(script)], env=env, capture_output=True, text=True, check=False)
