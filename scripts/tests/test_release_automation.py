@@ -1,5 +1,9 @@
 import json
+import os
 import re
+import subprocess
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -91,11 +95,55 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('github-actions[bot]', publisher)
         self.assertIn('target_url', publisher)
 
-    def test_release_management_requires_explicit_opt_in_before_token_use(self):
+    def test_release_management_opt_in_gates_the_entire_job_and_keeps_credential_fail_closed(self):
         workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
-        self.assertIn("if: ${{ vars.RELEASE_MANAGEMENT_ENABLED == 'true' }}", workflow)
-        self.assertIn('RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}', workflow)
-        self.assertIn('Configure the RELEASE_PLEASE_TOKEN Actions secret', workflow)
+        policy = workflow.split('  validate-release-management:\\n', 1)[1].split('\\n  manage-release:\\n', 1)[0]
+        manager = workflow.split('  manage-release:\\n', 1)[1]
+
+        self.assertIn('enabled: ${{ steps.opt-in.outputs.enabled }}', policy)
+        self.assertIn('case "${RELEASE_MANAGEMENT_ENABLED-}" in', policy)
+        self.assertIn('            true)', policy)
+        self.assertIn('            false)', policy)
+        self.assertIn('            *)', policy)
+        self.assertIn('exit 1', policy)
+        self.assertIn('needs: validate-release-management', manager)
+        self.assertIn("if: ${{ needs.validate-release-management.outputs.enabled == 'true' }}", manager)
+
+        credential = manager.split('      - name: Require the Release Please credential\\n', 1)[1].split('\\n      - name:', 1)[0]
+        self.assertIn('if [[ -z "$RELEASE_PLEASE_TOKEN" ]]; then', credential)
+        self.assertIn('exit 1', credential)
+        self.assertLess(manager.index('Require the Release Please credential'), manager.index('Create or update the Release PR and draft tag'))
+
+    def test_release_management_opt_in_shell_accepts_only_exact_values(self):
+        workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
+        policy = workflow.split('  validate-release-management:\\n', 1)[1].split('\\n  manage-release:\\n', 1)[0]
+        step = policy.split('      - name: Validate repository opt-in\\n', 1)[1]
+        script = textwrap.dedent(step.split('        run: |\\n', 1)[1])
+
+        cases = (
+            ('', 0, 'enabled=false'),
+            ('false', 0, 'enabled=false'),
+            ('true', 0, 'enabled=true'),
+            ('TRUE', 1, ''),
+            ('True', 1, ''),
+            ('yes', 1, ''),
+            ('1', 1, ''),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'github-output'
+            for value, expected_status, expected_output in cases:
+                with self.subTest(value=value):
+                    output.write_text('', encoding='utf-8')
+                    env = os.environ.copy()
+                    env['GITHUB_OUTPUT'] = str(output)
+                    env['RELEASE_MANAGEMENT_ENABLED'] = value
+                    result = subprocess.run(
+                        ['bash', '-e', '-u', '-o', 'pipefail', '-c', script],
+                        env=env, capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, expected_status, result.stderr + result.stdout)
+                    self.assertEqual(output.read_text(encoding='utf-8').strip(), expected_output)
+
 
     def test_release_please_bot_identity_is_consistent_across_manager_and_ci(self):
         manager = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
