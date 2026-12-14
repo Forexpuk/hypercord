@@ -10,37 +10,26 @@ permissions: {}
 jobs:
   validate-release-management:
     name: Release / Opt-in policy
-    # Do not allocate a runner when the optional setting is absent.
-    if: ${{ vars.RELEASE_MANAGEMENT_ENABLED != '' }}
+    if: ${{ github.repository == 'Forexpuk/hypercord' }}
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.opt-in.outputs.enabled }}
     steps:
-      - name: Validate repository opt-in
+      - name: Checkout main for release policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Validate repository-local release marker
         id: opt-in
-        env:
-          RELEASE_MANAGEMENT_ENABLED: ${{ vars.RELEASE_MANAGEMENT_ENABLED }}
         shell: bash
-        run: |
-          set -euo pipefail
-          case "${RELEASE_MANAGEMENT_ENABLED-}" in
-            true)
-              echo "enabled=true" >> "$GITHUB_OUTPUT"
-              ;;
-            false)
-              echo "enabled=false" >> "$GITHUB_OUTPUT"
-              echo "Release management is explicitly disabled."
-              ;;
-            *)
-              echo "::error::RELEASE_MANAGEMENT_ENABLED must be exactly lowercase true or false when set."
-              exit 1
-              ;;
-          esac
+        run: bash scripts/check_release_management_marker.sh
 
   manage-release:
     name: Release / SemVer automation
     needs: validate-release-management
-    if: ${{ needs.validate-release-management.outputs.enabled == 'true' }}
+    if: ${{ github.repository == 'Forexpuk/hypercord' && needs.validate-release-management.outputs.enabled == 'true' }}
     # Serialize only actual release managers, not disabled policy checks.
     concurrency:
       group: hypercord-release-management
@@ -69,17 +58,29 @@ jobs:
             exit 1
           fi
 
-      - name: Require the Release Please credential
+      - name: Revalidate release opt-in after acquiring the release lock
+        id: release-preflight
         env:
+          RELEASE_MANAGEMENT_REQUIRE_TOKEN: "true"
           RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}
         shell: bash
         run: |
-          if [[ -z "$RELEASE_PLEASE_TOKEN" ]]; then
-            echo '::error::Configure the RELEASE_PLEASE_TOKEN Actions secret so Release Please can create PRs whose workflows run automatically.'
-            exit 1
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin main
+          marker_path="$RUNNER_TEMP/release-management.enabled"
+          if git cat-file -e FETCH_HEAD:.github/release-management.enabled 2>/dev/null; then
+            git show FETCH_HEAD:.github/release-management.enabled > "$marker_path"
+          else
+            rm -f "$marker_path"
           fi
+          RELEASE_MANAGEMENT_MARKER_PATH="$marker_path" bash scripts/check_release_management_marker.sh
+
+      - name: Report release management disabled while waiting for the release lock
+        if: ${{ steps.release-preflight.outputs.enabled == 'false' }}
+        run: echo "Release management was disabled while this job waited; no release action will run."
 
       - name: Create or update the Release PR and draft tag
+        if: ${{ steps.release-preflight.outputs.enabled == 'true' }}
         id: release
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
         with:
@@ -89,7 +90,7 @@ jobs:
           target-branch: main
 
       - name: Dispatch and verify the versioned release pipeline
-        if: ${{ steps.release.outputs.release_created == 'true' }}
+        if: ${{ steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
@@ -149,7 +150,7 @@ jobs:
           gh run watch "$run_id" --exit-status --interval 10
 
       - name: Find and validate the pending Release PR
-        if: ${{ steps.release.outputs.release_created != 'true' }}
+        if: ${{ steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created != 'true' }}
         id: release-pr
         env:
           GH_TOKEN: ${{ github.token }}
@@ -206,7 +207,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Run CI and Security and report required Release PR statuses
-        if: ${{ steps.release.outputs.release_created != 'true' && steps.release-pr.outputs.exists == 'true' }}
+        if: ${{ steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created != 'true' && steps.release-pr.outputs.exists == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_BRANCH: ${{ steps.release-pr.outputs.branch }}
