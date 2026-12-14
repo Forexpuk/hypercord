@@ -141,9 +141,9 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         script = textwrap.dedent(step.split('        run: |\n', 1)[1])
 
         cases = (
-            ('', 0, 'enabled=false'),
-            ('false', 0, 'enabled=false'),
             ('true', 0, 'enabled=true'),
+            ('false', 0, 'enabled=false'),
+            ('', 1, ''),
             ('TRUE', 1, ''),
             ('True', 1, ''),
             ('yes', 1, ''),
