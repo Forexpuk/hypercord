@@ -165,7 +165,9 @@ The deployment job uses the short-lived `GITHUB_TOKEN` with `packages: read` to 
 
 ## Release flow
 
-Release Please automation is opt-in. Before expecting a Release PR and draft GitHub Release, set the repository-level Actions variable `RELEASE_MANAGEMENT_ENABLED` to the exact lowercase value `true`. Leave it unset or set it to the exact lowercase value `false` to keep release management disabled. Any other non-empty value fails the policy check. This applies to both pushes to `main` and manual `workflow_dispatch` runs.
+Release Please automation is opt-in and runs only in the canonical upstream repository `Forexpuk/hypercord`; forks never run this publisher. The workflow checks the repository-tracked marker `.github/release-management.enabled` on `main`. If the file is absent, release management is disabled. To enable it, add a regular file containing exactly `true` and merge that change to `main`. To disable it, remove the file or change its content to exactly `false`. Uppercase, mixed-case, whitespace-padded, malformed, or symlinked markers fail closed.
+
+The lightweight policy job checks the tracked marker on canonical pushes and manual `workflow_dispatch` runs. It deliberately does not use Actions `vars`: organization-level variables can be inherited by repositories, so they are not a repository-local authorization boundary. After acquiring the release concurrency lock, the manager fetches `main` again and revalidates the marker immediately before invoking Release Please. A queued job therefore does not publish after the marker has been removed or disabled.
 
 When enabled, configure `RELEASE_PLEASE_TOKEN` as a secret in the `release-management` GitHub Environment. The workflow fails closed if the credential is missing. Do not substitute the default `GITHUB_TOKEN`: events created with it generally do not trigger follow-on workflow runs. See [GitHub's GITHUB_TOKEN documentation](https://docs.github.com/en/actions/concepts/security/github_token).
 
