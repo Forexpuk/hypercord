@@ -109,6 +109,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         manager_header = manager.split('    steps:\n', 1)[0]
         self.assertIn("github.repository == 'Forexpuk/hypercord'", manager_header)
         self.assertIn("needs.validate-release-management.outputs.enabled == 'true'", manager_header)
+        self.assertIn('environment: release-management', manager_header)
         self.assertIn('concurrency:\n      group: hypercord-release-management\n      cancel-in-progress: false', manager_header)
 
         preflight = manager.split('      - name: Revalidate release opt-in after acquiring the release lock\n', 1)[1].split('\n      - name:', 1)[0]
@@ -120,6 +121,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertLess(manager.index('Revalidate release opt-in after acquiring the release lock'), manager.index('Create or update the Release PR and draft tag'))
 
         self.assertIn("if: ${{ steps.release-preflight.outputs.enabled == 'true' }}", manager)
+        self.assertIn("steps.release-preflight.outputs.enabled == 'false'", manager)
         self.assertIn("steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created == 'true'", manager)
         self.assertIn("steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created != 'true'", manager)
         self.assertIn("steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created != 'true' && steps.release-pr.outputs.exists == 'true'", manager)
