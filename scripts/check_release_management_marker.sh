@@ -19,7 +19,7 @@ else
   elif cmp -s "$marker_path" <(printf 'false\n'); then
     enabled=false
   else
-    echo "::error::Release-management marker must contain exactly one LF-terminated lowercase true or false line."
+    echo "::error::Release-management marker must contain exactly one LF-terminated lowercase true or false line, with no extra bytes."
     exit 1
   fi
 fi
