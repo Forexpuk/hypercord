@@ -101,6 +101,8 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
 
         policy_header = policy.split('    steps:\n', 1)[0]
         self.assertIn("if: ${{ github.repository == 'Forexpuk/hypercord' }}", policy_header)
+        self.assertIn('permissions:\\n      contents: read', policy_header)
+        self.assertIn('Checkout main for release policy', policy)
         self.assertIn('bash scripts/check_release_management_marker.sh', policy)
         self.assertNotIn('vars.RELEASE_MANAGEMENT_ENABLED', workflow)
 
