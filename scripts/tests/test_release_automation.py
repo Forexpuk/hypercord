@@ -97,7 +97,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
 
     def test_release_management_opt_in_gates_the_entire_job_and_keeps_credential_fail_closed(self):
         workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
-        policy = workflow.split('  validate-release-management:\\n', 1)[1].split('\\n  manage-release:\\n', 1)[0]
+        policy = workflow.split('  validate-release-management:\n', 1)[1].split('\n  manage-release:\n', 1)[0]
         manager = workflow.split('  manage-release:\\n', 1)[1]
 
         self.assertIn('enabled: ${{ steps.opt-in.outputs.enabled }}', policy)
@@ -106,19 +106,30 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('            false)', policy)
         self.assertIn('            *)', policy)
         self.assertIn('exit 1', policy)
-        self.assertIn('needs: validate-release-management', manager)
-        self.assertIn("if: ${{ needs.validate-release-management.outputs.enabled == 'true' }}", manager)
 
-        credential = manager.split('      - name: Require the Release Please credential\\n', 1)[1].split('\\n      - name:', 1)[0]
-        self.assertIn('if [[ -z "$RELEASE_PLEASE_TOKEN" ]]; then', credential)
-        self.assertIn('exit 1', credential)
+        manager_header = manager.split('    steps:\\n', 1)[0]
+        self.assertIn('needs: validate-release-management', manager_header)
+        self.assertIn("if: ${{ needs.validate-release-management.outputs.enabled == 'true' }}", manager_header)
+
+        credential_step = manager.split('      - name: Require the Release Please credential\\n', 1)[1].split('\\n      - name:', 1)[0]
+        credential_script = textwrap.dedent(credential_step.split('        run: |\\n', 1)[1])
         self.assertLess(manager.index('Require the Release Please credential'), manager.index('Create or update the Release PR and draft tag'))
+
+        for token, expected_status in (('', 1), ('dedicated-token', 0)):
+            with self.subTest(token_present=bool(token)), tempfile.TemporaryDirectory() as directory:
+                env = os.environ.copy()
+                env['RELEASE_PLEASE_TOKEN'] = token
+                result = subprocess.run(
+                    ['bash', '-e', '-u', '-o', 'pipefail', '-c', credential_script],
+                    env=env, capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, expected_status, result.stderr + result.stdout)
 
     def test_release_management_opt_in_shell_accepts_only_exact_values(self):
         workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
         policy = workflow.split('  validate-release-management:\\n', 1)[1].split('\\n  manage-release:\\n', 1)[0]
-        step = policy.split('      - name: Validate repository opt-in\\n', 1)[1]
-        script = textwrap.dedent(step.split('        run: |\\n', 1)[1])
+        step = policy.split('      - name: Validate repository opt-in\n', 1)[1]
+        script = textwrap.dedent(step.split('        run: |\n', 1)[1])
 
         cases = (
             ('', 0, 'enabled=false'),
