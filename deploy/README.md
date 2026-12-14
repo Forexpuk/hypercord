@@ -165,6 +165,10 @@ The deployment job uses the short-lived `GITHUB_TOKEN` with `packages: read` to 
 
 ## Release flow
 
+Release Please automation is opt-in. Before expecting a draft Release PR, set the repository-level Actions variable `RELEASE_MANAGEMENT_ENABLED` to the exact lowercase value `true`. Leave it unset or set it to the exact lowercase value `false` to keep release management disabled. Any other non-empty value fails the policy check. This applies to both pushes to `main` and manual `workflow_dispatch` runs.
+
+When enabled, configure `RELEASE_PLEASE_TOKEN` as a secret in the `release-management` GitHub Environment. The workflow fails closed if the credential is missing. Do not substitute the default `GITHUB_TOKEN`: events created with it generally do not trigger follow-on workflow runs. See [GitHub's GITHUB_TOKEN documentation](https://docs.github.com/en/actions/concepts/security/github_token).
+
 1. A stable vMAJOR.MINOR.PATCH tag must point to a commit already merged into main and match the pending Release Please draft.
 2. CI and Security must pass for the exact release commit. The server image build does not depend on Android signing or Windows packaging jobs.
 3. The image is pushed to GHCR with BuildKit SBOM/provenance metadata and scanned for both supported platforms. The workflow passes the immutable digest to the production job.
