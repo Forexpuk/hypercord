@@ -11,6 +11,8 @@ jobs:
   validate-release-management:
     name: Release / Opt-in policy
     if: ${{ github.repository == 'Forexpuk/hypercord' }}
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     outputs:
       enabled: ${{ steps.opt-in.outputs.enabled }}
