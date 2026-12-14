@@ -1,8 +1,11 @@
 package ws
 
 import (
+	"database/sql"
 	"encoding/json"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -25,7 +28,68 @@ func TestAdmittedMCPCursorRechecksCommitAuthority(t *testing.T) {
 	testAdmittedMCPMutationRechecksCommitAuthority(t, []string{"cursor-create", "cursor-advance", "cursor-stale", "cursor-future", "cursor-zero"})
 }
 
+// The authority matrix creates many independent cases. Build a fully migrated
+// schema once, then clone that empty database for each case. Re-running the
+// production migration for every subtest performs hundreds of WAL syncs under
+// -race and measures migration I/O rather than the authority checks here.
+func mcpMutationSchemaTemplate(t *testing.T) []byte {
+	t.Helper()
+
+	templateDir := t.TempDir()
+	st, err := store.Open(templateDir)
+	if err != nil {
+		t.Fatalf("create migrated SQLite schema template: %v", err)
+	}
+	if _, err := st.DB.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+		_ = st.Close()
+		t.Fatalf("checkpoint SQLite schema template: %v", err)
+	}
+	if _, err := st.DB.Exec("PRAGMA journal_mode=DELETE"); err != nil {
+		_ = st.Close()
+		t.Fatalf("finalize SQLite schema template: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close SQLite schema template: %v", err)
+	}
+
+	schema, err := os.ReadFile(filepath.Join(templateDir, "hypercord.db"))
+	if err != nil {
+		t.Fatalf("read SQLite schema template: %v", err)
+	}
+	return schema
+}
+
+func openMCPMutationTestStore(t *testing.T, schema []byte) *store.Store {
+	t.Helper()
+
+	dataDir := t.TempDir()
+	for _, dir := range []struct {
+		name string
+		mode os.FileMode
+	}{
+		{name: "blobs", mode: 0o750},
+		{name: "uploads", mode: 0o750},
+		{name: "shared_media", mode: 0o700},
+	} {
+		if err := os.MkdirAll(filepath.Join(dataDir, dir.name), dir.mode); err != nil {
+			t.Fatalf("create test store %s directory: %v", dir.name, err)
+		}
+	}
+
+	dbPath := filepath.Join(dataDir, "hypercord.db")
+	if err := os.WriteFile(dbPath, schema, 0o600); err != nil {
+		t.Fatalf("copy migrated SQLite schema: %v", err)
+	}
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatalf("open migrated test SQLite database: %v", err)
+	}
+	db.SetMaxOpenConns(1)
+	return &store.Store{DB: db, DataDir: dataDir}
+}
+
 func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []string) {
+	schema := mcpMutationSchemaTemplate(t)
 	for _, operation := range operations {
 		for _, mode := range []string{"personal", "bot"} {
 			if operation == "delete-other" && mode == "bot" {
@@ -40,10 +104,7 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 					continue
 				}
 				t.Run(operation+"/"+mode+"/"+change, func(t *testing.T) {
-					st, err := store.Open(t.TempDir())
-					if err != nil {
-						t.Fatal(err)
-					}
+					st := openMCPMutationTestStore(t, schema)
 					defer st.Close()
 					user := func(id, role string) store.User {
 						return store.User{UserID: id, Username: id, Role: role, KdfSalt: "fixture", AuthPubkey: make([]byte, 32), IdentityPubkey: make([]byte, 32), EncKeyBundle: "fixture", CreatedAt: 1, IsBot: role == "bot"}
@@ -63,6 +124,7 @@ func testAdmittedMCPMutationRechecksCommitAuthority(t *testing.T, operations []s
 					key := store.MCPAPIKey{KeyID: "fixture-key", KeyHash: "fixture-hash", Name: "fixture", OwnerUserID: "actor", CreatedBy: "actor", Scopes: scopes, CreatedAt: 1}
 					senderID, deviceID, role := "actor", "mcp-"+key.KeyID, "admin"
 					botID := ""
+					var err error
 					if mode == "bot" {
 						botID = "fixture-bot"
 						senderID = "bot-user"

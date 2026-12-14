@@ -917,6 +917,41 @@ func TestCanceledCallCacheReclaimsExpiredEntriesBeforeDeclaringOverflow(t *testi
 	}
 }
 
+func TestCanceledCallCacheReclaimsEntryExpiringDuringSweepThrottle(t *testing.T) {
+	hub := NewHub(nil, slog.Default())
+	now := time.Now()
+	expiredKey := "oldest:sender-1:user-1"
+	hub.canceledCalls = make(map[string]time.Time, maxCanceledCallEntries)
+	hub.canceledCalls[expiredKey] = now.Add(time.Second)
+	for i := 1; i < maxCanceledCallEntries; i++ {
+		hub.canceledCalls[fmt.Sprintf("active-%d:sender-1:user-1", i)] = now.Add(time.Hour)
+	}
+	hub.canceledCallsPrunedAt = now
+	hub.canceledCallsNextExpiry = now.Add(time.Second)
+
+	// The oldest entry expires shortly after the last sweep, while the normal
+	// sweep throttle is still active. The cached next-expiry must bypass that
+	// throttle so the newly available slot is reclaimed before overflow.
+	cancelAt := now.Add(time.Second + time.Millisecond)
+	if cancelAt.Sub(hub.canceledCallsPrunedAt) >= notifiedCallPruneEvery {
+		t.Fatal("test does not exercise the ordinary sweep throttle")
+	}
+	hub.cancelPendingSignalAt("user-1", "new-call", "sender-1", cancelAt)
+
+	if _, ok := hub.canceledCalls[expiredKey]; ok {
+		t.Fatal("entry that expired after the previous sweep was not reclaimed")
+	}
+	if _, ok := hub.canceledCalls["new-call:sender-1:user-1"]; !ok {
+		t.Fatal("new cancellation was not recorded in the reclaimed slot")
+	}
+	if len(hub.canceledCalls) != maxCanceledCallEntries {
+		t.Fatalf("cancellation cache size=%d, want cap=%d", len(hub.canceledCalls), maxCanceledCallEntries)
+	}
+	if !hub.canceledCallsOverflowUntil.IsZero() {
+		t.Fatalf("reclaimable slot incorrectly triggered global suppression until %v", hub.canceledCallsOverflowUntil)
+	}
+}
+
 func TestPendingSignalPrunerExpiresCancellationStateWithoutOfflineTraffic(t *testing.T) {
 	hub := NewHub(nil, slog.Default())
 	now := time.Now()
