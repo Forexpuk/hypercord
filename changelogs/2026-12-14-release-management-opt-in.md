@@ -2,26 +2,28 @@
 
 ## Reason
 
-The Release management workflow ran on every push to `main` and failed when the optional `RELEASE_PLEASE_TOKEN` credential was not provisioned. This made an inactive release capability leave a failing workflow on ordinary product changes.
+The Release management workflow previously ran on every push to `main` and failed when the optional `RELEASE_PLEASE_TOKEN` credential was not provisioned. The initial variables-based opt-in proposal was also rejected during review because organization-level Actions variables can be inherited by repositories, and a manager already queued on a concurrency lock could survive a later opt-out.
 
 ## Changes
 
-- Added a policy job that is skipped before runner allocation when the repository-level `RELEASE_MANAGEMENT_ENABLED` variable is unset.
-- When the variable is present, validate it with case-sensitive Bash matching: exact `true` enables Release Please, exact `false` disables it, and every other value fails closed.
-- Gate the privileged manager on the validated output. Move the concurrency group to that manager job so disabled policy runs do not occupy the release lock.
-- Preserve the credential preflight: an enabled release manager fails before invoking Release Please if the `release-management` Environment does not provide `RELEASE_PLEASE_TOKEN`.
-- Document the repository variable and Environment secret in `deploy/README.md`.
+- Replaced the inherited Actions-variable toggle with a repository-tracked marker at `.github/release-management.enabled`. Absence disables release management; exact lowercase `true` enables it; exact lowercase `false` disables it; malformed content and symlinks fail closed.
+- Restrict the policy and manager jobs to the canonical upstream repository `Forexpuk/hypercord`; forks do not run the publisher.
+- Added a repository-local marker validation script and regression tests for absent, enabled, disabled, malformed, symlinked, and missing-credential cases.
+- Revalidate the marker from the current `main` after the manager acquires its concurrency lock and immediately before Release Please. If the marker was removed or disabled while queued, all release actions are skipped.
+- Keep the hard credential preflight: an enabled manager fails before Release Please if the `release-management` Environment does not provide `RELEASE_PLEASE_TOKEN`.
+- Scope concurrency to the active manager job and document the marker and secret in `deploy/README.md`.
 
 ## Security impact
 
-- No release privileges are exercised unless the repository owner explicitly enables the release process.
-- Invalid opt-in values cannot activate Release Please through GitHub Actions' case-insensitive expression comparison.
-- Missing credentials remain a hard failure after explicit opt-in.
+- No organization-level variable or secret can implicitly enable this repository's release publisher.
+- Forks cannot run the publisher.
+- A queued release manager re-reads the current marker after acquiring the lock, so a prior opt-in output is not sufficient after opt-out.
+- Missing credentials and invalid marker contents fail closed.
 - The workflow does not substitute `GITHUB_TOKEN`, which does not generally trigger follow-on workflow runs for events it creates.
 - No secrets, production configuration, release artifacts, or deployment state were changed.
 
 ## Verification
 
-- Exact opt-in and credential shell paths are covered by regression tests in `scripts/tests/test_release_automation.py`.
-- GitHub CI and Security are running against PR #193's final head; final results must be recorded here before merge.
+- Regression tests execute the marker-validation shell script and the credential guard.
+- Final CI and Security outcomes must be recorded here before merge.
 - No production release or deployment has been performed.
