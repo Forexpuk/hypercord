@@ -1,5 +1,7 @@
 # Changelog
 
+CI/CD maintenance: [Opt-in Release Please management and fail-closed configuration](changelogs/2026-12-14-release-management-opt-in.md) (no product release).
+
 Compatibility and performance maintenance: [EventBus typed-nil slice preservation and history snapshot lock scope](changelogs/2026-12-12-eventbus-typed-nil-compatibility.md) (no product release).
 
 Documentation maintenance: [Centralise legal documents and licence sources](changelogs/2026-12-13-legal-directory-consolidation.md).
