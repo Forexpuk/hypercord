@@ -45,15 +45,17 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertTrue(self.config['include-v-in-tag'])
         self.assertFalse(self.config['include-component-in-tag'])
 
-    def test_release_automation_uses_pinned_action_and_explicit_workflow_dispatch(self):
+    def test_release_automation_uses_pinned_action_and_main_push_only(self):
         workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
         self.assertRegex(
             workflow,
             r'googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7',
         )
+        trigger_section = workflow.split('permissions:', 1)[0]
+        self.assertIn('push:\n    branches: [main]', trigger_section)
+        self.assertNotIn('workflow_dispatch:', trigger_section)
         for required in (
             'branches: [main]',
-            'workflow_dispatch:',
             'actions: write',
             'contents: write',
             'pull-requests: write',
@@ -102,8 +104,10 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         policy_header = policy.split('    steps:\n', 1)[0]
         self.assertIn("if: ${{ github.repository == 'Forexpuk/hypercord' }}", policy_header)
         self.assertIn('permissions:\n      contents: read', policy_header)
+        self.assertIn('enabled: ${{ steps.opt-in.outputs.enabled }}', policy_header)
         self.assertIn('Checkout main for release policy', policy)
-        self.assertIn('bash scripts/check_release_management_marker.sh', policy)
+        self.assertIn('RELEASE_MANAGEMENT_MARKER_REF: HEAD', policy)
+        self.assertIn('bash scripts/check_release_management_marker_from_git.sh', policy)
         self.assertNotIn('vars.RELEASE_MANAGEMENT_ENABLED', workflow)
 
         manager_header = manager.split('    steps:\n', 1)[0]
@@ -117,7 +121,8 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('RELEASE_MANAGEMENT_REQUIRE_TOKEN: "true"', preflight_header)
         self.assertIn('RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}', preflight_header)
         self.assertIn('git fetch --no-tags --depth=1 origin main', preflight)
-        self.assertIn('FETCH_HEAD:.github/release-management.enabled', preflight)
+        self.assertIn('RELEASE_MANAGEMENT_MARKER_REF=FETCH_HEAD', preflight)
+        self.assertIn('bash scripts/check_release_management_marker_from_git.sh', preflight)
         self.assertLess(manager.index('Revalidate release opt-in after acquiring the release lock'), manager.index('Create or update the Release PR and draft tag'))
 
         self.assertIn("if: ${{ steps.release-preflight.outputs.enabled == 'true' }}", manager)
@@ -133,19 +138,22 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             output = Path(directory) / 'github-output'
             cases = (
                 ('missing', None, 0, 'enabled=false'),
-                ('enabled', 'true\n', 0, 'enabled=true'),
-                ('disabled', 'false\n', 0, 'enabled=false'),
-                ('uppercase', 'TRUE\n', 1, ''),
-                ('mixed-case', 'True\n', 1, ''),
-                ('whitespace', 'true \n', 1, ''),
-                ('invalid', 'yes\n', 1, ''),
+                ('enabled', b'true\\n', 0, 'enabled=true'),
+                ('disabled', b'false\\n', 0, 'enabled=false'),
+                ('uppercase', b'TRUE\\n', 1, ''),
+                ('mixed-case', b'True\\n', 1, ''),
+                ('whitespace', b'true \\n', 1, ''),
+                ('invalid', b'yes\\n', 1, ''),
+                ('extra-newline', b'true\\n\\n', 1, ''),
+                ('nul-byte', b'true\\x00\\n', 1, ''),
+                ('missing-final-newline', b'true', 1, ''),
             )
             for name, value, expected_status, expected_output in cases:
                 with self.subTest(case=name):
                     if marker.is_symlink() or marker.exists():
                         marker.unlink()
                     if value is not None:
-                        marker.write_text(value, encoding='utf-8')
+                        marker.write_bytes(value)
                     output.write_text('', encoding='utf-8')
                     env = os.environ.copy()
                     env['GITHUB_OUTPUT'] = str(output)
@@ -159,7 +167,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                     self.assertEqual(output.read_text(encoding='utf-8').strip(), expected_output)
 
             target = Path(directory) / 'marker-target'
-            target.write_text('true\n', encoding='utf-8')
+            target.write_bytes(b'true\\n')
             if marker.is_symlink() or marker.exists():
                 marker.unlink()
             marker.symlink_to(target)
@@ -171,7 +179,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stderr + result.stdout)
 
             marker.unlink()
-            marker.write_text('true\n', encoding='utf-8')
+            marker.write_bytes(b'true\\n')
             for token, expected_status, expected_output in (('', 1, ''), ('dedicated-token', 0, 'enabled=true')):
                 with self.subTest(token_present=bool(token)):
                     output.write_text('', encoding='utf-8')
@@ -186,12 +194,80 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                     self.assertEqual(result.returncode, expected_status, result.stderr + result.stdout)
                     self.assertEqual(output.read_text(encoding='utf-8').strip(), expected_output)
 
-            marker.write_text('false\n', encoding='utf-8')
+            marker.write_bytes(b'false\\n')
             output.write_text('', encoding='utf-8')
             env['RELEASE_PLEASE_TOKEN'] = ''
             result = subprocess.run(['bash', str(script)], env=env, capture_output=True, text=True, check=False)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             self.assertEqual(output.read_text(encoding='utf-8').strip(), 'enabled=false')
+
+    def test_release_management_git_marker_rejects_symlink_and_executable_modes(self):
+        wrapper = ROOT / 'scripts/check_release_management_marker_from_git.sh'
+        validator = ROOT / 'scripts/check_release_management_marker.sh'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            repo = root / 'repo'
+            repo.mkdir()
+            output = root / 'github-output'
+            materialized = root / 'materialized-marker'
+
+            def git(*args):
+                return subprocess.run(
+                    ['git', *args], cwd=repo, capture_output=True, text=True, check=True,
+                )
+
+            git('init', '-b', 'main')
+            git('config', 'user.name', 'Release Marker Test')
+            git('config', 'user.email', 'release-marker-test@example.invalid')
+            (repo / '.github').mkdir()
+            (repo / 'README.md').write_text('fixture\\n', encoding='utf-8')
+            git('add', '-A')
+            git('commit', '-m', 'initial fixture')
+
+            def run_marker(expected_status, expected_output):
+                output.write_text('', encoding='utf-8')
+                env = os.environ.copy()
+                env['GITHUB_OUTPUT'] = str(output)
+                env['RELEASE_MANAGEMENT_MARKER_REF'] = 'HEAD'
+                env['RELEASE_MANAGEMENT_MARKER_PATH'] = str(materialized)
+                env['RELEASE_MANAGEMENT_VALIDATOR_PATH'] = str(validator)
+                result = subprocess.run(
+                    ['bash', str(wrapper)], cwd=repo, env=env,
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, expected_status, result.stderr + result.stdout)
+                self.assertEqual(output.read_text(encoding='utf-8').strip(), expected_output)
+
+            marker = repo / '.github/release-management.enabled'
+            marker.write_bytes(b'true\\n')
+            git('add', '-A')
+            git('commit', '-m', 'enable marker')
+            run_marker(0, 'enabled=true')
+
+            marker.write_bytes(b'false\\n')
+            git('add', '-A')
+            git('commit', '-m', 'disable marker')
+            run_marker(0, 'enabled=false')
+
+            marker.unlink()
+            target = repo / 'marker-target'
+            target.write_bytes(b'true\\n')
+            marker.symlink_to(target)
+            git('add', '-A')
+            git('commit', '-m', 'symlink marker')
+            run_marker(1, '')
+
+            marker.unlink()
+            marker.write_bytes(b'true\\n')
+            marker.chmod(0o755)
+            git('add', '-A')
+            git('commit', '-m', 'executable marker')
+            run_marker(1, '')
+
+            marker.unlink()
+            git('add', '-A')
+            git('commit', '-m', 'remove marker')
+            run_marker(0, 'enabled=false')
 
     def test_release_please_bot_identity_is_consistent_across_manager_and_ci(self):
         manager = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
