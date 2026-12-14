@@ -41,10 +41,8 @@ describe("CaptchaPage and TotpResetSetupModal localization", () => {
 
   it("renders TotpResetSetupModal in English, partial Japanese fallback and legacy Russian", () => {
     const props = {
-      apiBase: "https://example.test",
+      apiFetch: async () => ({ totp_secret: "JBSWY3DPEHPK3PXP", otpauth_uri: "otpauth://totp/HyperCord:demo?secret=JBSWY3DPEHPK3PXP" }),
       token: "synthetic-token",
-      initialSecret: "JBSWY3DPEHPK3PXP",
-      initialUri: "otpauth://totp/HyperCord:demo?secret=JBSWY3DPEHPK3PXP",
       onDone: () => {},
     };
 
@@ -54,11 +52,11 @@ describe("CaptchaPage and TotpResetSetupModal localization", () => {
       </CoreMessageProvider>,
     );
     expect(enHtml).toContain("Bind new TOTP");
-    expect(enHtml).toContain("Secret key");
-    expect(enHtml).toContain('title="Copy key"');
+    expect(enHtml).toContain("Preparing new TOTP…");
+    expect(enHtml).not.toContain('title="Copy key"');
     expect(enHtml).toContain('placeholder="Code from app (6 digits)"');
     expect(enHtml).toContain("Confirm and bind TOTP");
-    expect(enHtml).toContain("JBSWY3DPEHPK3PXP");
+    expect(enHtml).not.toContain("JBSWY3DPEHPK3PXP");
     expect(enHtml).not.toMatch(/[А-Яа-яЁё]/u);
 
     const jaHtml = renderToStaticMarkup(
@@ -72,6 +70,7 @@ describe("CaptchaPage and TotpResetSetupModal localization", () => {
     );
     expect(jaHtml).toContain("新しい TOTP を登録");
     expect(jaHtml).toContain("Confirm and bind TOTP");
+    expect(jaHtml).toContain("Preparing new TOTP…");
 
     const ruHtml = renderToStaticMarkup(
       <CoreMessageProvider value={createCoreMessageLookup("ru", { ru: LEGACY_RUSSIAN })}>
@@ -79,7 +78,7 @@ describe("CaptchaPage and TotpResetSetupModal localization", () => {
       </CoreMessageProvider>,
     );
     expect(ruHtml).toContain("Привязка нового TOTP");
-    expect(ruHtml).toContain("Секретный ключ");
+    expect(ruHtml).toContain("Подготовка нового TOTP…");
     expect(ruHtml).toContain("Подтвердить и привязать TOTP");
   });
 });

@@ -6,7 +6,7 @@ import { CORE_ENGLISH, LEGACY_RUSSIAN, createCoreMessageLookup, corePlaceholderN
 
 describe("Embedded Core settings catalog", () => {
   it("defines non-empty matching English and transitional Russian coverage", () => {
-    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1248);
+    expect(Object.keys(CORE_ENGLISH)).toHaveLength(1254);
     expect(Object.keys(CORE_ENGLISH).filter(key => key.startsWith("registry.")).sort()).toEqual([
       "registry.alreadyInstalled",
       "registry.cannotDeleteBuiltin",
@@ -449,6 +449,7 @@ describe("Embedded Core settings catalog", () => {
       "auth.tabs.setup",
       "auth.totp.back",
       "auth.totp.codeLabel",
+      "auth.totp.codePlaceholder",
       "auth.totp.confirm",
       "auth.totp.copyAria",
       "auth.totp.copyFailed",
@@ -459,10 +460,15 @@ describe("Embedded Core settings catalog", () => {
       "auth.totp.verifying",
       "auth.totpReset.codePlaceholder",
       "auth.totpReset.confirmButton",
+      "auth.totpReset.confirmFailed",
+      "auth.totpReset.confirming",
       "auth.totpReset.copyKey",
       "auth.totpReset.description",
       "auth.totpReset.invalidCode",
+      "auth.totpReset.loading",
+      "auth.totpReset.retry",
       "auth.totpReset.secretLabel",
+      "auth.totpReset.setupFailed",
       "auth.totpReset.title",
       "auth.username.label",
       "auth.username.placeholder",

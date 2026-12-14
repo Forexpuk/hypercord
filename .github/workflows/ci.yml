@@ -542,6 +542,15 @@ jobs:
             --tag hypercord:ci \
             .
 
+      - name: Verify required server image capability labels
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle_guard="$(docker image inspect --format '{{ index .Config.Labels "org.hypercord.bundle-revision-guard" }}' hypercord:ci)"
+          offline_migrations="$(docker image inspect --format '{{ index .Config.Labels "org.hypercord.offline-migrations" }}' hypercord:ci)"
+          [[ "$bundle_guard" =~ ^[0-9]+$ ]] && (( 10#$bundle_guard >= 2 ))
+          [[ "$offline_migrations" =~ ^[0-9]+$ ]] && (( 10#$offline_migrations >= 1 ))
+
       - name: Verify packaged Go and Geist notices in the built container
         shell: bash
         run: |

@@ -219,7 +219,8 @@ export function OnboardingView({
                   onChange={(e) => setCode(e.target.value)}
                   inputMode="numeric"
                   autoComplete="one-time-code"
-                  placeholder="000 000"
+                  maxLength={8}
+                  placeholder={t("auth.totp.codePlaceholder")}
                   autoFocus
                   required
                 />

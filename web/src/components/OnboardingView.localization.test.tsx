@@ -28,7 +28,7 @@ describe("OnboardingView localization", () => {
     expect(enLogin).toContain("Private E2EE messenger (TOTP / Passkey)");
     expect(enLogin).toContain('aria-label="Sign-in method"');
     expect(enLogin).toContain("Username");
-    expect(enLogin).toContain("Google Authenticator or recovery code");
+    expect(enLogin).toContain("Authenticator code, temporary administrator code, or recovery code");
     expect(enLogin).toContain("Sign in with Passkey / Biometrics");
     expect(enLogin).toContain("End-to-end encryption (E2EE)");
     expect(enLogin).toContain("Raw server error");

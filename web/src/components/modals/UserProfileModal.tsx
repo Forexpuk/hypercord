@@ -140,7 +140,7 @@ export function UserProfileModal({
                 }}
                 className="w-full rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/20"
               >
-                Сбросить TOTP (выдать временный 6-значный код)
+                Сбросить TOTP (выдать временный 8-значный код)
               </button>
               {adminResetTempCode && adminResetTempCode.username === user.username && (
                 <div

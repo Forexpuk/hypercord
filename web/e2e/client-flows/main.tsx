@@ -14,6 +14,7 @@ import { runSignedWidgetInstallerUIFlow } from "./widget-package-installer-ui";
 import { runNotificationLocalizationFlow } from "./notification-localization";
 import { runSecurityV2LocalizationFlow } from "./security-v2-localization";
 import { runPasskeyRegistrationFlow } from "./passkey-registration";
+import { runTotpResetUxFlow } from "./totp-reset-ux";
 import { runMonitorLocalizationFlow } from "./monitor-localization";
 import { runLayoutGripLocalizationFlow } from "./layout-grip-localization";
 import { runShortcutsLocalizationFlow } from "./shortcuts-localization";
@@ -133,6 +134,7 @@ function App() {
       checks.push(...await runNotificationLocalizationFlow());
       checks.push(...await runSecurityV2LocalizationFlow());
       checks.push(...await runPasskeyRegistrationFlow());
+      checks.push(...await runTotpResetUxFlow());
       checks.push(...await runMonitorLocalizationFlow());
       checks.push(...await runLayoutGripLocalizationFlow());
       checks.push(...await runShortcutsLocalizationFlow());
