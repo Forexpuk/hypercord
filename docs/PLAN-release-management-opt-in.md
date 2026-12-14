@@ -25,7 +25,7 @@ The default `GITHUB_TOKEN` is not a drop-in replacement for the Release Please c
 ## Acceptance criteria
 
 - The publisher runs only in canonical repository `Forexpuk/hypercord`; forks skip it. The policy job has only `contents: read` and does not occupy the release lock.
-- If `.github/release-management.enabled` is absent, the policy job reports disabled and the manager is skipped. The marker must be a non-executable regular Git blob (mode `100644`) with exact bytes `true\\n` or `false\\n`; symlink, executable, malformed, NUL, or extra-newline markers fail closed.
+- If `.github/release-management.enabled` is absent, the policy job reports disabled and the manager is skipped. The marker must be a non-executable regular Git blob (mode `100644`) with exact bytes `true\n` or `false\n`; symlink, executable, malformed, NUL, or extra-newline markers fail closed.
 - Exact lowercase `true` enables the manager; exact lowercase `false` disables it; uppercase, mixed-case, whitespace, malformed, directory, and symlink markers fail closed.
 - The manager job depends on the validated output and owns the release concurrency group.
 - After acquiring the lock, the manager fetches current `main` and revalidates the marker immediately before Release Please. If the marker was removed or disabled while queued, all release actions are skipped.
