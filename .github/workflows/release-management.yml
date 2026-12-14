@@ -16,6 +16,8 @@ concurrency:
 jobs:
   manage-release:
     name: Release / SemVer automation
+    # Keep release automation dormant until its dedicated credential is provisioned.
+    if: ${{ vars.RELEASE_MANAGEMENT_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     environment: release-management
