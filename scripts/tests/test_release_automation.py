@@ -115,6 +115,8 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         manager_header = manager.split('    steps:\n', 1)[0]
         self.assertIn('needs: validate-release-management', manager_header)
         self.assertIn("if: ${{ needs.validate-release-management.outputs.enabled == 'true' }}", manager_header)
+        self.assertIn('concurrency:\\n      group: hypercord-release-management\\n      cancel-in-progress: false', manager_header)
+        self.assertNotIn('concurrency:', workflow.split('jobs:\\n', 1)[0])
 
         credential_step = manager.split('      - name: Require the Release Please credential\n', 1)[1].split('\n      - name:', 1)[0]
         credential_header = credential_step.split('        run: |\n', 1)[0]
