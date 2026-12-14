@@ -100,7 +100,12 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         policy = workflow.split('  validate-release-management:\n', 1)[1].split('\n  manage-release:\n', 1)[0]
         manager = workflow.split('  manage-release:\n', 1)[1]
 
+        policy_header = policy.split('    steps:\n', 1)[0]
+        self.assertIn("if: ${{ vars.RELEASE_MANAGEMENT_ENABLED != '' }}", policy_header)
         self.assertIn('enabled: ${{ steps.opt-in.outputs.enabled }}', policy)
+        policy_step = policy.split('      - name: Validate repository opt-in\n', 1)[1]
+        policy_step_header = policy_step.split('        run: |\n', 1)[0]
+        self.assertIn('RELEASE_MANAGEMENT_ENABLED: ${{ vars.RELEASE_MANAGEMENT_ENABLED }}', policy_step_header)
         self.assertIn('case "${RELEASE_MANAGEMENT_ENABLED-}" in', policy)
         self.assertIn('            true)', policy)
         self.assertIn('            false)', policy)
@@ -112,6 +117,8 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn("if: ${{ needs.validate-release-management.outputs.enabled == 'true' }}", manager_header)
 
         credential_step = manager.split('      - name: Require the Release Please credential\n', 1)[1].split('\n      - name:', 1)[0]
+        credential_header = credential_step.split('        run: |\n', 1)[0]
+        self.assertIn('RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}', credential_header)
         credential_script = textwrap.dedent(credential_step.split('        run: |\n', 1)[1])
         self.assertLess(manager.index('Require the Release Please credential'), manager.index('Create or update the Release PR and draft tag'))
 
