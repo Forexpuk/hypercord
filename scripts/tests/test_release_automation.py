@@ -91,6 +91,12 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('github-actions[bot]', publisher)
         self.assertIn('target_url', publisher)
 
+    def test_release_management_requires_explicit_opt_in_before_token_use(self):
+        workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
+        self.assertIn("if: ${{ vars.RELEASE_MANAGEMENT_ENABLED == 'true' }}", workflow)
+        self.assertIn('RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}', workflow)
+        self.assertIn('Configure the RELEASE_PLEASE_TOKEN Actions secret', workflow)
+
     def test_release_please_bot_identity_is_consistent_across_manager_and_ci(self):
         manager = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
         ci = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
