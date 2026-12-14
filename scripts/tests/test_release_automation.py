@@ -3,7 +3,6 @@ import os
 import re
 import subprocess
 import tempfile
-import textwrap
 import unittest
 from pathlib import Path
 
@@ -95,75 +94,97 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('github-actions[bot]', publisher)
         self.assertIn('target_url', publisher)
 
-    def test_release_management_opt_in_gates_the_entire_job_and_keeps_credential_fail_closed(self):
+    def test_release_management_uses_repository_marker_and_revalidates_after_lock(self):
         workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
-        policy = workflow.split('  validate-release-management:\n', 1)[1].split('\n  manage-release:\n', 1)[0]
-        manager = workflow.split('  manage-release:\n', 1)[1]
+        policy = workflow.split('  validate-release-management:\\n', 1)[1].split('\\n  manage-release:\\n', 1)[0]
+        manager = workflow.split('  manage-release:\\n', 1)[1]
 
-        policy_header = policy.split('    steps:\n', 1)[0]
-        self.assertIn("if: ${{ vars.RELEASE_MANAGEMENT_ENABLED != '' }}", policy_header)
-        self.assertIn('enabled: ${{ steps.opt-in.outputs.enabled }}', policy)
-        policy_step = policy.split('      - name: Validate repository opt-in\n', 1)[1]
-        policy_step_header = policy_step.split('        run: |\n', 1)[0]
-        self.assertIn('RELEASE_MANAGEMENT_ENABLED: ${{ vars.RELEASE_MANAGEMENT_ENABLED }}', policy_step_header)
-        self.assertIn('case "${RELEASE_MANAGEMENT_ENABLED-}" in', policy)
-        self.assertIn('            true)', policy)
-        self.assertIn('            false)', policy)
-        self.assertIn('            *)', policy)
-        self.assertIn('exit 1', policy)
+        policy_header = policy.split('    steps:\\n', 1)[0]
+        self.assertIn("if: ${{ github.repository == 'Forexpuk/hypercord' }}", policy_header)
+        self.assertIn('bash scripts/check_release_management_marker.sh', policy)
+        self.assertNotIn('vars.RELEASE_MANAGEMENT_ENABLED', workflow)
 
-        manager_header = manager.split('    steps:\n', 1)[0]
-        self.assertIn('needs: validate-release-management', manager_header)
-        self.assertIn("if: ${{ needs.validate-release-management.outputs.enabled == 'true' }}", manager_header)
-        self.assertIn('concurrency:\n      group: hypercord-release-management\n      cancel-in-progress: false', manager_header)
-        self.assertNotIn('concurrency:', workflow.split('jobs:\n', 1)[0])
+        manager_header = manager.split('    steps:\\n', 1)[0]
+        self.assertIn("github.repository == 'Forexpuk/hypercord'", manager_header)
+        self.assertIn("needs.validate-release-management.outputs.enabled == 'true'", manager_header)
+        self.assertIn('concurrency:\\n      group: hypercord-release-management\\n      cancel-in-progress: false', manager_header)
 
-        credential_step = manager.split('      - name: Require the Release Please credential\n', 1)[1].split('\n      - name:', 1)[0]
-        credential_header = credential_step.split('        run: |\n', 1)[0]
-        self.assertIn('RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}', credential_header)
-        credential_script = textwrap.dedent(credential_step.split('        run: |\n', 1)[1])
-        self.assertLess(manager.index('Require the Release Please credential'), manager.index('Create or update the Release PR and draft tag'))
+        preflight = manager.split('      - name: Revalidate release opt-in after acquiring the release lock\\n', 1)[1].split('\\n      - name:', 1)[0]
+        preflight_header = preflight.split('        run: |\\n', 1)[0]
+        self.assertIn('RELEASE_MANAGEMENT_REQUIRE_TOKEN: "true"', preflight_header)
+        self.assertIn('RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}', preflight_header)
+        self.assertIn('git fetch --no-tags --depth=1 origin main', preflight)
+        self.assertIn('FETCH_HEAD:.github/release-management.enabled', preflight)
+        self.assertLess(manager.index('Revalidate release opt-in after acquiring the release lock'), manager.index('Create or update the Release PR and draft tag'))
 
-        for token, expected_status in (('', 1), ('dedicated-token', 0)):
-            with self.subTest(token_present=bool(token)), tempfile.TemporaryDirectory() as directory:
-                env = os.environ.copy()
-                env['RELEASE_PLEASE_TOKEN'] = token
-                result = subprocess.run(
-                    ['bash', '-e', '-u', '-o', 'pipefail', '-c', credential_script],
-                    env=env, capture_output=True, text=True, check=False,
-                )
-                self.assertEqual(result.returncode, expected_status, result.stderr + result.stdout)
+        self.assertIn("if: ${{ steps.release-preflight.outputs.enabled == 'true' }}", manager)
+        self.assertIn("steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created == 'true'", manager)
+        self.assertIn("steps.release-preflight.outputs.enabled == 'true' && steps.release.outputs.release_created != 'true'", manager)
 
-    def test_release_management_opt_in_shell_accepts_only_exact_values(self):
-        workflow = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
-        policy = workflow.split('  validate-release-management:\n', 1)[1].split('\n  manage-release:\n', 1)[0]
-        step = policy.split('      - name: Validate repository opt-in\n', 1)[1]
-        script = textwrap.dedent(step.split('        run: |\n', 1)[1])
-
-        cases = (
-            ('true', 0, 'enabled=true'),
-            ('false', 0, 'enabled=false'),
-            ('', 1, ''),
-            ('TRUE', 1, ''),
-            ('True', 1, ''),
-            ('yes', 1, ''),
-            ('1', 1, ''),
-        )
+    def test_release_management_marker_is_fail_closed_and_checks_token_only_when_enabled(self):
+        script = ROOT / 'scripts/check_release_management_marker.sh'
         with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / 'release-management.enabled'
             output = Path(directory) / 'github-output'
-            for value, expected_status, expected_output in cases:
-                with self.subTest(value=value):
+            cases = (
+                ('missing', None, 0, 'enabled=false'),
+                ('enabled', 'true\\n', 0, 'enabled=true'),
+                ('disabled', 'false\\n', 0, 'enabled=false'),
+                ('uppercase', 'TRUE\\n', 1, ''),
+                ('mixed-case', 'True\\n', 1, ''),
+                ('whitespace', 'true \\n', 1, ''),
+                ('invalid', 'yes\\n', 1, ''),
+            )
+            for name, value, expected_status, expected_output in cases:
+                with self.subTest(case=name):
+                    if marker.is_symlink() or marker.exists():
+                        marker.unlink()
+                    if value is not None:
+                        marker.write_text(value, encoding='utf-8')
                     output.write_text('', encoding='utf-8')
                     env = os.environ.copy()
                     env['GITHUB_OUTPUT'] = str(output)
-                    env['RELEASE_MANAGEMENT_ENABLED'] = value
+                    env['RELEASE_MANAGEMENT_MARKER_PATH'] = str(marker)
+                    env.pop('RELEASE_MANAGEMENT_REQUIRE_TOKEN', None)
+                    env.pop('RELEASE_PLEASE_TOKEN', None)
                     result = subprocess.run(
-                        ['bash', '-e', '-u', '-o', 'pipefail', '-c', script],
-                        env=env, capture_output=True, text=True, check=False,
+                        ['bash', str(script)], env=env, capture_output=True, text=True, check=False,
                     )
                     self.assertEqual(result.returncode, expected_status, result.stderr + result.stdout)
                     self.assertEqual(output.read_text(encoding='utf-8').strip(), expected_output)
 
+            target = Path(directory) / 'marker-target'
+            target.write_text('true\\n', encoding='utf-8')
+            marker.symlink_to(target)
+            output.write_text('', encoding='utf-8')
+            env = os.environ.copy()
+            env['GITHUB_OUTPUT'] = str(output)
+            env['RELEASE_MANAGEMENT_MARKER_PATH'] = str(marker)
+            result = subprocess.run(['bash', str(script)], env=env, capture_output=True, text=True, check=False)
+            self.assertNotEqual(result.returncode, 0, result.stderr + result.stdout)
+
+            marker.unlink()
+            marker.write_text('true\\n', encoding='utf-8')
+            for token, expected_status, expected_output in (('', 1, ''), ('dedicated-token', 0, 'enabled=true')):
+                with self.subTest(token_present=bool(token)):
+                    output.write_text('', encoding='utf-8')
+                    env = os.environ.copy()
+                    env['GITHUB_OUTPUT'] = str(output)
+                    env['RELEASE_MANAGEMENT_MARKER_PATH'] = str(marker)
+                    env['RELEASE_MANAGEMENT_REQUIRE_TOKEN'] = 'true'
+                    env['RELEASE_PLEASE_TOKEN'] = token
+                    result = subprocess.run(
+                        ['bash', str(script)], env=env, capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, expected_status, result.stderr + result.stdout)
+                    self.assertEqual(output.read_text(encoding='utf-8').strip(), expected_output)
+
+            marker.write_text('false\\n', encoding='utf-8')
+            output.write_text('', encoding='utf-8')
+            env['RELEASE_PLEASE_TOKEN'] = ''
+            result = subprocess.run(['bash', str(script)], env=env, capture_output=True, text=True, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertEqual(output.read_text(encoding='utf-8').strip(), 'enabled=false')
 
     def test_release_please_bot_identity_is_consistent_across_manager_and_ci(self):
         manager = (ROOT / '.github/workflows/release-management.yml').read_text(encoding='utf-8')
