@@ -124,6 +124,14 @@ case "${1:-}" in
         fi
         exit 0
       fi
+      if [[ "$format" == *'org.hypercord.offline-migrations'* ]]; then
+        if [[ "$target" == 'ghcr.io/nexxrt/hypercord@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ]]; then
+          printf '%s\n' "${FAKE_NEW_OFFLINE_MIGRATION_VERSION:-1}"
+        else
+          printf '%s\n' "${FAKE_PREVIOUS_OFFLINE_MIGRATION_VERSION:-0}"
+        fi
+        exit 0
+      fi
       if [[ "$target" == hypercord-local:rollback-* ]]; then
         [[ -f "$state/bootstrap-tag-created" ]] || exit 1
         printf '%s\n' "$FAKE_RUNNING_IMAGE_ID"
@@ -187,7 +195,7 @@ DOCKER
 }
 
 run_deploy() {
-  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" actor="${12:-hypercord-test-actor}" pull_fail="${13:-false}" new_guard_version="${14:-2}" previous_guard_version="${15:-2}" migrate_fail="${16:-false}" database_missing="${17:-false}" database_empty="${18:-false}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  local app="$1" state="$2" health="${3:-healthy}" server_running="${4:-true}" volume_exists="${5:-true}" volume_list="${6:-}" volume_list_fail="${7:-false}" backup_image="${8:-alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2}" server_exists="${9:-true}" running_image="${10:-sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb}" stop_fail="${11:-false}" actor="${12:-hypercord-test-actor}" pull_fail="${13:-false}" new_guard_version="${14:-2}" previous_guard_version="${15:-2}" migrate_fail="${16:-false}" database_missing="${17:-false}" database_empty="${18:-false}" new_offline_migration_version="${19:-1}" digest='sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
   local docker_bin
   docker_bin="$(make_fake_docker)"
   printf 'synthetic-ghcr-token\n' | \
@@ -211,6 +219,8 @@ run_deploy() {
     FAKE_MIGRATE_FAIL="$migrate_fail" \
     FAKE_DB_MISSING="$database_missing" \
     FAKE_DB_EMPTY="$database_empty" \
+    FAKE_NEW_OFFLINE_MIGRATION_VERSION="$new_offline_migration_version" \
+    FAKE_PREVIOUS_OFFLINE_MIGRATION_VERSION=0 \
     FAKE_VOLUME_EXISTS="$volume_exists" \
     FAKE_VOLUME_LIST="$volume_list" \
     FAKE_VOLUME_LIST_FAIL="$volume_list_fail" \
@@ -316,6 +326,18 @@ if grep -q 'stop server' "$state/commands.log" || grep -q 'up -d --no-deps' "$st
   fail 'unsupported new image changed the running service'
 fi
 
+# A target image without offline migration support is rejected before downtime.
+app="$(make_fixture missing-offline-migration-capability)"
+state="$TMP/missing-offline-migration-capability-state"
+if run_deploy "$app" "$state" healthy true true "" false alpine:3.23@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 true sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb false hypercord-test-actor false 2 2 false false false 0; then
+  fail 'new image without offline migration support was accepted'
+fi
+assert_eq "$(cat "$app/deploy/image.env")" 'HYPERCORD_IMAGE=ghcr.io/nexxrt/hypercord@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' 'unsupported offline migration image changed the active image reference'
+if grep -q 'stop server' "$state/commands.log" || grep -q 'up -d --no-deps' "$state/commands.log" || [[ -f "$state/database-preflight-ran" ]]; then
+  fail 'image without offline migration support changed the running service or reached database preflight'
+fi
+
+# The previous rollback image deliberately has offline-migration capability 0; CAS guard v2 alone is sufficient for normal restart.
 # Failure: the new image is unhealthy, so the previous digest must be restored and restarted.
 app="$(make_fixture rollback)"
 state="$TMP/rollback-state"
@@ -596,4 +618,4 @@ set -e
 [[ "$result" -ne 0 ]] || fail 'invalid SSH command was accepted'
 [[ ! -f "$state/commands.log" ]] || fail 'Docker was invoked for an invalid SSH command'
 
-printf 'PASS: deployment success, pinned backup image, CAS-capable image preflight, safe/unsafe rollback handling, volume safety, architecture, no-token preflight and forced-command validation\n'
+printf 'PASS: deployment success, pinned backup image, CAS/offline-migration capability preflight, read-only database preflight, safe/unsafe rollback handling, volume safety, architecture, no-token preflight and forced-command validation\n'

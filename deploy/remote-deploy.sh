@@ -119,6 +119,16 @@ supports_bundle_revision_guard() {
   (( 10#$version >= 2 ))
 }
 
+offline_migration_version() {
+  "$DOCKER_BIN" image inspect --format '{{ index .Config.Labels "org.hypercord.offline-migrations" }}' "$1"
+}
+
+supports_offline_migrations() {
+  local version="${1:-}"
+  [[ "$version" =~ ^[0-9]+$ ]] || return 1
+  (( 10#$version >= 1 ))
+}
+
 stop_and_remove_failed_container() {
   COMPOSE_IMAGE_ENV="$PENDING_IMAGE_ENV"
   compose stop server || log 'Could not stop the failed deployment container.'
@@ -225,6 +235,10 @@ new_bundle_revision_guard_version="$(bundle_revision_guard_version "$new_image")
   die 'Could not inspect the new image bundle revision guard capability.'
 supports_bundle_revision_guard "$new_bundle_revision_guard_version" ||
   die 'New image does not declare generation-bound bundle CAS guard version 2 or newer; refusing deployment.'
+new_offline_migration_version="$(offline_migration_version "$new_image")" ||
+  die 'Could not inspect the new image offline database migration capability.'
+supports_offline_migrations "$new_offline_migration_version" ||
+  die 'New image does not declare offline database migration support version 1 or newer; refusing deployment.'
 
 container_ids_output="$(compose ps --all -q server)"
 container_ids=()
