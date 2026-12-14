@@ -3,7 +3,6 @@ name: Release management
 on:
   push:
     branches: [main]
-  workflow_dispatch:
 
 permissions: {}
 
@@ -25,8 +24,10 @@ jobs:
 
       - name: Validate repository-local release marker
         id: opt-in
+        env:
+          RELEASE_MANAGEMENT_MARKER_REF: HEAD
         shell: bash
-        run: bash scripts/check_release_management_marker.sh
+        run: bash scripts/check_release_management_marker_from_git.sh
 
   manage-release:
     name: Release / SemVer automation
@@ -69,13 +70,9 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin main
-          marker_path="$RUNNER_TEMP/release-management.enabled"
-          if git cat-file -e FETCH_HEAD:.github/release-management.enabled 2>/dev/null; then
-            git show FETCH_HEAD:.github/release-management.enabled > "$marker_path"
-          else
-            rm -f "$marker_path"
-          fi
-          RELEASE_MANAGEMENT_MARKER_PATH="$marker_path" bash scripts/check_release_management_marker.sh
+          RELEASE_MANAGEMENT_MARKER_REF=FETCH_HEAD \
+            RELEASE_MANAGEMENT_MARKER_PATH="$RUNNER_TEMP/release-management.enabled" \
+            bash scripts/check_release_management_marker_from_git.sh
 
       - name: Report release management disabled while waiting for the release lock
         if: ${{ steps.release-preflight.outputs.enabled == 'false' }}
