@@ -138,14 +138,14 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             output = Path(directory) / 'github-output'
             cases = (
                 ('missing', None, 0, 'enabled=false'),
-                ('enabled', b'true\\n', 0, 'enabled=true'),
-                ('disabled', b'false\\n', 0, 'enabled=false'),
-                ('uppercase', b'TRUE\\n', 1, ''),
-                ('mixed-case', b'True\\n', 1, ''),
-                ('whitespace', b'true \\n', 1, ''),
-                ('invalid', b'yes\\n', 1, ''),
-                ('extra-newline', b'true\\n\\n', 1, ''),
-                ('nul-byte', b'true\\x00\\n', 1, ''),
+                ('enabled', b'true\n', 0, 'enabled=true'),
+                ('disabled', b'false\n', 0, 'enabled=false'),
+                ('uppercase', b'TRUE\n', 1, ''),
+                ('mixed-case', b'True\n', 1, ''),
+                ('whitespace', b'true \n', 1, ''),
+                ('invalid', b'yes\n', 1, ''),
+                ('extra-newline', b'true\n\n', 1, ''),
+                ('nul-byte', b'true\x00\n', 1, ''),
                 ('missing-final-newline', b'true', 1, ''),
             )
             for name, value, expected_status, expected_output in cases:
@@ -167,7 +167,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                     self.assertEqual(output.read_text(encoding='utf-8').strip(), expected_output)
 
             target = Path(directory) / 'marker-target'
-            target.write_bytes(b'true\\n')
+            target.write_bytes(b'true\n')
             if marker.is_symlink() or marker.exists():
                 marker.unlink()
             marker.symlink_to(target)
@@ -179,7 +179,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0, result.stderr + result.stdout)
 
             marker.unlink()
-            marker.write_bytes(b'true\\n')
+            marker.write_bytes(b'true\n')
             for token, expected_status, expected_output in (('', 1, ''), ('dedicated-token', 0, 'enabled=true')):
                 with self.subTest(token_present=bool(token)):
                     output.write_text('', encoding='utf-8')
@@ -194,7 +194,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                     self.assertEqual(result.returncode, expected_status, result.stderr + result.stdout)
                     self.assertEqual(output.read_text(encoding='utf-8').strip(), expected_output)
 
-            marker.write_bytes(b'false\\n')
+            marker.write_bytes(b'false\n')
             output.write_text('', encoding='utf-8')
             env['RELEASE_PLEASE_TOKEN'] = ''
             result = subprocess.run(['bash', str(script)], env=env, capture_output=True, text=True, check=False)
@@ -220,7 +220,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
             git('config', 'user.name', 'Release Marker Test')
             git('config', 'user.email', 'release-marker-test@example.invalid')
             (repo / '.github').mkdir()
-            (repo / 'README.md').write_text('fixture\\n', encoding='utf-8')
+            (repo / 'README.md').write_text('fixture\n', encoding='utf-8')
             git('add', '-A')
             git('commit', '-m', 'initial fixture')
 
@@ -239,26 +239,26 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
                 self.assertEqual(output.read_text(encoding='utf-8').strip(), expected_output)
 
             marker = repo / '.github/release-management.enabled'
-            marker.write_bytes(b'true\\n')
+            marker.write_bytes(b'true\n')
             git('add', '-A')
             git('commit', '-m', 'enable marker')
             run_marker(0, 'enabled=true')
 
-            marker.write_bytes(b'false\\n')
+            marker.write_bytes(b'false\n')
             git('add', '-A')
             git('commit', '-m', 'disable marker')
             run_marker(0, 'enabled=false')
 
             marker.unlink()
             target = repo / 'marker-target'
-            target.write_bytes(b'true\\n')
+            target.write_bytes(b'true\n')
             marker.symlink_to(target)
             git('add', '-A')
             git('commit', '-m', 'symlink marker')
             run_marker(1, '')
 
             marker.unlink()
-            marker.write_bytes(b'true\\n')
+            marker.write_bytes(b'true\n')
             marker.chmod(0o755)
             git('add', '-A')
             git('commit', '-m', 'executable marker')
