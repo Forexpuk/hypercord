@@ -14,10 +14,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  validate-release-management:
+    name: Release / Opt-in policy
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.opt-in.outputs.enabled }}
+    steps:
+      - name: Validate repository opt-in
+        id: opt-in
+        env:
+          RELEASE_MANAGEMENT_ENABLED: ${{ vars.RELEASE_MANAGEMENT_ENABLED }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${RELEASE_MANAGEMENT_ENABLED-}" in
+            "")
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              echo "Release management is disabled; set the repository Actions variable RELEASE_MANAGEMENT_ENABLED to exact lowercase true to enable it."
+              ;;
+            true)
+              echo "enabled=true" >> "$GITHUB_OUTPUT"
+              ;;
+            false)
+              echo "enabled=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::RELEASE_MANAGEMENT_ENABLED must be unset or exactly lowercase true or false."
+              exit 1
+              ;;
+          esac
+
   manage-release:
     name: Release / SemVer automation
-    # Keep release automation dormant until its dedicated credential is provisioned.
-    if: ${{ vars.RELEASE_MANAGEMENT_ENABLED == 'true' }}
+    needs: validate-release-management
+    if: ${{ needs.validate-release-management.outputs.enabled == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     environment: release-management
