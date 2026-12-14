@@ -2,7 +2,7 @@
 
 A module's `OnEnable` hook can register EventBus subscriptions before it reports an error or before the registry commits the enabled state. Previously, a failed enable caused by a hook error, a concurrent lifecycle change, or a persistence error could leave subscriptions active while the registry considered the module disabled. Two concurrent enable requests could also both run `OnEnable`; the losing request's compensating `OnDisable` could stop the winning activation while the registry still reported the module enabled.
 
-The lifecycle transition reserves the entry while enabling, rejects overlapping requests during that enable transition, treats enabling an already-enabled module as an idempotent no-op, and checks entry identity as well as generation before committing. This does not establish serialization through the entire disable-hook cleanup; the remaining lifecycle coordination findings must be addressed before acceptance. Every failed enable path removes EventBus subscriptions before best-effort `OnDisable` cleanup; cleanup no longer depends on `OnDisable` succeeding. Uninstall can be retried after the in-flight enable finishes.
+The lifecycle transition reserves the entry while enabling or disabling, rejects overlapping requests during activation and cleanup, treats enabling an already-enabled module as an idempotent no-op, and checks entry identity as well as generation before committing. Every failed enable path removes EventBus subscriptions before best-effort `OnDisable` cleanup; cleanup no longer depends on `OnDisable` succeeding. Uninstall is rejected while activation is in flight and can be retried after that transition finishes.
 
 Regression coverage:
 
@@ -58,3 +58,21 @@ Verification on `466b576b9f411d73ae681606fd1081c51c19e8fd`, pre-documentation tr
 Retain installation identity as part of the existing webhook admission consistency check. The normal action interface, existing permissions, generation checks and storage error handling are unchanged.
 
 Verification on `1756a3909b5cf61ff56c4b14bd76b7d7840f15a5`, pre-documentation tree `42495c1508bdedbe947c6be5d97042f0e6ff0d5d`: 100/100 repetitions of the existing normal dispatch fixture passed with the Go race detector, as did full modules package race tests, Go vet, formatting and diff checks. The change is verified by source inspection and normal regression coverage; no targeted vulnerability reproduction, external delivery, full runtime E2E or hosted gate pass is claimed. This limited defensive correction was implemented directly.
+
+
+## Install and uninstall lifecycle fencing — 2026-12-14
+
+`Install` now persists the new module as disabled, creates a transitioning entry, and runs `OnEnable` while that entry is reserved. The registry commits `Enabled=true` only after the hook succeeds and the active-state persistence succeeds. If activation or that persistence step fails, it revokes partial EventBus subscriptions, runs best-effort `OnDisable`, and retains a disabled `failed` entry with the error; it does not report an active installation.
+
+`Uninstall` now keeps the disabled entry and a module-ID reservation while EventBus access is revoked and `OnDisable` cleanup runs. The entry and ID remain reserved through the `module.updated` uninstall notification. A same-ID `Install`, a second `Uninstall`, and same-module enable/update/settings/secret mutations cannot overlap the old cleanup. On cleanup failure, the entry remains disabled/failed and the ID cannot be reused while the failed installation remains registered.
+
+Regression coverage added or updated:
+
+- `TestInstallReservationCoversActivationAndPublication` blocks `OnEnable` and verifies that enable, uninstall, update, settings changes and duplicate install cannot overlap activation; the installed notification is published while the reservation is still held.
+- `TestInstallFailureRevokesPartialSubscriptionsAndStaysDisabled` makes `OnEnable` subscribe and fail, then verifies compensating cleanup, subscription revocation and disabled/failed state.
+- `TestUninstallReservationCoversCleanupAndPublication` blocks `OnDisable` and verifies that same-ID reinstall and concurrent lifecycle mutations are rejected until cleanup and publication finish.
+- `TestDisableCleanupRejectsConcurrentMutationAndReportsFailure` verifies that an update attempted from `OnDisable` is rejected and the failed cleanup result remains disabled with the original manifest.
+- The concurrent enable/update regression now verifies that manifest mutation is rejected during the reserved activation instead of expecting a generation change to race through it.
+- `TestDisableWaitsForPendingKVCommit` now starts observing explicit disable persistence only after the install path's initial disabled persistence has completed; its write-before-disable ordering assertion remains unchanged.
+
+Verification: the focused lifecycle regression set passed 20/20 repetitions with the Go race detector; the complete `internal/modules` package race suite passed; module API regressions passed with the Go race detector; `go vet` passed for `internal/modules` and `internal/api`; formatting and diff checks passed. No database schema change, product version bump, deployment, or manual operator action is introduced. No live runtime E2E or hosted CI result is claimed here.

@@ -50,7 +50,7 @@ Storage maintenance: [Durable blob deletion queue, atomic ID reuse and bounded r
 
 ## Unreleased
 
-- **modules:** serialize enable transitions, make repeated enable idempotent, reject uninstall during an in-flight enable, and revoke partial EventBus subscriptions on every failed enable path, including persistence failure. Enable-failure cleanup no longer depends on `OnDisable` succeeding; disable revocation, KV and webhook admission checks are also updated. See [module lifecycle failure cleanup](changelogs/2026-12-12-module-enable-failure-cleanup.md).
+- **modules:** reserve module IDs through installation activation and uninstall cleanup/publication; persist installs disabled until `OnEnable` succeeds; revoke partial EventBus subscriptions and leave failed installs disabled when activation or persistence fails; reject overlapping same-module lifecycle, manifest, settings and secret mutations. Disable revocation, KV and webhook admission checks remain fail-closed. See [module lifecycle failure cleanup](changelogs/2026-12-12-module-enable-failure-cleanup.md).
 
 Architecture maintenance: Stage 0 boundary specification and import guard (no product release).
 

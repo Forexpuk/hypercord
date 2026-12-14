@@ -121,18 +121,19 @@ type loadedEntry struct {
 
 // Registry manages HyperCord's Core <-> Modules lifecycle, isolation, dependencies, permissions, and events.
 type Registry struct {
-	mu             sync.RWMutex
-	store          Persistence
-	bus            *EventBus
-	log            *slog.Logger
-	entries        map[string]*loadedEntry
-	builtins       map[string]Manifest
-	handlers       map[string]ServerHandler
-	seededOptional map[string]bool
-	broadcast      BroadcastFunc
-	deliverEvent   EventDeliverFunc
-	channelAccess  ChannelAccessChecker
-	webhookCaller  WebhookCaller
+	mu                    sync.RWMutex
+	store                 Persistence
+	bus                   *EventBus
+	log                   *slog.Logger
+	entries               map[string]*loadedEntry
+	uninstallReservations map[string]struct{}
+	builtins              map[string]Manifest
+	handlers              map[string]ServerHandler
+	seededOptional        map[string]bool
+	broadcast             BroadcastFunc
+	deliverEvent          EventDeliverFunc
+	channelAccess         ChannelAccessChecker
+	webhookCaller         WebhookCaller
 
 	eventRateMu sync.Mutex
 	eventRates  map[string][]time.Time
@@ -143,14 +144,15 @@ func NewRegistry(st Persistence, log *slog.Logger) *Registry {
 		log = slog.Default()
 	}
 	r := &Registry{
-		store:          st,
-		bus:            NewEventBus(log),
-		log:            log,
-		entries:        make(map[string]*loadedEntry),
-		builtins:       make(map[string]Manifest),
-		handlers:       make(map[string]ServerHandler),
-		seededOptional: make(map[string]bool),
-		eventRates:     make(map[string][]time.Time),
+		store:                 st,
+		bus:                   NewEventBus(log),
+		log:                   log,
+		entries:               make(map[string]*loadedEntry),
+		uninstallReservations: make(map[string]struct{}),
+		builtins:              make(map[string]Manifest),
+		handlers:              make(map[string]ServerHandler),
+		seededOptional:        make(map[string]bool),
+		eventRates:            make(map[string][]time.Time),
 	}
 	for _, m := range BuiltinManifests() {
 		r.builtins[m.ID] = m
@@ -642,6 +644,10 @@ func (r *Registry) SetSecret(moduleID, key, value string, actor Actor) ([]string
 		r.mu.Unlock()
 		return nil, ErrModuleNotFound
 	}
+	if entry.transitioning {
+		r.mu.Unlock()
+		return nil, ErrModuleDisabled
+	}
 	if !isAllowedSecretKey(entry.state.Manifest, key) {
 		r.mu.Unlock()
 		return nil, fmt.Errorf("%w: secret key %q is not declared in settings_schema", ErrInvalidSettings, key)
@@ -679,6 +685,10 @@ func (r *Registry) DeleteSecret(moduleID, key string) ([]string, error) {
 		r.mu.Unlock()
 		return nil, ErrModuleNotFound
 	}
+	if entry.transitioning {
+		r.mu.Unlock()
+		return nil, ErrModuleDisabled
+	}
 	if r.store != nil {
 		if err := r.store.DeleteModuleSecret(moduleID, key); err != nil {
 			r.mu.Unlock()
@@ -714,6 +724,10 @@ func (r *Registry) Install(ctx context.Context, m Manifest, actor Actor) (Module
 	}
 
 	r.mu.Lock()
+	if _, reserved := r.uninstallReservations[m.ID]; reserved {
+		r.mu.Unlock()
+		return ModuleState{}, ErrModuleExists
+	}
 	if _, exists := r.entries[m.ID]; exists {
 		r.mu.Unlock()
 		return ModuleState{}, ErrModuleExists
@@ -739,7 +753,7 @@ func (r *Registry) Install(ctx context.Context, m Manifest, actor Actor) (Module
 		Kind:         string(m.Kind),
 		Version:      m.Version,
 		Builtin:      false,
-		Enabled:      true,
+		Enabled:      false, // Persist disabled until OnEnable has completed successfully.
 		ManifestJSON: string(manifestRaw),
 		SettingsJSON: string(settingsRaw),
 		InstalledBy:  actor.UserID,
@@ -757,8 +771,8 @@ func (r *Registry) Install(ctx context.Context, m Manifest, actor Actor) (Module
 		Kind:        m.Kind,
 		Version:     m.Version,
 		Builtin:     false,
-		Enabled:     true,
-		Status:      "active",
+		Enabled:     false,
+		Status:      "disabled",
 		Manifest:    m,
 		Settings:    settings,
 		InstalledBy: actor.UserID,
@@ -766,17 +780,81 @@ func (r *Registry) Install(ctx context.Context, m Manifest, actor Actor) (Module
 		UpdatedAt:   now,
 	}
 	handler := r.handlers[m.ID]
-	r.entries[m.ID] = &loadedEntry{state: st, handler: handler, generation: 1}
-	pub := PublicState(st)
-	bc := r.broadcast
+	entry := &loadedEntry{state: st, handler: handler, generation: 1, transitioning: true}
+	r.entries[m.ID] = entry
 	settingsCopy := cloneMap(settings)
 	r.mu.Unlock()
 
+	failInstall := func(cause error) (ModuleState, error) {
+		defer r.finishLifecycleTransition(m.ID, entry)
+		// OnEnable may have partially registered subscriptions before returning.
+		// Revoke EventBus access first; handler cleanup is best-effort and cannot
+		// turn the persisted disabled state back into an active module.
+		r.bus.UnsubscribeModule(m.ID)
+		var cleanupErr error
+		if handler != nil {
+			cleanupErr = handler.OnDisable(ctx)
+		}
+		combinedErr := cause
+		if cleanupErr != nil {
+			combinedErr = errors.Join(cause, fmt.Errorf("OnDisable cleanup: %w", cleanupErr))
+		}
+
+		pub := PublicState(st)
+		var bc BroadcastFunc
+		r.mu.Lock()
+		if current, exists := r.entries[m.ID]; exists && current == entry {
+			current.state.Enabled = false
+			current.state.Status = "failed"
+			current.state.LastError = combinedErr.Error()
+			current.state.UpdatedAt = time.Now().Unix()
+			pub = PublicState(current.state)
+			bc = r.broadcast
+		}
+		r.mu.Unlock()
+		r.bus.Publish(Event{
+			Topic:        "core.module.state_changed",
+			SourceModule: "core",
+			ActorUserID:  actor.UserID,
+			Payload:      map[string]any{"module_id": m.ID, "enabled": false, "status": "failed"},
+		})
+		if bc != nil {
+			bc("module.updated", map[string]any{"action": "state_changed", "module": pub})
+		}
+		return pub, combinedErr
+	}
+
 	if handler != nil {
 		if err := handler.OnEnable(ctx, settingsCopy); err != nil {
-			r.log.Warn("installed module OnEnable returned error", "module_id", m.ID, "err", err)
+			r.log.Warn("installed module OnEnable failed; leaving it disabled", "module_id", m.ID, "err", err)
+			return failInstall(err)
 		}
 	}
+
+	r.mu.Lock()
+	current, exists := r.entries[m.ID]
+	if !exists || current != entry || !entry.transitioning {
+		r.mu.Unlock()
+		return failInstall(ErrModuleNotFound)
+	}
+	activatedAt := time.Now().Unix()
+	rec.Enabled = true
+	rec.UpdatedAt = activatedAt
+	if r.store != nil {
+		if err := r.store.UpsertModule(rec); err != nil {
+			r.mu.Unlock()
+			return failInstall(err)
+		}
+	}
+	entry.generation++
+	entry.state.Enabled = true
+	entry.state.Status = "active"
+	entry.state.LastError = ""
+	entry.state.UpdatedAt = activatedAt
+	pub := PublicState(entry.state)
+	bc := r.broadcast
+	r.mu.Unlock()
+	defer r.finishLifecycleTransition(m.ID, entry)
 
 	r.bus.Publish(Event{
 		Topic:        "core.module.installed",
@@ -808,6 +886,10 @@ func (r *Registry) Update(ctx context.Context, moduleID string, m Manifest, acto
 	if !exists {
 		r.mu.Unlock()
 		return ModuleState{}, ErrModuleNotFound
+	}
+	if entry.transitioning {
+		r.mu.Unlock()
+		return ModuleState{}, fmt.Errorf("%w: module %q lifecycle transition already in progress", ErrModuleDisabled, moduleID)
 	}
 	if entry.state.Builtin {
 		r.mu.Unlock()
@@ -897,6 +979,44 @@ func (r *Registry) finishLifecycleTransition(moduleID string, owner *loadedEntry
 	if current, exists := r.entries[moduleID]; exists && current == owner {
 		current.transitioning = false
 	}
+}
+
+func (r *Registry) finishUninstallFailure(moduleID string, owner *loadedEntry, actor Actor, cause error) error {
+	var pub ModuleState
+	var bc BroadcastFunc
+	r.mu.Lock()
+	if current, exists := r.entries[moduleID]; exists && current == owner {
+		current.state.Enabled = false
+		current.state.Status = "failed"
+		current.state.LastError = cause.Error()
+		current.state.UpdatedAt = time.Now().Unix()
+		pub = PublicState(current.state)
+		bc = r.broadcast
+	}
+	r.mu.Unlock()
+
+	if pub.ModuleID != "" {
+		r.bus.Publish(Event{
+			Topic:        "core.module.state_changed",
+			SourceModule: "core",
+			ActorUserID:  actor.UserID,
+			Payload:      map[string]any{"module_id": moduleID, "enabled": false, "status": "failed"},
+		})
+		if bc != nil {
+			bc("module.updated", map[string]any{"action": "state_changed", "module": pub})
+		}
+	}
+
+	// Keep the uninstall reservation until the disabled/failed state has been
+	// published. A retry may start only after all old cleanup and notification
+	// work has completed.
+	r.mu.Lock()
+	delete(r.uninstallReservations, moduleID)
+	if current, exists := r.entries[moduleID]; exists && current == owner {
+		current.transitioning = false
+	}
+	r.mu.Unlock()
+	return cause
 }
 
 // SetEnabled enables or disables any module (built-in or third-party) while enforcing dependency invariants,
@@ -1117,6 +1237,10 @@ func (r *Registry) SetEnabled(ctx context.Context, moduleID string, enabled bool
 // Uninstall removes a third-party module and its isolated KV/secrets state. Built-in modules cannot be uninstalled.
 func (r *Registry) Uninstall(ctx context.Context, moduleID string, actor Actor) error {
 	r.mu.Lock()
+	if _, reserved := r.uninstallReservations[moduleID]; reserved {
+		r.mu.Unlock()
+		return fmt.Errorf("%w: module %q uninstall already in progress", ErrModuleDisabled, moduleID)
+	}
 	entry, ok := r.entries[moduleID]
 	if !ok {
 		r.mu.Unlock()
@@ -1141,22 +1265,74 @@ func (r *Registry) Uninstall(ctx context.Context, moduleID string, actor Actor) 
 			}
 		}
 	}
+
+	now := time.Now().Unix()
+	manifestRaw, _ := json.Marshal(entry.state.Manifest)
+	settingsRaw, _ := json.Marshal(entry.state.Settings)
+	if entry.retainedMonitorSettings != nil {
+		settingsRaw = []byte(*entry.retainedMonitorSettings)
+	}
+	targetRec := PersistedModule{
+		ModuleID:     entry.state.ModuleID,
+		Kind:         string(entry.state.Kind),
+		Version:      entry.state.Version,
+		Builtin:      entry.state.Builtin,
+		Enabled:      false,
+		ManifestJSON: string(manifestRaw),
+		SettingsJSON: string(settingsRaw),
+		InstalledBy:  entry.state.InstalledBy,
+		InstalledAt:  entry.state.InstalledAt,
+		UpdatedAt:    now,
+	}
+	// Persist disabled before cleanup so a crash cannot bootstrap this module
+	// as active while its old handler may have left resources behind.
 	if r.store != nil {
-		if err := r.store.DeleteModule(moduleID); err != nil {
+		if err := r.store.UpsertModule(targetRec); err != nil {
 			r.mu.Unlock()
 			return err
 		}
 	}
 	entry.generation++
+	entry.transitioning = true
+	entry.state.Enabled = false
+	entry.state.Status = "disabled"
+	entry.state.LastError = ""
+	entry.state.UpdatedAt = now
 	handler := entry.handler
-	delete(r.entries, moduleID)
-	bc := r.broadcast
+	r.uninstallReservations[moduleID] = struct{}{}
 	r.mu.Unlock()
 
 	r.bus.UnsubscribeModule(moduleID)
 	if handler != nil {
-		_ = handler.OnDisable(ctx)
+		if err := handler.OnDisable(ctx); err != nil {
+			return r.finishUninstallFailure(moduleID, entry, actor, err)
+		}
 	}
+
+	// Delete persisted state only after the old handler has finished cleanup.
+	// The in-memory entry and uninstallReservations still block same-ID installs.
+	r.mu.Lock()
+	if current, stillExists := r.entries[moduleID]; !stillExists || current != entry {
+		r.mu.Unlock()
+		return r.finishUninstallFailure(moduleID, entry, actor, ErrModuleNotFound)
+	}
+	if r.store != nil {
+		if err := r.store.DeleteModule(moduleID); err != nil {
+			r.mu.Unlock()
+			return r.finishUninstallFailure(moduleID, entry, actor, err)
+		}
+	}
+	delete(r.entries, moduleID)
+	bc := r.broadcast
+	r.mu.Unlock()
+
+	// The entry is now absent for readers, but the ID remains reserved until
+	// the uninstall event is published, so a replacement cannot overtake it.
+	defer func() {
+		r.mu.Lock()
+		delete(r.uninstallReservations, moduleID)
+		r.mu.Unlock()
+	}()
 	r.bus.Publish(Event{
 		Topic:        "core.module.uninstalled",
 		SourceModule: "core",
@@ -1178,6 +1354,10 @@ func (r *Registry) UpdateSettings(moduleID string, incoming map[string]any, acto
 	if !ok {
 		r.mu.Unlock()
 		return ModuleState{}, ErrModuleNotFound
+	}
+	if entry.transitioning {
+		r.mu.Unlock()
+		return ModuleState{}, fmt.Errorf("%w: module %q lifecycle transition already in progress", ErrModuleDisabled, moduleID)
 	}
 
 	secretFields := secretFieldSet(entry.state.Manifest.SettingsSchema)
@@ -1289,7 +1469,7 @@ func (r *Registry) requirePermissionLocked(moduleID string, perm Permission) (*l
 	if !ok {
 		return nil, ErrModuleNotFound
 	}
-	if !e.state.Enabled || e.state.Status != "active" {
+	if e.transitioning || !e.state.Enabled || e.state.Status != "active" {
 		return nil, ErrModuleDisabled
 	}
 	if !PermissionAllowedForKind(e.state.Kind, perm) {

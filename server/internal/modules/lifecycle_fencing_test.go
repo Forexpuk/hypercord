@@ -230,7 +230,237 @@ func TestLifecycleReservationThroughPublication(t *testing.T) {
 	}
 }
 
-func TestDisableCleanupReportsErrorWithUpdatedManifest(t *testing.T) {
+func TestInstallReservationCoversActivationAndPublication(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	admin := Actor{UserID: "u-admin", Role: "admin"}
+	reg := NewRegistry(newMemStore(), nil)
+	if err := reg.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mod := Manifest{ID: "community.install-reservation", Name: "Install Reservation", Version: "1.0.0", Kind: KindServer, APIVersion: CoreAPIVersion, Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}}}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var publishedReserved atomic.Bool
+	reg.RegisterBuiltinHandler(mod.ID, &fencingTestHandler{onEnable: func(ctx context.Context, settings map[string]any) error {
+		close(entered)
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}})
+	reg.SetBroadcaster(func(eventType string, payload map[string]any) {
+		if eventType != "module.updated" || payload["action"] != "installed" {
+			return
+		}
+		reg.mu.RLock()
+		entry := reg.entries[mod.ID]
+		reserved := entry != nil && entry.transitioning
+		reg.mu.RUnlock()
+		publishedReserved.Store(reserved)
+	})
+
+	type installResult struct {
+		state ModuleState
+		err   error
+	}
+	done := make(chan installResult, 1)
+	go func() {
+		state, err := reg.Install(ctx, mod, admin)
+		done <- installResult{state: state, err: err}
+	}()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("OnEnable did not enter the activation barrier")
+	}
+
+	state, err := reg.Get(mod.ID)
+	if err != nil || state.Enabled || state.Status != "disabled" {
+		t.Fatalf("module became active before OnEnable completed: state=%+v err=%v", state, err)
+	}
+	if _, err := reg.SetEnabled(ctx, mod.ID, false, admin); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("SetEnabled during activation = %v, want ErrModuleDisabled", err)
+	}
+	if err := reg.Uninstall(ctx, mod.ID, admin); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("Uninstall during activation = %v, want ErrModuleDisabled", err)
+	}
+	if _, err := reg.Update(ctx, mod.ID, mod, admin); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("Update during activation = %v, want ErrModuleDisabled", err)
+	}
+	if _, err := reg.UpdateSettings(mod.ID, map[string]any{}, admin); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("UpdateSettings during activation = %v, want ErrModuleDisabled", err)
+	}
+	if _, err := reg.Install(ctx, mod, admin); !errors.Is(err, ErrModuleExists) {
+		t.Fatalf("duplicate Install during activation = %v, want ErrModuleExists", err)
+	}
+
+	close(release)
+	select {
+	case result := <-done:
+		if result.err != nil || !result.state.Enabled || result.state.Status != "active" {
+			t.Fatalf("Install did not activate after OnEnable: state=%+v err=%v", result.state, result.err)
+		}
+	case <-ctx.Done():
+		t.Fatal("Install did not finish after releasing OnEnable")
+	}
+	if !publishedReserved.Load() {
+		t.Fatal("Install released its reservation before publishing the installed event")
+	}
+	reg.mu.RLock()
+	entry := reg.entries[mod.ID]
+	stillReserved := entry != nil && entry.transitioning
+	reg.mu.RUnlock()
+	if stillReserved {
+		t.Fatal("Install retained its reservation after publication completed")
+	}
+}
+
+func TestInstallFailureRevokesPartialSubscriptionsAndStaysDisabled(t *testing.T) {
+	ctx := context.Background()
+	admin := Actor{UserID: "u-admin", Role: "admin"}
+	reg := NewRegistry(newMemStore(), nil)
+	if err := reg.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mod := Manifest{ID: "community.install-failure", Name: "Install Failure", Version: "1.0.0", Kind: KindServer, APIVersion: CoreAPIVersion, Permissions: []Permission{PermEventsSubscribe}, Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}}}
+	installErr := errors.New("simulated OnEnable failure")
+	var disableCalls atomic.Int32
+	var delivered atomic.Int32
+	reg.RegisterBuiltinHandler(mod.ID, &fencingTestHandler{
+		onEnable: func(context.Context, map[string]any) error {
+			reg.Bus().Subscribe(mod.ID, "core.install.failure.*", func(Event) {
+				delivered.Add(1)
+			})
+			return installErr
+		},
+		onDisable: func(context.Context) error {
+			disableCalls.Add(1)
+			return nil
+		},
+	})
+
+	state, err := reg.Install(ctx, mod, admin)
+	if !errors.Is(err, installErr) {
+		t.Fatalf("Install error = %v, want %v", err, installErr)
+	}
+	if state.Enabled || state.Status != "failed" || state.LastError != installErr.Error() {
+		t.Fatalf("failed installation did not remain disabled/failed: %+v", state)
+	}
+	if reg.IsEnabled(mod.ID) {
+		t.Fatal("failed installation became enabled")
+	}
+	reg.Bus().Publish(Event{Topic: "core.install.failure.probe", SourceModule: "core"})
+	if delivered.Load() != 0 {
+		t.Fatalf("partial OnEnable subscription survived failure cleanup: delivered=%d", delivered.Load())
+	}
+	if disableCalls.Load() != 1 {
+		t.Fatalf("compensating OnDisable calls=%d, want 1", disableCalls.Load())
+	}
+	current, getErr := reg.Get(mod.ID)
+	if getErr != nil || current.Enabled || current.Status != "failed" {
+		t.Fatalf("failed installation state: %+v err=%v", current, getErr)
+	}
+	reg.mu.RLock()
+	entry := reg.entries[mod.ID]
+	transitioning := entry != nil && entry.transitioning
+	reg.mu.RUnlock()
+	if transitioning {
+		t.Fatal("failed installation retained its transition reservation after cleanup")
+	}
+}
+
+func TestUninstallReservationCoversCleanupAndPublication(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	admin := Actor{UserID: "u-admin", Role: "admin"}
+	reg := NewRegistry(newMemStore(), nil)
+	if err := reg.Bootstrap(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mod := Manifest{ID: "community.uninstall-reservation", Name: "Uninstall Reservation", Version: "1.0.0", Kind: KindServer, APIVersion: CoreAPIVersion, Entrypoints: Entrypoints{Server: &ServerEntrypoint{Actions: []string{"ping"}}}}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var blockCleanup atomic.Bool
+	var publishedReserved atomic.Bool
+	reg.RegisterBuiltinHandler(mod.ID, &fencingTestHandler{onDisable: func(ctx context.Context) error {
+		if blockCleanup.Load() {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}})
+	if _, err := reg.Install(ctx, mod, admin); err != nil {
+		t.Fatal(err)
+	}
+	reg.SetBroadcaster(func(eventType string, payload map[string]any) {
+		if eventType != "module.updated" || payload["action"] != "uninstalled" {
+			return
+		}
+		reg.mu.RLock()
+		_, reserved := reg.uninstallReservations[mod.ID]
+		reg.mu.RUnlock()
+		publishedReserved.Store(reserved)
+	})
+	blockCleanup.Store(true)
+	done := make(chan error, 1)
+	go func() { done <- reg.Uninstall(ctx, mod.ID, admin) }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("OnDisable did not enter the cleanup barrier")
+	}
+
+	state, err := reg.Get(mod.ID)
+	if err != nil || state.Enabled || state.Status != "disabled" {
+		t.Fatalf("module remained active while cleanup was in progress: state=%+v err=%v", state, err)
+	}
+	if _, err := reg.Install(ctx, mod, admin); !errors.Is(err, ErrModuleExists) {
+		t.Fatalf("Install during cleanup = %v, want ErrModuleExists", err)
+	}
+	if err := reg.Uninstall(ctx, mod.ID, admin); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("second Uninstall during cleanup = %v, want ErrModuleDisabled", err)
+	}
+	if _, err := reg.SetEnabled(ctx, mod.ID, true, admin); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("SetEnabled during cleanup = %v, want ErrModuleDisabled", err)
+	}
+	if _, err := reg.UpdateSettings(mod.ID, map[string]any{}, admin); !errors.Is(err, ErrModuleDisabled) {
+		t.Fatalf("UpdateSettings during cleanup = %v, want ErrModuleDisabled", err)
+	}
+
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Uninstall after cleanup completed: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("Uninstall did not finish after releasing OnDisable")
+	}
+	if !publishedReserved.Load() {
+		t.Fatal("Uninstall released its ID reservation before publishing the uninstalled event")
+	}
+	if _, err := reg.Get(mod.ID); !errors.Is(err, ErrModuleNotFound) {
+		t.Fatalf("module remained registered after successful uninstall: %v", err)
+	}
+	reg.mu.RLock()
+	_, stillReserved := reg.uninstallReservations[mod.ID]
+	reg.mu.RUnlock()
+	if stillReserved {
+		t.Fatal("Uninstall retained its ID reservation after publication completed")
+	}
+	if _, err := reg.Install(ctx, mod, admin); err != nil {
+		t.Fatalf("Install after completed Uninstall: %v", err)
+	}
+}
+
+func TestDisableCleanupRejectsConcurrentMutationAndReportsFailure(t *testing.T) {
 	ctx := context.Background()
 	admin := Actor{UserID: "u-admin", Role: "admin"}
 	reg := NewRegistry(newMemStore(), nil)
@@ -256,16 +486,16 @@ func TestDisableCleanupReportsErrorWithUpdatedManifest(t *testing.T) {
 		}
 	})
 	state, err := reg.SetEnabled(ctx, mod.ID, false, admin)
-	if editErr != nil || !errors.Is(err, cleanupErr) {
-		t.Fatalf("description edit or cleanup outcome: %v, %v", editErr, err)
+	if !errors.Is(editErr, ErrModuleDisabled) || !errors.Is(err, cleanupErr) {
+		t.Fatalf("concurrent update or cleanup outcome: %v, %v", editErr, err)
 	}
 	current, err := reg.Get(mod.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, observed := range []ModuleState{state, current, notified} {
-		if observed.Enabled || observed.Status != "failed" || observed.LastError != cleanupErr.Error() || observed.Manifest.Description != updated.Description {
-			t.Fatalf("cleanup outcome did not preserve the current description: %+v", observed)
+		if observed.Enabled || observed.Status != "failed" || observed.LastError != cleanupErr.Error() || observed.Manifest.Description != mod.Description {
+			t.Fatalf("cleanup failure did not preserve the disabled original manifest: %+v", observed)
 		}
 	}
 }
@@ -402,7 +632,7 @@ func TestSetEnabledEnableAbortsOnConcurrentGenerationOrDependencyChange(t *testi
 		}
 	})
 
-	t.Run("concurrent_update_generation_bump", func(t *testing.T) {
+	t.Run("concurrent_update_rejected_during_enable", func(t *testing.T) {
 		ctx := context.Background()
 		admin := Actor{UserID: "u-admin", Role: "admin"}
 		ms := newMemStore()
@@ -425,17 +655,12 @@ func TestSetEnabledEnableAbortsOnConcurrentGenerationOrDependencyChange(t *testi
 		entered := make(chan struct{})
 		release := make(chan struct{})
 		var gate atomic.Bool
-		var disableCalls atomic.Int32
 		reg.RegisterBuiltinHandler(modV1.ID, &fencingTestHandler{
 			onEnable: func(ctx context.Context, settings map[string]any) error {
 				if gate.Load() {
 					close(entered)
 					<-release
 				}
-				return nil
-			},
-			onDisable: func(ctx context.Context) error {
-				disableCalls.Add(1)
 				return nil
 			},
 		})
@@ -445,7 +670,6 @@ func TestSetEnabledEnableAbortsOnConcurrentGenerationOrDependencyChange(t *testi
 		if _, err := reg.SetEnabled(ctx, modV1.ID, false, admin); err != nil {
 			t.Fatal(err)
 		}
-		disableCalls.Store(0)
 		gate.Store(true)
 
 		errCh := make(chan error, 1)
@@ -455,19 +679,20 @@ func TestSetEnabledEnableAbortsOnConcurrentGenerationOrDependencyChange(t *testi
 		}()
 
 		<-entered
-		if _, err := reg.Update(ctx, modV1.ID, modV2, admin); err != nil {
-			t.Fatalf("concurrent Update failed: %v", err)
+		if _, err := reg.Update(ctx, modV1.ID, modV2, admin); !errors.Is(err, ErrModuleDisabled) {
+			t.Fatalf("concurrent Update during activation = %v, want ErrModuleDisabled", err)
 		}
 		close(release)
 
-		if err := <-errCh; !errors.Is(err, ErrModuleDisabled) {
-			t.Fatalf("SetEnabled(true) after concurrent Update = %v, want ErrModuleDisabled", err)
+		if err := <-errCh; err != nil {
+			t.Fatalf("SetEnabled(true) after rejected concurrent Update = %v", err)
 		}
-		if reg.IsEnabled(modV1.ID) {
-			t.Fatal("module became enabled despite concurrent manifest update")
+		if !reg.IsEnabled(modV1.ID) {
+			t.Fatal("module did not become enabled after the reserved activation completed")
 		}
-		if disableCalls.Load() != 1 {
-			t.Fatalf("expected compensating OnDisable call once, got %d", disableCalls.Load())
+		state, err := reg.Get(modV1.ID)
+		if err != nil || state.Version != modV1.Version {
+			t.Fatalf("concurrent Update changed the reserved manifest: state=%+v err=%v", state, err)
 		}
 	})
 
@@ -565,6 +790,7 @@ type pendingKVCommitStore struct {
 	entered             chan struct{}
 	release             chan struct{}
 	committed           atomic.Bool
+	trackDisable        atomic.Bool
 	disableObserved     atomic.Bool
 	disableBeforeCommit atomic.Bool
 }
@@ -580,7 +806,7 @@ func (s *pendingKVCommitStore) SetModuleKVWithQuota(entry KVEntry, maxKeys int, 
 }
 
 func (s *pendingKVCommitStore) UpsertModule(rec PersistedModule) error {
-	if rec.ModuleID == "community.pending-kv-commit" && !rec.Enabled {
+	if s.trackDisable.Load() && rec.ModuleID == "community.pending-kv-commit" && !rec.Enabled {
 		s.disableObserved.Store(true)
 		if !s.committed.Load() {
 			s.disableBeforeCommit.Store(true)
@@ -605,6 +831,9 @@ func TestDisableWaitsForPendingKVCommit(t *testing.T) {
 	if _, err := reg.Install(ctx, mod, admin); err != nil {
 		t.Fatal(err)
 	}
+	// Installation persists a disabled record before activation. Only observe
+	// the subsequent explicit disable transition in this ordering fixture.
+	store.trackDisable.Store(true)
 	writeDone := make(chan error, 1)
 	go func() {
 		_, err := reg.SetKV(mod.ID, "global", "ordinary", json.RawMessage(`"value"`), admin)
