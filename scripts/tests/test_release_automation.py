@@ -124,6 +124,7 @@ class ReleaseAutomationConfigTests(unittest.TestCase):
         self.assertIn('RELEASE_MANAGEMENT_REQUIRE_TOKEN: "true"', preflight_header)
         self.assertIn('RELEASE_PLEASE_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN }}', preflight_header)
         self.assertIn('git fetch --no-tags --depth=1 origin main', preflight)
+        self.assertLess(preflight.index('git fetch --no-tags --depth=1 origin main'), preflight.index('RELEASE_MANAGEMENT_MARKER_REF=FETCH_HEAD'))
         preflight_lines = [line.strip().rstrip('\\').strip() for line in preflight.splitlines()]
         ref_index = preflight_lines.index('RELEASE_MANAGEMENT_MARKER_REF=FETCH_HEAD')
         self.assertEqual(
