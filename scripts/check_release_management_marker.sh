@@ -14,19 +14,14 @@ elif [[ ! -f "$marker_path" ]]; then
   echo "::error::Release-management marker must be a regular file: $marker_path"
   exit 1
 else
-  value="$(<"$marker_path")"
-  case "$value" in
-    true)
-      enabled=true
-      ;;
-    false)
-      enabled=false
-      ;;
-    *)
-      echo "::error::Release-management marker must contain exactly lowercase true or false."
-      exit 1
-      ;;
-  esac
+  if cmp -s "$marker_path" <(printf 'true\\n'); then
+    enabled=true
+  elif cmp -s "$marker_path" <(printf 'false\\n'); then
+    enabled=false
+  else
+    echo "::error::Release-management marker must contain exactly one LF-terminated lowercase true or false line."
+    exit 1
+  fi
 fi
 
 if [[ "$enabled" == true &&
