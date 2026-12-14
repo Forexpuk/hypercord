@@ -294,6 +294,7 @@ const (
 	maxPendingSignalsTotal   = 256
 	maxPendingSignalPayload  = 68 * 1024
 	maxPendingSignalBytes    = 16 * 1024 * 1024
+	maxCanceledCallEntries   = 4096
 	pendingSignalTTL         = 60 * time.Second
 
 	pushWorkerCount = 4
@@ -303,8 +304,19 @@ const (
 
 type pushJob func(context.Context)
 
+type pushDeliveryTarget struct {
+	DeviceID       string
+	UserID         string
+	FCMToken       string
+	UpdatedAt      int64
+	ChannelID      string
+	CallID         string
+	SenderDeviceID string
+}
+
 type pendingSignal struct {
 	CallID         string
+	SenderUserID   string
 	SenderDeviceID string
 	Seq            int64
 	Payload        map[string]any
@@ -321,29 +333,36 @@ type moduleWSBinding struct {
 }
 
 type Hub struct {
-	mu                    sync.RWMutex
-	clients               map[string]*Client // keyed by device_id
-	store                 *store.Store
-	log                   *slog.Logger
-	push                  PushSender
-	pushQueue             chan pushJob
-	pushCtx               context.Context
-	pushCancel            context.CancelFunc
-	pushWorkers           sync.WaitGroup
-	pushWorkersOnce       sync.Once
-	notifiedCalls         map[string]int64
-	lastCallNotification  map[string]int64
-	notifiedCallsPrunedAt int64
-	pendingSignals        map[string][]pendingSignal
-	pendingSignalCount    int
-	pendingSignalBytes    int
-	lastMediaState        map[string]map[string]any
-	sfu                   *sfu.Manager
-	moduleEnabled         func(string) bool
-	modWSMu               sync.RWMutex
-	modWSHandlers         map[string]moduleWSBinding
-	voiceRooms            map[string]map[string]*VoiceParticipant // channel_id -> device_id -> participant
-	voiceDeviceRoom       map[string]string                       // device_id -> channel_id
+	mu                              sync.RWMutex
+	clients                         map[string]*Client // keyed by device_id
+	store                           *store.Store
+	log                             *slog.Logger
+	push                            PushSender
+	pushQueue                       chan pushJob
+	pushCtx                         context.Context
+	pushCancel                      context.CancelFunc
+	pushWorkers                     sync.WaitGroup
+	pushWorkersOnce                 sync.Once
+	pendingSignalMaintenanceCancel  context.CancelFunc
+	pendingSignalMaintenanceWorkers sync.WaitGroup
+	pendingSignalMaintenanceOnce    sync.Once
+	notifiedCalls                   map[string]int64
+	lastCallNotification            map[string]int64
+	notifiedCallsPrunedAt           int64
+	canceledCalls                   map[string]time.Time
+	canceledCallsPrunedAt           time.Time
+	canceledCallsNextExpiry         time.Time
+	canceledCallsOverflowUntil      time.Time
+	pendingSignals                  map[string][]pendingSignal
+	pendingSignalCount              int
+	pendingSignalBytes              int
+	lastMediaState                  map[string]map[string]any
+	sfu                             *sfu.Manager
+	moduleEnabled                   func(string) bool
+	modWSMu                         sync.RWMutex
+	modWSHandlers                   map[string]moduleWSBinding
+	voiceRooms                      map[string]map[string]*VoiceParticipant // channel_id -> device_id -> participant
+	voiceDeviceRoom                 map[string]string                       // device_id -> channel_id
 }
 
 func NewHub(st *store.Store, log *slog.Logger) *Hub {
@@ -354,6 +373,7 @@ func NewHub(st *store.Store, log *slog.Logger) *Hub {
 		pushQueue:            make(chan pushJob, pushQueueSize),
 		notifiedCalls:        make(map[string]int64),
 		lastCallNotification: make(map[string]int64),
+		canceledCalls:        make(map[string]time.Time),
 		pendingSignals:       make(map[string][]pendingSignal),
 		lastMediaState:       make(map[string]map[string]any),
 		modWSHandlers:        make(map[string]moduleWSBinding),
@@ -452,6 +472,58 @@ func (h *Hub) StartPushWorkers(parent context.Context) {
 	})
 }
 
+func (h *Hub) StartPendingSignalMaintenance(parent context.Context) {
+	h.startPendingSignalMaintenance(parent, notifiedCallPruneEvery)
+}
+
+func (h *Hub) startPendingSignalMaintenance(parent context.Context, interval time.Duration) {
+	if parent == nil {
+		parent = context.Background()
+	}
+	if interval <= 0 {
+		interval = notifiedCallPruneEvery
+	}
+	h.pendingSignalMaintenanceOnce.Do(func() {
+		ctx, cancel := context.WithCancel(parent)
+		h.pendingSignalMaintenanceWorkers.Add(1)
+		h.mu.Lock()
+		h.pendingSignalMaintenanceCancel = cancel
+		h.mu.Unlock()
+		go func() {
+			defer h.pendingSignalMaintenanceWorkers.Done()
+			h.runPendingSignalPruner(ctx, interval)
+		}()
+	})
+}
+
+func (h *Hub) StopPendingSignalMaintenance() {
+	h.mu.RLock()
+	cancel := h.pendingSignalMaintenanceCancel
+	h.mu.RUnlock()
+	if cancel != nil {
+		cancel()
+	}
+	h.pendingSignalMaintenanceWorkers.Wait()
+}
+
+func (h *Hub) runPendingSignalPruner(ctx context.Context, interval time.Duration) {
+	if interval <= 0 {
+		interval = notifiedCallPruneEvery
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			h.mu.Lock()
+			h.prunePendingSignalsLocked(now)
+			h.mu.Unlock()
+		}
+	}
+}
+
 func (h *Hub) StopPushWorkers() {
 	h.mu.RLock()
 	cancel := h.pushCancel
@@ -492,23 +564,102 @@ func (h *Hub) enqueueOfflineNotification(kind string, job pushJob) {
 }
 
 func (h *Hub) enqueueFCMSend(ps PushSender, token, title, body, kind string) bool {
+	return h.enqueueFCMSendTarget(ps, pushDeliveryTarget{FCMToken: token}, title, body, kind)
+}
+
+func (h *Hub) enqueueFCMSendTarget(ps PushSender, target pushDeliveryTarget, title, body, kind string) bool {
 	return h.enqueuePushJob(func(parent context.Context) {
+		if parent.Err() != nil {
+			return
+		}
+		if !h.canDeliverPush(target, kind) {
+			return
+		}
 		ctx, cancel := context.WithTimeout(parent, pushSendTimeout)
 		defer cancel()
-		if err := ps.Send(ctx, token, title, body, kind); err != nil {
+		if err := ps.Send(ctx, target.FCMToken, title, body, kind); err != nil {
 			if parent.Err() != nil {
 				return
 			}
 			h.log.Warn("fcm push failed", "kind", kind, "err", err)
 			if strings.Contains(err.Error(), "UNREGISTERED") || strings.Contains(err.Error(), "HTTP 404") {
 				if h.store != nil {
-					if err := h.store.DeletePushTokenByFCM(token); err != nil {
-						h.log.Warn("delete unregistered FCM token failed", "err", err)
+					var delErr error
+					if target.DeviceID != "" && target.UserID != "" {
+						delErr = h.store.DeletePushTokenIfMatch(target.DeviceID, target.UserID, target.FCMToken, target.UpdatedAt)
+					} else {
+						delErr = h.store.DeletePushTokenByFCM(target.FCMToken)
+					}
+					if delErr != nil {
+						h.log.Warn("delete unregistered FCM token failed", "err", delErr)
 					}
 				}
 			}
 		}
 	})
+}
+
+func (h *Hub) canDeliverPush(target pushDeliveryTarget, kind string) bool {
+	if target.FCMToken == "" {
+		return false
+	}
+	if target.UserID != "" && h.store != nil {
+		if target.DeviceID != "" {
+			ok, err := h.store.HasActivePushToken(target.DeviceID, target.UserID, target.FCMToken, target.UpdatedAt)
+			if err != nil || !ok {
+				return false
+			}
+		}
+		if h.store.GetUserPresenceStatus(target.UserID) == "dnd" {
+			return false
+		}
+		u, err := h.store.GetUserByID(target.UserID)
+		if err != nil || u.Disabled {
+			return false
+		}
+		if kind == "message" {
+			if h.IsUserActive(target.UserID) {
+				return false
+			}
+			if target.ChannelID != "" {
+				allowed, err := h.store.CanUserAccessChannel(target.ChannelID, target.UserID, u.Role)
+				if err != nil || !allowed {
+					return false
+				}
+			}
+		}
+	}
+	if kind == "call" {
+		if target.UserID != "" && h.isUserLiveOnline(target.UserID) {
+			return false
+		}
+		if target.CallID != "" && target.UserID != "" && h.isCallCanceled(target.CallID, target.SenderDeviceID, target.UserID, time.Now()) {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *Hub) isCallCanceled(callID, senderDeviceID, toUserID string, now time.Time) bool {
+	if callID == "" || toUserID == "" {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	// If the bounded cache saturated, fail closed for call delivery until the
+	// longest unrecorded cancellation could no longer be actionable.
+	if h.canceledCallsOverflowUntil.After(now) {
+		return true
+	}
+	if len(h.canceledCalls) == 0 {
+		return false
+	}
+	key := callID + ":" + senderDeviceID + ":" + toUserID
+	exp, ok := h.canceledCalls[key]
+	if ok && exp.After(now) {
+		return true
+	}
+	return false
 }
 
 func (h *Hub) snapshotClients() []*Client {
@@ -569,6 +720,7 @@ func (h *Hub) queuePendingSignalAt(toUserID, callID string, payload map[string]a
 		return false
 	}
 	seq, _ := payload["seq"].(int64)
+	senderUserID, _ := payload["from_user_id"].(string)
 	senderDeviceID, _ := payload["from_device_id"].(string)
 
 	h.mu.Lock()
@@ -592,6 +744,7 @@ func (h *Hub) queuePendingSignalAt(toUserID, callID string, payload map[string]a
 
 	h.pendingSignals[toUserID] = append(list, pendingSignal{
 		CallID:         callID,
+		SenderUserID:   senderUserID,
 		SenderDeviceID: senderDeviceID,
 		Seq:            seq,
 		Payload:        payload,
@@ -626,11 +779,55 @@ func (h *Hub) prunePendingSignalsLocked(now time.Time) {
 	if h.pendingSignalBytes < 0 {
 		h.pendingSignalBytes = 0
 	}
+	h.pruneCanceledCallsLocked(now, false)
+}
+
+func (h *Hub) pruneCanceledCallsLocked(now time.Time, force bool) {
+	if !h.canceledCallsOverflowUntil.After(now) {
+		h.canceledCallsOverflowUntil = time.Time{}
+	}
+	if !force && !h.canceledCallsPrunedAt.IsZero() && now.Sub(h.canceledCallsPrunedAt) < notifiedCallPruneEvery &&
+		(h.canceledCallsNextExpiry.IsZero() || h.canceledCallsNextExpiry.After(now)) {
+		return
+	}
+	h.canceledCallsNextExpiry = time.Time{}
+	for key, expiresAt := range h.canceledCalls {
+		if !expiresAt.After(now) {
+			delete(h.canceledCalls, key)
+			continue
+		}
+		if h.canceledCallsNextExpiry.IsZero() || expiresAt.Before(h.canceledCallsNextExpiry) {
+			h.canceledCallsNextExpiry = expiresAt
+		}
+	}
+	h.canceledCallsPrunedAt = now
 }
 
 func (h *Hub) cancelPendingSignal(toUserID, callID, senderDeviceID string) {
+	h.cancelPendingSignalAt(toUserID, callID, senderDeviceID, time.Now())
+}
+
+func (h *Hub) cancelPendingSignalAt(toUserID, callID, senderDeviceID string, now time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.prunePendingSignalsLocked(now)
+	if callID != "" && toUserID != "" {
+		if h.canceledCalls == nil {
+			h.canceledCalls = make(map[string]time.Time)
+		}
+		key := callID + ":" + senderDeviceID + ":" + toUserID
+		expiresAt := now.Add(pendingSignalTTL)
+		if _, exists := h.canceledCalls[key]; exists || len(h.canceledCalls) < maxCanceledCallEntries {
+			h.canceledCalls[key] = expiresAt
+			if h.canceledCallsNextExpiry.IsZero() || expiresAt.Before(h.canceledCallsNextExpiry) {
+				h.canceledCallsNextExpiry = expiresAt
+			}
+		} else if expiresAt.After(h.canceledCallsOverflowUntil) {
+			// Never evict an active cancellation to make room. Suppress call
+			// delivery globally until every unrecorded cancellation has expired.
+			h.canceledCallsOverflowUntil = expiresAt
+		}
+	}
 	list := h.pendingSignals[toUserID]
 	if len(list) == 0 {
 		return
@@ -667,9 +864,41 @@ func (h *Hub) deliverPendingSignals(c *Client) {
 		h.pendingSignalBytes = 0
 	}
 	h.mu.Unlock()
+	if len(list) == 0 {
+		return
+	}
+	if h.store != nil {
+		ru, err := h.store.GetUserByID(c.UserID)
+		if err != nil || ru.Disabled {
+			return
+		}
+		if c.DeviceID != "" {
+			rd, err := h.store.GetDevice(c.DeviceID)
+			if err != nil || rd.Revoked || rd.UserID != c.UserID {
+				return
+			}
+		}
+	}
 	for _, ps := range list {
 		if ps.ExpiresAt.Before(now) {
 			continue
+		}
+		if h.isCallCanceled(ps.CallID, ps.SenderDeviceID, c.UserID, now) {
+			continue
+		}
+		if h.store != nil {
+			if ps.SenderUserID != "" {
+				su, err := h.store.GetUserByID(ps.SenderUserID)
+				if err != nil || su.Disabled {
+					continue
+				}
+			}
+			if ps.SenderDeviceID != "" {
+				sd, err := h.store.GetDevice(ps.SenderDeviceID)
+				if err != nil || sd.Revoked || (ps.SenderUserID != "" && sd.UserID != ps.SenderUserID) {
+					continue
+				}
+			}
 		}
 		raw, _ := json.Marshal(ps.Payload)
 		h.sendRawWithRecipient(c, Envelope{
@@ -753,7 +982,13 @@ func (h *Hub) notifyOfflineMessage(ctx context.Context, senderUserID, channelID 
 			title = "HyperCord"
 			body = "New message"
 		}
-		if !h.enqueueFCMSend(ps, pt.FCMToken, title, body, "message") {
+		if !h.enqueueFCMSendTarget(ps, pushDeliveryTarget{
+			DeviceID:  pt.DeviceID,
+			UserID:    pt.UserID,
+			FCMToken:  pt.FCMToken,
+			UpdatedAt: pt.UpdatedAt,
+			ChannelID: channelID,
+		}, title, body, "message") {
 			dropped++
 		}
 	}
@@ -813,7 +1048,14 @@ func (h *Hub) isUserLiveOnline(userID string) bool {
 }
 
 func (h *Hub) notifyOfflineCall(ctx context.Context, fromUserID, toUserID, callID string) {
+	h.notifyOfflineCallFromDevice(ctx, fromUserID, "", toUserID, callID)
+}
+
+func (h *Hub) notifyOfflineCallFromDevice(ctx context.Context, fromUserID, fromDeviceID, toUserID, callID string) {
 	if toUserID == "" || callID == "" || h.isUserLiveOnline(toUserID) {
+		return
+	}
+	if h.isCallCanceled(callID, fromDeviceID, toUserID, time.Now()) {
 		return
 	}
 	// Strict DND: never send offline FCM call push notifications while recipient is in "dnd" status.
@@ -852,7 +1094,14 @@ func (h *Hub) notifyOfflineCall(ctx context.Context, fromUserID, toUserID, callI
 			continue
 		}
 		seenTokens[pt.FCMToken] = true
-		if !h.enqueueFCMSend(ps, pt.FCMToken, "Входящий звонок HyperCord", "Пользователь "+callerName+" звонит вам", "call") {
+		if !h.enqueueFCMSendTarget(ps, pushDeliveryTarget{
+			DeviceID:       pt.DeviceID,
+			UserID:         pt.UserID,
+			FCMToken:       pt.FCMToken,
+			UpdatedAt:      pt.UpdatedAt,
+			CallID:         callID,
+			SenderDeviceID: fromDeviceID,
+		}, "Входящий звонок HyperCord", "Пользователь "+callerName+" звонит вам", "call") {
 			dropped++
 		}
 	}
@@ -2127,7 +2376,7 @@ func (h *Hub) handleMessage(c *Client, env Envelope) {
 			h.SendToUser(p.ToUserID, "signal", out, c.DeviceID)
 			if !p.Cancel {
 				h.enqueueOfflineNotification("call", func(ctx context.Context) {
-					h.notifyOfflineCall(ctx, c.UserID, p.ToUserID, p.CallID)
+					h.notifyOfflineCallFromDevice(ctx, c.UserID, c.DeviceID, p.ToUserID, p.CallID)
 				})
 			}
 		} else {
